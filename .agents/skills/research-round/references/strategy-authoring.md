@@ -80,7 +80,7 @@ header template, the entry class, the two hooks and a sizing helper.
   stop not yet activated: its activation price), and is held as above if the interruption crossed a
   funding settlement; an activated trailing stop (one without an activation price activates at once)
   or a trigger on another price than the last or the mark makes every interruption end the run. A
-  trailing stop needs an initial trigger price, or replay and Paper deny it (`MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
+  trailing stop needs an initial trigger price, or replay and Paper deny it (Nautilus's own `OrderDenied` reason `MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
   do not submit its stop again, which breaches the stop rule below. A resume past a bucket end of a
   declared period hands the klines it missed (also those of another contract of the run it

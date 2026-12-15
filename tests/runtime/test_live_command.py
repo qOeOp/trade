@@ -5,9 +5,7 @@ import tempfile
 import unittest
 
 from engine.config import RUNTIME_CONTRACT
-from shared.errors import Refusal
 from runtime import container
-from tests.helpers import refused
 
 
 IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
@@ -44,17 +42,19 @@ class LiveCommandTests(unittest.TestCase):
                         {"network": "host"}, {"network": "bridge"}, {"module": "engine.paper"},
                         {"module": "engine.egress"},
                         {"module": "engine.egress", "mounts": [self.mounts[0], (self.secret, "/run/secrets//binance.json", True)]}):
-            with self.subTest(options=options), self.assertRaises(Refusal):
+            with self.subTest(options=options), self.assertRaises(ValueError):
                 self.command(**options)
 
     def test_the_credential_is_found_at_any_spelling_of_its_path(self):
         mounts = [self.mounts[0], (self.secret, "/run/secrets/./binance.json", True)]
         self.assertTrue(any("target=/run/secrets/binance.json,readonly" in part for part in self.command(mounts=mounts)))
-        self.assertEqual(refused(self.command, "engine.egress", mounts).code, "ARGV_INVALID")
+        with self.assertRaisesRegex(ValueError, "cannot mount exchange credentials"):
+            self.command("engine.egress", mounts)
         directory = [self.mounts[0], (self.secret.parent, "/run/secrets", True)]  # holds the file at its path
-        self.assertEqual(refused(self.command, "engine.egress", directory).code, "ARGV_INVALID")
+        with self.assertRaisesRegex(ValueError, "cannot mount exchange credentials"):
+            self.command("engine.egress", directory)
 
     def test_paper_cannot_select_live_module(self):
-        self.assertEqual(refused(container.paper_command, IDENTITY, self.mounts[:1], "engine.live", [],
-                                 name="paper-one", network="paper-one", memory="2g",
-                                 labels={}).code, "MODULE_NOT_IN_LAYOUT")
+        with self.assertRaisesRegex(ValueError, "layout declares"):
+            container.paper_command(IDENTITY, self.mounts[:1], "engine.live", [], name="paper-one",
+                                    network="paper-one", memory="2g", labels={})

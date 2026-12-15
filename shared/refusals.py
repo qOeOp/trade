@@ -2,7 +2,10 @@
 
 The repairs are the commands that supply what is missing; none is a way around a check; the raise site's
 message says what was refused. Every code a product package raises is listed here; a test walks the literal
-codes of the product packages' raise sites.
+codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
+itself, such as `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
+FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
+such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE.
 """
 
 from __future__ import annotations
@@ -61,7 +64,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SQL_STATEMENT_FAILED": ("Fix the statement and rerun; list tables with `ledger sql \"SHOW TABLES\"` and columns "
                              "with `ledger sql \"DESCRIBE <table>\"`.",),
     # Paths
-    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory).",),
+    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory), with no comma, "
+                           "double quote or line break in its path.",),
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
@@ -188,8 +192,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "COMMIT_BEFORE_LINE": ("Read the ledger after the line was selected and pass that commit.",),
     "SUBJECT_UNKNOWN": ("Reference existing records only; list candidates with `candidate list`, trials and "
                         "registrations with `ledger sql`.",),
-    "SUBJECT_ROLE_MISMATCH": ("Give a candidate role recommended, parent, control or about; a trial or registration "
-                              "takes about, or no role.",),
+    "SUBJECT_ROLE_MISMATCH": ("Give a candidate role recommended, parent, control or about, and a trial or "
+                              "registration about; or omit it: on a recommendation naming no recommended "
+                              "subject the one candidate without a role is then recommended (with several, name it), "
+                              "any other subject about.",),
     "SUPERSEDES_INVALID": ("Supersede the current judgment of the same kind on the same line.",),
     "SEARCH_EXPOSURE_VARIANTS_MISSING": ("Make the first line `Evaluated variants: K`, K the number of rule or "
                                          "parameter variants the view assessed against the line's data without "
@@ -198,8 +204,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "DECISION_OPENING_INVALID": ("Begin the priority judgment's body with `Change of approach.` or `Line "
                                  "decision.` exactly (research-round feedback.md, research-start), or reword "
                                  "a first line that records no such decision.",),
-    "APPROACH_CHOOSER_MISSING": ("Say `chosen by the Agent` or `chosen by the user` in the body "
-                                 "(research-round feedback.md).",),
     "OP_ID_CONFLICT": ("Use a new operation ID, or omit it to derive one from the content.",),
     "NO_LAST_REPLAY": ("Name the contracts (--symbols or --universe pool), or replay the candidate in research first.",),
     # Registration (registration/register.py)
@@ -265,7 +269,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "
                           "control first. A poor result is no reason to retry.",),
     "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
-    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
+    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),
@@ -303,19 +307,11 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "DIRECTORY_NOT_FOUND": ("Pass the output directory of an exploration or precheck.",),
     "NATIVE_SUMMARY_MISSING": ("Pass a directory the runner finished writing; a failed runner leaves its reason in "
                                "the capture.",),
-    "NO_CONTROL": ("Register a derived hypothesis with a comparable control run to compare it.",),
     "RUN_NOT_IN_GRID": ("Compare the run under the registration whose grid point produced it.",),
     "COMPARISON_UNAVAILABLE": ("Use runs whose daily series reconcile and a window of at least two blocks; the series "
                                "are never repaired.",),
     "CLOCK_MISMATCH": ("Compare runs of the same trading window; days are never filled or resampled.",),
     # Replay stage containers (replay/seams.py, runtime.container_command)
-    "MODULE_NOT_IN_LAYOUT": ("Run only the modules runtime.layout declares for the image's contract.",),
-    "MOUNT_HOST_PATH_INVALID": ("Mount only the replay's own working directory and exported inputs.",),
-    "MOUNT_TARGET_INVALID": ("Give each input its own absolute container path clear of /tmp and /opt/trade.",),
-    "MOUNT_WRITABLE_NOT_REPORTS": ("Mount every input read-only; only the stage's output directory is /reports.",),
-    "REPORTS_MOUNT_MISSING": ("Mount the stage's output directory writable at /reports.",),
-    "ARGV_INVALID": ("Pass the runner's arguments as strings and the container settings in the form the message "
-                     "names.",),
     "STAGE_MEMORY_LIMIT": ("Reduce what the run holds in memory (a shorter window, fewer contracts or orders), or "
                            "report the stage and its measured peak so the limit can be retuned.",),
     "REPLAY_TIMEOUT": ("Rerun with a longer --timeout-seconds or a shorter interval.",),

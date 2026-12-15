@@ -124,8 +124,10 @@ class PaperRelease:
         if not self.host.memory_available():
             raise HostCondition("insufficient memory for a standby Paper controller",
                                 f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
-        runtime_source = self.host.pull(target["runtime"], RUNTIME_REF)
-        self.source.require_runtime(runtime_source, sha)
+        # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3);
+        # the host still holds the runtime to a build commit on main, as it does the other images.
+        if not self.source.ancestor(self.host.pull(target["runtime"], RUNTIME_REF), sha):
+            raise RuntimeError("admitted runtime was not built from main")
         return {"candidate": candidate, "previous": previous}
 
     def switch(self, target: dict, plan: dict) -> None:

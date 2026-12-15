@@ -86,7 +86,7 @@ class Failure(Exception):
         service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, any other
         refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names."""
         code = found.get("code", "PAPER_FAILED")
-        status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") \
+        status = 400 if code == "USAGE_ERROR" \
             else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
         failure = cls(status, code, found.get("message", ""))
         failure.body |= {key: found[key] for key in ("missing", "write_status", "next_actions") if key in found}

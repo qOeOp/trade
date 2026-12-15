@@ -544,7 +544,7 @@ const report = (extra = {}) => ({
   capital: { "time_in_market": { value: 0.25 } }, cost_basis: { account: { starting_balance_usdt: "100000", execution: "bars" } },
   slices: [
     { id: "profit_bridge", measures: { "price": { value: "-998" }, "fee": { value: "-2" }, "funding": { value: "0" }, "open_mark": { value: "0" }, "account": { value: "-1000" } } },
-    { id: "trade_structure", measures: { "cycles": { value: 1 }, "win_rate": { value: 1 }, "avg_win": { value: "8" }, "avg_loss": { value: null }, "expectancy": { value: "8" } } },
+    { id: "trade_structure", measures: { "cycles": { value: 1 }, "win_rate": { value: 1 }, "avg_win": { value: "8" }, "avg_loss": { value: null }, "expectancy": { value: "8" }, "median_holding_hours": { value: 24 } } },
   ],
   tables: {
     daily_returns: [[0, 0.1, "55000"], [1, -0.1, "0"], [2, 0, "0"]].map(([d, r, g]) => ({ ts_event_ns: (D0 + d * DAY) * 1e9, native_return: r, mean_gross_notional: g })),
@@ -564,8 +564,9 @@ test("a backtest is its account a day from the stored returns and its cycles as 
   assert.equal(Math.round(a.drawdown * 1e6) / 1e6, 0.1, "below the daily peak at the window's end");
   assert.equal(b.stats.inMarket, 0.25, "time in market as sealed: cycles hold no fills to count");
   assert.deepEqual([b.stats.winRate, b.stats.avgWin, b.stats.avgLoss, b.stats.perTrade], [1, 8, null, 8], "the report's trade structure");
+  assert.equal(b.stats.hold, 24 * 3_600_000, "the hold is the report's median, in milliseconds");
   const bare = backtest(report({ slices: null }));
-  assert.deepEqual([bare.account.gross, bare.account.fees, bare.account.funding, bare.account.open, bare.stats.winRate], [null, null, null, null, null],
+  assert.deepEqual([bare.account.gross, bare.account.fees, bare.account.funding, bare.account.open, bare.stats.winRate, bare.stats.hold], [null, null, null, null, null, null],
                    "no profit bridge or trade structure without the report's slices: nothing is summed from the cycles in their place");
   assert.deepEqual(cyclesHeld([...b.cycles, { ...b.cycles[0], opened: 0, closed: 5 }]), [[0, 5, true], [(D0 + 3600) * 1000, (D0 + DAY + 3600) * 1000, true]]);
   const unknown = backtest(report({ cost_basis: null }));
@@ -581,7 +582,7 @@ test("a cycle still open at the window's end is held until that end, not closed 
   assert.deepEqual(b.cycles.map((c) => [c.id, c.closed]), [["9:2", (D0 + 3 * DAY) * 1000], ["9:1", (D0 + DAY + 3600) * 1000]], "newest first, open at the window's end");
   assert.deepEqual(b.days.map((d) => d.held), [1, 1, 1]);
   assert.deepEqual(cyclesHeld(b.cycles), [[(D0 + 3600) * 1000, (D0 + DAY + 3600) * 1000, true], [(D0 + 2 * DAY + 3600) * 1000, (D0 + 3 * DAY) * 1000, false]]);
-  assert.ok(b.stats.hold > 0, "no negative holding time");
+  assert.equal(b.stats.hold, 24 * 3_600_000, "the hold is the report's, not counted from the open cycle");
 });
 
 test("20261106-06: a new flat paper account never inherits backtest returns or drawdown", () => {

@@ -361,7 +361,9 @@ class Release:
         image = target["image"]
         self.host.pull(image, IMAGE_REF, sha)
         paper.pull(target["service"], SERVICE_REF, sha)
-        self.github.require_runtime(paper.pull(target["runtime"], RUNTIME_REF), sha)
+        # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3).
+        if not self.github.ancestor(paper.pull(target["runtime"], RUNTIME_REF), sha):
+            raise RuntimeError("admitted runtime was not built from main")
         self.github.ensure(target)
         controller, web = PAPER + sha, f"{WEB}{sha}"
         self.live.prepare(None, target)  # creates the custody root and the control's snapshot

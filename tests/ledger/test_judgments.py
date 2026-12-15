@@ -12,6 +12,25 @@ from tests.ledger.dolt import (BINARY, RUNTIME, SKIP, Service, binder, context, 
 from tests.helpers import refused
 
 
+class SubjectRoleTests(unittest.TestCase):
+    def test_an_omitted_role_is_recommended_only_for_a_recommendation_s_one_candidate(self):
+        for kind, subjects, roles in (
+                ("recommendation", [{"candidate": "a@1"}, {"trial_id": 1}], ["recommended", "about"]),
+                ("interpretation", [{"candidate": "a@1"}, {"candidate": "b@1"}], ["about", "about"]),
+                ("recommendation", [{"role": "recommended", "candidate": "a@1"}, {"candidate": "b@1"}],
+                 ["recommended", "about"]),  # one judgment recommends one version
+                ("recommendation", [{"role": "parent", "candidate": "a@1"}, {"candidate": "b@2"}],
+                 ["parent", "recommended"]),
+                ("recommendation", [{"role": "parent", "candidate": "a@1"}], ["parent"])):
+            with self.subTest(kind=kind, subjects=subjects):
+                self.assertEqual([item["role"] for item in judgments._subjects(subjects, kind)], roles)
+        for subjects in ([{"candidate": "a@1"}, {"candidate": "b@1"}],
+                         [{"candidate": "a@1"}, {"candidate": "b@1"}, {"trial_id": 1}]):
+            with self.subTest(refused=subjects):
+                self.assertEqual(refused(judgments._subjects, subjects, "recommendation").code, "SUBJECT_ROLE_MISMATCH",
+                                 "two role-less candidates leave the recommended one open")
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class JudgmentTests(unittest.TestCase):
     @classmethod
@@ -114,13 +133,17 @@ class JudgmentTests(unittest.TestCase):
             self.assertEqual(self.code(subjects=[{"role": "about", "candidate": "a@1"}]), "SUBJECT_UNKNOWN")
         self.add(body="the same subject read intact", subjects=[{"role": "about", "candidate": "a@1"}])
 
-    def test_a_trial_or_registration_subject_needs_no_role_but_a_candidate_does(self):
-        written = self.add(body="without a role", subjects=[{"trial_id": self.trial["trial_id"]}, {
-            "role": None, "registration_id": self.registration}])  # the command line passes a missing role as None
-        rows = self.service.sql(self.profile, "SELECT role, trial_id, research_registration_id FROM judgment_subject "
-                                              "WHERE judgment_id = %s ORDER BY seq", (written["judgment_id"],))
-        self.assertEqual(rows, [("about", self.trial["trial_id"], None), ("about", None, self.registration)])
-        self.assertEqual(self.code(subjects=[{"candidate": "a@1"}]), "SUBJECT_ROLE_MISMATCH")
+    def test_an_omitted_role_follows_from_the_subject_and_the_judgment(self):
+        subjects = [{"trial_id": self.trial["trial_id"]}, {"role": None, "registration_id": self.registration},
+                    {"candidate": "a@1"}]  # the command line passes a missing role as None
+        for kind, candidate in (("interpretation", "about"), ("recommendation", "recommended")):
+            with self.subTest(kind=kind):
+                written = self.add(kind, body=f"without a role, {kind}", subjects=subjects)
+                rows = self.service.sql(self.profile, "SELECT role, trial_id, research_registration_id, "
+                                                      "source_sha256 IS NOT NULL FROM judgment_subject "
+                                                      "WHERE judgment_id = %s ORDER BY seq", (written["judgment_id"],))
+                self.assertEqual(rows, [("about", self.trial["trial_id"], None, 0),
+                                        ("about", None, self.registration, 0), (candidate, None, None, 1)])
 
     def test_supersession_and_unknown_kind(self):
         first = self.add("priority", body="first")
@@ -152,7 +175,7 @@ class JudgmentTests(unittest.TestCase):
         self.add("interpretation", body="no variants line needed")
         self.assertEqual(judgments.declared_variants("Evaluated variants: 7"), 7)
 
-    def test_a_decision_opening_is_exact_and_a_change_of_approach_names_its_chooser(self):
+    def test_a_decision_opening_is_exact(self):
         for kind, body in (("priority", "Change of approach. Trials 1-5 undistinguished; chosen by the user."),
                            ("priority", "Line decision. Old line stopped; the user delegated the switch."),
                            ("priority", "Priority after trial 6: exits first"),
@@ -170,7 +193,7 @@ class JudgmentTests(unittest.TestCase):
                            ("priority", "Round 4 [Line decision] stop; the user delegated it")):
             with self.subTest(kind=kind, body=body):
                 self.assertEqual(self.code(kind=kind, body=body), "DECISION_OPENING_INVALID")
-        self.assertEqual(self.code(kind="priority", body="Change of approach. Exits next."), "APPROACH_CHOOSER_MISSING")
+        self.assertIsNone(judgments.check_decision_opening("priority", "Change of approach. Exits next."))
 
     def test_an_oversized_body_is_refused_with_the_cause_in_the_message(self):
         caught = refused(self.add, body="x" * 70_000)

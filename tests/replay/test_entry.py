@@ -410,8 +410,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                                            resolve_runtime=lambda ref: {**IDENTITY, "build_revision": side}):
                 for purpose, call in (("explore", self.explore), ("precheck", prechecked)):
                     cases = {"another-registry": registration_seams.use(resolve_runtime=lambda ref: dict(other)),
-                             "no-revision-label": registration_seams.use(resolve_runtime=lambda ref: dict(IDENTITY)),
-                             "changed-code": patch.dict(files, {"uv.lock": lock(pin="1.1")})}
+                             "no-revision-label": registration_seams.use(resolve_runtime=lambda ref: dict(IDENTITY))}
                     for case, change in cases.items():
                         with self.subTest(purpose=purpose, case=case):
                             trials_before, commands = self.count("trial"), len(self.world.commands)
@@ -423,6 +422,11 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                     with self.subTest(purpose=purpose, case="branch-build"):
                         found = call(f"ci-{purpose}-branch")
                         self.assertEqual(found["status"], "passed", "a CI build of a branch commit is accepted")
+                    with self.subTest(purpose=purpose, case="changed-code"), \
+                            patch.dict(files, {"uv.lock": lock(pin="1.1")}):
+                        # ceremony audit A1: the registry is the trust, the image's code is not hashed
+                        found = call(f"ci-{purpose}-changed")
+                        self.assertEqual(found["status"], "passed", "a CI image's code is not compared with its revision")
 
     def test_a_precheck_needs_the_candidate_contract(self):
         def precheck_call(**overrides):
@@ -648,14 +652,15 @@ class SealedReplayTests(unittest.TestCase):
                                  history=history)
             self.assertEqual(caught.code, "REGISTRATION_REQUIRED")
 
-    def test_a_research_replay_needs_the_fetched_main_with_a_clean_work_tree_before_any_export(self):
-        draft = self.world.checkout / "draft.py"
-        draft.write_text("x = 1\n")
+    def test_a_research_replay_needs_the_fetched_main_with_no_uncommitted_tracked_change_before_any_export(self):
+        product = self.world.checkout / "product.py"
+        committed = product.read_text()
+        product.write_text("PRODUCT = 2\n")
         before, exports = self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports
         try:
             caught = refused(self.run_ref, self.refs[4])
         finally:
-            draft.unlink()
+            product.write_text(committed)
         self.assertEqual((caught.code, self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports),
                          ("STALE_CHECKOUT", before, exports))
 
