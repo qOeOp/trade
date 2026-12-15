@@ -112,7 +112,7 @@ class GapFillImportTests(unittest.TestCase):
         self.assertEqual(placed, [['agg_trade_fill/2025-01/BTCUSDT.parquet', 'agg_trade/2025-01/BTCUSDT.parquet']])
         filled = found['per_symbol']['BTCUSDT']['filled']
         self.assertEqual(filled, {GAP.isoformat(): {
-            'breaks': [[a + 3, a + 6]], 'fill_rows': 5, 'absent_run_inside': 0, 'absent_run_elsewhere': 1,
+            'breaks': [[a + 3, a + 6]], 'fill_rows': 5, 'omitted_rows': 0, 'absent_run_inside': 0, 'absent_run_elsewhere': 1,
             'quote_changes': filled[GAP.isoformat()]['quote_changes'], 'timestamp_differences': 0,
             'excluded_single_aggregates': 1}})
         self.assertGreater(filled[GAP.isoformat()]['quote_changes'], 3)
@@ -178,6 +178,30 @@ class GapFillImportTests(unittest.TestCase):
             caught = refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
         self.assertEqual(caught.code, 'CHECKSUM_MISMATCH')
         self.assertEqual(list(Path(profile['root']).glob('agg_trade*/*/*')), [])
+
+    def test_a_trade_omitted_without_a_break_is_filled_on_a_day_with_one(self):
+        # BTCUSDT 2021-02-24 omits three trades between aggregates of contiguous ids (#5434)
+        day, at = GAP.isoformat(), day_ms(GAP)
+        aggs, raw, a, t = gap_day(at, 1, 1)
+        aggs += [(a, '100.02', '0.001', t, t, at + 19, False), (a + 1, '100.00', '0.001', t + 2, t + 2, at + 21, True)]
+        raw += [(t, '100.02', '0.001', at + 19, False), (t + 1, '99.50', '0.001', at + 20, True),
+                (t + 2, '100.00', '0.001', at + 21, True)]
+        archive(self.cache, day, aggs)
+        raw_archive(self.cache, day, raw)
+        found = gapfill.day_fill(self.cache, 'BTCUSDT', day)
+        self.assertEqual(found.rows['trade_id'].tolist(), [6, 8, 9, 10, 11, t + 1])
+        self.assertEqual((found.readings['fill_rows'], found.readings['omitted_rows']), (6, 1))
+        self.assertEqual(found.breaks, {(4, 7)})
+
+    def test_a_trade_an_earlier_aggregate_covers_is_not_omitted(self):
+        # 10 covers 18-27; the ids after it step back inside it, chained (12, 13) or not (11, 12)
+        rows = [(10, 1, 18, 27, 0, False), (11, 1, 20, 21, 1, False), (12, 1, 23, 23, 2, False),
+                (13, 1, 24, 24, 3, False), (14, 1, 28, 28, 4, False), (15, 1, 30, 30, 5, False)]
+        for size in (1, 2, len(rows)):
+            scan = gapfill._Scan('BTCUSDT 2025-01-15')
+            for at in range(0, len(rows), size):
+                scan.add(batch(rows[at:at + size]))
+            self.assertEqual((scan.finish(), scan.omitted), ([], [(28, 30)]), size)
 
     def test_a_break_at_the_days_start_or_reaching_its_last_aggregate_is_not_filled(self):
         day = '2025-01-02'
@@ -256,10 +280,10 @@ class GapFillReadTests(unittest.TestCase):
                 caught = refused(self.quotes_of, [batch(self.DAY)], fill_of(fill), error=Refusal)
                 self.assertEqual(caught.code, code)
                 self.assertIn(why, caught.message)
-        # A fill row in a run of chain-broken aggregates holding no break.
+        # A fill row on a day whose aggregate ids never break.
         day = [(1, 100, 1, 2, 10, True), (2, 101, 4, 4, 11, False), (3, 101, 5, 5, 12, False)]
         caught = refused(self.quotes_of, [batch(day)], fill_of([(3, 99, 10, True)]), error=Refusal)
-        self.assertEqual((caught.code, 'lies in no break' in caught.message), ('CHECK_FAILED', True))
+        self.assertEqual((caught.code, 'lies on a day without a break' in caught.message), ('CHECK_FAILED', True))
 
 
 class GapFillUseTests(unittest.TestCase):

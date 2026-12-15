@@ -204,7 +204,7 @@ COMMANDS = [
         "all eight source fields in agg_trade, one file per contract and month, placed in symbol order; a refused "
         "contract leaves the others' files in place; no change to bars or replay exports",
         "month, codec (binance-aggtrades-int64-scale8-v1: price and quantity exactly x1e8), per_symbol (each contract "
-        "in symbol order: rows, seconds, and filled {day: breaks, fill_rows, absent_run_inside, absent_run_elsewhere, "
+        "in symbol order: rows, seconds, and filled {day: breaks, fill_rows, omitted_rows (of them, those at no break), absent_run_inside, absent_run_elsewhere, "
         "quote_changes, timestamp_differences, excluded_single_aggregates} for a day whose break the raw trades "
         "archive filled into agg_trade_fill), rows (all contracts), market_day, seconds; a line per placed contract on "
         "stderr",

@@ -73,7 +73,7 @@ def follows(last_id: int | None, last_time: int | None, last_trade: int | None, 
     """Whether an aggTrade (its id, transact time and first raw trade id) continues the sequence the previous row
     ended (its id, time and last raw trade id; None before any): the next id, or, since Binance's archive gives one
     id twice to two distinct trades (SOLUSDT 2025-07-16), a repeated id later in time whose raw trade ids follow the
-    previous row's (user, 2026-10-31); an identical or same-moment repeat does not."""
+    previous row's (user, 2026-10-31); a same-moment repeat does not (an identical row is dropped before, `_distinct`)."""
     return (last_id is None or identity == last_id + 1
             or (identity == last_id and last_time is not None and last_trade is not None and moment > last_time
                 and first > last_trade))
@@ -94,9 +94,10 @@ def batches(path: Path, symbol: str, day: str, state: State, block: int = BLOCK_
     """A day's rows as agg_trade record batches, continuing `state` (updated once the whole day is read). Rows
     spelled as the archives spell them are checked and scaled a CSV block at a time (`_vectorized`); at a day it does
     not take as it is, the day is read again row by row (`_exact`), which takes every spelling `scaled` takes and
-    raises the same refusal at the same row. A break of the id sequence is SEQUENCE_GAP unless its (agg_trade_id
-    before, agg_trade_id after) is `accepted` (a filled break, market.gapfill). Retains a block, or a batch of rows,
-    and the previous event."""
+    raises the same refusal at the same row. A row spelled as the row before it in every field is dropped: Binance
+    published whole days with each row twice (ETHUSDT and SOLUSDT 2022-09-11; user, 2026-12-15, #5434). A break of the
+    id sequence is SEQUENCE_GAP unless its (agg_trade_id before, agg_trade_id after) is `accepted` (a filled break,
+    market.gapfill). Retains a block, or a batch of rows, and the previous event."""
     done = 0
     try:
         for batch in _vectorized(path, symbol, day, state, block, accepted):
@@ -113,6 +114,7 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, acc
     low = clock.day_ms(date.fromisoformat(day))
     last_id, last_time, last_trade = state.last_id, state.last_time, state.last_trade
     count = 0
+    before: list | None = None  # the previous row as spelled
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
@@ -133,6 +135,10 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, acc
                     if index == 0 and batch.num_rows and [column[0].as_py() for column in batch.columns] == list(
                             COLUMNS):
                         batch = batch.slice(1)
+                    if not batch.num_rows:
+                        continue
+                    ended = [column[-1].as_py() for column in batch.columns]
+                    batch, before = _distinct(batch, before), ended
                     if not batch.num_rows:
                         continue
                     identities, prices, quantities, firsts, lasts, moments, makers = batch.columns
@@ -159,6 +165,17 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, acc
     if not count:
         raise _Irregular
     state.last_id, state.last_time, state.last_trade = last_id, last_time, last_trade
+
+
+def _distinct(batch: pa.RecordBatch, before: list | None) -> pa.RecordBatch:
+    """`batch` less each row equal in every column to the row before it (`before`: the row before the batch)."""
+    same = np.ones(batch.num_rows, bool)
+    for index, column in enumerate(batch.columns):
+        same[0] &= before is not None and column[0].as_py() == before[index]
+        same[1:] &= pc.equal(column.slice(1), column.slice(0, len(column) - 1)).to_numpy(zero_copy_only=False)
+        if not same.any():
+            return batch
+    return batch.filter(pa.array(~same))
 
 
 def _integers(column: pa.Array) -> np.ndarray:
@@ -194,6 +211,7 @@ def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int
     previous_id, previous_time, previous_trade = state.last_id, state.last_time, state.last_trade
     count = 0
     rows = []
+    before: list | None = None  # the previous row as spelled
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
@@ -205,6 +223,9 @@ def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int
                         continue
                     if len(row) != len(COLUMNS):
                         raise ValueError(f"expected seven columns, found {len(row)}")
+                    if row == before:
+                        continue
+                    before = row
                     identity_text, price, quantity, first_text, last_text, moment_text, maker = row
                     identity, first, last, moment = map(int, (identity_text, first_text, last_text, moment_text))
                     if any(not 0 <= value <= MAX_INT for value in (identity, first, last, moment)):

@@ -225,8 +225,7 @@ def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: st
     day's columns and add `fill`; a fill row's agg_trade_id is its trade id negated, its first and last trade id its
     own. Refuses (once read up to it) a break of the aggregate ids with no fill row between its two aggregates
     (SEQUENCE_GAP), and a fill row inside an aggregate's trade ids, before the day's first aggregate or after its last,
-    out of trade-id order, or in no run of chain-broken aggregates (each first trade id not the last one before plus
-    one) holding a break (CHECK_FAILED)."""
+    out of trade-id order, or on a day without a break (CHECK_FAILED)."""
     tids = fill["trade_id"]
     if np.any(np.diff(tids) <= 0):
         raise refuse("CHECK_FAILED", f"{label}: fill rows are not in trade-id order", missing=(label,))
@@ -236,12 +235,7 @@ def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: st
 
     at = 0  # the next fill row
     before: tuple[int, int, int, int] | None = None  # the previous aggregate: id, time, first, last trade id
-    edge = 0  # the global index of the batch's first edge (the edge into an aggregate from the one before)
-    run: list | None = None  # the open run of chain-broken edges: [its last edge, a break in it, a fill row in it]
-
-    def close() -> None:
-        if run is not None and run[2] and not run[1]:
-            raise misplaced("lies in no break")
+    holds = False  # whether the day breaks its aggregate ids
 
     for batch in day:
         if not batch.num_rows:
@@ -271,15 +265,7 @@ def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: st
             raise refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after agg_trade_id "
                          f"{int(joined[where])} comes {int(joined[where + 1])}) and no fill row lies between",
                          missing=(label,))
-        chained = at_firsts[1:] != at_lasts[:-1] + 1
-        for index in np.flatnonzero(chained | broken).tolist():
-            if run is None or edge + index != run[0] + 1:
-                close()
-                run = [edge + index, False, False]
-            run[0] = edge + index
-            run[1] = run[1] or bool(broken[index])
-            run[2] = run[2] or bool(between[index])
-        edge += len(between)
+        holds = holds or bool(np.any(broken))
         part = slice(at, stop)
         size = len(ids) + stop - at
         places = np.arange(len(ids)) + np.cumsum(counts)
@@ -299,7 +285,8 @@ def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: st
         before = (int(ids[-1]), int(times[-1]), int(firsts[-1]), int(lasts[-1]))
     if at < len(tids):
         raise misplaced("lies after the day's last aggregate")
-    close()
+    if len(tids) and not holds:
+        raise misplaced("lies on a day without a break")
 
 
 def day_fill(market: files.Market, market_day: str | None, symbol: str, low: int) -> dict[str, np.ndarray] | None:
