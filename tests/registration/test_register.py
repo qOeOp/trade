@@ -3,6 +3,7 @@ point in the trial's own transaction, and the line-record gates before the next 
 
 from __future__ import annotations
 
+import copy
 from datetime import date
 import threading
 import unittest
@@ -244,21 +245,24 @@ class RegisterTests(unittest.TestCase):
             with self.subTest(label=label), self.body_first():
                 self.assertEqual(self.code(self.world.body(refs, reviews, duties=["G3"])), "DUTY_HEADER_MISMATCH")
         refs, reviews = grid("matching header", ("F3", "G3"), ("F3", "G3"))
-        registered = self.world.register(self.world.body(refs, reviews, duties=["G3"]))
+        with patch.object(register.db, "write", wraps=register.db.write) as write:
+            registered = self.world.register(self.world.body(refs, reviews, duties=["G3"]))
         self.assertEqual(self.world.plan(registered["registration_id"])["body"]["changed_duties"], ["F3", "G3"],
                          "F3 changed, unpredicted")
-        conn = self.world.service.admin(self.world.profile)  # as stored before the duties were derived
+        payload = copy.deepcopy(write.call_args.args[2])  # as written before the duties were derived
+        payload["plan"]["body"]["changed_duties"] = ["G3", "F3"]
+        conn = self.world.service.admin(self.world.profile)
         try:
             with conn.cursor() as cursor:
                 cursor.execute("UPDATE research_registration SET body = JSON_SET(body, '$.changed_duties', "
-                               "JSON_ARRAY('G3', 'F3')) WHERE registration_id = %s", (registered["registration_id"],))
+                               "JSON_ARRAY('G3', 'F3')), op_id = %s WHERE registration_id = %s",
+                               (db.derive_op_id("register", payload), registered["registration_id"]))
                 cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'fixture: a body in its writer order')")
         finally:
             conn.close()
-        with patch.object(register.db, "write", wraps=register.db.write) as write:
-            self.world.register(self.world.body(refs, reviews, duties=["G3"]))
-        self.assertEqual(write.call_args.args[2]["plan"]["body"]["changed_duties"], ["G3", "F3"],
-                         "the same declarations are the stored body, so its replay or rebuild compares equal")
+        again = self.world.register(self.world.body(refs, reviews, duties=["G3"]))
+        self.assertEqual((again["registration_id"], again["replayed"]), (registered["registration_id"], True),
+                         "the same declarations are the stored body, so it replays")
 
     def test_a_root_may_predict_mechanisms_on_any_duty(self):
         root = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, retry_of=self.root)

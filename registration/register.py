@@ -441,8 +441,8 @@ def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], d
         validate_design(plan["comparison"])
     points, parent, sources = _check_grid(conn, plan["grid"])
     changed = duties.changed_duties(parent, sources)
-    if sorted(set(body.get("changed_duties", ()))) != changed:  # a body stored earlier keeps its writer's order
-        body["changed_duties"] = changed
+    if "changed_duties" not in body or duties.as_derived(body) != {**body, "changed_duties": changed}:
+        body["changed_duties"] = changed  # a body stored earlier with these duties keeps its writer's order
     duties.check_prediction(body, parent is None)
     if plan["control_trial_id"] is None and any(item["direction"] == duties.UNCHANGED
                                                 for item in body["prediction"]["mechanism"]):
@@ -626,11 +626,12 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
         stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
                                  "WHERE line_id = %s", (held["line_id"],))
-        # Bodies stored before the changed duties were derived list them in their writer's order (ceremony audit B1):
-        # the same declarations are that body, so a replay or a rebuild of it compares equal.
-        plan["body"] = next((stored for stored in (db.json_column(row["body"]) for row in stored_rows)
-                             if {**stored, "changed_duties": sorted(set(stored.get("changed_duties", ())))}
-                             == plan["body"]), plan["body"])
+        # A body stored before the changed duties were derived keeps its writer's order (ceremony audit B1): the stored
+        # registration this replays, else the one it rebuilds, is that body.
+        same = [row for row in stored_rows if duties.as_derived(db.json_column(row["body"])) == plan["body"]]
+        plan["body"] = db.json_column(next(
+            (row for row in same if _stored(conn, [row], {**plan, "body": db.json_column(row["body"])}, points)),
+            next((row for row in same if row["registration_id"] == plan["retry_of"]), {"body": plan["body"]}))["body"])
         if not any(db.json_column(row["body"]) == plan["body"] for row in stored_rows):
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))

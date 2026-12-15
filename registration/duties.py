@@ -84,6 +84,12 @@ def changed_duties(parent: dict | None, sources: Mapping[str, bytes]) -> list[st
     return changed
 
 
+def as_derived(body: Mapping) -> dict:
+    """A body with its changed duties as registration derives them, sorted once: bodies stored before they were derived
+    list them in their writer's order."""
+    return {**body, "changed_duties": sorted(set(body.get("changed_duties", ())))}
+
+
 def check_prediction(body: Mapping, root: bool) -> None:
     """Every prediction names a duty and, unless it says the run is unchanged, a catalogue slice and measure; a derived
     registration writes at least one."""

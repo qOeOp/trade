@@ -62,7 +62,8 @@ class StoredOrderTests(unittest.TestCase):
         parent = {"strategy_id": "s", "revision": 1,
                   "source": b'"""Root.\n\nF3 Stop: adopted | 2 ATR | source\nG3 Impact: default | no cap | implementer\n"""\nX = 1\n'}
         child = parent["source"].replace(b"2 ATR", b"3 ATR").replace(b"no cap", b"1% cap")
-        for written, kept in ((["G3", "F3"], ["G3", "F3"]), (["G3"], ["F3", "G3"]), (None, ["F3", "G3"])):
+        for root, written, kept in ((False, ["G3", "F3"], ["G3", "F3"]), (False, ["G3"], ["F3", "G3"]),
+                                    (False, None, ["F3", "G3"]), (True, None, [])):
             body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "conditions": "all",
                     "rationale": {"external": "", "local": "l", "conjecture": "c"}, "sources": []}
             if written is not None:
@@ -71,8 +72,8 @@ class StoredOrderTests(unittest.TestCase):
                                                 "duty": "G3", "reason": "r"}]
             plan = {"body": body, "control_trial_id": None, "comparison": None, "retry_of": None, "grid": ["s@2"],
                     "prechecks": {"s@2": 1}}
-            with self.subTest(written=written), \
-                    patch.object(register, "_check_grid", return_value=([], parent, {"s@2": child})), \
+            with self.subTest(root=root, written=written), \
+                    patch.object(register, "_check_grid", return_value=([], None if root else parent, {"s@2": child})), \
                     patch.object(register, "_check_retry_of"):
                 register._check_plan(None, plan)
                 self.assertEqual(body["changed_duties"], kept)
