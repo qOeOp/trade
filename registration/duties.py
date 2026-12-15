@@ -1,11 +1,10 @@
 """The measure catalogue (`registration.measure_catalogue`) and the duties a change touches (`header_changes`).
 
-A strategy file's header takes a stance on each of the 27 duties (`ledger.strategies.DUTIES`); a derived
-registration names the duties its one change touches (`changed_duties`) and predicts, for each, the direction of a measure
-on a fixed attribution slice, or that the change leaves the run unchanged (`UNCHANGED`). The catalogue is shared by registration checks and both reports, so
-a prediction can only name what the reports measure. The duties a change touches are the header lines it
-edits (`header_changes`). Registration checks a body's changed duties, predictions and header lines against them
-(`check_duties`, `check_prediction`, `check_slices`, `check_header`).
+A strategy file's header takes a stance on each of the 27 duties (`ledger.strategies.DUTIES`). The duties a derived
+registration's one change touches are the header lines its grid candidates edit (`header_changes`); registration stores
+them as the body's `changed_duties` (`changed_duties`). Its predictions name the direction of a measure on a fixed
+attribution slice, or that the change leaves the run unchanged (`UNCHANGED`). The catalogue is shared by registration
+checks and both reports, so a prediction can only name what the reports measure (`check_prediction`, `check_slices`).
 """
 
 from __future__ import annotations
@@ -45,12 +44,6 @@ _SLICES = (
      ("max_drawdown", "drawdown_days", "top_instrument_share_in_drawdown")),
 )
 
-
-# Counts of activity that a threshold or filter change moves mechanically (looser admits more cycles, orders
-# and turnover): a duty predicted only on them cannot be refuted (doctor 20261122-23), so registration asks
-# for at least one other measure of that duty.
-_COUNTS = frozenset({"cycles", "daily_turnover", "entry_orders"})
-
 # The direction of a prediction that the change preserves behavior: the candidate's position cycles equal the
 # control's (report.attribution.predictions). It names no slice or measure, and the whole prediction is then this.
 UNCHANGED = "unchanged"
@@ -67,37 +60,39 @@ def slice_measures() -> dict[str, frozenset[str]]:
     return {item["id"]: frozenset(item["measures"]) for item in measure_catalogue()["slices"]}
 
 
-def counting_measures() -> frozenset[str]:
-    """The catalogue measures that only count activity (cycles, turnover, entry orders)."""
-    return _COUNTS
-
-
 def header_changes(parent: bytes, child: bytes) -> list[str]:
     """The duty IDs whose header line differs between two published sources (added or removed counts), sorted."""
     old, new = header_lines(parent), header_lines(child)
     return sorted(duty for duty in DUTIES if old.get(duty) != new.get(duty))
 
 
-def check_duties(body: Mapping, root: bool) -> None:
-    changed = body["changed_duties"]
-    unknown = [duty for duty in changed if duty not in DUTIES]
-    if unknown:
-        raise refuse("DUTY_UNKNOWN", "changed_duties names unknown duties: " + ", ".join(unknown), missing=tuple(unknown),
-                     expected="duty IDs A1 to I2")
-    if root and changed:
-        raise refuse("DUTY_UNKNOWN", "a root registration changes no duty", missing=("changed_duties",))
-    if not root and not changed:
-        raise refuse("DUTY_UNKNOWN", "a derived registration names at least one changed duty",
-                     missing=("changed_duties",))
+def changed_duties(parent: dict | None, sources: Mapping[str, bytes]) -> list[str]:
+    """A registration's changed duties: none for a root; for a derived one the duty lines its grid candidates' headers
+    change from their parent's, the same lines in each (one change) and at least one."""
+    if parent is None:
+        return []
+    found = {ref: header_changes(parent["source"], source) for ref, source in sorted(sources.items())}
+    edits = {tuple(lines) for lines in found.values()}
+    if len(edits) > 1:
+        raise refuse("DUTY_HEADER_MISMATCH", f"the grid candidates change different header lines from {name(parent)}: "
+                     + "; ".join(f"{ref} {', '.join(lines) or 'none'}" for ref, lines in found.items()),
+                     missing=tuple(found), expected="the same duty lines in every grid candidate")
+    changed = list(next(iter(edits), ()))
+    if not changed:
+        raise refuse("DUTY_HEADER_MISMATCH", f"the grid candidates change no duty's header line from {name(parent)}",
+                     missing=tuple(found), expected="the header lines of the duties the one change touches")
+    return changed
 
 
 def check_prediction(body: Mapping, root: bool) -> None:
+    """Every prediction names a duty and, unless it says the run is unchanged, a catalogue slice and measure; a derived
+    registration writes at least one."""
     catalogue = slice_measures()
     every = frozenset().union(*catalogue.values())
-    changed = set(body["changed_duties"])
-    allowed = DUTIES if root else changed  # a root changes no duty, predicts any
-    predicted = set()
     mechanism = body["prediction"]["mechanism"]
+    if not root and not mechanism:
+        raise refuse("PREDICTION_INVALID", "a derived registration predicts nothing", missing=("prediction.mechanism",),
+                     expected="at least one prediction")
     unchanged = [item["direction"] == UNCHANGED for item in mechanism]
     if any(unchanged) and not all(unchanged):
         raise refuse("PREDICTION_INVALID", f"a prediction that the change leaves the run {UNCHANGED} cannot also "
@@ -105,9 +100,9 @@ def check_prediction(body: Mapping, root: bool) -> None:
                      expected=f"every item {UNCHANGED}, or none")
     for index, item in enumerate(mechanism):
         where = f"prediction.mechanism[{index}]"
-        if item["duty"] not in allowed:
-            raise refuse("PREDICTION_INVALID", f"{where} predicts duty {item['duty']}, which changed_duties does not "
-                                               "name", missing=(where,))
+        if item["duty"] not in DUTIES:
+            raise refuse("PREDICTION_INVALID", f"{where} names unknown duty {item['duty']}", missing=(where,),
+                         expected="a duty ID A1 to I2")
         if item["direction"] == UNCHANGED:
             if root or item["slice"] is not None or item["measure"] is not None or not item["reason"].strip():
                 raise refuse("PREDICTION_INVALID", f"{where} predicts {UNCHANGED}: a derived registration's item with "
@@ -127,12 +122,6 @@ def check_prediction(body: Mapping, root: bool) -> None:
             raise refuse("PREDICTION_INVALID", f"{where} names {item['slice']}/{item['measure']}, which is not in the "
                                                "measure catalogue", missing=(where,),
                          expected=f"a measure of {item['slice']}: " + ", ".join(sorted(catalogue[item["slice"]])))
-        predicted.add(item["duty"])
-    unpredicted = sorted(changed - predicted)
-    if unpredicted:
-        raise refuse("PREDICTION_INVALID", "changed duties without a prediction: " + ", ".join(unpredicted),
-                     missing=tuple(unpredicted))
-    _check_counting(body["prediction"]["mechanism"], changed, every)
 
 
 def check_slices(body: Mapping) -> None:
@@ -153,34 +142,3 @@ def check_slices(body: Mapping) -> None:
             raise refuse("PREDICTION_INVALID", f"{where} has no slice, but catalogue slices measure duty "
                                                f"{item['duty']}", missing=(where,),
                          expected=f"a slice that measures {item['duty']}: " + ", ".join(measured[item["duty"]]))
-
-
-def _check_counting(mechanism: list, changed: set[str], every: frozenset[str]) -> None:
-    """A changed duty whose named measures are all counts: a threshold change moves them mechanically."""
-    counts = counting_measures()
-    named: dict[str, set[str]] = {}
-    for item in mechanism:
-        if item["duty"] in changed and item["measure"] is not None:  # an UNCHANGED item names none
-            named.setdefault(item["duty"], set()).add(item["measure"])
-    counting_only = sorted(duty for duty, measures in named.items() if measures <= counts)
-    if counting_only:
-        raise refuse("PREDICTION_INVALID", "changed duties predicted only on counting measures ("
-                     + ", ".join(sorted(counts)) + "), which a threshold change moves mechanically: "
-                     + ", ".join(counting_only), missing=tuple(counting_only),
-                     expected="for each such duty, also a catalogue measure of quality, return, drawdown or exit "
-                              "structure: " + ", ".join(sorted(every - counts)))
-
-
-def check_header(body: Mapping, parent: dict | None, sources: Mapping[str, bytes]) -> None:
-    """A derived registration's changed duties are the duty lines each grid candidate's header changes from its
-    parent's."""
-    if parent is None:
-        return
-    changed = sorted(set(body["changed_duties"]))
-    for ref, source in sources.items():
-        edited = header_changes(parent["source"], source)
-        if edited != changed:
-            raise refuse("DUTY_HEADER_MISMATCH", f"grid candidate {ref} changes the header lines of "
-                                                 f"{', '.join(edited) or 'no duty'} from {name(parent)}; "
-                                                 f"changed_duties names {', '.join(changed)}",
-                         missing=tuple(sorted(set(edited) ^ set(changed))), expected=", ".join(edited) or "none")

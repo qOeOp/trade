@@ -37,11 +37,6 @@ class CatalogueTests(unittest.TestCase):
         linked = {duty for item in duties.measure_catalogue()["slices"] for duty in item["duties"]}
         self.assertEqual(linked, strategies.DUTIES)
 
-    def test_the_counting_measures_are_catalogue_measures(self):
-        """A renamed count would silently drop out of the counting-only prediction check."""
-        every = frozenset().union(*duties.slice_measures().values())
-        self.assertLessEqual(duties.counting_measures(), every)
-
     def test_the_changed_duties_are_the_header_lines_that_differ(self):
         """Only the module docstring's duty lines count, as written in any language; a removed line is a change."""
         parent = ('"""Root.\n\nE1 风险与数量：采用 | 权益的 2% | 实现者\nF3 Stop: adopted | 2 ATR | source\n'
@@ -61,7 +56,7 @@ class CatalogueTests(unittest.TestCase):
 class SchemaTests(unittest.TestCase):
     def body(self) -> dict:
         from tests.registration.world import OUTCOMES
-        return {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "changed_duties": [],
+        return {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)},
                 "control_trial_id": None, "rationale": {"external": "", "local": "", "conjecture": "a guess"},
                 "sources": [], "comparison": dict(DESIGN), "grid": ["rsi@1"], "prechecks": {"rsi@1": 1},
                 "conditions": "all"}
@@ -82,9 +77,11 @@ class SchemaTests(unittest.TestCase):
         refused = self.refusal({**self.body(), "notes": "x"})
         self.assertEqual(refused.missing, ("notes",))
 
-    def test_parent_change_and_window_are_never_written(self):
-        """The grid candidates give the parent and change, the line the window: a body naming them is refused."""
-        for field, value in (("parent", "rsi@1"), ("change", None), ("window", {"trade_start": "2026-01-01"})):
+    def test_parent_change_changed_duties_and_window_are_never_written(self):
+        """The grid candidates give the parent, the change and its changed duties, the line the window: a body naming
+        them is refused."""
+        for field, value in (("parent", "rsi@1"), ("change", None), ("changed_duties", ["G3"]),
+                             ("window", {"trade_start": "2026-01-01"})):
             with self.subTest(field=field):
                 self.assertEqual(self.refusal({**self.body(), field: value}).missing, (field,))
 

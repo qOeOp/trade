@@ -10,7 +10,7 @@ from ledger import trials
 from registration import precheck, register, seams
 from tests.ledger.dolt import BINARY, RUNTIME, SKIP, sha, source
 from tests.registration.test_register import OTHER_RUNTIME, refused
-from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in
+from tests.registration.world import ACCOUNT, DESIGN, LINE_WINDOW, World, capture, config, inspect_stand_in, stored_body
 
 
 class SourceGridTests(unittest.TestCase):
@@ -104,7 +104,7 @@ class ContinuityTests(unittest.TestCase):
         third_review = self.review_on(self.data, third)
         with seams.use(resolve_runtime=lambda ref: dict(third)):
             self.register({**body, "retry_of": new, "prechecks": {"rsi@1": third_review}})
-        self.assertEqual(self.world.plan(self.old)["body"], {key: self.body[key] for key in register.BODY_KEYS})
+        self.assertEqual(self.world.plan(self.old)["body"], stored_body(self.body, []))
         self.assertEqual(self.world.conn.one("SELECT status FROM run WHERE trial_id = %s",
                                              (self.old_run,))["status"], "passed")
 

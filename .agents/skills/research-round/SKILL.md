@@ -211,9 +211,9 @@ its priority judgment.
   evidence (`research status` lists it under `without_economic_evidence`), the next message to the
   user names that run, the measures shown and the reason they no longer count.
 - Export candidate source into /tmp before editing and publish the change as a new candidate.
-  Read its duty header, edit only the lines of duties whose own rule changes, preserve the others
-  byte for byte and register exactly those ids in `changed_duties` (`registration add` refuses any
-  other set).
+  Read its duty header, edit only the lines of duties whose own rule changes and preserve the others
+  byte for byte: `registration add` stores the duty lines the grid headers change as the
+  registration's `changed_duties` (the body does not write it), the same lines in every candidate.
 
 ## Conditional workflows
 

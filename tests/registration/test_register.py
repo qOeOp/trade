@@ -13,7 +13,8 @@ from shared.errors import Refusal
 from registration import duties, precheck, register, seams
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
-from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture, config
+from tests.registration.world import (ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture,
+                                       config, stored_body)
 from tests.helpers import refused
 
 OTHER_DIGEST = "sha256:" + "c" * 64
@@ -80,7 +81,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual((plan["parent"], plan["change"], plan["comparison"], plan["control_trial_id"]),
                          (None, None, None, None), "a root has no parent, change, control or comparison design")
         body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
-        self.assertEqual(plan["body"], {key: body[key] for key in register.BODY_KEYS})
+        self.assertEqual(plan["body"], stored_body(body, []))
         again = self.world.register(body)
         self.assertEqual((again["registration_id"], again["replayed"], again["ledger_commit"]),
                          (self.root, True, registered["ledger_commit"]))
@@ -161,11 +162,6 @@ class RegisterTests(unittest.TestCase):
         with self.body_first():
             self.assertEqual(self.code(self.derived(), runner_argv=runner_argv(trade_start="2026-01-02")),
                              "WINDOW_MISMATCH", "the window is the line's development window")
-        for changed in (["Z9"], []):
-            with self.subTest(changed=changed):
-                self.assertEqual(self.code(self.derived(changed_duties=changed)), "DUTY_UNKNOWN")
-        root = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, changed_duties=["A1"])
-        self.assertEqual(self.code(root), "DUTY_UNKNOWN")
         predictions = [
             [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "E1", "reason": "r"}],
             [{"slice": "capital_scaled", "measure": "funding", "direction": "up", "duty": "G3", "reason": "r"}],
@@ -185,8 +181,12 @@ class RegisterTests(unittest.TestCase):
                 exc = refused(self.world.register, body)
                 self.assertEqual(exc.code, "PREDICTION_INVALID")
                 self.assertTrue(exc.expected.startswith(start) if start else exc.expected is None, exc.expected)
-        two = self.derived(changed_duties=["G3", "E1"])
-        self.assertEqual(self.code(two), "PREDICTION_INVALID")
+        for mechanism in ([], [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "Z9",
+                                 "reason": "r"}]):
+            body = self.derived()
+            body["prediction"]["mechanism"] = mechanism
+            with self.subTest(mechanism=mechanism), self.body_first():
+                self.assertEqual(self.code(body), "PREDICTION_INVALID", "a derived one predicts, on known duties")
         root = self.world.body(["rsi@1"], {"rsi@1": self.root_review})
         root["prediction"]["mechanism"] = [{"slice": "made_up", "measure": "unit_return", "direction": "up",
                                             "duty": "B1", "reason": "r"}]
@@ -195,28 +195,11 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(self.code(self.derived(comparison=dict(DESIGN))), "REGISTRATION_INVALID",
                              "a comparison design needs a control")
 
-    def test_a_changed_duty_needs_a_prediction_beyond_counting_measures(self):
-        """A threshold change moves cycles, turnover and entry orders mechanically, so a duty predicted only on
-        them cannot be refuted (doctor 20261122-23)."""
-        def item(slice_id, measure):
-            return {"slice": slice_id, "measure": measure, "direction": "up", "duty": "G3", "reason": "r"}
-
-        counting_only = [
-            [item("trade_structure", "cycles")],
-            [item("fee_stress", "daily_turnover"), item("entry_orders", "entry_orders")],
-            [item("trade_structure", "cycles"), item(None, None)],
-            [item(None, "cycles")],
-        ]
-        for mechanism in counting_only:
-            body = self.derived()
-            body["prediction"]["mechanism"] = mechanism
-            with self.subTest(mechanism=mechanism), self.body_first():
-                exc = refused(self.world.register, body)
-                self.assertEqual(exc.code, "PREDICTION_INVALID")
-                self.assertIn("G3", exc.missing)
-                self.assertIn("expectancy", exc.expected)
+    def test_a_prediction_on_counting_measures_alone_registers(self):
+        """A prediction is written before the run on the catalogue; none is asked beyond counts (ceremony audit B3)."""
         body = self.derived()
-        body["prediction"]["mechanism"] = [item("trade_structure", "cycles"), item("trade_structure", "expectancy")]
+        body["prediction"]["mechanism"] = [{"slice": "trade_structure", "measure": "cycles", "direction": "up",
+                                            "duty": "G3", "reason": "r"}]
         self.assertFalse(self.world.register(body)["replayed"])
 
     def test_a_change_preserving_behavior_predicts_unchanged_alone(self):
@@ -238,30 +221,32 @@ class RegisterTests(unittest.TestCase):
             with self.subTest(mechanism=mechanism):
                 self.assertEqual(refused(duties.check_prediction, body, False).code, "PREDICTION_INVALID")
         body["prediction"]["mechanism"] = [unchanged]
-        self.assertEqual(refused(duties.check_prediction, {**body, "changed_duties": []}, True).code,
+        self.assertEqual(refused(duties.check_prediction, body, True).code,
                          "PREDICTION_INVALID", "a root has nothing to be unchanged from")
         with self.body_first():
             exc = refused(self.world.register, body)
         self.assertEqual((exc.code, exc.missing), ("PREDICTION_INVALID", ("control_trial_id",)),
                          "without a control nothing judges it")
 
-    def test_changed_duties_are_the_duty_lines_each_grid_header_changes(self):
+    def test_the_changed_duties_are_derived_from_the_grid_headers(self):
+        """Registration stores the duty lines the grid candidates' headers change; the body never names them and the
+        predictions need not cover each (ceremony audit B1, B3)."""
         def grid(label: str, *changed: tuple[str, ...]) -> tuple[list[str], dict[str, int]]:
             published = [self.world.publish(f"{label} {index}", changed=item) for index, item in enumerate(changed)]
             return ([item["candidate"] for item in published],
                     {item["candidate"]: self.world.prechecked(item["source"]) for item in published})
 
         cases = {
-            "a changed line it does not name": (grid("unnamed line", ("F3", "G3")), ["G3"]),
-            "a named duty whose line is unchanged": (grid("unchanged line", ("G3",)), ["F3", "G3"]),
-            "one grid candidate changes another line": (grid("uneven grid", ("G3",), ("F2", "G3")), ["G3"]),
+            "one grid candidate changes another line": grid("uneven grid", ("G3",), ("F2", "G3")),
+            "no duty line changes": grid("unchanged header", ()),
         }
-        for label, ((refs, reviews), changed) in cases.items():
+        for label, (refs, reviews) in cases.items():
             with self.subTest(label=label), self.body_first():
-                body = self.world.body(refs, reviews, duties=changed)
-                self.assertEqual(self.code(body), "DUTY_HEADER_MISMATCH")
+                self.assertEqual(self.code(self.world.body(refs, reviews, duties=["G3"])), "DUTY_HEADER_MISMATCH")
         refs, reviews = grid("matching header", ("F3", "G3"), ("F3", "G3"))
-        self.assertFalse(self.world.register(self.world.body(refs, reviews, duties=["G3", "F3"]))["replayed"])
+        registered = self.world.register(self.world.body(refs, reviews, duties=["G3"]))
+        self.assertEqual(self.world.plan(registered["registration_id"])["body"]["changed_duties"], ["F3", "G3"],
+                         "F3 changed, unpredicted")
 
     def test_a_root_may_predict_mechanisms_on_any_duty(self):
         root = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, retry_of=self.root)

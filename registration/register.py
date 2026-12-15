@@ -46,9 +46,9 @@ EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bund
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
-REQUIRED = ("prediction", "changed_duties", "control_trial_id", "rationale", "sources", "comparison", "grid",
-            "prechecks", "conditions")
-BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")  # research_registration.body
+REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks", "conditions")
+# research_registration.body; changed_duties is not written but derived from the grid headers (duties.changed_duties)
+BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")
 OUTCOMES = ("improved", "not_significant", "loss", "zero_activity", "invalid")
 
 _TEXT = {"type": "string", "pattern": r"\S", "maxLength": TEXT_LIMIT}
@@ -69,8 +69,9 @@ def plan_schema() -> dict:
         "additionalProperties": False,
         "properties": {
             "prediction": {
-                "description": "The falsifiable prediction: mechanism lists, for each changed duty, at least one "
-                               "{slice, measure, direction (up or down), duty, reason} on the measure catalogue "
+                "description": "The falsifiable prediction, written before the run: mechanism lists at least one "
+                               "(none for a root) {slice, measure, direction (up or down), duty, reason} on the measure "
+                               "catalogue "
                                "(slice and measure null, with a reason, only when no catalogue slice measures the "
                                "duty); or, for a derived change meant to preserve behavior, every item direction "
                                "unchanged with slice and measure null, held only when the candidate's position "
@@ -86,11 +87,6 @@ def plan_schema() -> dict:
                                        "reason": _PROSE}}},
                     "outcomes": {"type": "object", "required": list(OUTCOMES), "additionalProperties": False,
                                  "properties": {name: _TEXT for name in OUTCOMES}}}},
-            "changed_duties": {"description": "The duty IDs (A1 to I2) the one change touches: empty for a root (grid "
-                                              "candidates without a parent), at least one for a derived registration, "
-                                              "exactly the duties whose header line each grid candidate changes from "
-                                              "its parent's.",
-                               "type": "array", "items": {"type": "string"}},
             "control_trial_id": {"description": "The trial_id of the comparison control, a passed, sealed, comparable "
                                                 "run with economic evidence; null for a root, or for a derived "
                                                 "registration whose parent's research runs are each invalid or "
@@ -437,19 +433,19 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
 
 def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], dict | None, dict[str, bytes]]:
     """The checks of a registration `plan` (validate's) that read only its body and its grid candidates' published
-    sources: the comparison design, the grid, the changed duties, the predictions and the header lines; _check_grid's
-    result. register runs them before the market export and the image probe, which take half a minute."""
+    sources: the comparison design, the grid, the changed duties (written into the body, from the header lines) and the
+    predictions; _check_grid's result. register runs them before the market export and the image probe, which take
+    half a minute."""
     body = plan["body"]
     if plan["control_trial_id"] is not None or plan["comparison"] is not None:  # nothing to test without a control
         validate_design(plan["comparison"])
     points, parent, sources = _check_grid(conn, plan["grid"])
-    duties.check_duties(body, parent is None)
+    body["changed_duties"] = duties.changed_duties(parent, sources)
     duties.check_prediction(body, parent is None)
     if plan["control_trial_id"] is None and any(item["direction"] == duties.UNCHANGED
                                                 for item in body["prediction"]["mechanism"]):
         raise refuse("PREDICTION_INVALID", f"an {duties.UNCHANGED} prediction is judged against the control, and "
                                            "this registration names none", missing=("control_trial_id",))
-    duties.check_header(body, parent, sources)
     _check_retry_of(conn, plan.get("retry_of"), points, parent)
     return points, parent, sources
 
@@ -618,7 +614,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     body = copy.deepcopy(dict(body))
     sources = _source_bundles(source_files or [])
     body["sources"] = list(dict.fromkeys([*body["sources"], *(name for name, _ in sources)]))
-    plan = {"body": {key: body[key] for key in BODY_KEYS}, "control_trial_id": body["control_trial_id"],
+    plan = {"body": {key: body[key] for key in BODY_KEYS if key in body}, "control_trial_id": body["control_trial_id"],
             "comparison": body["comparison"], "retry_of": body.get("retry_of"), "grid": body["grid"],
             "prechecks": body["prechecks"]}
     with db.connect(profile, "writer") as conn:

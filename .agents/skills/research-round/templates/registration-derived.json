@@ -17,7 +17,6 @@
       "invalid": "Repair record, then a new registration naming this one in retry_of."
     }
   },
-  "changed_duties": ["A3"],
   "control_trial_id": 1,
   "rationale": {
     "external": "Not found by the research-sources queries logged in source-BUNDLE (or a DOI, arXiv id or URL held there bearing on this change).",
