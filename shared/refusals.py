@@ -187,8 +187,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "COMMIT_BEFORE_LINE": ("Read the ledger after the line was selected and pass that commit.",),
     "SUBJECT_UNKNOWN": ("Reference existing records only; list candidates with `candidate list`, trials and "
                         "registrations with `ledger sql`.",),
-    "SUBJECT_ROLE_MISMATCH": ("Give a candidate role recommended, parent, control or about; a trial or registration "
-                              "takes about, or no role.",),
+    "SUBJECT_ROLE_MISMATCH": ("Give a candidate role recommended, parent, control or about, and a trial or "
+                              "registration about; or omit it: the one candidate of a recommendation is then "
+                              "recommended, any other subject about.",),
     "SUPERSEDES_INVALID": ("Supersede the current judgment of the same kind on the same line.",),
     "SEARCH_EXPOSURE_VARIANTS_MISSING": ("Make the first line `Evaluated variants: K`, K the number of rule or "
                                          "parameter variants the view assessed against the line's data without "

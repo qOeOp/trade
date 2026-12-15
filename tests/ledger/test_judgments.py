@@ -12,6 +12,18 @@ from tests.ledger.dolt import (BINARY, RUNTIME, SKIP, Service, binder, context, 
 from tests.helpers import refused
 
 
+class SubjectRoleTests(unittest.TestCase):
+    def test_an_omitted_role_is_recommended_only_for_a_recommendation_s_one_candidate(self):
+        for kind, subjects, roles in (
+                ("recommendation", [{"candidate": "a@1"}, {"trial_id": 1}], ["recommended", "about"]),
+                ("interpretation", [{"candidate": "a@1"}], ["about"]),
+                ("recommendation", [{"role": "recommended", "candidate": "a@1"}, {"candidate": "b@1"}],
+                 ["recommended", "about"]),  # one judgment recommends one version
+                ("recommendation", [{"role": "parent", "candidate": "a@1"}], ["parent"])):
+            with self.subTest(kind=kind, subjects=subjects):
+                self.assertEqual([item["role"] for item in judgments._subjects(subjects, kind)], roles)
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class JudgmentTests(unittest.TestCase):
     @classmethod
@@ -125,8 +137,6 @@ class JudgmentTests(unittest.TestCase):
                                                       "WHERE judgment_id = %s ORDER BY seq", (written["judgment_id"],))
                 self.assertEqual(rows, [("about", self.trial["trial_id"], None, 0),
                                         ("about", None, self.registration, 0), (candidate, None, None, 1)])
-        self.assertEqual(judgments._subjects([{"role": "parent", "candidate": "a@1"}], "recommendation"),
-                         [{"role": "parent", "candidate": "a@1"}], "a role given stays")
 
     def test_supersession_and_unknown_kind(self):
         first = self.add("priority", body="first")

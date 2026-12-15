@@ -167,7 +167,7 @@ def evidence_export(args):
 
 SUBJECT_FORM = "[role=ROLE,]candidate=ID@N | [role=about,]trial=N | [role=about,]registration=N"
 SUBJECT_ROLES_HELP = (" | ".join(judgments.CANDIDATE_ROLES) + " name a candidate; about names any subject; "
-                      "without a role a candidate on a recommendation is recommended and any other subject about")
+                      "without a role the one candidate of a recommendation is recommended and any other subject about")
 
 
 def _subject(text: str) -> dict:

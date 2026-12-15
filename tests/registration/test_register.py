@@ -13,7 +13,7 @@ from shared.errors import Refusal
 from registration import duties, precheck, register, seams
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
-from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
+from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
 
 OTHER_DIGEST = "sha256:" + "c" * 64
@@ -87,10 +87,14 @@ class RegisterTests(unittest.TestCase):
 
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []
-        body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
+        body = self.derived(conditions="the full pool, registered without a runtime")
         with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY)):
-            self.world.register(body)
-        self.assertEqual(asked, [RUNTIME["image_ref"]])
+            registered = self.world.register(body)
+            self.assertFalse(registered["replayed"], "a new registration, validated on the image it resolved")
+            register.register(self.world.profile, body, "ghcr.io/qoeop/trade-runtime:given", self.world.market,
+                              RUNNER_ARGV)
+        self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")
+        self.assertEqual(self.world.plan(registered["registration_id"])["execution"]["image_ref"], RUNTIME["image_ref"])
         other = self.world.publish("other-image")
         trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)
         capture(self.world.conn, trial_id, other["source"])
