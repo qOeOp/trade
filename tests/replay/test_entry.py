@@ -827,7 +827,7 @@ class SealedReplayTests(unittest.TestCase):
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),
-                 ({"corrupt_exposures": True}, "NATIVE_REPORT_UNREADABLE"),
+                 ({"corrupt_exposures": True}, "REPORT_UNREADABLE"),
                  ({"summary": {"final_equity_usdt": None}}, "SUMMARY_INCOMPLETE"),
                  ({"summary": {"period_start_utc": "the first of January"}}, "METRICS_UNREADABLE"),
                  # the summary's bars are not the effective configuration's execution bars

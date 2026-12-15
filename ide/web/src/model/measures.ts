@@ -38,7 +38,7 @@ export function measureLabel(key: string): { measure: string; slice: string | nu
 /** An eligibility reason (`CODE: detail`, several joined by "; ") as words with the detail kept apart. */
 const REASONS: Record<string, string> = {
   SOURCE_REVIEW_FAILED: "Source review failed", RUN_INVALID: "Run invalid", AUDIT_NOT_RUN: "Audit did not run",
-  CAPTURE_FAILED: "Evidence capture failed", SEALED_RESULT_MISSING: "No sealed result", NOT_EVALUATED: "Not evaluated",
+  SEALED_RESULT_MISSING: "No sealed result", NOT_EVALUATED: "Not evaluated",
   PURPOSE_NOT_COMPARABLE: "Seals no run", unfinished: "Unfinished",
 };
 export function reasonLabels(reason: string): { label: string; detail: string | null }[] {

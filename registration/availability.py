@@ -124,11 +124,7 @@ def assess(conn: db.LedgerConnection, run: Mapping, *, checker: Mapping | None =
         codes = [item.get("code") for item in row.get("failure_reasons") or [] if isinstance(item, Mapping)]
         reasons.append("RUN_INVALID: " + (", ".join(dict.fromkeys(code for code in codes if code)) or "invalid"))
     reasons += loaded["evidence"]["unavailable"]
-    view = _capture_view(capture)
-    if not view["original_missing"] and (view["failed_stages"] or view["failures"] or view["outcome"] != "completed"):
-        reasons.append("CAPTURE_FAILED: " + ", ".join(
-            [*(f"stage {name}" for name in view["failed_stages"]), *(["runtime failures"] if view["failures"] else []),
-             *([f"outcome {view['outcome']}"] if view["outcome"] != "completed" else [])]))
+    view = _capture_view(capture)  # a failed stage, failure or outcome here already made the run invalid at its seal
     sealed = loaded["sealed"] if row["status"] == "passed" else None
     if row["status"] == "passed":
         for item in native_reasons(sealed):
