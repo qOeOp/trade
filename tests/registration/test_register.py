@@ -247,6 +247,18 @@ class RegisterTests(unittest.TestCase):
         registered = self.world.register(self.world.body(refs, reviews, duties=["G3"]))
         self.assertEqual(self.world.plan(registered["registration_id"])["body"]["changed_duties"], ["F3", "G3"],
                          "F3 changed, unpredicted")
+        conn = self.world.service.admin(self.world.profile)  # as stored before the duties were derived
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE research_registration SET body = JSON_SET(body, '$.changed_duties', "
+                               "JSON_ARRAY('G3', 'F3')) WHERE registration_id = %s", (registered["registration_id"],))
+                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'fixture: a body in its writer order')")
+        finally:
+            conn.close()
+        with patch.object(register.db, "write", wraps=register.db.write) as write:
+            self.world.register(self.world.body(refs, reviews, duties=["G3"]))
+        self.assertEqual(write.call_args.args[2]["plan"]["body"]["changed_duties"], ["G3", "F3"],
+                         "the same declarations are the stored body, so its replay or rebuild compares equal")
 
     def test_a_root_may_predict_mechanisms_on_any_duty(self):
         root = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, retry_of=self.root)

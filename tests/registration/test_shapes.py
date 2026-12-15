@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime
 import unittest
+from unittest.mock import patch
 
 from ledger import strategies, trials
 from shared.errors import Refusal
@@ -51,6 +52,30 @@ class CatalogueTests(unittest.TestCase):
         for label, (child, changed) in cases.items():
             with self.subTest(label=label):
                 self.assertEqual(duties.header_changes(parent.encode(), child.encode()), changed)
+
+
+class StoredOrderTests(unittest.TestCase):
+    def test_a_body_stored_with_its_writers_order_of_changed_duties_keeps_it(self):
+        """Bodies stored before the changed duties were derived list them as written: binding or rebuilding one
+        compares it with itself as stored (ceremony audit B1)."""
+        from tests.registration.world import OUTCOMES
+        parent = {"strategy_id": "s", "revision": 1,
+                  "source": b'"""Root.\n\nF3 Stop: adopted | 2 ATR | source\nG3 Impact: default | no cap | implementer\n"""\nX = 1\n'}
+        child = parent["source"].replace(b"2 ATR", b"3 ATR").replace(b"no cap", b"1% cap")
+        for written, kept in ((["G3", "F3"], ["G3", "F3"]), (["G3"], ["F3", "G3"]), (None, ["F3", "G3"])):
+            body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "conditions": "all",
+                    "rationale": {"external": "", "local": "l", "conjecture": "c"}, "sources": []}
+            if written is not None:
+                body["changed_duties"] = list(written)
+            body["prediction"]["mechanism"] = [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up",
+                                                "duty": "G3", "reason": "r"}]
+            plan = {"body": body, "control_trial_id": None, "comparison": None, "retry_of": None, "grid": ["s@2"],
+                    "prechecks": {"s@2": 1}}
+            with self.subTest(written=written), \
+                    patch.object(register, "_check_grid", return_value=([], parent, {"s@2": child})), \
+                    patch.object(register, "_check_retry_of"):
+                register._check_plan(None, plan)
+                self.assertEqual(body["changed_duties"], kept)
 
 
 class SchemaTests(unittest.TestCase):

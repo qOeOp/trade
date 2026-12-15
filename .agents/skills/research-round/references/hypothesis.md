@@ -52,8 +52,8 @@ round-trip cost per trade (`cost_basis` commissions plus its 2 bp `slippage_stre
 `trade_structure.cycles`) against the per-trade edge it targets, before commissions; an edge
 not clearing that cost says why the run is still worth it.
 
-A change meant to leave fills as they are (a protocol or refactor) predicts instead, for every
-changed duty, direction `unchanged` with slice and measure null and a reason saying why fills
+A change meant to leave fills as they are (a protocol or refactor) predicts instead, in every
+item, direction `unchanged` with slice and measure null and a reason saying why fills
 cannot change, with the parent's passed research run as control. It holds only when the version's
 position cycles equal the control's; never predict a direction the change cannot move.
 
