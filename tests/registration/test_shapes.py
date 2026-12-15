@@ -77,6 +77,11 @@ class StoredOrderTests(unittest.TestCase):
                     patch.object(register, "_check_retry_of"):
                 register._check_plan(None, plan)
                 self.assertEqual(body["changed_duties"], kept)
+        prior = {"execution": {"image_digest": "sha256:old"}, "body": {**body, "changed_duties": ["G3", "F3"]},
+                 "comparison": None, "grid": [{"candidate": "s@2"}], "control_trial_id": None}
+        rebuild = {**plan, "body": {**body, "changed_duties": ["F3", "G3"]}, "points": [{"candidate": "s@2"}]}
+        self.assertTrue(register._runtime_transition(None, rebuild, {"image_digest": "sha256:new"}, prior, True),
+                        "a new body rebuilds an old one stored in its writer's order")
 
 
 class SchemaTests(unittest.TestCase):
