@@ -170,9 +170,10 @@ def covered_from(selection: list[str] | None, members: list[tuple[str, str]],
         listed.setdefault(symbol, []).append(month)
     starts = [_after_holes(listed.get(symbol, []), {month for month, held in kept if held == symbol}, last)
               for symbol in selection]
-    if not starts or None in starts:
+    ready = [start for start in starts if start is not None]
+    if not ready or len(ready) != len(selection):
         return None
-    return date.fromisoformat(max(starts) + "-01")
+    return date.fromisoformat(max(ready) + "-01")
 
 
 def _after_holes(months: list[str], held: set[str], last: str) -> str | None:
