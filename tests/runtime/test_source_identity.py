@@ -1,5 +1,5 @@
 """Fixed source layouts are selected by trusted Git, in Live's main check (an execution image's code is its
-revision's bytes); a research main build is not hashed against its revision (ceremony audit A1)."""
+revision's bytes); a reproduction image is not hashed against its revision (ceremony audit A1)."""
 
 from copy import deepcopy
 import hashlib
@@ -112,17 +112,17 @@ class SourceIdentityTests(unittest.TestCase):
         candidate = deepcopy(self.builds[1][1])
         candidate["source_files_sha256"]["engine/extra.py"] = "0" * 64
         self.refused(1, candidate)
+        for field in ("audit_source_sha256", "dependency_lock_sha256"):  # Live still reads the auditor and lock
+            with self.subTest(field=field):
+                self.refused(1, {**deepcopy(self.builds[1][1]), field: "0" * 64})
+        identity, changed = self.builds[1][0], deepcopy(self.builds[1][1])
+        changed["source_files_sha256"]["engine/fill.py"] = "0" * 64
+        with patch.object(image, "CHECKOUT", self.root):  # ceremony audit A1: reproduction does not hash
+            self.assertEqual(image.require_main_build(identity, changed), identity["build_revision"])
         for malformed in (None, [], {}, {"source_files_sha256": None}):
             # Explicit None should exercise the direct entry, not check()'s convenience default.
             caught = refused(self.live, 1, self.builds[1][0], malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
-
-    def test_a_research_main_build_is_not_hashed_against_its_revision(self):
-        identity, _ = self.builds[1]
-        changed = deepcopy(self.builds[1][1])
-        changed["source_files_sha256"]["engine/fill.py"] = "0" * 64
-        with patch.object(image, "CHECKOUT", self.root):
-            self.assertEqual(image.require_main_build(identity, changed), identity["build_revision"])
 
     def test_probe_accepts_only_the_complete_declared_map(self):
         helper = image_tests.ProbeTests()

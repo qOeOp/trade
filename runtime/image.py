@@ -274,12 +274,11 @@ def _history(scratch: Path) -> tuple[Path, str]:
     return clone, "main"
 
 
-def _holds(where: Path, fetch: str, *check: str) -> bool:
-    """Whether git `check` passes in this history, after fetching `fetch` from origin when it does not yet (GitHub
-    serves a commit by its hash when any branch or pull request ref reaches it)."""
+def _holds(where: Path, *check: str) -> bool:
+    """Whether git `check` passes in this history, after fetching main from origin when it does not yet."""
     if _git(*check, cwd=where).returncode == 0:
         return True
-    _git("fetch", "--quiet", "origin", fetch, cwd=where)
+    _git("fetch", "--quiet", "origin", "main", cwd=where)
     return _git(*check, cwd=where).returncode == 0
 
 
@@ -314,8 +313,8 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
 def require_ci_build(identity: dict, inspection: dict) -> str:
     """Research (explore, precheck): a CI image of this repository from any branch, that is a digest-pinned image of
     the product registry, which only this repository's CI pushes to, with a build revision label; returns the build
-    revision. Neither the revision's history nor the image's code against that revision's files is checked: the
-    registry is the trust (ceremony audit A1)."""
+    revision. Neither the revision's history nor the image's code against that revision's files is checked, so
+    `inspection` is not read: the registry is the trust (ceremony audit A1)."""
     return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False)
 
 
@@ -366,7 +365,7 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, e
         return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
-        if not _holds(where, "main", "merge-base", "--is-ancestor", revision, main):
+        if not _holds(where, "merge-base", "--is-ancestor", revision, main):
             raise refuse(code, f"runtime image revision {revision} is not on origin/main; merge first, then replay "
                                "with the main image")
         if not execution:

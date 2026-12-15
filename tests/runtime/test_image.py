@@ -428,7 +428,7 @@ class MainBuildTests(unittest.TestCase):
                 caught = refused(lambda: self.check(**options))
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
 
-    def test_a_research_main_build_is_not_hashed_against_its_revision(self):
+    def test_a_reproduction_image_is_not_hashed_against_its_revision(self):
         """Ceremony audit A1: the product registry and a revision on main are the trust; only Live reads the
         revision's files."""
         for path in ("engine/run.py", "engine/compare.py"):
@@ -448,16 +448,14 @@ class CiBuildTests(unittest.TestCase):
     def test_a_branch_build_passes_but_stays_out_of_validation(self):
         with tempfile.TemporaryDirectory() as scratch:
             checkout, side = branch_build(Path(scratch))
-            missing = subprocess.run(["git", "cat-file", "-e", f"{side}^{{commit}}"], cwd=checkout, check=False,
-                                     capture_output=True)
-            self.assertNotEqual(missing.returncode, 0, "the branch commit starts out of the local history")
             with patch("runtime.image.CHECKOUT", checkout):
                 self.assertEqual(image.require_ci_build(self.identity(side), build_inspection(FILES)), side)
                 assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, self.identity(side),
                                build_inspection(FILES))
-                # the registry is the trust: a labelled revision is not looked up in origin's history
-                self.assertEqual(image.require_ci_build(self.identity("e" * 40), build_inspection(FILES)), "e" * 40)
-            # A CI image ships a one-commit .git: main's history and the branch commit are read from origin.
+                # Ceremony audit A1: the registry is the trust, so a research build runs no git at all
+                with patch("runtime.image._git", side_effect=AssertionError("git ran")):
+                    self.assertEqual(image.require_ci_build(self.identity("e" * 40), build_inspection(FILES)), "e" * 40)
+            # A CI image ships a one-commit .git: main's history is read from origin for a main build.
             shallow, runtime = Path(scratch) / "shallow", _git("rev-parse", "main~1", cwd=Path(scratch) / "origin")
             _git("clone", "--quiet", "--depth", "1", f"file://{Path(scratch) / 'origin'}", str(shallow), cwd=scratch)
             with patch("runtime.image.CHECKOUT", shallow):
