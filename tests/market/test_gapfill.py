@@ -193,6 +193,16 @@ class GapFillImportTests(unittest.TestCase):
         self.assertEqual((found.readings['fill_rows'], found.readings['omitted_rows']), (6, 1))
         self.assertEqual(found.breaks, {(4, 7)})
 
+    def test_a_trade_an_earlier_aggregate_covers_is_not_omitted(self):
+        # 10 covers 18-27; the ids after it step back inside it, chained (12, 13) or not (11, 12)
+        rows = [(10, 1, 18, 27, 0, False), (11, 1, 20, 21, 1, False), (12, 1, 23, 23, 2, False),
+                (13, 1, 24, 24, 3, False), (14, 1, 28, 28, 4, False), (15, 1, 30, 30, 5, False)]
+        for size in (1, 2, len(rows)):
+            scan = gapfill._Scan('BTCUSDT 2025-01-15')
+            for at in range(0, len(rows), size):
+                scan.add(batch(rows[at:at + size]))
+            self.assertEqual((scan.finish(), scan.omitted), ([], [(28, 30)]), size)
+
     def test_a_break_at_the_days_start_or_reaching_its_last_aggregate_is_not_filled(self):
         day = '2025-01-02'
         at = day_ms(date(2025, 1, 2))

@@ -5,9 +5,9 @@ them; its daily trades archive holds the trades inside. A break's range is set b
 neighbouring aggregates whose trade-id chain is broken (first_trade_id not the previous last_trade_id plus one) on
 either side, between the last trade id of the intact aggregate before that run and the first of the intact one after
 it. The fill rows are the raw trades in that range no aggregate covers and, on such a day, those between any other two
-neighbouring aggregates whose trade ids leave room: Binance also omits trades without breaking the aggregate ids
-(BTCUSDT 2021-02-24; user, 2026-12-15, #5434). No aggregate is ever made up (Binance aggregates by taker order, which
-the raw trades do not carry). A fill is accepted only when both checks pass:
+neighbouring aggregates whose trade ids leave room no earlier aggregate covers: Binance also omits trades without
+breaking the aggregate ids (BTCUSDT 2021-02-24; user, 2026-12-15, #5434). No aggregate is ever made up (Binance
+aggregates by taker order, which the raw trades do not carry). A fill is accepted only when both checks pass:
 
 - coverage: the longest run of consecutive trade ids the raw archive lacks inside the breaks' ranges is no longer than
   the longest run it lacks elsewhere that day (a day lacking none elsewhere accepts none inside);
@@ -58,12 +58,13 @@ class Fill:
 @dataclass
 class _Run:
     """Consecutive chain-broken edges between aggregates: the aggregates (id, first, last trade id) from the one before
-    the first edge to the one after the last, and the breaks among them (before, after, last trade id before, first
-    after)."""
+    the first edge to the one after the last, the breaks among them (before, after, last trade id before, first
+    after), and the trade ids no aggregate so far covers before an edge's next one (last covered, first after)."""
     start: int
     last: int
     rows: list = field(default_factory=list)
     breaks: list = field(default_factory=list)
+    room: list = field(default_factory=list)
 
 
 def refused(label: str, why: str) -> Refusal:
@@ -125,11 +126,12 @@ def fill_batch(symbol: str, fill: Fill) -> pa.RecordBatch:
 
 class _Scan:
     """One day's aggregates read batch by batch: the runs of chain-broken edges holding a break (`found`) and, at the
-    other chain-broken edges, the trade ids (last before, first after) that leave room between (`omitted`)."""
+    other chain-broken edges, the trade ids (last covered, first after) that leave room between (`omitted`)."""
 
     def __init__(self, label: str) -> None:
         self.label = label
         self.before: tuple[int, int, int, int] | None = None  # the previous aggregate: id, time, first, last
+        self.reach = -1  # the highest trade id an aggregate so far covers
         self.edge = 0  # the global index of the next edge (edge e leads into aggregate e + 1)
         self.run: _Run | None = None
         self.found: list[_Run] = []
@@ -143,6 +145,7 @@ class _Scan:
         if self.before is not None:
             columns = [np.concatenate(([value], column)) for value, column in zip(self.before, columns, strict=True)]
         ids, times, firsts, lasts = columns
+        reach = np.maximum(np.maximum.accumulate(lasts), self.reach)
         steps, moves = np.diff(ids), np.diff(times)
         broken = (steps != 1) & ~((steps == 0) & (moves > 0) & (firsts[1:] > lasts[:-1]))
         chained = firsts[1:] != lasts[:-1] + 1
@@ -153,10 +156,13 @@ class _Scan:
                 self.run = _Run(edge, edge, [(int(ids[index]), int(firsts[index]), int(lasts[index]))])
             self.run.last = edge
             self.run.rows.append((int(ids[index + 1]), int(firsts[index + 1]), int(lasts[index + 1])))
+            if firsts[index + 1] > reach[index] + 1:
+                self.run.room.append((int(reach[index]), int(firsts[index + 1])))
             if broken[index]:
                 self.run.breaks.append((int(ids[index]), int(ids[index + 1]), int(lasts[index]),
                                         int(firsts[index + 1])))
         self.edge += len(ids) - 1
+        self.reach = int(reach[-1])
         self.before = (int(ids[-1]), int(times[-1]), int(firsts[-1]), int(lasts[-1]))
 
     def _close(self) -> None:
@@ -164,8 +170,7 @@ class _Scan:
         if run is None:
             return
         if not run.breaks:
-            self.omitted += [(left[2], right[1]) for left, right in zip(run.rows[:-1], run.rows[1:], strict=True)
-                             if right[1] > left[2] + 1]
+            self.omitted += run.room
             return
         if run.start == 0:
             raise refused(self.label, "its chain-broken aggregates reach the day's first aggregate")
