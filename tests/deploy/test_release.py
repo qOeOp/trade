@@ -241,12 +241,8 @@ class JointReleaseTests(unittest.TestCase):
         def runtime_built_off_main():
             self.paper.source.ancestor.return_value = False
 
-        def low_web_memory():
-            self.host.memory_available = lambda: False
-
-        summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits",
-                     low_web_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
-        for refuse in (low_memory, runtime_built_off_main, low_web_memory):
+        summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
+        for refuse in (low_memory, runtime_built_off_main):
             with self.subTest(refusal=refuse.__name__):
                 self.setUp()
                 refuse()

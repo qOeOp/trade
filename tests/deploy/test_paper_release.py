@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 from deploy.paper_host import PAPER, PaperHost, route_config
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, WEB, Config
-from deploy.refusals import DockerFailure, ReaderFailure
+from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, WEB, Config
+from deploy.refusals import DockerFailure, HostCondition, ReaderFailure
 from tests.deploy._fakes import Crash, PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
@@ -28,6 +28,17 @@ class PaperReleaseTests(unittest.TestCase):
         self.source = Mock()
         self.source.ancestor.return_value = True
         self.release = PaperRelease(self.host, self.source)
+
+    def test_the_release_waits_for_memory_also_when_paper_already_serves_its_revision(self):
+        """The release's one memory wait: the Web and Live control candidates start even when Paper does not change."""
+        self.host.disk = self.host.live = route_config(PAPER + B)
+        self.host.memory_available = lambda: False
+        with self.assertRaises(HostCondition) as raised:
+            self.release.prepare(TARGET)
+        self.assertEqual(raised.exception.summary,
+                         f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
+        del self.host.memory_available
+        self.assertIsNone(self.release.prepare(TARGET))
 
     def apply(self):
         """The Paper side as Release.apply drives it; the Web side is reduced to its observation and route."""

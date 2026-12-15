@@ -18,7 +18,7 @@ from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
-from .release_host import (IMAGE_REF, RELEASE_MEMORY_MIB, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
+from .release_host import (IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
                            read_journal, revision, sync_directory)
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
@@ -200,14 +200,6 @@ class Release:
             if name != routed:
                 self.host.stop(name)
 
-    def cleared(self, previous: str) -> None:
-        """Stop stale Webs and check headroom, inside the release's account admission and before its journal: a
-        transient refusal journals nothing, so it never marks the version failed."""
-        self.retire_webs(previous)
-        if not self.host.memory_available():
-            raise HostCondition("insufficient candidate memory headroom; keep current release",
-                                f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
-
     def apply(self, target: dict) -> None:
         sha = target["revision"]
         candidate = f"{WEB}{sha}"
@@ -243,6 +235,7 @@ class Release:
             """The other images are pulled and the Paper side refuses nothing, before any journal; False waits."""
             nonlocal paper_plan
             self.host.pull(image, IMAGE_REF, sha)
+            self.retire_webs(previous)  # a stale Web's memory is free before the release's memory wait
             try:
                 paper_plan = paper.prepare(target)
             except HostCondition as condition:
@@ -262,7 +255,6 @@ class Release:
             with self.live.barrier(candidate, target["service"], idle=True) as held:
                 held()
                 self.github.ensure(target)
-                self.cleared(previous)
                 transaction = self.journal(candidate, previous)
         except LiveBusy as busy:
             print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
