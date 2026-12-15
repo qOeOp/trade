@@ -30,11 +30,14 @@ TARGETS = ("candidate", "trial_id", "registration_id")
 
 
 def _subjects(subjects, kind: str) -> list[dict]:
-    """Each subject with its role; an omitted role follows from the subject's type (ceremony audit B5): the one
-    candidate a recommendation names is the recommended one, any other subject is `about`."""
+    """Each subject with its role; an omitted role follows from the subject's type (ceremony audit B5): on a
+    recommendation that names no recommended subject, its one candidate without a role is the recommended one
+    (several are ambiguous); any other subject is `about`."""
     normalized, subjects = [], list(subjects or ())
-    lone = kind == "recommendation" and sum(isinstance(s, Mapping) and s.get("candidate") is not None
-                                            for s in subjects) == 1
+    given = [s for s in subjects if isinstance(s, Mapping)]
+    open_candidates = sum(s.get("candidate") is not None and not s.get("role") for s in given)
+    named = any(s.get("role") == "recommended" for s in given)
+    recommends = kind == "recommendation" and not named
     for subject in subjects:
         if not isinstance(subject, Mapping):
             raise refuse("SUBJECT_UNKNOWN", "a subject must name exactly one candidate, trial or registration")
@@ -42,7 +45,10 @@ def _subjects(subjects, kind: str) -> list[dict]:
         if len(targets) != 1 or set(subject) - set(TARGETS) - {"role"}:
             raise refuse("SUBJECT_UNKNOWN", "a subject must name exactly one candidate, trial or registration",
                          expected="{candidate} | {trial_id} | {registration_id}, each with an optional role")
-        role = subject.get("role") or ("recommended" if targets == ["candidate"] and lone else "about")
+        if recommends and targets == ["candidate"] and not subject.get("role") and open_candidates > 1:
+            raise refuse("SUBJECT_ROLE_MISMATCH", "a recommendation names several candidates and none as recommended",
+                         expected="role=recommended on the recommended candidate")
+        role = subject.get("role") or ("recommended" if targets == ["candidate"] and recommends else "about")
         if role not in (*CANDIDATE_ROLES, "about") or (role in CANDIDATE_ROLES and targets != ["candidate"]):
             raise refuse("SUBJECT_ROLE_MISMATCH", f"role {role!r} does not fit a {targets[0]} subject",
                          expected="recommended | parent | control for candidates, about for any subject")

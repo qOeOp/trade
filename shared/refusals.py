@@ -188,8 +188,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SUBJECT_UNKNOWN": ("Reference existing records only; list candidates with `candidate list`, trials and "
                         "registrations with `ledger sql`.",),
     "SUBJECT_ROLE_MISMATCH": ("Give a candidate role recommended, parent, control or about, and a trial or "
-                              "registration about; or omit it: the one candidate of a recommendation is then "
-                              "recommended, any other subject about.",),
+                              "registration about; or omit it: on a recommendation naming no recommended "
+                              "subject the one candidate without a role is then recommended (with several, name it), "
+                              "any other subject about.",),
     "SUPERSEDES_INVALID": ("Supersede the current judgment of the same kind on the same line.",),
     "SEARCH_EXPOSURE_VARIANTS_MISSING": ("Make the first line `Evaluated variants: K`, K the number of rule or "
                                          "parameter variants the view assessed against the line's data without "
