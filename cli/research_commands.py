@@ -285,7 +285,7 @@ COMMANDS = [
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_CONTRACT_MISMATCH, an export "
+        "own market day); a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
         "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
         "any other failure of a segment stops the test (the segments already running still seal, and no other "
         "starts)"), LEDGER, MARKET,
