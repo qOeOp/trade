@@ -234,6 +234,15 @@ class JointReleaseTests(unittest.TestCase):
         Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
         self.settled(C)
 
+    def test_a_stale_web_is_stopped_before_the_release_waits_for_its_memory(self):
+        stale = WEB + "d" * 40  # a Web whose stop after an earlier commit failed (Release.apply's retire_webs)
+        self.host.containers[stale] = True
+        self.controller.memory_available = lambda: not self.host.containers[stale]
+        self.release.apply(TARGET)
+        self.assertFalse(self.host.containers[stale])
+        self.settled(B)
+        self.assertEqual(self.release.waits, {})
+
     def test_a_paper_refusal_before_the_journal_changes_nothing_and_marks_nothing_failed(self):
         def low_memory():
             self.controller.memory_available = lambda: False
