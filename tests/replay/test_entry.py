@@ -21,11 +21,11 @@ from unittest.mock import patch
 from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import precheck, register, seams as registration_seams
+from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
 from replay import entry, seams, watchdog
 from report import runs
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
-from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW
+from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
 from tests.runtime.test_image import FILES, branch_build, build_inspection, lock
 from tests.helpers import refused, tempdir
@@ -710,6 +710,22 @@ class SealedReplayTests(unittest.TestCase):
     def test_inputs_changed_during_the_replay_make_it_invalid(self):
         self.world.scenario = {"tamper_export": True}
         stored = self.run_ref(self.refs[2])
+        self.assertEqual(codes(stored["failure_reasons"]), ["INPUTS_CHANGED"])
+
+    def test_inputs_changed_after_their_export_make_the_seal_invalid(self):
+        """Ceremony audit A5: a seal does not hash its export again before it runs; one held a while (a history
+        test's shared export) is still compared with the bytes as exported."""
+        exported = registration_inputs.market_inputs(self.world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
+                                                     None, True)
+        with Path(exported["membership_file"]).open("ab") as file:
+            file.write(b"\n")
+        try:
+            with db.connect(self.world.profile, "reader") as conn:
+                revision = __import__("ledger.strategies", fromlist=["x"]).read_candidate(conn, self.refs[3])
+            stored = entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV,
+                                self.registration_of[self.refs[3]])
+        finally:
+            registration_inputs.cleanup(exported)
         self.assertEqual(codes(stored["failure_reasons"]), ["INPUTS_CHANGED"])
 
     def test_a_kept_directory_is_stored_only_as_it_was_sealed(self):

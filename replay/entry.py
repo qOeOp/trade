@@ -586,7 +586,6 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
     if comparable_config is not None and found_config != comparable_config:
         raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the run this "
                                                     "history segment replays", missing=("effective_config",))
-    raw_before = registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"]
     runner = registration_runner.runner_inputs(list(runner_argv))
     if output is not None:
         workdir = paths.temporary_path(output)
@@ -617,7 +616,8 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             return {"trial_id": trial_id, "image_ref": identity["image_ref"], **trials.run_record(stored),
                     "ledger_commit": commit}
         host = []
-        if registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"] != raw_before:
+        if (registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"]
+                != inputs["export_bytes_sha256"]):  # since market_inputs wrote it, however long a history test held it
             host.append(problems.reason("INPUTS_CHANGED", "exported inputs changed during the replay",
                                         "export_content_sha256"))
         with db.connect(ledger, "writer") as conn:
