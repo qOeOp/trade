@@ -25,12 +25,13 @@ VARIANTS_LINE = re.compile(r"Evaluated variants: (0|[1-9][0-9]*)")
 DECISION_OPENINGS = ("Change of approach.", "Line decision.")
 # On a priority's first line a decision named anywhere else (`Next priority (change of approach): ...`) is one too.
 DECISION_NAMED = re.compile(r"\b(?:" + "|".join(re.escape(o.rstrip(".").casefold()) for o in DECISION_OPENINGS) + r")\b")
-CHOOSERS = ("chosen by the Agent", "chosen by the user")
 CANDIDATE_ROLES = ("recommended", "parent", "control")  # with `about`, the judgment_subject.role ENUM
 TARGETS = ("candidate", "trial_id", "registration_id")
 
 
-def _subjects(subjects) -> list[dict]:
+def _subjects(subjects, kind: str) -> list[dict]:
+    """Each subject with its role; an omitted role follows from the subject's type (ceremony audit B5): a candidate
+    on a recommendation is the recommended one, any other subject is `about`."""
     normalized = []
     for subject in subjects or ():
         if not isinstance(subject, Mapping):
@@ -39,7 +40,8 @@ def _subjects(subjects) -> list[dict]:
         if len(targets) != 1 or set(subject) - set(TARGETS) - {"role"}:
             raise refuse("SUBJECT_UNKNOWN", "a subject must name exactly one candidate, trial or registration",
                          expected="{candidate, role} | {trial_id} | {registration_id}")
-        role = subject.get("role") or (None if targets == ["candidate"] else "about")  # its only possible role
+        role = subject.get("role") or ("recommended" if targets == ["candidate"] and kind == "recommendation"
+                                       else "about")
         if role not in (*CANDIDATE_ROLES, "about") or (role in CANDIDATE_ROLES and targets != ["candidate"]):
             raise refuse("SUBJECT_ROLE_MISMATCH", f"role {role!r} does not fit a {targets[0]} subject",
                          expected="recommended | parent | control for candidates, about for any subject")
@@ -83,8 +85,7 @@ def declared_variants(body: str) -> int:
 
 
 def check_decision_opening(kind: str, body: str) -> None:
-    """Refuse a first line that reads as a decision opening but is not one exactly on a priority judgment, and
-    a change of approach that does not say who chose it."""
+    """Refuse a first line that reads as a decision opening but is not one exactly on a priority judgment."""
     first = body.split("\n", 1)[0]
     near = " ".join(first.split()).casefold()
     if (not any(near.startswith(opening.rstrip(".").casefold()) for opening in DECISION_OPENINGS)
@@ -93,9 +94,6 @@ def check_decision_opening(kind: str, body: str) -> None:
     if kind != "priority" or not first.startswith(DECISION_OPENINGS):
         raise refuse("DECISION_OPENING_INVALID", f"{first[:60]!r} is no exact decision opening on a priority judgment",
                      expected=" or ".join(f"`{opening}`" for opening in DECISION_OPENINGS) + " on kind priority")
-    if first.startswith(DECISION_OPENINGS[0]) and not any(chooser in body for chooser in CHOOSERS):
-        raise refuse("APPROACH_CHOOSER_MISSING", "a change of approach does not say who chose it",
-                     expected=" or ".join(f"`{chooser}`" for chooser in CHOOSERS))
 
 
 def _is_ancestor(conn: db.LedgerConnection, ancestor: str, descendant: str) -> bool:
@@ -111,7 +109,7 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
     if kind == "search_exposure":
         declared_variants(body)
     check_decision_opening(kind, body)
-    normalized = _subjects(subjects)
+    normalized = _subjects(subjects, kind)
     with db.connect(profile, "writer") as conn:
         try:
             commit = db.resolve_commit(conn, based_on_commit)

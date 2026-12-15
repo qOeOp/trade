@@ -72,7 +72,7 @@ toward its targets. Each approach names the bottleneck it targets, its first exp
 and what its source states apart from your own design.
 Choose the one you rank first and, before its first registration, record the change as a priority
 judgment whose body begins `Change of approach.`, names the bottleneck, ranks the approaches with the reason for the
-choice, says who chose (`chosen by the Agent` or `chosen by the user`), names each counted run as a
+choice, names each counted run as a
 subject (`--subject trial=N`): that restarts the
 count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading above, the
 recommended version's readings ([review.md](review.md#readings)), the approaches, the one

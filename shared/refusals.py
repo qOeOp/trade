@@ -197,8 +197,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "DECISION_OPENING_INVALID": ("Begin the priority judgment's body with `Change of approach.` or `Line "
                                  "decision.` exactly (research-round feedback.md, research-start), or reword "
                                  "a first line that records no such decision.",),
-    "APPROACH_CHOOSER_MISSING": ("Say `chosen by the Agent` or `chosen by the user` in the body "
-                                 "(research-round feedback.md).",),
     "OP_ID_CONFLICT": ("Use a new operation ID, or omit it to derive one from the content.",),
     "NO_LAST_REPLAY": ("Name the contracts (--symbols or --universe pool), or replay the candidate in research first.",),
     # Registration (registration/register.py)
@@ -303,7 +301,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "NATIVE_SUMMARY_MISSING": ("Pass a directory the runner finished writing; a failed runner leaves its reason in "
                                "the capture.",),
     "REPORT_PARSE_FAILED": ("Replay again with the runner of the runtime contract; reports are never repaired.",),
-    "NO_CONTROL": ("Register a derived hypothesis with a comparable control run to compare it.",),
     "RUN_NOT_IN_GRID": ("Compare the run under the registration whose grid point produced it.",),
     "COMPARISON_UNAVAILABLE": ("Use runs whose daily series reconcile and a window of at least two blocks; the series "
                                "are never repaired.",),

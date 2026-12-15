@@ -6,7 +6,7 @@ import contextlib
 import os
 from pathlib import Path
 
-from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, _count,
+from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_HELP, _count,
                         _json_file, _regular_file, command, market_day, one_of, option, refusal_json,
                         research_profile)
 from ledger import admin, db, lines
@@ -339,7 +339,8 @@ COMMANDS = [
         "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (the control run)"), LEDGER, MARKET,
          option("--body", required=True, help="JSON body file; templates in "
                                                ".agents/skills/research-round/templates/registration-*.json"),
-         option("--runtime", help=RUNTIME_DEFAULT_HELP),
+         option("--runtime", help=RUNTIME_HELP + " (default: the image the cited prechecks ran on, when they share "
+                                                 "one; else the main tag)"),
          option("--line", help="the open research line to register on (default: the only open line)"),
          option("--source", action="append", default=[], help="a source original file (repeatable)"),
          lambda parser: parser.set_defaults(body_fields=_registration_fields),

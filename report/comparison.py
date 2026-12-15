@@ -242,9 +242,7 @@ def _run_row(conn: db.LedgerConnection, trial_id: int, side: str) -> dict:
                      f"{db.TRIAL_IMAGE_DIGEST} FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE r.trial_id = %s",
                      (trial_id,))
     if found is None:
-        if side == "control":
-            raise refuse("NO_CONTROL", f"the registered control run {trial_id} does not exist", missing=(str(trial_id),))
-        raise refuse("UNKNOWN_RUN", f"no run {trial_id} on this ledger version", missing=(str(trial_id),))
+        raise refuse("UNKNOWN_RUN", f"no {side} run {trial_id} on this ledger version", missing=(str(trial_id),))
     return found
 
 
