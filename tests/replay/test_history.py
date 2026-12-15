@@ -847,7 +847,7 @@ class HistoryRunTests(unittest.TestCase):
         world.prechecked(source("root"))  # the start's review a line opened now reads: bars only
         line = lines.select_line(world.conn, MARKET_DAY, "rsi@1", slug="rsi-reviewed",
                                  market=line_market(latest_complete_day=date(2026, 3, 31)),
-                                 reviews=precheck.review_records)
+                                 precheck=lines.clean_precheck)
         participant = {"trial_id": passed["trial_id"], "source_sha256": world.conn.one(
             "SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))["source_sha256"]}
 

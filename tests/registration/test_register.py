@@ -11,7 +11,7 @@ from unittest.mock import patch
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
 from registration import duties, precheck, register, seams
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
+from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, prechecked,
                                pinned, sha, source)
 from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
@@ -413,7 +413,7 @@ def second_line(world: World, slug: str, end: date = date(2026, 2, 1)) -> str:
     """Another open line from rsi@1 on the world's market day, from 2026-01-01 to `end`."""
     with pinned(date(2026, 1, 1), end):
         return lines.select_line(world.conn, MARKET_DAY, "rsi@1", slug=slug, market=market(),
-                                 reviews=reviewed(source("root")))["line"]
+                                 precheck=prechecked(source("root")))["line"]
 
 
 @unittest.skipUnless(BINARY, SKIP)

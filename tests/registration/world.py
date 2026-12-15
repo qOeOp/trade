@@ -21,7 +21,7 @@ from shared.refusals import refuse
 from market import universe
 from registration import precheck, register, seams
 from tests.ledger.dolt import (DAY, IDENTITY, JAN, MARKET_DAY, RUNTIME, Service, context, coverage, january,
-                               market as line_market, reviewed, sha, source)
+                               market as line_market, prechecked, sha, source)
 
 
 OTHER_DAY = "n" * 32
@@ -208,7 +208,7 @@ class World:
             self._period.start()
             self.line = lines.select_line(self.conn, MARKET_DAY, "rsi@1", slug="rsi-root",
                                           market=line_market(latest_complete_day=date(2026, 3, 31)),
-                                          reviews=reviewed(source("root")))
+                                          precheck=prechecked(source("root")))
             self.counter = 0
         except BaseException:
             self.close()

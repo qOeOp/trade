@@ -96,9 +96,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_EXISTS": ("Use the existing candidate named in the message, or change the source.",),
     # Research lines
     "START_NOT_FOUND": ("Publish the start with `candidate publish`, then select the line again.",),
-    "START_REVIEW_REQUIRED": ("Run `replay precheck` on the start revision and record its `source review`, then "
-                              "select the line again; after a failed review, fix the source, publish it and start "
-                              "from the new revision.",),
     "WINDOW_INVALID": ("Pass a window whose start precedes its end (and, for a replay, a whole-minute warm-up "
                        "start no later than the trading start).",),
     "WINDOW_OUTSIDE_DEVELOPMENT": ("Trade inside that period; the holdout, the history before the period and the "

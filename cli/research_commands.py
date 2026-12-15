@@ -60,11 +60,10 @@ def line_list(args):
 def line_select(args):
     """The user's research line (start candidate, pinned market day; the development period is the product's rule)
     and, when given, the user's targets for it."""
-    from registration import precheck
     profile, market = research_profile(args), profiles.market(args.market)
     with db.connect(profile, "writer") as conn:
         selected = lines.select_line(conn, args.market_day, args.start, slug=args.slug, market=_market_facts(market),
-                                     reviews=precheck.start_reviews, targets=_targets(args))
+                                     precheck=lines.clean_precheck, targets=_targets(args))
         line = lines.read_line(conn, selected["line_id"])
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},
@@ -232,7 +231,7 @@ COMMANDS = [
          AT),
     command(line_select, "line", "select", "record the user's research line", (
         "the market at --market-day (reader): market day, universe rule, latest complete day; the start "
-        "candidate, its source reviews, the open lines and targets (writer, head)",
+        "candidate, its latest clean precheck, the open lines and targets (writer, head)",
         "one research_line row named <slug> and, when given, the line's targets in the same commit; the same "
         "choice under that name again writes no line (created false)",
         "line, line_id, start, window {start, end} (the development period: the calendar quarters before the "
@@ -240,11 +239,11 @@ COMMANDS = [
         "but at least 4 and at most 12, C the complete quarters the start's precheck instruments are covered before Q), market_day, "
         "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
         "where the start's precheck data begins, after the last month that data misses; a part year without a passed run blocks a passing verdict)",
-        "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
+        "SOURCE_PRECHECK_REQUIRED (the start has no precheck that completed cleanly); START_NOT_FOUND; "
         "LINE_HISTORY_SHORT (those instruments have fewer than 12 complete quarters of coverage before Q); "
         "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_ENDED (the same choice as a closed line); LINE_SLUG_INVALID; "
         "TARGETS_INVALID"), LEDGER, MARKET,
-         option("--start", required=True, help="start candidate as ID@N; a revision whose source review passed"),
+         option("--start", required=True, help="start candidate as ID@N; a revision with a precheck that completed cleanly"),
          MARKET_DAY, *_target_options("the line reads the ledger default when both are omitted"),
          option("--slug", required=True, help="the line's direction as lowercase words joined by hyphens"),
          epilog="One record per choice: a later change of start or market day is a new line record, never an edit. "

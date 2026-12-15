@@ -23,7 +23,7 @@ from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
 from report import candidates as report_candidates, correlation, iteration, measures, seams, single, splits, status, testing
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
-                               pinned, reviewed, source)
+                               pinned, prechecked, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.report.test_reports import CANDIDATE_RETURNS, FINGERPRINT
@@ -45,7 +45,7 @@ class OpenLinesStateTests(unittest.TestCase):
         self.assertEqual((state["line"]["name"], [item["name"] for item in state["open_lines"]]), (mine, [mine]))
         with pinned(date(2026, 1, 1), date(2026, 3, 1)):
             other = lines.select_line(world.conn, MARKET_DAY, "rsi@1", slug="rsi-wider", market=market(),
-                                      reviews=reviewed(source("root")))["line"]
+                                      precheck=prechecked(source("root")))["line"]
         state, named = status.research_state(world.profile), status.research_state(world.profile, other)
         self.assertIsNone(state["line"])
         self.assertEqual([(gate["code"], gate["missing"]) for gate in state["gates"]],
@@ -561,7 +561,7 @@ class SameKeyLineCandidatesTests(unittest.TestCase):
     def line(cls, slug: str, data: bytes, start: str) -> str:
         with pinned():
             return lines.select_line(cls.world.conn, MARKET_DAY, start, slug=slug, market=market(),
-                                     reviews=reviewed(data))["line"]
+                                     precheck=prechecked(data))["line"]
 
     def table(self, line: str) -> dict:
         return status.research_status(self.world.profile, line=line)["comparison"]

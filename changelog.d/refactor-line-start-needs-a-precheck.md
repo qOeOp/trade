@@ -1,0 +1,1 @@
+- `line select` asks only for a precheck of the start that completed cleanly (`SOURCE_PRECHECK_REQUIRED`); the source review is checked once, by the first registration's precheck requirement, and `START_REVIEW_REQUIRED` is gone. A line's coverage is read from its start's latest clean precheck (ceremony audit B4, #PR).

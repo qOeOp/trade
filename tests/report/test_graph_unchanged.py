@@ -51,7 +51,7 @@ class UnchangedTests(unittest.TestCase):
         with pinned(date(2026, 2, 1), date(2026, 3, 1)):
             other = lines.select_line(world.conn, MARKET_DAY, cls.control_ref, slug="other-window",
                                       market=line_market(latest_complete_day=date(2026, 3, 31)),
-                                      reviews=precheck.review_records)
+                                      precheck=lines.clean_precheck)
         cls.other_line, cls.other_line_id = other["line"], other["line_id"]
 
     def head(self) -> str:
@@ -213,7 +213,7 @@ class UnchangedTests(unittest.TestCase):
         since = self.head()
         with pinned(date(2026, 2, 2), date(2026, 3, 1)):
             lines.select_line(self.world.conn, MARKET_DAY, self.control_ref, slug="third",
-                              market=line_market(latest_complete_day=date(2026, 3, 31)), reviews=precheck.review_records)
+                              market=line_market(latest_complete_day=date(2026, 3, 31)), precheck=lines.clean_precheck)
         self.answers(since, False, same=True)
 
     def test_an_explore_trial_elsewhere_moves_only_the_counts(self):
@@ -264,7 +264,7 @@ class RetryRegistrationTests(unittest.TestCase):
         with pinned(date(2026, 2, 1), date(2026, 3, 1)):
             other = lines.select_line(world.conn, MARKET_DAY, ref, slug="other-retry",
                                       market=line_market(latest_complete_day=date(2026, 3, 31)),
-                                      reviews=precheck.review_records)
+                                      precheck=lines.clean_precheck)
         with db.read_as_of(world.profile) as conn:
             since = db.head_commit(conn)
             (review,), = conn.rows("SELECT source_review_id FROM registration_grid_point WHERE registration_id = %s",

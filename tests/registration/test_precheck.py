@@ -1,5 +1,5 @@
 """Execution captures, independent source reviews, precheck admission, the precheck exposure
-exemption and the reviewed start of a research line, on a throwaway ledger."""
+exemption and the prechecked start of a research line, on a throwaway ledger."""
 
 from __future__ import annotations
 
@@ -378,117 +378,45 @@ def untraded(fills: int = 0, positions: int = 0) -> dict:
 
 @unittest.skipUnless(BINARY, SKIP)
 class LineStartTests(unittest.TestCase):
-    """line select starts a line only at a revision with a passed source review and no failed one, except
-    a failure only of activity on an untraded precheck once a later precheck traded and passed. The lines
-    take another window than the world's open line, which holds its own."""
+    """line select starts a line at a revision with a precheck that completed cleanly; its source review is the
+    first registration's (require_precheck, tested above), not the line's (ceremony audit B4). The lines take
+    another window than the world's open line, which holds its own."""
 
-    def test_an_unreviewed_or_failed_start_is_refused_and_a_passed_one_selected(self):
+    def select(self, world: World, ref: str, slug: str) -> dict:
+        return lines.select_line(world.conn, MARKET_DAY, ref, slug=slug, market=market(),
+                                 precheck=lines.clean_precheck)
+
+    def test_a_start_without_a_clean_precheck_is_refused(self):
         world = World("line-start")
         self.addCleanup(world.close)
-
-        def select(ref: str) -> dict:
-            return lines.select_line(world.conn, MARKET_DAY, ref,
-                                     slug="passing-start", market=market(), reviews=precheck.review_records)
-
-        def code(ref: str) -> str:
-            return refused(select, ref).code
-
-        self.assertEqual(code(world.publish("unreviewed")["candidate"]), "START_REVIEW_REQUIRED")
-        failing = world.publish("failing")
-        trial_id = world.open_precheck(failing["source"])
-        capture(world.conn, trial_id, failing["source"])
-        precheck.record_review(world.profile, world.review_body(
-            trial_id, "failed", causal={"status": "failed", "note": "reads the next bar's close"}), "reviewer-b")
-        self.assertEqual(code(failing["candidate"]), "START_REVIEW_REQUIRED")
-        reworded = failing["source"] + b"# reworded\n"
-        rewritten = strategies.publish_candidate(world.profile, reworded, "rsi", "Fixture", "reworded",
-                                                 parent=failing["candidate"], difference="reword a comment")
-        world.prechecked(reworded)
-        self.assertEqual(code(rewritten["candidate"]), "START_REVIEW_REQUIRED", "a comment repairs no causal failure")
-        passing = world.publish("passing")
-        world.prechecked(passing["source"])
-        selected = select(passing["candidate"])
-        self.assertEqual((selected["line"], selected["created"]), ("passing-start", True))
-
-    def test_a_start_needs_a_passed_review_of_its_own_source_on_a_clean_precheck(self):
-        world = World("line-start-own")
-        self.addCleanup(world.close)
-
-        def code(ref: str, slug: str) -> str:
-            return refused(lines.select_line, world.conn, MARKET_DAY, ref, slug=slug, market=market(),
-                           reviews=precheck.start_reviews).code
-
+        bare = world.publish("bare")
+        self.assertEqual(refused(self.select, world, bare["candidate"], "bare-start").code, "SOURCE_PRECHECK_REQUIRED")
         crashed = world.publish("crashed")
         with patch.object(execution, "completed_cleanly", return_value=True):
-            world.prechecked(crashed["source"], native_exit=1)  # a passed review record_review once admitted
-        self.assertEqual(code(crashed["candidate"], "crashed-start"), "START_REVIEW_REQUIRED",
-                         "a passed review of a precheck that did not complete cleanly")
+            world.prechecked(crashed["source"], native_exit=1)
+        self.assertEqual(refused(self.select, world, crashed["candidate"], "crashed-start").code,
+                         "SOURCE_PRECHECK_REQUIRED", "a precheck that did not complete cleanly")
+        copy = strategies.publish_candidate(world.profile, crashed["source"] + b"# copied\n", "rsi", "Fixture",
+                                            "copy", parent=crashed["candidate"], difference="add a comment")
+        world.prechecked(crashed["source"] + b"# copied\n")
+        self.assertEqual(refused(self.select, world, crashed["candidate"], "crashed-start").code,
+                         "SOURCE_PRECHECK_REQUIRED", "a same-code twin's precheck is not this source's")
+        self.assertTrue(self.select(world, copy["candidate"], "copy-start")["created"])
 
-        twin = world.publish("twin")
-        quiet = world.open_precheck(twin["source"])
-        capture(world.conn, quiet, twin["source"], fingerprint=untraded())
-        precheck.record_review(world.profile, world.review_body(quiet, "failed", activity={
-            "status": "unresolved", "note": "no order filled"}), "reviewer-b")
-        traded = world.open_precheck(twin["source"])
-        capture(world.conn, traded, twin["source"], fingerprint=untraded(3, 3))
-        precheck.record_review(world.profile, world.review_body(traded), "reviewer-b")
-        copy = strategies.publish_candidate(world.profile, twin["source"] + b"# copied\n", "rsi", "Fixture", "copy",
-                                            parent=twin["candidate"], difference="add a comment")
-        self.assertEqual(code(copy["candidate"], "copy-start"), "START_REVIEW_REQUIRED",
-                         "a same_code twin's passed review does not review this source")
-        self.assertEqual(lines.select_line(world.conn, MARKET_DAY, twin["candidate"], slug="twin-start",
-                                           market=market(), reviews=precheck.start_reviews)["created"], True)
-
-    def test_an_activity_only_failure_of_an_untraded_precheck_yields_to_a_later_traded_pass(self):
-        world = World("line-untraded")
+    def test_a_start_with_a_clean_precheck_is_selected_whatever_its_review_and_reads_the_latest(self):
+        world = World("line-start-clean")
         self.addCleanup(world.close)
-        quiet = {"status": "unresolved", "note": "no order filled, so activity cannot be judged"}
-
-        def code(ref: str) -> str:
-            caught = refused(lines.select_line, world.conn, MARKET_DAY, ref, slug="untraded-start", market=market(),
-                             reviews=precheck.review_records)
-            return caught.code
-
-        def reviewed(data: bytes, fills: int, *verdicts: dict, runtime=None) -> None:
-            """One precheck sealing `fills` fills and positions, with a review per items mapping."""
-            trial_id = world.open_precheck(data, runtime=runtime)
-            capture(world.conn, trial_id, data, fingerprint=untraded(fills, fills))
-            for items in verdicts:
-                failed = any(item["status"] in ("failed", "unresolved") for item in items.values())
-                precheck.record_review(world.profile, world.review_body(trial_id, "failed" if failed else "passed",
-                                                                        **items), "reviewer-b")
-
-        released = world.publish("released")
-        reviewed(released["source"], 0, {"activity": quiet})
-        self.assertEqual(code(released["candidate"]), "START_REVIEW_REQUIRED")
-        reviewed(released["source"], 0, {})
-        self.assertEqual(code(released["candidate"]), "START_REVIEW_REQUIRED", "a later pass without fills")
-        reviewed(released["source"], 3, {})
-        selected = lines.select_line(world.conn, MARKET_DAY, released["candidate"], slug="untraded-start", market=market(),
-                                     reviews=precheck.review_records)
-        self.assertEqual((selected["line"], selected["created"]), ("untraded-start", True))
-        elsewhere = world.publish("quiet-on-another-image")
-        reviewed(elsewhere["source"], 0, {"activity": quiet}, runtime=OTHER_RUNTIME)
-        reviewed(elsewhere["source"], 3, {})
-        self.assertEqual(code(elsewhere["candidate"]), "START_REVIEW_REQUIRED",
-                         "a traded precheck resolves activity failures on its image only")
-
-        passed, thin = ({},), ({}, {"activity": {"status": "failed", "note": "one fill only"}})
-        cases = {"a source item failed too": (0, {"activity": quiet, "causal": {"status": "failed",
-                                                                                 "note": "reads the next close"}},
-                                              passed),
-                 "readiness unresolved": (0, {"activity": quiet, "readiness": {"status": "unresolved",
-                                                                                "note": "indicator cold"}}, passed),
-                 "the failed precheck traded": (2, {"activity": {"status": "failed", "note": "fills off the signal"}},
-                                                passed),
-                 "the later traded precheck failed too": (0, {"activity": quiet}, thin)}
-        for label, (fills, items, later) in cases.items():
-            with self.subTest(label=label):
-                held = world.publish(label.replace(" ", "-"))
-                reviewed(held["source"], fills, items)
-                reviewed(held["source"], 3, *later)
-                self.assertEqual(code(held["candidate"]), "START_REVIEW_REQUIRED")
-        earlier = world.publish("traded-before")
-        reviewed(earlier["source"], 3, {})
-        reviewed(earlier["source"], 0, {"activity": quiet})
-        self.assertEqual(code(earlier["candidate"]), "START_REVIEW_REQUIRED", "the traded pass came first")
+        failing = world.publish("failing")
+        first = world.open_precheck(failing["source"])
+        capture(world.conn, first, failing["source"])
+        precheck.record_review(world.profile, world.review_body(
+            first, "failed", causal={"status": "failed", "note": "reads the next bar's close"}), "reviewer-b")
+        self.assertEqual(lines.clean_precheck(world.conn, sha(failing["source"])), first)
+        latest = world.open_precheck(failing["source"])
+        capture(world.conn, latest, failing["source"])
+        crashed = world.open_precheck(failing["source"])
+        capture(world.conn, crashed, failing["source"], native_exit=1)
+        self.assertEqual(lines.clean_precheck(world.conn, sha(failing["source"])), latest,
+                         "the latest precheck that completed cleanly, reviewed or not")
+        selected = self.select(world, failing["candidate"], "failing-start")
+        self.assertEqual((selected["line"], selected["created"]), ("failing-start", True))

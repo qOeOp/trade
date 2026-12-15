@@ -169,23 +169,6 @@ def review_records(conn: db.LedgerConnection, source_sha256: str | None = None) 
     return _reviews(conn, " WHERE r.source_sha256 IN (" + ", ".join(["%s"] * len(shas)) + ")", shas)
 
 
-def start_reviews(conn: db.LedgerConnection, source_sha256: str) -> list[dict]:
-    """review_records of a line start (ledger.lines.select_line's `reviews`): a passed review counts only on a
-    precheck that completed cleanly (execution.completed_cleanly), as require_precheck reads it; record_review
-    refuses a new one on any other."""
-    return [record for record in review_records(conn, source_sha256)
-            if record["verdict"] != "passed" or _completed(conn, record["trial_id"])]
-
-
-def _completed(conn: db.LedgerConnection, trial_id: int) -> bool:
-    try:
-        return execution.completed_cleanly(execution.read_capture(conn, trial_id))
-    except Refusal as exc:
-        if exc.code == "EXECUTION_IDENTITY":
-            return False
-        raise
-
-
 def read_review(conn: db.LedgerConnection, review_id) -> dict:
     """One source review record; SOURCE_PRECHECK_REQUIRED when there is none."""
     found = _reviews(conn, " WHERE r.review_id = %s", (review_id,)) \
