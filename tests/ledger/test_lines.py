@@ -149,14 +149,18 @@ class ResearchLineTests(unittest.TestCase):
                           (None, ["BTCUSDT"], ["BTCUSDT", "OPUSDT"], ["WIFUSDT"])],
                          [date(2022, 8, 1), date(2021, 12, 1), date(2022, 8, 1), None],
                          "the pool's 2022-07 member lacks metrics, so a pool replay across it refuses")
-        # #5423: a month a table misses between held ones is a hole a replay across it refuses; a month after the
-        # last held one is not yet held
+        # #5423: a month a table misses after a contract's first held one is a hole a replay across it refuses; a
+        # month after the table's latest held one (2023-12 here) is not yet held
         members = [(f"{year}-{month:02d}", symbol) for year in (2022, 2023) for month in range(1, 13)
                    for symbol in ("BTCUSDT", "ETHUSDT")]
-        trades = [item for item in members if item not in (("2022-09", "BTCUSDT"), ("2023-12", "ETHUSDT"))]
+        trades = [item for item in members if item != ("2022-09", "BTCUSDT") and item[0] != "2023-12"]
         self.assertEqual([lines.covered_from(found, members, [trades]) for found in
                           (None, ["BTCUSDT"], ["ETHUSDT"], ["BTCUSDT", "ETHUSDT"])],
                          [date(2022, 10, 1), date(2022, 10, 1), date(2022, 1, 1), date(2022, 10, 1)])
+        # a contract whose table stops while another's runs on misses the months after: no coverage now
+        stopped = [item for item in trades if item[1] == "ETHUSDT" or item[0] <= "2022-06"]
+        self.assertEqual([lines.covered_from(found, members, [stopped]) for found in (["BTCUSDT"], ["ETHUSDT"])],
+                         [None, date(2022, 1, 1)])
         listed = {"members": [], "tracks": lambda table: trades, "listed": lambda symbol: date(2021, 12, 30)}
         self.assertEqual(lines._covered(("BTCUSDT",), ("agg_trade",), listed, True), date(2022, 10, 1))
         self.assertEqual(lines._covered(("ETHUSDT",), ("agg_trade",), listed, True), date(2022, 1, 1))

@@ -85,8 +85,9 @@ look-ahead to what it saw.
 
   State the development period each option gets (by the rule in `line select --help`, counted
   from the latest contract's first month of `member_months` in `market coverage`, for the pool the
-  earliest one's; `line select` writes the line) and, when it is shorter than three years,
-  the contract whose late coverage shortens it. Say in one line what an option that fails lacks;
+  earliest one's, or after the last month a table the option needs is missing there; `line select`
+  writes the line) and, when it is shorter than three years, the contract whose late coverage or
+  missing month shortens it. Say in one line what an option that fails lacks;
   months the archive holds you import once its line is chosen (readiness.md), never an option to
   wait on. A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead
