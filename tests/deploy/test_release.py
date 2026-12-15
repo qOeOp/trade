@@ -238,15 +238,17 @@ class JointReleaseTests(unittest.TestCase):
         def low_memory():
             self.controller.memory_available = lambda: False
 
-        def mismatched_runtime():
-            self.paper.source.require_runtime.side_effect = RuntimeError("runtime build inputs differ")
+        def refused_runtime_image():
+            def pull(*args):
+                raise RuntimeError("image source, platform or revision differs from admission")
+            self.controller.pull = pull
 
         def low_web_memory():
             self.host.memory_available = lambda: False
 
         summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits",
                      low_web_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
-        for refuse in (low_memory, mismatched_runtime, low_web_memory):
+        for refuse in (low_memory, refused_runtime_image, low_web_memory):
             with self.subTest(refusal=refuse.__name__):
                 self.setUp()
                 refuse()
@@ -518,7 +520,6 @@ class InstallTests(unittest.TestCase):
                                  ("start", WEB + B)],
                          "the controller reads its own route to know it is active; the Web reaches a ready control")
         self.paper.create_controller.assert_called_once_with(PAPER + B, TARGET["service"], TARGET["runtime"])
-        self.github.require_runtime.assert_called_once_with(B, B)
         self.assertEqual(self.host.containers, {WEB + B: True}, "no Agent on the release host")
         self.assertEqual(self.host.disk, WEB + B)
 

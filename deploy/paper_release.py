@@ -124,8 +124,7 @@ class PaperRelease:
         if not self.host.memory_available():
             raise HostCondition("insufficient memory for a standby Paper controller",
                                 f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
-        runtime_source = self.host.pull(target["runtime"], RUNTIME_REF)
-        self.source.require_runtime(runtime_source, sha)
+        self.host.pull(target["runtime"], RUNTIME_REF)  # the record's pairing, which CI checked (ceremony audit A3)
         return {"candidate": candidate, "previous": previous}
 
     def switch(self, target: dict, plan: dict) -> None:

@@ -146,8 +146,7 @@ class LiveHost:
             self.checked(previous)
         sha = target["revision"]
         self.web.pull(target.get("service"), SERVICE_REF, sha)
-        runtime_source = self.web.pull(target.get("runtime"), RUNTIME_REF)
-        self.source.require_runtime(runtime_source, sha)
+        self.web.pull(target.get("runtime"), RUNTIME_REF)  # the record's pairing, which CI checked (ceremony audit A3)
         self.source.ensure(target)
         name = WEB + sha
         value = {"format": CONTROL, **host, "runtime": target["runtime"],

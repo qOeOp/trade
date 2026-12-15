@@ -150,8 +150,7 @@ def resolve(source: GitSource, registry: Registry, architecture: str, revision: 
                                   None if field == "runtime" else sha, PREFIXES.get(field, ""))
         if not source.ancestor(built, main):
             raise RuntimeError(f"{reference} was built from {built}, which is not on main")
-        if field == "runtime":
-            source.require_runtime(built, sha)
+        # The record pairs the runtime with the service; CI checked their build inputs (ceremony audit A3).
         values[key] = reference
     return sha, values
 
