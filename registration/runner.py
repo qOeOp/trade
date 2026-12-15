@@ -117,8 +117,9 @@ def _git(root: Path, *argv: str) -> subprocess.CompletedProcess:
 def require_current(root: Path) -> None:
     """Research registration and replay: refuse unless the product checkout's HEAD is the locally fetched
     `origin/main` and no tracked file has an uncommitted change, so a run records the commit it ran from.
-    Untracked files (build output, local tool files) do not count: the scoring code is tracked, so changing
-    it changes a tracked file. No network: the checkout fetches first."""
+    Untracked files (build output, local tool files) do not count, as the owner decided: an edit to the
+    product's code is a tracked change, though an untracked module could still shadow a tracked one. No
+    network: the checkout fetches first."""
 
     def stale(why: str):
         return refuse("STALE_CHECKOUT", why, missing=(str(root),), expected="HEAD = origin/main, no uncommitted change to a tracked file")

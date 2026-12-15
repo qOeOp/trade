@@ -21,11 +21,12 @@ select`); its development period follows from the date and the start's contracts
   3. Run `git fetch origin main` in it at every start, return from an interruption, `registration
      add` and research `replay run`. Both refuse (`STALE_CHECKOUT`) unless `HEAD` is the
      fetched `origin/main` and no tracked file has an uncommitted change (untracked files do not
-     count): fixes reach a session only through its checkout,
-     and sealing records its commit as the revision of its readings.
-  4. At a start or return, if `HEAD` is an older commit on `origin/main` and the tree is clean, move
-     it there (`git checkout --detach origin/main`) and say so in one line. Then read again each
-     skill file the move changed before using it (the session holds the old text).
+     count): fixes reach a session only through its checkout, and sealing records its commit as
+     the revision of its readings.
+  4. At a start or return, if `HEAD` is an older commit on `origin/main` and no tracked file has an
+     uncommitted change, move it there (`git checkout --detach origin/main`) and say so in one
+     line. Then read again each skill file the move changed before using it (the session holds
+     the old text).
   5. Otherwise never stash, commit or delete in it: create a fresh worktree the same way, continue
      there, and name the old path and its uncommitted paths once.
 - Then read the ledger before anything else:
