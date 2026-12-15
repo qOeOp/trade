@@ -120,6 +120,12 @@ def before_strategy(failure) -> bool:
     return stage in PRE_STRATEGY_STAGES or (stage == "replay" and failure.get("code") in PRE_STRATEGY_REPLAY_CODES)
 
 
+def warmup_never_held(reasons) -> bool:
+    """Whether a run's failure reasons say the engine refused it because no contract held the declared warm-up in its
+    window (_failure_reason's locator)."""
+    return any(item.get("locator") == "replay:WARMUP_INSUFFICIENT" for item in reasons or ())
+
+
 def _failure_reason(group: Mapping) -> dict:
     if group["stage"] == OVERFLOW_STAGE:
         return reason("RUNTIME_FAILURES_NOT_ITEMISED", f"{group['count']} more failures not itemised", OVERFLOW_STAGE)

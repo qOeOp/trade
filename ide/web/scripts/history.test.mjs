@@ -29,6 +29,7 @@ test("every line shares the calendar-year columns, then development, holdout and
 
 test("a cell without measures reads Invalid or No run, never Running: an interrupted run's status stays null (#4179)", () => {
   assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", measures: undefined })), "Invalid");
+  assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", untradable: true, measures: undefined })), "Too early", "no contract held the declared warm-up (#5437)");
   assert.equal(h.unreadLabel(cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })), "No run");
 });
 
@@ -129,7 +130,7 @@ test("an undecided verdict says what it lacks, in the API's order; the veto tip 
 
 test("the veto tip names the years read in no verdict; a cell names its segment's other trials (#4179)", () => {
   assert.equal(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: ["2019-10", "2020-10"] } })),
-    "Every whole veto year's drawdown within the limit and their median return at least the minimum. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole");
+    "Every whole veto year's drawdown within the limit and their median return at least the minimum. Not read: 2019-10 and 2020-10, which this participant's data does not cover whole or long enough for its warm-up");
   assert.match(h.vetoTip(summary({ veto: { whole_years: 2, uncovered: [] } })), /minimum$/, "nothing uncovered: the rule alone");
   assert.equal(h.supersededWords(cell("veto", "2020", 0.1, 0.1, { superseded: [7, 9] })), "Other trials of this segment: 7 and 9, kept in the ledger");
   assert.equal(h.supersededWords(cell("holdout", "holdout", 0.1, 0.1, { superseded: [4] })), "Other trial of this segment: 4, kept in the ledger", "an earlier or a later one: the words say neither");

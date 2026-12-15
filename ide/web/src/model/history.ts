@@ -30,9 +30,9 @@ export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
  *  holdout's end (`cut`); for a holdout this is report/history.py's _countable. */
 export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
 
-/** A cell's words without measures: its run is invalid, or there is none yet (a trial `line history` registered whose
+/** A cell's words without measures: no contract held the declared warm-up in its window, its run is invalid, or there is none yet (a trial `line history` registered whose
  *  run is under way or was interrupted: the ledger cannot tell them apart, so neither is called running). */
-export const unreadLabel = (cell: HistoryCell): string => (cell.status === "invalid" ? "Invalid" : "No run");
+export const unreadLabel = (cell: HistoryCell): string => (cell.untradable ? "Too early" : cell.status === "invalid" ? "Invalid" : "No run");
 
 /** Whether a cell takes the star: report/history.py judged it, as a segment a verdict reads, meeting both targets. */
 export const meetsBoth = (cell: HistoryCell | null): boolean => cell?.meets_targets === true;
@@ -63,7 +63,7 @@ export function vetoTip(s: HistorySummary): string {
   const rule = years.length && s.veto.meets_targets === false ? `Short of the targets on the whole veto years read, which no reading of ${listed(years)} can change`
     : years.length ? `No verdict: no readings for ${listed(years)}, so the veto years are not judged`
     : s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
-  return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole` : rule;
+  return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole or long enough for its warm-up` : rule;
 }
 
 /** A cell's other history trials of its segment (`superseded`) in words, or null when it has none. They may come

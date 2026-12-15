@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 import math
 import os
@@ -788,6 +788,52 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(row["summary"]["missing"], [], "the years before 2025 are no veto years the verdict lacks")
         self.assertEqual(row["summary"]["veto"]["uncovered"], ["2024-01"],
                          "but the line's start covered 2024 whole (2023 starts in December), so the verdict names it")
+
+    def test_veto_years_a_declared_warmup_leaves_untradable_or_short_are_read_as_the_windows(self):
+        """#5437: a source's declared WARMUP is in no window, so a veto segment no contract could trade (the engine's
+        WARMUP_INSUFFICIENT) was missing for good, and a whole year left two months was held to the return target.
+        Another refusal, and a holdout's, stay missing."""
+        world = self.world
+        line = world.line["line"]
+        world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
+        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+
+        def refusal(code):
+            return {"native_exit": 1, "runtime_failures": json.dumps(
+                {"stage": "replay", "exception_type": "Refusal", "code": code, "message": code})}
+
+        def replay(**scenario):
+            world.scenario = {"returns": [0.001], **scenario}  # about 44% a year with no drawdown
+            (item,) = history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)["ran"]
+            return item["segment"], item["status"]
+
+        def row():
+            (found,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
+            return found
+
+        first = int(datetime(2025, 11, 1, tzinfo=UTC).timestamp()) * 10**9
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in), rerun_differs():
+            self.assertEqual(replay(**refusal("KLINE_INTERVAL_NOT_HELD")), ("2023-01", "invalid"))
+            self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("2024-01", "invalid"))
+            self.assertEqual(replay(returns=[0.0001], summary={"trade_start_by_strategy": {
+                "R1-AAA": first, "R1-BBB": first + 86400 * 10**9}}), ("2025-01", "passed"))
+            self.assertEqual(replay(), ("development", "passed"))
+            self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("holdout", "invalid"))
+            found = row()
+            self.assertEqual({cell["label"]: (cell["short"], cell["untradable"]) for cell in found["cells"]},
+                             {"2023-01": (True, False), "2024-01": (False, True), "2025-01": (True, False),
+                              "control": (True, False), "holdout": (False, False)})
+            self.assertEqual(found["summary"]["missing"], ["veto 2023-01", "holdout"])
+            self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("2023-01", "invalid"), "a part year")
+            with patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
+                    item for item in segments(*args) if item["kind"] == "holdout"]):
+                self.assertEqual(replay(), ("holdout", "passed"))
+        found = row()["summary"]
+        self.assertEqual((found["veto"]["whole_years"], found["veto"]["uncovered"], found["veto"]["meets_targets"]),
+                         (1, ["2024-01"], True), "2025 on its drawdown alone; 2024 read in no verdict, and named")
+        self.assertEqual(VerdictTests.verdict(found), (True, "veto and holdout", []))
 
     def test_a_run_requiring_data_the_line_start_did_not_names_the_years_it_cannot_cover(self):
         """A participant's --metrics run loses a whole veto year the line's start covered: the plan marks it
