@@ -61,7 +61,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SQL_STATEMENT_FAILED": ("Fix the statement and rerun; list tables with `ledger sql \"SHOW TABLES\"` and columns "
                              "with `ledger sql \"DESCRIBE <table>\"`.",),
     # Paths
-    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory).",),
+    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory), with no comma, "
+                           "double quote or line break in its path.",),
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),

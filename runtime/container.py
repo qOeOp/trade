@@ -18,6 +18,7 @@ import posixpath
 import re
 
 from runtime.identity import LAYOUT, validate_identity
+from shared import paths
 
 
 def _invalid(why: str) -> ValueError:
@@ -77,7 +78,7 @@ def docker_env() -> dict[str, str]:
     return {name: os.environ[name] for name in DOCKER_ENV if name in os.environ}
 # Characters that end a field or record of Docker's CSV --mount value, so a source or target holding one would carry
 # options of its own (such as dropping ",readonly").
-MOUNT_SEPARATORS = (",", '"', "\n", "\r")
+MOUNT_SEPARATORS = paths.MOUNT_SEPARATORS
 # A stage mount may not cover the root, the container's scratch space or the image's own code.
 PROTECTED_TARGETS = ("/tmp", "/opt/trade")
 
