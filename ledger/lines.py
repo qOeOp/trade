@@ -148,25 +148,46 @@ def dev_window(line: Mapping) -> tuple[datetime, datetime]:
 
 def covered_from(selection: list[str] | None, members: list[tuple[str, str]],
                  tracks: Sequence[list[tuple[str, str]]] = ()) -> date | None:
-    """The first day every instrument of a replay selection has market coverage, from the market day's universe
-    (YYYY-MM, symbol) rows, each kept only when every one of `tracks` (the (YYYY-MM, symbol) months a contract table
-    the replay requires holds: TRACKS) holds it too: for the pool (`selection` None) the first
-    universe month whose every member is kept, otherwise the latest of the symbols' first kept months; None when
-    there is no such month or one of the symbols never has one."""
+    """The first day from which every instrument of a replay selection has market coverage in every month, from the
+    market day's universe (YYYY-MM, symbol) rows, each kept only when every one of `tracks` (the (YYYY-MM, symbol)
+    months a contract table the replay requires holds: TRACKS) holds it too. A month not kept after the first kept
+    one is a hole a replay across it refuses (engine QUOTES_MISSING), so coverage starts after the last one; months
+    after the latest month a table holds for any contract are not yet held and are not holes. For the pool
+    (`selection` None) the months whose every member is kept, otherwise each symbol's kept months, taking the
+    latest start; None when there is no such month or one of the symbols never has one."""
     kept = set(members).intersection(*map(set, tracks))
+    last = min((max((month for month, _ in track), default="") for track in tracks),
+               default=max((month for month, _ in members), default=""))
     if selection is None:
         months: dict[str, set[str]] = {}
         for month, symbol in members:
             months.setdefault(month, set()).add(symbol)
-        found = [month for month in sorted(months) if all((month, symbol) in kept for symbol in months[month])][:1]
-    else:
-        first: dict[str, str] = {}
-        for month, symbol in sorted(kept):
-            first.setdefault(symbol, month)
-        found = [first[symbol] for symbol in selection if symbol in first]
-        if not found or len(found) != len(selection):
-            return None
-    return date.fromisoformat(max(found) + "-01") if found else None
+        found = _after_holes(sorted(months), {month for month in months
+                                              if all((month, symbol) in kept for symbol in months[month])}, last)
+        return None if found is None else date.fromisoformat(found + "-01")
+    listed: dict[str, list[str]] = {}
+    for month, symbol in sorted(set(members)):
+        listed.setdefault(symbol, []).append(month)
+    starts = [_after_holes(listed.get(symbol, []), {month for month, held in kept if held == symbol}, last)
+              for symbol in selection]
+    ready = [start for start in starts if start is not None]
+    if not ready or len(ready) != len(selection):
+        return None
+    return date.fromisoformat(max(ready) + "-01")
+
+
+def _after_holes(months: list[str], held: set[str], last: str) -> str | None:
+    """The first of the sorted `months` (YYYY-MM) in `held` with no month missing from `held` between it and `last`;
+    None when there is none."""
+    found = [month for month in months if month in held]
+    holes = [month for month in months if found and found[0] < month <= last and month not in held]
+    return next((month for month in found if not holes or month > holes[-1]), None)
+
+
+def _calendar(first: str, last: str) -> list[str]:
+    """The YYYY-MM months from `first` to `last`, both included."""
+    start, stop = (int(month[:4]) * 12 + int(month[5:]) - 1 for month in (first, last))
+    return [f"{index // 12:04d}-{index % 12 + 1:02d}" for index in range(start, stop + 1)]
 
 
 # The contract table each market input of a replay reads (quotes are inferred from agg_trade at use), which its runner
@@ -179,7 +200,8 @@ def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, li
     """covered_from of a trial's recorded selection and market inputs (execution.recorded_inputs) on `market`
     (registration.seams.coverage: the market day's universe `members`, `tracks(table)` and `listed(symbol)`).
     With `listed`, as a replay of named contracts needs it, which reads no universe: from the latest of each
-    contract's listed day and the first month each required table holds it; None when one has none. `known` holds
+    contract's listed day and, for each required table, the first month it holds the contract after the last month
+    it misses between held ones; None when one has none. `known` holds
     the answers of one caller on one `market` by selection, required tables and `listed`, so runs that read the
     same inputs are covered once."""
     given = execution.recorded_inputs(execution.recorded_coverage(conn, trial_id))
@@ -200,7 +222,10 @@ def _covered(symbols, tables: tuple[str, ...], market: Mapping, listed: bool) ->
         return covered_from(None if symbols is None else list(symbols), market["members"], tracks)
     starts = []
     for symbol in symbols:
-        firsts = [min((month for month, held in track if held == symbol), default=None) for track in tracks]
+        firsts = []
+        for track in tracks:
+            held = {month for month, name in track if name == symbol}
+            firsts.append(_after_holes(_calendar(min(held), max(held)), held, max(held)) if held else None)
         day = market["listed"](symbol)
         if day is None or None in firsts:
             return None
