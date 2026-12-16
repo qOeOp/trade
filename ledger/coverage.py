@@ -35,11 +35,15 @@ def window_closes(receipts: list[Mapping], bundle: bool, start: int, end: int) -
     by clock: what the metrics read (ledger.metrics.expiry_plan_owners). The auditor rebuilt and checked every
     lifecycle event natively in the run's own image (engine.lifecycle_events), and ingest reads only a run whose audit
     passed, so ingest neither rebuilds them with the host's Nautilus nor checks them again (ceremony audit C3)."""
-    from engine.load import derived_instruments
+    def read(pieces: list) -> list:
+        if bundle:
+            return pieces
+        from engine.load import derived_instruments
+        derived = derived_instruments(pieces)
+        return [piece for piece in pieces if piece["instrument_id"] in derived]
     found = [{"type": "InstrumentClose", "instrument_id": piece["instrument_id"], "ts_event": event["ts_event"],
               "close_price": event["close_price"]}
-             for receipt in receipts
-             for piece in receipt["pieces"] if bundle or piece["instrument_id"] in derived_instruments(receipt["pieces"])
+             for receipt in receipts for piece in read(receipt["pieces"])
              for event in ((piece.get("episode") or {}).get("events") or ())
              if event.get("type") == "InstrumentClose" and start <= event["ts_event"] < end]
     return tuple(sorted(found, key=lambda value: (value["ts_event"], value["instrument_id"])))
@@ -89,7 +93,7 @@ def verify_coverage(coverage, summary) -> tuple[dict, ...]:
 
 
 def original_coverage(capture: Mapping, trial_id: int) -> tuple[dict, ...]:
-    """Lifecycle events rebuilt only from the trial's original capture as ingest read it (captured, every stage
+    """The settlement closes read only from the trial's original capture as ingest read it (captured, every stage
     exited 0, the native summary captured): the coverage receipt the container read must be the start receipt's."""
     sealed = execution.listed_sha256(capture, problems.COVERAGE)
     if sealed is None:
