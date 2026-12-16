@@ -242,7 +242,9 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             self.explore("half-recorded")
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
         capture = execution.read_capture(self.world.conn, trial_id)
-        self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]["state"]), ("interrupted", "started"))
+        self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]), ("interrupted",
+                                                                                     {"state": "started", "exit_code": None}))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
 
     def test_a_terminated_replay_is_stopped_and_sealed_as_interrupted(self):
         """#4219: SIGTERM (a host restart, `kill`) stops the container and seals as SIGINT does, so retry_of resolves."""
