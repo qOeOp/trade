@@ -173,7 +173,7 @@ class NativeAuditTests(unittest.TestCase):
             self.assertTrue(value["passed"], value["findings"])
             self.assertEqual(value["native_economics"]["reported_funding_usdt"], "1")
             self.assertEqual(value["native_economics"]["fill_commissions_usdt"], "2")
-            self.assertIn("ledgers with each other", value["scope"])
+            self.assertIn("ledgers reconciled with each other", value["scope"])
 
     def test_a_bars_run_refuses_a_limit_filled_above_its_bar_volume_at_one_stamp(self):
         """#5209: in bars execution a limit fills at most its bar's four quarters at the bar's stamp, read from the
