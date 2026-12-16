@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import json
 import hashlib
@@ -136,31 +136,74 @@ def append(path: Path, event: str, run_id: str, **details) -> None:
 
 
 def append_row(path: Path, row: dict) -> None:
-    """`row` appended to the private journal `path` and durable (its file and directory synced) before returning."""
+    """`row` appended to the private journal `path` and durable (its file and directory synced) before returning; a
+    write that fails partway (a full disk) is taken back, so the journal ends in a whole line and the caller raises."""
+    data = encode(row)
     descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "ab") as stream:
-        stream.write(encode(row))
-        stream.flush()
-        os.fsync(stream.fileno())
+    try:
+        size = os.fstat(descriptor).st_size
+        try:
+            while data:
+                data = data[os.write(descriptor, data):]
+            os.fsync(descriptor)
+        except OSError:
+            with suppress(OSError):
+                os.ftruncate(descriptor, size)
+                os.fsync(descriptor)
+            raise
+    finally:
+        os.close(descriptor)
     fsync_parent(path)
 
 
-def events(path: Path) -> list[dict]:
+def journal(path: Path) -> tuple[list[dict], bytes]:
+    """The journal's whole rows, and the bytes of a final line cut short (b"" without one): a write that never
+    completed, so what it was about to say never took effect. A malformed line anywhere else refuses."""
     if not path.exists():
-        return []
+        return [], b""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "rb") as stream:
-            data = stream.read()
-        # An incomplete final write is evidence of an unresolved action, never a completed one.
-        if data and not data.endswith(b"\n"):
-            raise ValueError
-        result = [json.loads(line) for line in data.splitlines()]
+            *lines, cut = stream.read().split(b"\n")
+        result = [json.loads(line) for line in lines]
         if any(not isinstance(row, dict) for row in result):
             raise ValueError
-        return result
+        return result, cut
     except (OSError, ValueError, TypeError) as exc:
-        raise fail("LIVE_JOURNAL_UNAVAILABLE", "the Live journal is incomplete; retain it for reconciliation") from exc
+        raise _incomplete() from exc
+
+
+def _incomplete() -> Exception:
+    return fail("LIVE_JOURNAL_UNAVAILABLE", "the Live journal is incomplete; retain it for reconciliation")
+
+
+def events(path: Path) -> list[dict]:
+    rows, cut = journal(path)
+    if cut:  # evidence of an unresolved action, never a completed one
+        raise _incomplete()
+    return rows
+
+
+def set_cut_aside(path: Path) -> None:
+    """Move a final line cut short out of the journal into <path>.cut-<time_ns>, kept as evidence, so what is
+    appended next starts a line of its own. The copy is durable first; a call cut short leaves the line in place."""
+    _, cut = journal(path)
+    if not cut:
+        return
+    descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        offset = os.fstat(descriptor).st_size - len(cut)
+        write_new(path.with_name(f"{path.name}.cut-{time.time_ns()}"), cut)
+        os.ftruncate(descriptor, offset)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def was_cut(path: Path, since_ns: int) -> bool:
+    """Whether the journal's final line is cut short, or one was set aside since `since_ns`."""
+    return bool(journal(path)[1]) or any(int(aside.name.rsplit("-", 1)[1]) >= since_ns
+                                         for aside in path.parent.glob(f"{path.name}.cut-*"))
 
 
 def since_removal(directory: Path) -> list[dict]:

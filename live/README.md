@@ -453,8 +453,8 @@ retained records and with no delivery guarantee: someone must still watch `statu
 act at once. `stop_reason` and `live logs` say what happened.
 
 Four states leave a run without its strategy though it is not `unresolved`; each is told once by Telegram
-(`live/notify.py` `watch`). After a minute: its records cannot be read (a journal cut short by a full disk: keep it as
-it is). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
+(`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
+they are). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
 pass (the message names the refusal, such as `LIVE_KEY_UNVERIFIED` after the host's address changed); or it is up and
 trading but has written no minute result. Check the position and its stop at Binance first.
 
@@ -467,6 +467,11 @@ trading but has written no minute result. Check the position and its stop at Bin
    `unresolved`: act at Binance and reconcile again.
 
 A run that is flat but failed (exit code 1) takes step 3 alone.
+
+A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved`
+too, and takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first
+moves that line to `out/events.jsonl.cut-<time_ns>`, kept as evidence, and only a flat account releases the slot. A
+damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`).
 
 Use one fixed private root for the configured account. The local lock cannot exclude manual trading or
 another host. Keep its inputs, native cache, logs and lifecycle originals together; a dead container is

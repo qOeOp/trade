@@ -223,7 +223,8 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
     its STOP and its exits run on the same timer and feed). A held start follows no prices and writes no minutes."""
     run_id, host = run["run_id"], run.get("host") or {}
     damaged = [RECORDS[item["source"]] for item in run.get("evidence") or []
-               if item["source"] in RECORDS and item["state"] == "invalid"]
+               if item["source"] in RECORDS and (item["state"] == "invalid" or item["state"] == "cut"
+                                                         and item["source"] != "native")]
     if damaged and (run.get("custody") or {}).get("released") is not True:
         return f"{run_id}:unreadable", (
             f"cannot be read and needs attention now: {', '.join(damaged)} is damaged. Exposure may remain at Binance, "
