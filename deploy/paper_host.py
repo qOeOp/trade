@@ -7,7 +7,7 @@ import re
 import select
 import subprocess
 
-from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, Config, DockerHost,
+from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, DockerHost,
                            RUNTIME_REF, answered, contained, limits, durable_json, printed_refusal, proxy, revision,
                            router, until_ready, upstream)
 from .refusals import DockerFailure, ReaderFailure
@@ -132,18 +132,15 @@ def runner_names(docker) -> list[str]:
 
 
 def route_config(name: str, freeze: str | None = None) -> dict:
-    """The Paper controller and its write barrier: all POSTs, run starts only, or none."""
+    """The Paper controller and its write barrier: all POSTs ("all"), or none."""
     revision(name, PAPER)
     routes = []
     if freeze:
-        match = {"method": ["POST"]}
-        if freeze == "starts":
-            match["path"] = ["/api/paper/runs"]
-        elif freeze != "all":
+        if freeze != "all":
             raise RuntimeError("unknown Paper write barrier")
         routes.append(
             {
-                "match": [match],
+                "match": [{"method": ["POST"]}],
                 "handle": [
                     {
                         "handler": "static_response",
@@ -208,26 +205,11 @@ class PaperHost(DockerHost):
     route_config = staticmethod(route_config)
     route_name = staticmethod(route_name)
 
-    def __init__(self, config: Config):
-        super().__init__(config)
-        self.web = DockerHost(config)  # the Web's router, whose route says whether the Web release committed
-
     def known(self, names: set[str]) -> None:
         for value in (self.disk_config(), self.live_config()):
             name = route_name(value)
-            if name not in names or value not in [route_config(name, f) for f in (None, "all", "starts")]:
+            if name not in names or value not in [route_config(name, f) for f in (None, "all")]:
                 raise RuntimeError("Paper router has an independent change; preserve transaction")
-
-    def pending(self, candidate: str, previous: str) -> None:
-        self.known({candidate, previous})
-        if route_config(candidate) in (self.disk_config(), self.live_config()):
-            raise RuntimeError("uncommitted Paper candidate was independently unfrozen; preserve transaction")
-
-    def phase(self, name: str, live_freeze: str | None, disk_freeze: str | None) -> None:
-        if self.live_config() != route_config(name, live_freeze) or self.disk_config() != route_config(
-            name, disk_freeze
-        ):
-            raise RuntimeError("Paper router changed during handoff; preserve transaction")
 
     def write_route(self, file: str, config: dict) -> None:
         self.routes.mkdir(exist_ok=True)

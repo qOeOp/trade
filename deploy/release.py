@@ -92,9 +92,9 @@ def report_failure(phase: str, error: Exception) -> None:
 
 
 class Release:
-    """One version moves Web, its Live control and the Paper controller together: either all reach it,
-    or all stay on the previous version and `failed/<revision>` blocks it. Paper's own journal and the roll-forward
-    rule between the two commits are deploy/paper_release.py's."""
+    """One version moves Web, its Live control and the Paper controller together under one journal: either all reach
+    it, or all stay on the previous version and `failed/<revision>` blocks it. The Web route is the commit; the Paper
+    controller is switched right after it, under the same Live account lock (deploy/paper_release.py)."""
 
     def __init__(self, host: DockerHost, github: GitSource, live=None, paper: PaperRelease | None = None):
         self.host = host
@@ -130,21 +130,21 @@ class Release:
         self.transaction.unlink()
         sync_directory(self.state)
 
-    def known_routes(self, transaction: dict) -> None:
-        allowed = {transaction["previous"], transaction["candidate"]}
-        if self.host.live_route() not in allowed or self.host.disk_route() not in allowed:
-            raise ReleaseRefusal("router has an independent change; preserve transaction and stop",
-                                 "router identity changed")
+    def finish(self, candidate: str, held) -> None:
+        """Inside the Live account lock, once the Web route of `candidate` is committed: hand the Paper API to its
+        controller (a candidate that is routed already, or that Paper served before, changes nothing), remove the
+        journal and stop every other Live control. Runs again when an interruption left the journal (`_recover`)."""
+        self.paper().switch(PAPER + revision(candidate))
+        held()
+        self.clear()
+        self.stop_controls(candidate)  # the previous Web stopped before Live was seen idle: its control holds no run
 
     def recover(self, failed: bool = True) -> None:
-        """Paper first: it rolls forward only when the Web commit already happened, else it rolls back while the
-        Web journal is still open, and the Web rolls back after it. `failed` False (a host condition stopped the
-        release, `waits`) leaves the version unmarked; a journal found at the start of a tick (an interrupted
-        release) marks it. After a data generation cutover the previous version may not read the host's ledger, so
-        the rollback does not wait for it to answer healthy (Generation.done)."""
+        """Converge an interrupted release on one version. A journal whose Web route was committed rolls forward
+        (`finish`); any other rolls back to the previous version, and `failed` True marks the version. `failed` False (a
+        host condition stopped the release, `waits`) leaves it unmarked; a journal found at the start of a tick (an
+        interrupted release) marks it."""
         try:
-            self.paper().lenient = self.generation().done()
-            self.paper().recover()
             self._recover(failed)
         except Exception as error:
             report_failure("recovery", error)
@@ -157,45 +157,32 @@ class Release:
         candidate, previous = transaction["candidate"], transaction["previous"]
         sha = revision(candidate)
         self.host.checked(previous)
-        self.known_routes(transaction)
+        if self.host.disk_route() == candidate:
+            print(f"Web release {sha} committed; finishing its Paper controller and Live controls", flush=True)
+            self.host.start(candidate)
+            # No idle question: Live was idle at the commit, and only the candidate's control is reachable since.
+            with self.live.barrier(candidate, wait_for_lock=True) as held:
+                held()
+                self.finish(candidate, held)
+            return
         print(f"Rolling back uncommitted Web release {sha}", flush=True)
+        self.paper().restore(PAPER + sha, PAPER + revision(previous))
         self.live.restore(previous)
+        if self.host.exists(candidate):
+            self.host.stop(candidate)
         self.host.start(previous)
-        protected = self.host.protected()
-        lenient = self.generation().done()  # the previous version cannot read a new generation's ledger
-        if not lenient:
-            # A routed Paper controller that cannot stay up on its own leaves the Paper reads out (PaperRelease.serving)
-            paper = self.paper().serving(self.paper().host.disk_route(), protected)
-            self.host.warm(previous, protected, paper=paper)
-        self.known_routes(transaction)
         self.host.switch(previous)
-        if not lenient:
-            self.host.health(previous, routed=True, paper=paper)
-        self.host.auth_denied()
-        self.known_routes(transaction)
-        if self.host.live_route() != previous:
-            raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
-                                 "rollback router identity changed")
         with self.live.barrier(candidate, wait_for_lock=True) as held:
-            held()
-            self.known_routes(transaction)
-            if self.host.live_route() != previous:
-                raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
-                                 "rollback router identity changed")
-            self.host.ensure_protected(protected)
             held()
             self.host.persist_route(previous)
             if failed:
-                mark_failed(self.failed, revision(candidate))
-            self.clear()  # only a verified rollback commits removal of the recovery journal
+                mark_failed(self.failed, sha)
+            self.clear()
             self.stop_controls(previous)  # the candidate's control admitted no effect while the journal was open
-        if self.host.exists(candidate):
-            self.host.stop(candidate)
         print(f"Restored previous Web release {previous}", flush=True)
 
     def retire_webs(self, routed: str) -> None:
-        """Stop every Web but the routed one. Nothing reads a Web the router left: a rollback starts the previous
-        one again (`_recover`), as it does the Paper controller."""
+        """Stop every Web but the routed one: nothing reads a Web the router left."""
         for name in self.host.managed(WEB, running_only=True):
             if name != routed:
                 self.host.stop(name)
@@ -204,8 +191,6 @@ class Release:
         sha = target["revision"]
         candidate = f"{WEB}{sha}"
         previous = self.host.disk_route()
-        if self.host.live_route() != previous:
-            raise RuntimeError("disk and loaded router state disagree")
         if self.failed.joinpath(sha).exists():
             raise RuntimeError("this uncommitted revision is blocked from automatic retry")
         if revision(previous) == sha:
@@ -255,7 +240,7 @@ class Release:
             with self.live.barrier(candidate, target["service"], idle=True) as held:
                 held()
                 self.github.ensure(target)
-                transaction = self.journal(candidate, previous)
+                self.journal(candidate, previous)
         except LiveBusy as busy:
             print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
             return
@@ -267,40 +252,25 @@ class Release:
             self.live.create(candidate, target["service"])
             self.live.start(candidate)
             self.live.warm(candidate)
-            self.host.create(candidate, image, live_socket=self.live.socket(candidate))
-            self.host.start(candidate)
             if paper_plan is not None:
-                # Before the Web warms: its readiness and observation read Paper through the router.
-                paper.switch(target, paper_plan)
-            self.host.warm(candidate, protected)
-            self.github.ensure(target)
-            self.known_routes(transaction)
+                paper.start(target, paper_plan)
+            self.host.create(candidate, image, live_socket=self.live.socket(candidate))
+            # In place (ceremony audit D1): the previous Web stops before the candidate starts, so the remote pages are
+            # out until it answers; a rollback starts the previous one again.
+            self.host.stop(previous)
+            self.host.start(candidate)
             self.host.switch(candidate)
-            self.host.observe(candidate, protected)
+            # Until `finish` the previous Paper controller serves, which the candidate Web may not read.
+            self.host.warm(candidate, protected, paper=paper_plan is None)
             self.live.health(candidate)
-
-            def unchanged(final: bool) -> None:
-                if self.host.live_route() != candidate or self.host.disk_route() != previous:
-                    raise ReleaseRefusal("router changed during final account admission" if final
-                                         else "router changed before commit; preserve independent routing",
-                                         "router identity changed")
-                self.host.ensure_protected(protected)
-                if paper_plan is not None:
-                    paper.held(paper_plan["candidate"])
-
-            unchanged(False)
             with self.live.barrier(candidate, idle=True, wait_for_lock=True) as held:
                 held()
                 self.github.ensure(target)
-                unchanged(True)
+                self.host.ensure_protected(protected)
                 held()
-                self.host.persist_route(candidate)
-                self.clear()
-                # Live is idle under this lock, so the previous control holds no run: stop it now.
-                self.stop_controls(candidate)
+                self.host.persist_route(candidate)  # the commit: from here an interruption rolls forward
+                self.finish(candidate, held)
             print(f"Committed Web release {sha} as {image}", flush=True)
-            if paper_plan is not None:
-                paper.commit(paper_plan["candidate"])  # a crash before this rolls Paper forward on recovery
         except Exception as error:
             # If recovery itself fails, retain the journal and every side for the next invocation/operator.
             report_failure("primary", error)
@@ -309,11 +279,6 @@ class Release:
             if not waits:
                 raise
             self.wait(sha, error)
-            return
-        try:
-            self.retire_webs(candidate)  # the previous Web held its memory until the next release
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-            report_failure("previous", error)  # the next release's admission stops it
 
     def wait(self, sha: str, condition: Exception) -> None:
         """A host condition stopped the release of `sha` (HostCondition, a Live that became busy): nothing is marked
@@ -372,8 +337,8 @@ class Release:
         print(f"Created the first release {sha}; start the routers, then verify it", flush=True)
 
     def verify(self) -> None:
-        """The installed first release through the routers: Paper and Web readiness, routed health, Paper
-        progress and the public authentication boundary. It changes nothing."""
+        """The installed first release through the routers: Paper and Web readiness and routed health. It changes
+        nothing."""
         paper = self.paper().host
         controller, web = paper.disk_route(), self.host.disk_route()
         if paper.live_route() != controller or self.host.live_route() != web:
@@ -381,13 +346,13 @@ class Release:
         protected = self.host.protected()
         paper.warm_controller(controller, protected)
         self.host.warm(web, protected)
-        self.host.observe(web, protected)
+        self.host.health(web, routed=True)
         print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:
         """Housekeeping after a settled tick: it must never fail or undo a release. `target` is the version this tick
         released or left waiting: its images stay, or the next tick would pull them all again (qOeOp/trade#3494)."""
-        if self.transaction.exists() or (self.state / "paper-transaction.json").exists():
+        if self.transaction.exists():
             return
         try:
             paper_host = self.paper().host
@@ -447,9 +412,13 @@ class Release:
         control = running(self.state)
         if self.handoff(control):
             return True
+        if (self.state / "paper-transaction.json").exists():
+            # Earlier versions kept a second, Paper journal, which this control does not read (ceremony audit D3).
+            raise ReleaseRefusal("an earlier version's Paper release journal is pending; left for the operator",
+                                 "earlier Paper release journal pending")
         if control is None:
             # The bootstrap copy only hands over: it has no revision and recovers nothing.
-            if self.transaction.exists() or (self.state / "paper-transaction.json").exists():
+            if self.transaction.exists():
                 raise ReleaseRefusal("a pending release transaction waits for an admitted control",
                                      "pending journal waits for a control")
             print("No admitted version to hand release control to", flush=True)
@@ -457,7 +426,7 @@ class Release:
         self.host.prepare()
         if self.generation().resume(control):  # its ledger may be down: before any recovery reads it
             return False
-        pending = self.transaction.exists() or (self.state / "paper-transaction.json").exists()
+        pending = self.transaction.exists()
         self.recover()
         if pending:
             print("Recovered a pending release transaction; the next tick goes on from there", flush=True)

@@ -47,72 +47,77 @@ class ReleaseTests(unittest.TestCase):
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
 
-    def test_success_switches_only_after_readiness_and_commits_disk_route(self):
+    def test_success_replaces_the_web_in_place_and_commits_disk_route(self):
         before = self.host.protected()
-        running = []
-        self.host.on_observe = lambda: running.append(self.host.containers[WEB + A])
         self.release.apply(TARGET)
-        self.assertEqual(self.host.live, WEB + B)
-        self.assertEqual(self.host.disk, WEB + B)
+        self.assertEqual((self.host.disk, self.host.live), (WEB + B, WEB + B))
         self.assertFalse(self.release.transaction.exists())
-        self.assertEqual(running, [True], "keep the previous Web alive during observation")
-        self.assertFalse(self.host.containers[WEB + A], "stop the previous Web once the candidate committed")
+        self.assertFalse(self.host.containers[WEB + A])
+        self.assertLess(self.host.calls.index(("stop", WEB + A)), self.host.calls.index(("start", WEB + B)),
+                        "in place (ceremony audit D1): the previous Web stops before the candidate starts")
         self.assertEqual(self.host.protected(), before)
         self.assertTrue(all(name.startswith(WEB) for _, name in self.host.calls))
 
-    def test_failure_before_or_after_switch_restores_web_and_blocks_retry(self):
-        for failure in ("warm", "observe", "protected"):
+    def test_failure_before_commit_restores_the_previous_web_and_blocks_retry(self):
+        for failure in ("warm", "protected"):
             with self.subTest(failure=failure):
                 self.setUp()
                 self.host.fail = failure
                 with self.assertRaises(RuntimeError):
                     self.release.apply(TARGET)
-                self.assertEqual(self.host.disk, WEB + A)
-                self.assertEqual(self.host.live, WEB + A)
-                self.assertFalse(self.host.containers[WEB + B])
+                self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+                self.assertEqual((self.host.containers[WEB + A], self.host.containers[WEB + B]), (True, False))
                 self.assertTrue((self.release.failed / B).exists())
                 self.assertFalse(self.release.transaction.exists())
                 with self.assertRaisesRegex(RuntimeError, "blocked"):
                     self.release.apply(TARGET)
 
-    def test_crash_after_switch_keeps_journal_and_restart_recovers_both_planes(self):
+    def test_crash_before_commit_keeps_journal_and_restart_rolls_back(self):
         self.host.fail = "crash"
         with self.assertRaises(Crash):
             self.release.apply(TARGET)
         journal = json.loads(self.release.transaction.read_text())
         self.assertEqual(journal, {"candidate": WEB + B, "previous": WEB + A})
-        self.assertEqual(self.host.live, WEB + B)
-        self.assertEqual(self.host.disk, WEB + A)
+        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + B))
         self.host.fail = None
         Release(self.host, self.github, live=self.release.live, paper=self.release.paper()).recover()
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertTrue(self.host.containers[WEB + A])
         self.assertFalse(self.release.transaction.exists())
+        self.assertTrue((self.release.failed / B).exists())
 
-    def test_rollback_starts_a_stopped_previous_web_before_the_route_returns_to_it(self):
+    def test_rollback_starts_the_previous_web_before_the_route_returns_to_it(self):
         self.release.journal(WEB + B, WEB + A)
         self.host.containers.update({WEB + A: False, WEB + B: True})
-        self.host.disk = self.host.live = WEB + B
+        self.host.live = WEB + B
         self.release.recover()
-        self.assertTrue(self.host.containers[WEB + A])
+        self.assertEqual(self.host.containers, {WEB + A: True, WEB + B: False})
         self.assertLess(self.host.calls.index(("start", WEB + A)), self.host.calls.index(("route", WEB + A)))
-        self.assertEqual(self.host.live, WEB + A)
+        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
 
-    def test_rollback_keeps_the_journal_when_the_previous_web_is_not_the_recorded_one_or_serves_without_login(self):
-        for step in ("checked", "auth_denied"):
-            with self.subTest(step):
-                self.release.journal(WEB + B, WEB + A)
-                self.host.containers.update({WEB + A: True, WEB + B: True})
-                self.host.disk = self.host.live = WEB + B
-                routed = len(self.host.calls)
-                with patch.object(self.host, step, side_effect=RuntimeError(step)), \
-                        self.assertRaisesRegex(RuntimeError, step):
-                    self.release.recover()
-                self.assertTrue(self.release.transaction.exists())
-                if step == "checked":
-                    self.assertEqual(self.host.calls[routed:], [], "nothing is touched before the previous Web is checked")
-                self.release.transaction.unlink()
+    def test_a_journal_whose_web_route_was_committed_rolls_forward(self):
+        self.release.journal(WEB + B, WEB + A)
+        self.host.containers.update({WEB + A: False, WEB + B: False})  # the host restarted after the commit
+        self.host.disk = self.host.live = WEB + B
+        self.release.paper().host.running[PAPER + B] = True  # warmed before the commit
+        self.release.recover()
+        self.assertEqual((self.host.disk, self.host.live), (WEB + B, WEB + B))
+        self.assertTrue(self.host.containers[WEB + B])
+        self.assertFalse(self.release.transaction.exists())
+        self.assertFalse(self.release.failed.exists())
 
-    def test_failed_rollback_or_independent_route_change_preserves_journal_and_candidate(self):
+    def test_recovery_keeps_the_journal_when_the_previous_web_is_not_the_recorded_one(self):
+        self.release.journal(WEB + B, WEB + A)
+        self.host.containers[WEB + B] = True
+        self.host.live = WEB + B
+        calls = len(self.host.calls)
+        with patch.object(self.host, "checked", side_effect=RuntimeError("checked")), \
+                self.assertRaisesRegex(RuntimeError, "checked"):
+            self.release.recover()
+        self.assertTrue(self.release.transaction.exists())
+        self.assertEqual(self.host.calls[calls:], [], "nothing is touched before the previous Web is checked")
+
+    def test_a_failed_rollback_preserves_the_journal_for_the_next_recovery(self):
         self.release.journal(WEB + B, WEB + A)
         self.host.containers[WEB + B] = True
         self.host.live = WEB + B
@@ -120,40 +125,24 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "router unavailable"):
             self.release.recover()
         self.assertTrue(self.release.transaction.exists())
-        self.assertTrue(self.host.containers[WEB + B])
-        self.host.live = WEB + C
-        before = list(self.host.calls)
-        with self.assertRaisesRegex(RuntimeError, "independent change"):
-            self.release.recover()
-        self.assertEqual(self.host.calls, before)
+        self.host.rollback_fails = False
+        self.release.recover()
+        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
+        self.assertFalse(self.release.transaction.exists())
 
-    def test_independent_routes_during_recovery_warmup_or_final_observation_are_preserved(self):
-        self.release.journal(WEB + B, WEB + A)
-        self.host.containers[WEB + B] = True
-        self.host.live = WEB + B
-        self.host.on_warm = lambda _: setattr(self.host, "live", WEB + C)
-        with self.assertRaisesRegex(RuntimeError, "independent change"):
-            self.release.recover()
-        self.assertEqual(self.host.live, WEB + C)
-        self.assertTrue(self.release.transaction.exists())
-        self.setUp()
-        self.host.on_observe = lambda: setattr(self.host, "live", WEB + C)
-        with self.assertRaisesRegex(RuntimeError, "independent change"):
-            self.release.apply(TARGET)
-        self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + C))
-        self.assertTrue(self.release.transaction.exists())
-
-    def test_withdrawal_during_warmup_rolls_back_before_switch(self):
+    def test_withdrawal_before_commit_rolls_back(self):
         self.github.ensure.side_effect = [None, RuntimeError("eligibility withdrawn")]  # after the journal
         with self.assertRaisesRegex(RuntimeError, "withdrawn"):
             self.release.apply(TARGET)
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
-        self.assertNotIn(("route", WEB + B), self.host.calls)
+        self.assertTrue(self.host.containers[WEB + A])
+        self.assertTrue((self.release.failed / B).exists())
 
 
 class JointReleaseTests(unittest.TestCase):
     """A version moves Web and the Paper controller together or neither (doctor 20261114-19): 0.x keeps no
-    compatibility between versions, so Web N never settles beside a Paper controller N-1."""
+    compatibility between versions, so Web N never settles beside a Paper controller N-1. One journal covers both
+    (ceremony audit D3)."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -169,7 +158,14 @@ class JointReleaseTests(unittest.TestCase):
         self.assertEqual((self.controller.disk, self.controller.live), (paper_route(PAPER + version),) * 2)
         self.assertTrue(self.controller.running[PAPER + version])
         self.assertFalse(self.release.transaction.exists())
-        self.assertFalse(self.paper.transaction.exists())
+        self.assertFalse((self.host.state / "paper-transaction.json").exists())
+
+    def test_success_switches_the_paper_api_once_after_the_web_commit(self):
+        self.release.apply(TARGET)
+        self.settled(B)
+        self.assertFalse(self.controller.running[PAPER + A])
+        self.assertEqual([call for call in self.controller.calls if call[0] == "switch"], [("switch", PAPER + B, None)])
+        self.assertIn(("warm", WEB + B, False), self.host.readings, "the candidate Web does not read Paper N-1")
 
     def test_a_paper_failure_rolls_the_web_back_and_marks_the_version_failed(self):
         self.controller.failure = "warm"
@@ -177,65 +173,73 @@ class JointReleaseTests(unittest.TestCase):
             self.release.apply(TARGET)
         self.settled(A)
         self.assertFalse(self.controller.running[PAPER + B])
-        self.assertFalse(self.host.containers[WEB + B])
+        self.assertFalse(self.host.containers.get(WEB + B))
         self.assertTrue((self.release.failed / B).exists())
         self.assertFalse((self.host.state / "paper-failed").exists(), "one marker per version")
         mark_failed(self.release.failed, C)  # a later version fails beside it
         self.assertTrue((self.release.failed / B).exists() and (self.release.failed / C).exists())
 
-    def test_a_web_failure_after_the_paper_switch_rolls_the_paper_controller_back(self):
-        for failure in ("warm", "observe", "protected"):
+    def test_a_web_failure_before_the_commit_stops_the_unrouted_paper_candidate(self):
+        for failure in ("warm", "protected"):
             with self.subTest(failure=failure):
                 self.setUp()
                 self.host.fail = failure
                 with self.assertRaises(RuntimeError):
                     self.release.apply(TARGET)
-                self.assertIn(("switch", PAPER + B, "starts"), self.controller.calls)
                 self.settled(A)
                 self.assertFalse(self.controller.running[PAPER + B])
+                self.assertNotIn("switch", [call[0] for call in self.controller.calls])
                 self.assertTrue((self.release.failed / B).exists())
 
     def test_a_crash_after_the_web_commit_rolls_the_paper_controller_forward(self):
-        with patch.object(PaperRelease, "commit", side_effect=Crash()), self.assertRaises(Crash):
-            self.release.apply(TARGET)
-        self.assertEqual(self.host.disk, WEB + B)
-        self.assertFalse(self.release.transaction.exists())
-        self.assertTrue(self.paper.transaction.exists())
-        self.assertEqual(self.controller.disk, paper_route(PAPER + B, "starts"))
-        Release(self.host, self.github, live=self.release.live, paper=self.paper).recover()
-        self.settled(B)
-        self.assertFalse(self.release.failed.exists())
+        for step in ("switch", "clear"):
+            with self.subTest(step=step):
+                self.setUp()
+                owner = self.paper if step == "switch" else self.release
+                with patch.object(owner, step, side_effect=Crash()), self.assertRaises(Crash):
+                    self.release.apply(TARGET)
+                self.assertEqual(self.host.disk, WEB + B)
+                self.assertTrue(self.release.transaction.exists())
+                Release(self.host, self.github, live=self.release.live, paper=self.paper).recover()
+                self.settled(B)
+                self.assertFalse(self.release.failed.exists())
 
-    def test_a_crash_before_the_web_journal_is_removed_rolls_both_back(self):
-        clear = self.release.clear
-        self.release.clear = Mock(side_effect=Crash())
-        with self.assertRaises(Crash):
+    def test_a_paper_controller_stopped_by_a_host_restart_is_started_before_the_roll_forward(self):
+        with patch.object(self.paper, "switch", side_effect=Crash()), self.assertRaises(Crash):
             self.release.apply(TARGET)
-        self.assertEqual(self.host.disk, WEB + B, "Web's route is on disk, its journal still open")
-        self.release.clear = clear
+        self.controller.running[PAPER + B] = False
+        self.release.recover()
+        self.settled(B)
+
+    def test_a_rollback_after_a_return_by_hand_routes_the_previous_paper_controller_back(self):
+        """deploy/remote/README.md: the operator journals {B, A} and points the Web's disk route at A."""
+        self.release.apply(TARGET)
+        self.settled(B)
+        self.release.journal(WEB + B, WEB + A)
+        self.host.persist_route(WEB + A)
         self.release.recover()
         self.settled(A)
+        self.assertFalse(self.controller.running[PAPER + B])
         self.assertTrue((self.release.failed / B).exists())
 
-    def test_a_rollback_to_a_paper_controller_that_cannot_stay_up_clears_both_journals_for_the_next_version(self):
-        """qOeOp/trade#4575: the previous Paper controller is OOM-killed in a loop by its own image. Both rollbacks
-        end without its answers (the Web's leaves its Paper reads out), the version is marked failed, and the next
-        admitted version is released over it instead of every tick failing on the same probe."""
+    def test_a_rollback_never_reads_a_paper_controller_that_cannot_stay_up(self):
+        """qOeOp/trade#4575: the previous Paper controller is OOM-killed in a loop by its own image. The rollback
+        reads neither it nor the Web, the version is marked failed, and the next admitted version is released over it
+        instead of every tick failing on the same probe."""
         self.controller.down = {PAPER + A: DockerFailure("exec", 137, "")}
         self.controller.restarts[PAPER + A] = 473
-        self.host.fail = "observe"
-        with self.assertRaisesRegex(RuntimeError, "failed after switch"):
+        self.host.fail = "protected"
+        with self.assertRaisesRegex(RuntimeError, "protected identity changed"):
             self.release.apply(TARGET)
         self.settled(A)
         self.assertTrue((self.release.failed / B).exists())
-        self.assertIn(("warm", WEB + A, False), self.host.readings)
-        self.assertIn(("health", WEB + A, False), self.host.readings)
+        self.assertNotIn(WEB + A, [name for _, name, _ in self.host.readings])
         self.host.fail = None  # the next version's release reads only its own controller, which answers
         Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
         self.settled(C)
 
     def test_a_stale_web_is_stopped_before_the_release_waits_for_its_memory(self):
-        stale = WEB + "d" * 40  # a Web whose stop after an earlier commit failed (Release.apply's retire_webs)
+        stale = WEB + "d" * 40  # a Web an operator left running
         self.host.containers[stale] = True
         self.controller.memory_available = lambda: not self.host.containers[stale]
         self.release.apply(TARGET)
@@ -338,25 +342,18 @@ class GenerationTests(unittest.TestCase):
                 patch.object(Release, "follow"), patch.object(Release, "prune"), patch.object(Release, "settle"):
             fresh.tick()
 
-    def test_after_a_cutover_a_rollback_does_not_wait_for_the_previous_version_to_read_the_ledger(self):
-        """The previous version cannot read a new generation's ledger: once a cutover is done, a failed release still
-        rolls back (and marks the version) instead of keeping its journal for the operator."""
+    def test_after_a_cutover_a_rollback_never_waits_for_the_previous_version_to_read_the_ledger(self):
+        """The previous version cannot read a new generation's ledger: a failed release still rolls back (and marks the
+        version), because the rollback reads neither the previous Web nor its Paper controller."""
         def cannot_read(name):
             if name == WEB + A:
                 raise RuntimeError("SCHEMA_MISMATCH")
 
         self.host.on_warm = cannot_read
-        self.host.fail = "observe"
-        self.where = {**self.where, "line": "v0.6"}
-        with self.assertRaisesRegex(RuntimeError, "SCHEMA_MISMATCH"):
-            self.release.apply(TARGET)  # control: without a cutover the rollback checks the previous Web
-        self.assertTrue(self.release.transaction.exists())
-        self.setUp()
-        self.host.on_warm = cannot_read
-        self.host.fail = "observe"
+        self.host.fail = "warm"
         self.where = {**self.where, "line": "v0.6"}
         self.cut_over()
-        with self.assertRaisesRegex(RuntimeError, "failed after switch"):
+        with self.assertRaisesRegex(RuntimeError, "bad candidate"):
             self.release.apply(TARGET)
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
         self.assertFalse(self.release.transaction.exists())
@@ -374,11 +371,11 @@ class GenerationTests(unittest.TestCase):
         """A journal left `done` would let a later release's rollback skip its checks of the previous version."""
         self.where = {**self.where, "line": "v0.6"}
         self.cut_over()
-        with patch.object(PaperRelease, "commit", side_effect=Crash()), self.assertRaises(Crash):
+        with patch.object(PaperRelease, "switch", side_effect=Crash()), self.assertRaises(Crash):
             self.release.apply(TARGET)
         self.assertEqual(self.host.disk, WEB + B)
         self.assertTrue((self.host.state / "generation.json").exists())
-        self.settled_tick()  # recovers Paper
+        self.settled_tick()  # rolls the release forward
         self.settled_tick()
         self.assertFalse((self.host.state / "generation.json").exists())
 
@@ -427,7 +424,6 @@ class HostConditionTests(unittest.TestCase):
     def rolled_back(self):
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
         self.assertFalse(self.release.transaction.exists())
-        self.assertFalse(self.release.paper().transaction.exists())
 
     def test_a_protected_container_that_restarts_during_the_release_waits_and_marks_nothing(self):
         def restarted(name=WEB + B):
@@ -435,17 +431,14 @@ class HostConditionTests(unittest.TestCase):
                 raise HostCondition("protected container changed during release: trade-ide-ledger-1",
                                     "protected container changed")
 
-        for phase in ("on_warm", "on_observe"):
-            with self.subTest(phase=phase):
-                self.setUp()
-                setattr(self.host, phase, restarted)
-                self.release.apply(TARGET)
-                self.rolled_back()
-                self.assertFalse(self.release.failed.exists(), "a host event is no verdict on the version")
-                self.assertEqual(list(self.release.waits), [f"wait:host:{B}:protected container changed"])
-                setattr(self.host, phase, None)
-                self.release.apply(TARGET)  # the next tick tries again
-                self.assertEqual(self.host.disk, WEB + B)
+        self.host.on_warm = restarted
+        self.release.apply(TARGET)
+        self.rolled_back()
+        self.assertFalse(self.release.failed.exists(), "a host event is no verdict on the version")
+        self.assertEqual(list(self.release.waits), [f"wait:host:{B}:protected container changed"])
+        self.host.on_warm = None
+        self.release.apply(TARGET)  # the next tick tries again
+        self.assertEqual(self.host.disk, WEB + B)
 
     def test_a_live_run_started_during_the_release_waits_and_marks_nothing(self):
         calls = []
@@ -466,7 +459,7 @@ class HostConditionTests(unittest.TestCase):
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:Live account admission unavailable"])
 
     def test_a_product_failure_still_marks_the_version_failed(self):
-        self.host.fail = "observe"
+        self.host.fail = "warm"
         with self.assertRaises(RuntimeError):
             self.release.apply(TARGET)
         self.rolled_back()
@@ -474,8 +467,10 @@ class HostConditionTests(unittest.TestCase):
         self.assertEqual(self.release.waits, {})
 
     def test_a_journal_found_at_the_start_of_a_tick_still_marks_the_version_failed(self):
-        with patch.object(Release, "clear", side_effect=Crash()), self.assertRaises(Crash):
+        self.host.fail = "crash"  # before the commit
+        with self.assertRaises(Crash):
             self.release.apply(TARGET)
+        self.host.fail = None
         self.release.recover()
         self.assertTrue((self.release.failed / B).exists(), "an interrupted release is not known to be the host's")
 
@@ -849,14 +844,10 @@ class PruneTests(unittest.TestCase):
 
     def test_open_transactions_block_pruning(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ("transaction.json", "paper-transaction.json"):
-                host = Mock(state=Path(directory))
-                release = Release(host, Mock())
-                path = Path(directory) / name
-                path.write_text("{}")
-                release.prune()
-                host.prune.assert_not_called()
-                path.unlink()
+            host = Mock(state=Path(directory))
+            (Path(directory) / "transaction.json").write_text("{}")
+            Release(host, Mock()).prune()
+            host.prune.assert_not_called()
 
 
 class SelectionTests(unittest.TestCase):
@@ -1014,30 +1005,6 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(answer=refused), self.assertRaises(RuntimeError):
                 host.health(WEB + B)
 
-    def test_observation_rechecks_after_the_potentially_slow_auth_probe(self):
-        host = DockerHost(Config(observe_seconds=0))
-        host.ensure_protected = Mock()
-        host.health = Mock()
-        host.auth_denied = Mock()
-        host.probe = Mock(return_value={"status": 200, "runs": []})
-        host.live_route = Mock(side_effect=[WEB + B, WEB + C])
-        with self.assertRaisesRegex(RuntimeError, "authentication probe"):
-            host.observe(WEB + B, {})
-
-    def test_observation_requires_existing_paper_data_to_keep_advancing(self):
-        host = DockerHost(Config(observe_seconds=0))
-        host.ensure_protected = Mock()
-        host.health = Mock()
-        host.auth_denied = Mock()
-        host.live_route = Mock(return_value=WEB + B)
-        before = {"status": 200, "runs": [{"id": 3, "state": "running", "last": 100}]}
-        host.probe = Mock(return_value=before)
-        with self.assertRaisesRegex(RuntimeError, "did not advance"):
-            host.observe(WEB + B, {})
-        host.probe = Mock(side_effect=[before, {"status": 200, "runs": [{"id": 3, "state": "running", "last": 101}]}])
-        host.observe(WEB + B, {})
-
-
 class RetryTests(unittest.TestCase):
     """Deleting a failed marker retries the revision: what the earlier attempt left must not refuse it."""
 
@@ -1115,7 +1082,6 @@ class FollowHost(WebHost):
         self.environments = []
         self.pulls = []  # whether each recreate let compose pull a third-party image
         self.on_recreate = {}  # container -> what its new container does once created
-        self.denied = 0  # public authentication probes
         self.definitions = []  # the versions whose compose files a follow read
         self.pulled = []
         self.runs = {"starting": 0, "runs": [{"id": 1, "state": "sealed", "containers": 0, "recovery": None}]}
@@ -1159,9 +1125,6 @@ class FollowHost(WebHost):
         if service in self.broken and image in self.broken:
             raise ReleaseRefusal("compose service did not start on its image: " + service,
                                              f"{service} did not start on its image")
-
-    def auth_denied(self):
-        self.denied += 1
 
     def probe(self, name, path, routed=False):
         assert (name, path, routed) == (WEB + A, "/api/paper/runs", True)
@@ -1443,7 +1406,6 @@ class DefinitionFollowTests(unittest.TestCase):
         self.assertEqual(self.host.recreated, [("oauth2", "oauth2-proxy", False), ("edge", "caddy", False)])
         self.assertEqual(self.host.pulls, [True, True], "an image the definition pins by digest")
         self.assertEqual(seen, [(paper_route(PAPER + A, "all"), [(WEB + A, True)])] * 2)
-        self.assertEqual(self.host.denied, 1, "the public boundary through edge and OAuth2 Proxy is read after")
         self.unfrozen()
         self.host.recreated.clear()
         self.release.follow(WEB + A)
@@ -1576,23 +1538,6 @@ class ReaderDiagnosisTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             host.health(WEB + A, routed=True)
         self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/lines: HTTP 503")
-
-    def test_the_authentication_probe_reads_execution_plane_paths_and_refuses_one_that_answers(self):
-        """S3: the release host runs no Agent, so the public boundary is probed on Paper, the line list and Live,
-        each of which must answer 401 without a login."""
-        host = DockerHost(Config(domain="trade.example.com"))
-        asked, answers = [], {}
-
-        def opened(request, timeout):
-            asked.append(request.full_url)
-            raise HTTPError(request.full_url, answers.get(request.full_url, 401), "", {}, io.BytesIO())
-
-        with patch("deploy.release_host.build_opener", return_value=Mock(open=opened)):
-            host.auth_denied()
-            self.assertEqual(asked, [f"https://trade.example.com{path}" for path in ("/api/paper/health", "/api/lines", "/api/live")])
-            answers["https://trade.example.com/api/lines"] = 403
-            with self.assertRaisesRegex(RuntimeError, "authentication boundary"):
-                host.auth_denied()
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):
         controller = PaperHost(Config(state=Path(tempfile.mkdtemp())))
