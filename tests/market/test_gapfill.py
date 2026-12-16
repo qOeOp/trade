@@ -240,7 +240,7 @@ class GapFillReadTests(unittest.TestCase):
 
     def quotes_of(self, batches, fill=None) -> list[tuple]:
         day = batches if fill is None else quotes.merged(batches, fill, 't')
-        return [tuple(row.values()) for found in quotes.derive(day, Decimal('0.00000001'), quotes.State(), 't', {})
+        return [tuple(row.values()) for found in quotes.derive(day, Decimal('0.00000001'), quotes.State(), 't')
                 for row in found.to_pylist()]
 
     def test_fill_rows_take_their_trade_id_place_and_their_break_is_accepted(self):
