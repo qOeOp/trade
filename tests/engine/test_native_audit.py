@@ -189,8 +189,8 @@ class NativeAuditTests(unittest.TestCase):
 
     def test_a_live_clock_counts_an_account_update_as_the_fill_it_follows_within_a_second(self):
         """Paper's Sandbox stamps the account update a fill causes after the fill (user 2026-11-12, option A): on a
-        live clock it counts as that fill's when it equals the fill's effect and lags at most a second; a replay's
-        clock keeps the exact-time rule."""
+        live clock it counts as that fill's when it equals the fill's effect and lags at most a second; a replay
+        reconciles no funding with the account (ceremony audit C1)."""
         def lagged(lag_ns, clock="live", **position):
             values = reports()
             values["positions"][0].update(position)
@@ -405,6 +405,19 @@ class NativeAuditTests(unittest.TestCase):
         value = self.check(values)
         self.assertFalse(value["passed"])
         self.assertEqual(codes(value), {"REPORT_FIELDS_MISSING"})
+
+    def test_a_research_replay_with_an_empty_account_report_is_still_refused(self):
+        """Ceremony audit C1 leaves out only the ledger reconciliation: with no account rows a replay's fill prices and
+        open equity cannot be checked, so an empty account report still refuses it on either clock."""
+        for clock in (None, "live"):
+            with self.subTest(clock=clock):
+                values = reports()
+                if clock:
+                    paper(values)
+                self.check(values)  # writes every report, then the account report keeps only its header
+                path = self.root / "account.csv"
+                path.write_text(path.read_text().splitlines()[0] + "\n")
+                self.assertIn("ACCOUNT_REPORT_INCONSISTENT", codes(audit(self.root)))
 
     def test_filled_status_requires_complete_quantity_but_canceled_partial_is_valid(self):
         values = paper(reports())

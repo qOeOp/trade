@@ -469,7 +469,8 @@ by the cutoff, do not substitute the requested deadline. Violations are
 orders already carry `reduce_only=True` and need no name-based exemption from this check.
 
 The auditor checks report identities, links, submission timing, entry membership, stop protection throughout the replay and reported
-account economics, the same way for every strategy. It first
+account economics, the same way for every strategy; the order, fill, position and account reports are reconciled with each
+other in Paper's seal audit (a live clock) only, not in a research replay (ceremony audit C1). It first
 reconciles the order event history with the orders and fills reports, then applies each timestamp's
 events together and reads, per strategy and instrument, the position and its stop coverage
 (`engine.protection`, each order's native status rebuilt from its events: a triggered stop no longer covers). A
@@ -495,7 +496,7 @@ than the account balance then is `STOP_BEYOND_ACCOUNT`: it protects nothing the 
 its opening order's side, and a nanosecond's opening fills apply before its reducing ones). A replay that ends
 with positions open must value exactly those in its last `exposures.csv.gz` rows, each unrealized PnL its notional
 less its quantity at the average open price, and its final equity is that balance plus their unrealized PnL
-(`OPEN_EQUITY_MISMATCH`). Funding stays reconciled to the account and not recomputed from rates: the engine settles
+(`OPEN_EQUITY_MISMATCH`). Funding stays reconciled to the account in Paper's seal audit and is not recomputed from rates: the engine settles
 it, and no measured run had a funding settlement at the stamp of a fill.
 
 In bars execution a limit-priced order's fills at one timestamp may not exceed four quarters of its bar's

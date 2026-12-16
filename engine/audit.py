@@ -1,4 +1,4 @@
-"""Audit native report integrity and reconcile reported economics for every native run.
+"""Audit native report integrity for every native run, and reconcile its reported economics in Paper's seal audit.
 
 Besides reconciling the reports, the audit replays the native order event history and refuses a
 run in which a position stays larger than its working reduce-only stop orders for more than one
@@ -779,7 +779,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
                                 "Events of one nanosecond are applied together; an uncovered interval of at most "
                                 "one one-minute execution bar is allowed",
                                 "Funding uses native reported adjustments; no rate-based settlement recalculation",
-                                "Per-timestamp funding reconciliation excludes timestamps with concurrent fills",
+                                "Per-timestamp funding reconciliation (live clock) excludes timestamps with concurrent fills",
                                 "Open positions' final value is the replay's own valuation (exposures), none on a live clock"],
             "findings": findings, "passed": not findings}
 
@@ -980,7 +980,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 or summary["winning_trades"] != sum(value > 0 for value in closed_pnl)):
             ledger(finding("SUMMARY_TOTALS_MISMATCH", "closed and winning position counts differ from the summary"))
         if not accounts:
-            ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))
+            findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))  # fill prices, equity
         else:
             for account in accounts:
                 balances = [_decimal(account[name]) for name in ("total", "locked", "free")]
