@@ -203,6 +203,9 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(maintain(self.root, self.run_id)["stop_reason"], "drawdown")
             with journal.open("ab") as stream:
                 stream.write(b'{"event":"par')
+            self.assertEqual(maintain(self.root, self.run_id)["stop_reason"], "drawdown", "its whole lines still say why")
+            with journal.open("ab") as stream:
+                stream.write(b"\n")
             result = maintain(self.root, self.run_id)
         self.assertEqual((result["state"], result["exit_code"], result["stop_reason"]), ("unresolved", 137, None))
 

@@ -133,6 +133,8 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
         return _Sample(path, source, data, cursor, "complete", observed, read_ns, lines, fills)
     except FileNotFoundError:
         return _Sample(path, source, None, None, "missing", None, read_ns)
+    except Cut:
+        return _Sample(path, source, None, None, "cut", None, read_ns)
     except (OSError, ValueError, UnicodeError, RecursionError):
         return _Sample(path, source, None, None, "invalid", None, read_ns)
 
@@ -246,10 +248,16 @@ def _ended(event_type, entity: dict, last_qty: Decimal | None, quantity: Decimal
     return last_qty is None or quantity is None or entity["filled"] >= quantity
 
 
+class Cut(ValueError):
+    """A journal's final line cut short (live.state.journal)."""
+
+
 def _row(line: bytes) -> dict:
     """One journal line: a complete JSON object with its event, run and observation time, else ValueError."""
-    if len(line) > MAX_BYTES or not line.endswith(b"\n"):
+    if len(line) > MAX_BYTES:
         raise ValueError
+    if not line.endswith(b"\n"):
+        raise Cut
     row = json.loads(line)
     if not (isinstance(row, dict) and isinstance(row.get("event"), str)
             and isinstance(row.get("run_id"), str) and _integer(row.get("observed_ns")) is not None):
@@ -555,7 +563,9 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
         stop = _stop_marker(directory / "out" / "STOP")
         host_read = str(time.time_ns())
         host = None
-        if all(sample.status not in {"invalid", "changed"} for sample in samples.values()):
+        # A native journal cut short leaves the host's own facts whole: they say the run is unresolved (#5455).
+        if all(sample.status not in {"invalid", "changed", *(() if name == "native" else ("cut",))}
+               for name, sample in samples.items()):
             with contextlib.suppress(LiveRefusal, OSError, ValueError, KeyError, TypeError):
                 host = runs.observe(root, run_id)
         native = _rows(samples["native"], run_id)
@@ -596,7 +606,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
             samples["custody"].status = "invalid"
         host_stable = (host is not None
                        and all(samples[name].status == "complete" for name in ("inputs", "lifecycle"))
-                       and all(samples[name].status in {"complete", "missing"} for name in ("custody", "native")))
+                       and samples["custody"].status in {"complete", "missing"}
+                       and samples["native"].status in {"complete", "missing", "cut"})
         host_view = {"state": _enum(host.get("state"), HOST_STATES) if host_stable and host is not None else None,
                      "mode": _enum(host.get("mode"), MODES) if host else None,
                      "account_owned": None, "exit_code": host.get("exit_code") if host and

@@ -501,6 +501,20 @@ class LiveTests(unittest.TestCase):
                 session.event("connecting")
         self.assertTrue(session.stopping)
 
+    def test_nothing_is_written_behind_a_line_a_full_disk_cut_short(self):
+        """Space that returns must not glue the next event onto the cut line: the host could never read it (#5455)."""
+        session = live.Session(self.manifest, self.output, "run", account_verified=True)
+        session.event("connecting")
+        journal = self.output / "events.jsonl"
+        with journal.open("ab") as stream:
+            stream.write(b'{"event":"par')
+        before = journal.read_bytes()
+        self.assertFalse(session.event("unresolved", strict=False))
+        with self.assertRaisesRegex(LiveRefusal, "LIVE_JOURNAL_UNAVAILABLE"):
+            session.event("stopping")
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertTrue(session.journal_failed and session.stopping)
+
     def test_source_report_cannot_clear_native_stop_rejection(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         source = mock.Mock()

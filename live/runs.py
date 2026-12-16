@@ -106,7 +106,7 @@ def _flat(directory: Path, run_id: str) -> str | None:
     launch = latest_launch(directory)
     if launch is None:
         return None
-    return next((FLAT[row["event"]] for row in state.events(directory / "out" / "events.jsonl")
+    return next((FLAT[row["event"]] for row in state.journal(directory / "out" / "events.jsonl")[0]
                  if row.get("event") in FLAT and row.get("run_id") == run_id
                  and row.get("observed_ns", 0) >= launch["observed_ns"]), None)
 
@@ -114,9 +114,12 @@ def _flat(directory: Path, run_id: str) -> str | None:
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:
     """The latest start was a run that armed and ended in no ending event, no stop was asked for (or a stop that ends
     the run was begun, of any reason, which the start again finishes: issue 4213), and its runner (`actual`, the
-    inspected container, when there is one) did not end by its own failure or refusal."""
+    inspected container, when there is one) did not end by its own failure or refusal. A run whose native journal was
+    cut short is never interrupted: the cut line may have been its end, so it only reconciles (#5455)."""
     if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json") \
             or os.path.lexists(directory / "out" / "STOP") and stop_reason(directory, begun_stop) is None:
+        return False
+    if state.was_cut(directory / "out" / "events.jsonl", launch):
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
@@ -178,7 +181,7 @@ def _never_armed(root: Path, run_id: str, directory: Path, manifest: dict) -> bo
                 return False
     output = directory / "out"
     return (not os.path.lexists(output / "armed.json")
-            and not any(row.get("event") == "connecting" for row in state.events(output / "events.jsonl")))
+            and not any(row.get("event") == "connecting" for row in state.journal(output / "events.jsonl")[0]))
 
 
 def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
@@ -629,6 +632,8 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")
     if mode != "reconcile":
         key.require_limits(credentials, manifest["config"]["environment"])
+    if latest:
+        state.set_cut_aside(directory / "out" / "events.jsonl", latest)  # the next event must start its own line
     _recycle_others(root, run_id)
     if mode != "preflight" and active_run(root) is None:
         state.append(root / "account.jsonl", "reserved", run_id)
@@ -698,7 +703,7 @@ def stop_reason(directory: Path, reason=first_stop) -> str | None:
     if identity is not None and found is not None and found[0] == identity:
         return found[1]
     try:
-        rows = state.events(path)
+        rows, _ = state.journal(path)
     except LiveRefusal:
         return None
     result = reason(rows)
