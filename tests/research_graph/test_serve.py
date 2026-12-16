@@ -847,6 +847,13 @@ class HttpTests(unittest.TestCase):
         yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
         self.assertEqual(self.hub.product.read_local, [yesterday])
 
+    def test_the_history_page_is_the_users_view_so_it_reads_the_holdout(self):
+        product = serve.Product.__new__(serve.Product)
+        product.ledger, product.market = "research", None
+        with mock.patch.object(serve.Product, "run", return_value={}) as run:
+            product.history("a" * 32, b"")
+        self.assertEqual(run.call_args.args[:3], ("research", "history", "--holdout"))
+
     def test_the_market_directory_contracts_are_market_coverage_data_bounds_of_the_day_s_members(self):
         product = serve.Product.__new__(serve.Product)
         product.market = None
