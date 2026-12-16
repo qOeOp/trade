@@ -5,12 +5,13 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 
 from .generation import JOURNAL
 from .live_configuration import ROOT
-from .release_host import FOLLOWERS, NOTICE_TEXT, durable_json
+from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT, durable_json
 from .telegram import RETRIED, Failure, settings, telegram
 
 
@@ -27,7 +28,9 @@ ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duratio
 # is up but its data stopped or never started (the Paper page says so after two minutes); half an hour leaves a host
 # restart or a release's switch room to catch up.
 STALLED_NS = 1800 * 10**9
-LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
+LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish and Paper's backup every 5 minutes: six retries have failed
+# Free disk space: told below LOW, and again only after it was back above CLEAR, so a disk at the limit is one notice.
+LOW_BYTES, CLEAR_BYTES = 10 * 2**30, 15 * 2**30
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
 # Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
 WEB_HEALTH = (("/api/live", "The Live control"), ("/api/paper/health", "The Paper controller"))
@@ -46,7 +49,8 @@ class Notices:
     boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
     runner exit, a stop the user did not ask for); a research ledger whose publish has failed
     for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
-    data generation, whose line's ledger replaced main); a compose service that does not follow the
+    data generation, whose line's ledger replaced main); a Paper database whose backup has failed as long; a host disk
+    with little free space; a compose service that does not follow the
     active version (deploy/services.py `drift`); and, once per version, the routed version against its admitted
     record (deploy/services.py `settled`).
 
@@ -54,7 +58,13 @@ class Notices:
     is sent when it first appears and again only after it has cleared. Without a saved token nothing is sent
     and nothing is marked sent. Sending never raises into the tick. Each new fact's text is also printed with its
     outcome to the tick's log (`journalctl -u trade-release.service`), since notices.json keeps only the keys.
+
+    A tick that cannot save what it sends (a full disk) would send it again every tick. It sends one message with
+    everything new instead, and the ticks after it only log until the record can be saved: the record set aside under
+    HELD says that message went out, since a rename needs no free space.
     """
+
+    HELD = "notices.held.json"
 
     def __init__(self, state: Path, call=telegram, log=lambda line: print(line, flush=True), now=time.time_ns):
         self.state, self.call, self.log, self.now = state, call, log, now
@@ -115,6 +125,7 @@ class Notices:
                         f"The {service} container has restarted {restarts} times since it was created; the next "
                         f"notice comes at {2 * step}.")
             self.observe("services", services)
+            self.observe("backup", self.backup(condition(LEDGER)))
         except Exception:
             pass  # unknown this tick: what was sent stays sent
         try:
@@ -190,6 +201,30 @@ class Notices:
         except Exception:
             pass
 
+    def backup(self, ledger: dict | None) -> dict[str, str]:
+        """The Paper backup's delay, which the ledger service's health check prints (ledger/service.py check). One not
+        up for LEDGER_LAG_SECONDS yet has not had its retries: the delay may be the time it was down."""
+        if ledger is None:
+            return {}  # not deployed on this host
+        behind = json.loads(ledger["output"])["paper_backup_behind_seconds"]  # no such answer: unknown this tick
+        up = self.now() / 10**9 - datetime.fromisoformat(ledger["started"][:19] + "+00:00").timestamp()
+        if type(behind) is not int or min(behind, up) < LEDGER_LAG_SECONDS:
+            return {}
+        return {"backup:paper": f"The Paper database has not been backed up for {behind // 60} minutes: its sync keeps "
+                                "failing. That backup is the only copy of the Paper runs; see docker logs "
+                                f"{LEDGER}."}
+
+    def space(self, *paths: Path) -> None:
+        """Free space on the disks that hold `paths`."""
+        with contextlib.suppress(Exception):  # unknown this tick: what was sent stays sent
+            told, low = self._record()[0].get("disk", []), {}
+            for path in {path.stat().st_dev: path for path in reversed(paths)}.values():
+                key, free = f"disk:{path}", shutil.disk_usage(path).free
+                if free < (CLEAR_BYTES if key in told else LOW_BYTES):
+                    low[key] = (f"The host's disk that holds {path} has {free / 2**30:.1f} GiB free. Once it is full, "
+                                "Live and Paper runs stop and the ledger refuses writes.")
+            self.observe("disk", low)
+
     def archiving(self) -> bool:
         """Whether a cutover's journal is at its archive steps (deploy/generation.py Generation.step): it stopped the
         ledger and market import itself, and the next tick starts them; one that cannot start them fails that tick,
@@ -225,14 +260,44 @@ class Notices:
     def _token(self) -> tuple[str, int] | None:
         return settings(self.state / ROOT / "notify")  # None until a Live page saves one
 
+    def _record(self) -> tuple[dict, bool]:
+        """What was sent, by kind, and whether the message that it can no longer be saved went out."""
+        for name, held in (("notices.json", False), (self.HELD, True)):
+            with contextlib.suppress(FileNotFoundError):
+                return json.loads((self.state / name).read_text()), held
+        return {}, False
+
+    def _unsaved(self, held: bool, new: list[tuple[str, str, str]], error: OSError) -> None:
+        """The one message of a host that cannot save its record (see the class)."""
+        texts = [text for _, _, text in new]
+        print(f"Failure notices cannot be saved ({type(error).__name__}), so they are not sent: "
+              f"{json.dumps(texts, ensure_ascii=False)}", file=sys.stderr, flush=True)
+        found = None if held else self._token()
+        if found is None:
+            return
+        path, aside = self.state / "notices.json", self.state / self.HELD
+        path.rename(aside)  # first: what cannot be remembered is not sent
+        try:
+            self.call(found[0], "sendMessage", {"chat_id": found[1], "text": "\n".join((
+                "The host cannot save which failure notices it sent (is its disk full?). Until it can, new ones are only "
+                "in journalctl -u trade-release.service. New now:", *texts))[:4000]})
+        except Failure:
+            aside.rename(path)  # tried again next tick
+
     def _send(self) -> None:
         path = self.state / "notices.json"
-        record = json.loads(path.read_text()) if path.exists() else {}
+        record, held = self._record()
         sent = {kind: set(keys) for kind, keys in record.items()}
         for kind, facts in self.found.items():
             sent[kind] = sent.get(kind, set()) & set(facts)  # a cleared fact may be sent again
         new = [(kind, key, text) for kind, facts in self.found.items()
                for key, text in facts.items() if key not in sent[kind]]
+        if new or held or not path.exists():
+            try:
+                durable_json(path, record, mode=0o600)  # can what is sent now be saved?
+            except OSError as error:
+                return self._unsaved(held, new, error)
+            (self.state / self.HELD).unlink(missing_ok=True)
         found = self._token() if new else None
         waiting = None  # a failure worth retrying: it and every later fact wait for the next tick, in order
         for kind, key, text in new:

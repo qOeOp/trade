@@ -281,12 +281,16 @@ at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps,
 starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
 failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while the admitted
 version, of another line than the routed one, waits for its new data generation, for Live included, since `main` then
-holds the new line's ledger and the old line's mirror has no writes of its own to publish). On each tick that
+holds the new line's ledger and the old line's mirror has no writes of its own to publish); a Paper database whose
+backup has failed for 30 minutes (the ledger service's health check prints the delay); and a disk of `TRADE_DATA` or
+of the release state with less than 10 GiB free (again only after it was back above 15 GiB). On each tick that
 releases nothing it also compares the host with the routed version's admitted record: its Web, Paper
 controller and Live control by revision label, image digest and route, and each running compose service by that
 version's definition. One notice per version says `vX.Y.Z live: N/N services on <revision>` with the Web revisions
 kept for a return by hand, what that tick cleaned and the `failed/` markers, or names each part that differs. Each
-is sent once while it lasts and again only after it cleared; `/var/lib/trade-release/notices.json` records what was sent. It reads the token file under `LIVE_ROOT`;
+is sent once while it lasts and again only after it cleared; `/var/lib/trade-release/notices.json` records what was sent.
+While that file cannot be saved (a full disk), one message says so with what is new, and later notices are only in the
+tick's log until it can. It reads the token file under `LIVE_ROOT`;
 without a saved token nothing is sent.
 
 ## Installing a host

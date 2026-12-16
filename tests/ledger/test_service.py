@@ -174,8 +174,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(
             (self.service_root / "home" / ".dolt" / "creds" / "k1.jwk").read_bytes(), b'{"key": "fixture"}')
         with db.read_as_of(ledger) as conn:
-            self.assertEqual(service.check(ledger), {"action": "check", "running": True,
-                                                     "ledger_commit": conn.resolved_commit})
+            checked = service.check(ledger)
+            self.assertIsInstance(checked.pop("paper_backup_behind_seconds"), int)
+            self.assertEqual(checked, {"action": "check", "running": True, "ledger_commit": conn.resolved_commit})
         self.assertEqual(server.start_service(self.service_root)["pid"], None, "the host only waits for it")
         self.assertEqual(refused(server.stop_service, self.service_root).code, "SERVICE_MANAGED")
         self.assertIsNone(process.poll(), "and never stops it")
@@ -585,14 +586,20 @@ class RunTests(unittest.TestCase):
 
         service._back_up_paper(synced)
         self.assertEqual(admin.backup_head(target), head())
+        self.assertEqual(service.paper_backup_behind(), 0)
         conn = server.connect_root(config, database="paper")
         with conn.cursor() as cursor:
-            cursor.execute("CALL DOLT_COMMIT('--allow-empty', '-m', 'a stop')")
+            cursor.execute("CALL DOLT_COMMIT('--allow-empty', '--date', %s, '-m', 'a stop')",
+                           (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600)),))
         conn.close()
         self.assertNotEqual(admin.backup_head(target), head())
+        # #5459: every round since this commit, an hour ago, failed; the last sync was an hour before it.
+        os.utime(target / "manifest", (time.time() - 7200,) * 2)
+        self.assertAlmostEqual(service.paper_backup_behind(), 3600, delta=300)
         with patch.object(admin, "sync_backup", wraps=admin.sync_backup) as syncing:
             service._back_up_paper(synced)
             self.assertEqual(admin.backup_head(target), head(), "the moved head is copied")
+            self.assertEqual(service.paper_backup_behind(), 0, "a sync writes the manifest anew")
             service._back_up_paper(synced)
         self.assertEqual(syncing.call_count, 1, "an unchanged head is not synced again")
 

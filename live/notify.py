@@ -613,6 +613,10 @@ def _why(exc: Failure) -> str:
     return {"network": "Telegram could not be reached", "response": "Telegram's answer could not be read"}[exc.code]
 
 
+# Keys sent whose save failed (a full disk): not sent again by this control, and saved with the next save that works.
+_UNSAVED: set[str] = set()
+
+
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
          save: Callable[[], None], stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> None:
     """Send what is new, strictly in order, saving after each change. A failure ends the tick; it is retried later.
@@ -623,7 +627,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     """
     before = copy.deepcopy(record)
     moment = utc(now)
-    done = set(record["done"])
+    done = set(record["done"]) | _UNSAVED
     today = DAILY + native_reports.utc_day(now)
     candidates = [pair for run in facts for pair in messages(run)]
     if not any(key.startswith(DAILY) for key in done):
@@ -653,6 +657,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 if exc.status is not None and 400 <= exc.status < 500 and exc.status not in RETRIED:
                     log(f"Telegram notice refused at {moment} ({_why(exc)}); it is dropped, not tried again: {said}")
                     done.add(key)  # Telegram refused this message: retrying cannot deliver it
+                    _UNSAVED.add(key)
                     record["dropped"] += 1
                     record["attempts"].pop(key, None)
                 else:
@@ -663,13 +668,16 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                         f"(attempt {count}): {said}")
                 record["done"] = sorted(done)
                 save()
+                _UNSAVED.clear()
                 break
             log(f"Telegram notice sent at {moment}: {said}")
             sent += 1
             done.add(key)
+            _UNSAVED.add(key)
             record["attempts"].pop(key, None)
             record.update(done=sorted(done), last_sent_ns=now, last_error=None)
             save()
+            _UNSAVED.clear()
         live = {key for key, _ in candidates} | {today}
         record["attempts"] = {key: value for key, value in record["attempts"].items() if key in live}
     # Only the newest summary key is needed to know the day is done.
@@ -693,6 +701,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     record["done"] = sorted(done)
     if record != before:
         save()
+    _UNSAVED.clear()
 
 
 def tick(config: configuration.Configuration, *, call: Call = telegram, now: int | None = None,

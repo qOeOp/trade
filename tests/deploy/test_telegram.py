@@ -4,6 +4,7 @@ Every Telegram call is injected; no test reaches the network or Docker.
 """
 
 import contextlib
+from datetime import UTC, datetime
 import http.client
 import io
 import json
@@ -306,6 +307,61 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(refusing.calls), 1)
         self.assertIn("ledger:behind refused by Telegram (http_4xx): ", self.logged[-1])
         self.assertEqual(len(self.logged), 5, "a fact marked sent is not logged again")
+
+    def test_a_host_that_cannot_save_what_it_sends_says_so_once(self):
+        """#5458: with the disk full, every tick sent the same notices again."""
+        self.tick()
+        full = patch.object(notices_module, "durable_json", side_effect=OSError(28, "No space left on device"))
+        with full:
+            self.tick(router_changed(), call=Telegram([telegram.Failure("network")]))  # not delivered: said next tick
+            for _ in range(3):
+                stderr = self.tick(router_changed())
+            self.tick(router_changed(), [{"id": 7, "candidate": "rsi2@3", "recovery": "PAPER_FAILED"}])
+        self.assertIn("Failure notices cannot be saved (OSError)", stderr)
+        self.assertEqual(len(self.call.texts()), 1)
+        self.assertIn("The host cannot save which failure notices it sent", self.call.texts()[0])
+        self.assertIn("Release tick failed on the host: router identity changed", self.call.texts()[0])
+        self.tick(router_changed())  # saved again: what was held is sent, once
+        self.tick(router_changed())
+        self.assertEqual(len(self.call.texts()), 2)
+        self.assertEqual([path.name for path in self.state.glob("notices*")], ["notices.json"])
+        with full:
+            self.tick()
+            self.tick(web={})
+        self.assertEqual(len(self.call.texts()), 3, "a second full disk is said again")
+
+    def test_low_disk_space_is_sent_once_until_there_is_room_again(self):
+        free = {}
+        def tick(gib):
+            free["value"] = gib * 2**30
+            notices = notices_module.Notices(self.state, self.call, self.logged.append)
+            with patch.object(notices_module.shutil, "disk_usage", lambda path: Mock(free=free["value"])):
+                notices.space(self.root, self.state)  # one disk: one notice
+            notices.send()
+        for gib in (40, 9, 11, 9, 14):
+            tick(gib)
+        self.assertEqual(self.call.texts(), [
+            f"The host's disk that holds {self.root} has 9.0 GiB free. Once it is full, Live and Paper runs stop and "
+            "the ledger refuses writes."])
+        tick(16)
+        tick(9)
+        self.assertEqual(len(self.call.texts()), 2)
+
+    def test_a_paper_backup_behind_for_half_an_hour_is_sent_once_and_never_for_the_time_the_service_was_down(self):
+        def tick(behind, up=86400, output=None):
+            started = datetime.fromtimestamp(NOW / 10**9 - up, UTC).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+            self.tick(services={"trade-ide-ledger-1": {
+                "running": True, "health": "healthy", "oom": False, "restarts": 0, "started": started,
+                "output": json.dumps({"paper_backup_behind_seconds": behind}) if output is None else output}})
+        for behind, up in ((0, 86400), (None, 86400), (1700, 86400), (7200, 120)):
+            tick(behind, up)
+        self.assertEqual(self.call.texts(), [])
+        tick(3600)
+        tick(0, output="")  # a check that printed nothing: unknown, nothing clears
+        tick(3700)
+        self.assertEqual(self.call.texts(), [
+            "The Paper database has not been backed up for 60 minutes: its sync keeps failing. That backup is the only "
+            "copy of the Paper runs; see docker logs trade-ide-ledger-1."])
 
     def test_a_rate_limited_server_failed_or_token_refused_notice_is_retried_next_tick(self):
         # #5021: a revoked token or a blocked chat is settled by a new save on the Live page.
