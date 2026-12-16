@@ -13,7 +13,8 @@ semantic fingerprint (their bytes stay a working copy the ingest checks against;
 fingerprint). `read_capture` reads it back with every hash checked; `precheck_rows` gives the table row
 counts a complete precheck capture fingerprints. A trial is sealed once. A capture keeps the head and tail
 of an output log over `LOG_LIMIT` and the first `FINDINGS_KEPT` findings of its audit result, so a replay's
-capture stays inside its limit (ceremony audit C2); a capture still over it is refused and writes nothing.
+capture stays inside its limit (ceremony audit C2); a capture still over it is refused and writes nothing
+itself (a research or history replay then stores an invalid run, `ledger.trials.ingest_capture_refusal`).
 """
 
 from __future__ import annotations
@@ -501,7 +502,7 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
                  table_hashes: bool = False) -> dict:
     """Seal the stages, outcome and files the working directory holds, in one write. A bounded log or audit result
     (`_bounded`) replaces its file in the working directory once the size is checked (`_keep_bounded`);
-    a trial that already has a run (a capture refused for size before ceremony audit C2) is refused.
+    a trial that already has a run (its capture was refused for size) is refused.
 
     `stages` {native: {state, exit_code}, audit and fingerprint: same or None (did not run)}, as the
     process record holds them;

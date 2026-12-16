@@ -326,8 +326,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     interrupted, so the trial stays retryable; a SIGKILL, which no handler sees (a host's Stop of the process
     group), is stopped and sealed the same way by replay.watchdog once this process has ended. A capture keeps
     the head and tail of an oversized log and the first findings of an oversized audit result; a research or
-    history capture still over its limit is stored as an invalid run before the refusal is raised. Each stage's
-    memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY).
+    history capture still over its limit is stored as an invalid run before the refusal (or the replay's own
+    failure) is raised. Each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY).
     """
     workdir = Path(workdir)
     layout = LAYOUT

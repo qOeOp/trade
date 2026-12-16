@@ -826,7 +826,8 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
-        self.assertEqual(self.rows("SELECT status FROM run WHERE trial_id = %s", (trial_id,)), [("invalid",)])
+        (status, reasons), = self.rows("SELECT status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
+        self.assertEqual((status, codes(db.json_column(reasons))), ("invalid", ["EXECUTION_CAPTURE_LIMIT"]))
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),
