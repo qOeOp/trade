@@ -776,20 +776,42 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual((stored["status"], sorted(codes(stored["failure_reasons"]))),
                          ("invalid", ["RUNNER_INTEGRITY_FAILED", "RUNTIME_FAILURE_RECORDED"]))
 
-    def test_a_capture_refused_for_size_writes_nothing_and_the_same_replay_takes_its_trial_up(self):
-        """Ceremony audit C2: a capture still over its limit is refused, writes no run, and spends no grid point."""
+    def test_a_capture_refused_for_size_spends_the_point_as_an_invalid_run(self):
+        """Ceremony audit C2: a capture still over its limit once bounded is an invalid run with no evidence of it."""
         self.world.scenario = {"audit_passed": False, "findings": ["lookahead"]}
-        with self.keeps_directory(), patch.object(execution, "CAPTURE_LIMIT", 64):
-            self.assertEqual(refused(lambda: self.run_ref(self.refs[7])).code, "EXECUTION_CAPTURE_LIMIT")
-        (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM run WHERE trial_id = %s", (trial_id,)), [(0,)])
-        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
-        shutil.rmtree(self.workdir(trial_id))
-        stored = self.run_ref(self.refs[7])
-        self.assertEqual((stored["trial_id"], stored["status"]), (trial_id, "invalid"))
+        sealing = trials.ingest_capture_refusal
 
-    def test_a_killed_replay_whose_capture_is_refused_for_size_is_left_unsealed_by_its_watch(self):
-        """#5183, ceremony audit C2: the watch's seal refused for size writes nothing, as the replay's own does."""
+        def then_another_write(*args, **kwargs):
+            found = sealing(*args, **kwargs)
+            self.world.publish("after-the-refusal", parent=None)  # a later commit does not become the run's (#4968)
+            return found
+
+        with self.keeps_directory("replay directory kept for diagnosis (capture refused for size): "), \
+                patch.object(execution, "CAPTURE_LIMIT", 64), \
+                patch.object(trials, "ingest_capture_refusal", then_another_write):
+            stored = self.run_ref(self.refs[7])
+        self.assertEqual((stored["status"], codes(stored["failure_reasons"])), ("invalid", ["EXECUTION_CAPTURE_LIMIT"]))
+        with db.read_as_of(self.world.profile) as conn:
+            self.assertNotEqual(db.head_commit(conn), stored["ledger_commit"])
+        with db.read_as_of(self.world.profile, stored["ledger_commit"]) as conn:
+            self.assertEqual(conn.rows("SELECT status FROM run WHERE trial_id = %s", (stored["trial_id"],)),
+                             [("invalid",)])
+        trial_id = stored["trial_id"]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM evidence WHERE bundle LIKE %s", (f"trial-{trial_id}-%",)),
+                         self.rows("SELECT COUNT(*) FROM evidence WHERE bundle = %s", (f"trial-{trial_id}-start",)))
+        workdir = self.workdir(trial_id)
+        recorded = json.loads((workdir / execution.PROCESS).read_text())
+        with db.connect(self.world.profile, "writer") as conn:
+            self.assertEqual(refused(lambda: execution.seal_capture(
+                conn, trial_id, workdir, recorded["stages"], {"kind": "completed", "detail": None})).code,
+                "RUN_ALREADY_INGESTED")
+        self.assertEqual(refused(lambda: self.ingest(trial_id)).code, "RUN_ALREADY_INGESTED")
+        self.assertEqual(refused(lambda: self.run_ref(self.refs[7])).code, "GRID_ALREADY_ATTEMPTED")
+        shutil.rmtree(workdir)
+
+    def test_a_killed_replay_whose_capture_is_refused_for_size_is_spent_by_its_watch(self):
+        """#5183: the watch stores a capture refused for size as an invalid run, as the replay's own seal does."""
         def watch(*args):
             return lambda: None
 
@@ -804,8 +826,7 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM run WHERE trial_id = %s", (trial_id,)), [(0,)])
-        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertEqual(self.rows("SELECT status FROM run WHERE trial_id = %s", (trial_id,)), [("invalid",)])
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),

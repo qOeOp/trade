@@ -1,5 +1,5 @@
 """Trials (`ledger.open_trial`) and the sealed runs of research and history trials (`ledger.ingest_run`,
-`ledger.reseal_reading`).
+`ledger.ingest_capture_refusal`, `ledger.reseal_reading`).
 
 Every replay writes one trial row before its container starts: purpose, the executed source's content
 hash, the pinned runtime image, its line and registration, and the execution identity read from the
@@ -412,3 +412,22 @@ def run_record(row: Mapping) -> dict:
     reasons = row["failure_reasons"]
     return {"trial_id": row["trial_id"], "status": row["status"],
             "failure_reasons": (db.json_column(reasons)) or []}
+
+
+def ingest_capture_refusal(conn: db.LedgerConnection, trial_id: int, message: str) -> dict:
+    """Store a sealed replay (research or history) whose capture was refused for size, even bounded, as an invalid
+    run (failure reason EXECUTION_CAPTURE_LIMIT), so its trial is spent and the attempt stays on record. Nothing of
+    its working directory is stored (ceremony audit C2, owner's choice 2026-12-16)."""
+    _run_trial(conn, trial_id, require_new=False)
+    reasons = [problems.reason("EXECUTION_CAPTURE_LIMIT", message)]
+    payload = {"trial_id": trial_id, "status": "invalid", "failure_reasons": reasons}
+
+    def insert(c, op_id):
+        _run_trial(c, trial_id, require_new=True)
+        c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, NULL, %s)",
+               (trial_id, db.canonical_json(reasons), op_id))
+        return {"trial_id": trial_id, "status": "invalid", "failure_reasons": reasons}
+
+    written = db.write(conn, "ingest_capture_refusal", payload, "run", insert, lambda c, row: run_record(row),
+                       attempts=db.WRITE_ATTEMPTS)
+    return {**written["record"], "ledger_commit": written["commit"]}

@@ -250,8 +250,7 @@ class _Exports:
 # memory, reports missing) shows none of them, whatever its outcome reads, and may end otherwise next time.
 JUDGED = frozenset({"AUDIT_FINDINGS", "RUNTIME_FAILURE_RECORDED", "RUNNER_REFUSED"})
 # Failure reasons of a replay that did not run to its end or whose inputs moved under it (interrupted, a host
-# failure, a capture refused for size before ceremony audit C2, inputs changed): what the same inputs, image and
-# configuration may not repeat.
+# failure, a capture refused for size, inputs changed): what the same inputs, image and configuration may not repeat.
 UNSETTLED = frozenset({"EXECUTION_NOT_COMPLETED", "EXECUTION_CAPTURE_LIMIT", "NATIVE_NOT_EXITED", "INPUTS_CHANGED"})
 
 

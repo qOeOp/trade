@@ -325,9 +325,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     An interrupt (SIGINT, or SIGTERM from a host restart or `kill`) stops the running container and is sealed as
     interrupted, so the trial stays retryable; a SIGKILL, which no handler sees (a host's Stop of the process
     group), is stopped and sealed the same way by replay.watchdog once this process has ended. A capture keeps
-    the head and tail of an oversized log and the first findings of an oversized audit result; one still over its
-    limit is refused and writes nothing, so the trial stays unsealed. Each stage's memory limit is `memory` bytes
-    (default runtime.container.STAGE_MEMORY).
+    the head and tail of an oversized log and the first findings of an oversized audit result; a research or
+    history capture still over its limit is stored as an invalid run before the refusal is raised. Each stage's
+    memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY).
     """
     workdir = Path(workdir)
     layout = LAYOUT
@@ -382,6 +382,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
                 with db.connect(ledger, "writer") as conn:
                     execution.seal_capture(conn, trial_id, workdir, stages, outcome, table_hashes=table_hashes)
             except Refusal as refusal:
+                if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+                    with db.connect(ledger, "writer") as conn:
+                        trials.ingest_capture_refusal(conn, trial_id, refusal.message)
                 if not failed:
                     raise
                 print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
@@ -600,7 +603,16 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             purpose, binder = "history", lines.HistoryBinder(history)
         trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                              runner_argv, runner["window"], binder)
-        execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory)
+        try:
+            execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory)
+        except Refusal as exc:
+            if exc.code != "EXECUTION_CAPTURE_LIMIT":
+                raise
+            with db.connect(ledger, "writer") as conn:  # execute stored the invalid run before it raised
+                stored = trials.ingest_capture_refusal(conn, trial_id, exc.message)
+            print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
+            return {"trial_id": trial_id, "image_ref": identity["image_ref"], "status": stored["status"],
+                    "failure_reasons": stored["failure_reasons"], "ledger_commit": stored["ledger_commit"]}
         host = []
         if (registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"]
                 != inputs["export_bytes_sha256"]):  # since market_inputs wrote it, however long a history test held it

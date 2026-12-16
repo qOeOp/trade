@@ -516,7 +516,7 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
                      expected="stages {native, audit, fingerprint} of {state: started|exited, exit_code}; outcome "
                               "kind " + "|".join(OUTCOMES))
     bundle = f"trial-{trial_id}-capture"
-    if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):  # a capture refused for size before C2
+    if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):  # a capture refused for size is spent as a run
         raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run; its capture stays missing",
                      missing=(str(trial_id),))
     workdir = Path(workdir)
