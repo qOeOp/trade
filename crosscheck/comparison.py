@@ -398,9 +398,10 @@ CLOCK_NS = 30 * MINUTE_NS  # a bar's clock lead is read from the kline events wr
 
 def clock_leads(written: Mapping[int, int], closes: Iterable[int]) -> dict[int, int]:
     """{close: ns the run's clock was ahead of Binance's at least} (#5460). `written`: {close: the least wall_ns − E of
-    its kline_events rows}. The side connection reads E apart from the source's own, so a source whose bars come late
-    does not move it: a row is written at the clock's lead, plus its transit, plus ROW_NS at most. The least of the
-    rows around a bar, less ROW_NS, is that lead's lower bound; with a right clock it is 0."""
+    its kline_events rows}. The side connection reads E apart from the source's own, so a source whose bars alone come
+    late does not move it: a row is written at the clock's lead, plus its transit, plus ROW_NS at most. The least of
+    the rows around a bar, less ROW_NS, is taken as that lead; with a right clock it is 0. A delay of both connections
+    (the run's proxy) in every row around the bar reads as a lead too: a difference then goes unexplained, not hidden."""
     at = sorted(written)
     return {close: max(0, min((written[row] for row in at[bisect_left(at, close - CLOCK_NS):bisect_right(at, close + CLOCK_NS)]),
                               default=0) - ROW_NS) for close in closes}
