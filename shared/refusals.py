@@ -234,9 +234,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "INTERPRETATION_REQUIRED": ("Add an interpretation with `judgment add --kind interpretation` about the trials "
                                 "the message lists.",),
     "REVIEW_DUE": ("Run `research status` and read its `comparison` table.",
-                   "Write a `recommendation` judgment naming every one of that table's `candidates` (`judgment add "
-                   "--kind recommendation --based-on COMMIT`), and a `priority` judgment for the next steps; the "
-                   "recommendation clears the stop."),
+                   "Write a `recommendation` judgment naming the recommended candidate (`judgment add --kind "
+                   "recommendation --based-on COMMIT`; when it stands, one sentence citing the previous one is "
+                   "enough), and a `priority` judgment for the next steps; the recommendation clears the stop."),
     # Comparability (registration/comparability.py)
     "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),
     "COMPARABILITY_MISMATCH": ("Choose a comparable control, or replay the control under the new execution "

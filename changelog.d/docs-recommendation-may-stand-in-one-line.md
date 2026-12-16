@@ -1,0 +1,1 @@
+- Research rounds: at `REVIEW_DUE`, a recommendation whose recommended candidate stands, with no changed candidate overtaking it, may be one sentence (`Unchanged since judgment N:` and why); the `REVIEW_DUE` remedy no longer asks to name every candidate of the comparison table (ceremony audit B2, #PR).

@@ -30,7 +30,8 @@ subject is the recommended candidate, and its body weighs the recommended candid
 or availability changed since the previous recommendation (at the first, every one in `candidates` and each
 other line's run the table marks non_dominated) on these readings, naming measures and trials but
 never their numbers, which your message to the user gives under the reports' names; it cites the previous recommendation for
-the rest instead of restating it. Among candidates that differ only in constants
+the rest instead of restating it. When the recommended candidate stays and no changed candidate
+overtakes it, one sentence is the whole body: `Unchanged since judgment N:` and why it still stands. Among candidates that differ only in constants
 and that their comparisons leave undistinguished, recommend one whose neighbours on each changed
 constant also hold up, not the highest reading, and give the neighbours' range of Sharpe and annual
 return beside it in your message, not the body. Among any candidates their comparisons, and for
