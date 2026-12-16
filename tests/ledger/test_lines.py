@@ -215,6 +215,9 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual(self.code(market=unresolved), "MARKET_DAY_UNRESOLVED")
         self.assertEqual(self.code(market=market(universe_rule=None)), "MARKET_DAY_UNRESOLVED")
         self.assertEqual(self.code(precheck=prechecked()), "SOURCE_PRECHECK_REQUIRED")
+        # a precheck sealed between the read and the write is not the one the period came from: rerun
+        reads = iter((0, 1))
+        self.assertEqual(self.code(precheck=lambda conn, source_sha256: next(reads)), "CONCURRENT_WRITE")
         self.assertEqual(self.code(market=market(first_day=date(2024, 1, 1))), "LINE_HISTORY_SHORT")
         for slug in ("", "EMA", "ema_trend", "ema--trend", "-ema", "ema-", "趋势", "a" * 49, None):
             with self.subTest(slug=slug):

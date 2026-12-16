@@ -336,6 +336,8 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
               "dev_end": window_end.isoformat()}
 
     def insert(c, operation):
+        if precheck(c, candidate["source_sha256"]) != trial_id:  # sealed since the read: the window came from another
+            raise refuse("CONCURRENT_WRITE", f"a precheck of {start} was sealed while the line was being chosen")
         if c.rows("SELECT 1 FROM research_line WHERE name = %s", (slug,)):
             raise refuse("LINE_CONFLICT", f"a line named {slug} already exists with another choice; name this "
                                           "direction with another slug", missing=(slug,))
