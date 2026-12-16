@@ -300,12 +300,16 @@ class NativeAuditTests(unittest.TestCase):
             with self.subTest(index=index, code=code):
                 values = reports()
                 change(values)
-                research = codes(self.check(copy.deepcopy(values)))
+                research = self.check(copy.deepcopy(values))["findings"]
                 value = self.check(paper(values))
                 self.assertFalse(value["passed"])
                 self.assertIn(code, codes(value))
-                # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only.
-                self.assertEqual(code in research, code not in LEDGER_FINDINGS, research)
+                # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only, but for what
+                # the behaviour checks read (every fill in one position of its quantity, an account to price against).
+                if code not in LEDGER_FINDINGS:
+                    self.assertIn(code, codes({"findings": research}))
+                self.assertEqual([item for item in research if item.split(":", 1)[0] in LEDGER_FINDINGS
+                                  and not any(kept in item for kept in KEPT_FOR_CHECKS)], [])
 
     def test_each_commission_is_recomputed_from_the_receipt_rate(self):
         values = reports()
@@ -418,6 +422,18 @@ class NativeAuditTests(unittest.TestCase):
                 path = self.root / "account.csv"
                 path.write_text(path.read_text().splitlines()[0] + "\n")
                 self.assertIn("ACCOUNT_REPORT_INCONSISTENT", codes(audit(self.root)))
+
+    def test_a_research_replay_whose_positions_miss_an_open_one_is_still_refused(self):
+        """Open equity and stops read the positions report, so a research replay still needs every fill in a position
+        of its quantity (ceremony audit C1): a report that leaves out, or closes, an open position refuses it."""
+        def lose(values):
+            values["positions"][0].update(ts_closed="2026-01-01 00:20:00+00:00", side="FLAT", quantity="0")
+        for change in (lose, lambda values: values["positions"][0].update(events="[]")):
+            with self.subTest(change=change):
+                values = reports(open_position=True)
+                values["summary"]["final_equity_usdt"] = "123456"
+                change(values)
+                self.assertIn("POSITION_FILL_COVERAGE_MISMATCH", codes(self.check(values)))
 
     def test_filled_status_requires_complete_quantity_but_canceled_partial_is_valid(self):
         values = paper(reports())
@@ -577,7 +593,10 @@ class NativeAuditTests(unittest.TestCase):
         return caught.exception.code
 
 
-# Nautilus's own ledger findings, which only Paper's seal audit (a live clock) reports (ceremony audit C1).
+# Nautilus's own ledger findings, which only Paper's seal audit (a live clock) reports (ceremony audit C1), but for
+# the few a research replay keeps because its behaviour checks read them (KEPT_FOR_CHECKS).
+KEPT_FOR_CHECKS = ("position quantity differs from its fills", "position events do not cover every fill exactly once",
+                   "the account report is empty")
 LEDGER_FINDINGS = {"ORDER_STATUS_UNKNOWN", "IDENTITY_MISSING_OR_DUPLICATED", "ORDER_LINK_INVALID", "ORDER_FILL_MISMATCH",
                    "POSITION_FILL_COVERAGE_MISMATCH", "FUNDING_BALANCE_MISMATCH", "ACCOUNT_REPORT_INCONSISTENT",
                    "SUMMARY_TOTALS_MISMATCH"}

@@ -469,8 +469,9 @@ by the cutoff, do not substitute the requested deadline. Violations are
 orders already carry `reduce_only=True` and need no name-based exemption from this check.
 
 The auditor checks report identities, links, submission timing, entry membership, stop protection throughout the replay and reported
-account economics, the same way for every strategy; the order, fill, position and account reports are reconciled with each
-other in Paper's seal audit (a live clock) only, not in a research replay (ceremony audit C1). It first
+account economics, the same way for every strategy. Identities, links and the order, fill, position and account reports'
+reconciliation with each other run in Paper's seal audit (a live clock) only; a research replay keeps of them just what its
+checks read: every fill in one position of its quantity, and a nonempty account report (ceremony audit C1). It first
 reconciles the order event history with the orders and fills reports, then applies each timestamp's
 events together and reads, per strategy and instrument, the position and its stop coverage
 (`engine.protection`, each order's native status rebuilt from its events: a triggered stop no longer covers). A
