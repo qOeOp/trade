@@ -17,7 +17,7 @@ with `docker run` or `python -m engine.run` directly.
 | `protection.py` | Stop-loss coverage, one judgment for the research audit, Paper and Live |
 | `recovery.py` | The recovery check (`engine.run --recovery-check`): whether a source's Paper recovery reproduces its decisions |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
-| `fill.py` | The existing native fill-model factory shared by Replay and Sandbox |
+| `fill.py` | What a minute offers a limit in Replay's bars execution, and the native fill model of Paper and quote execution |
 | `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
 | `report.py` | Native reports, `order_events.jsonl.gz`, `fill_volumes.csv`, the `exposures.csv.gz` writer and `summary.json` with its statistics |
 | `audit.py` | Independent audit of every run's native reports, submission timing, entry membership, stop protection and lifecycle terminations; its finding codes |
@@ -65,7 +65,12 @@ The runner takes the strategy reference, the inputs, the window and the account,
   leverage), one-minute bar execution (`execution_bar_minutes = 1`),
   the venue's maker and taker rates from the export receipts' assumed fees (maker 0.0002, taker 0.0005;
   a native `MakerTakerFeeModel`) and the stored funding. Fills
-  use the native `DefaultFillModel` with both probabilities 0, so it draws no random numbers: a
+  use `engine.fill.MinuteFillModel`, the native default model with both probabilities 0, so it draws no random numbers,
+  except in a minute that renews no level in the book, where rc7 would fill a limit from what an earlier minute left
+  (#5317). One flat at the previous close offers a limit sent at its stamp its own close leg, once per side; one under
+  four size steps of volume offers nothing. Any other limit there rests until the next bar that renews the level, or is
+  cancelled if IOC or FOK. A market order
+  still takes the old level. Paper has rc7's own behaviour there, as its Sandbox takes built-in models only. A
   resting limit fills at its price only when a bar trades through it (a touch alone never fills),
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
   close and the rest one tick worse). Each bar visits the extreme nearer its open first

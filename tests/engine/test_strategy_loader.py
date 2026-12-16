@@ -369,6 +369,7 @@ class StrategyLoaderTests(unittest.TestCase):
                            ("        Strategy.request_bars(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        ProbeStrategy.subscribe_quotes(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        super().subscribe_bars(order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        super().publish_data(order, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        super(ProbeStrategy, self).unsubscribe_bars(order)\n",
                             "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        trading.Strategy.request_instrument(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),

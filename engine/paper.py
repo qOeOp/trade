@@ -35,7 +35,8 @@ corrects where it can:
   and releases none. A fill stamped before a dispatch whose callbacks already ran is journaled as ``release_late``
   (PAPER_RELEASE_LATE).
 
-The Sandbox matches with the replay's terms: its fill model, book type and bar ordering, and the maker and
+The Sandbox matches with the replay's terms, except in a minute too thin or flat to renew the book (engine.fill,
+#5317): its book type and bar ordering, rc7's default fill model, and the maker and
 taker rates the run is given (``--maker-fee``, ``--taker-fee``: the market's assumed rates, which a replay
 reads from its export receipts).
 
@@ -261,7 +262,8 @@ def summary(args, loaded: LoadedStrategy, planned: list[PaperInputs], recorder: 
         "identity": {**strategy_metadata(loaded), **runtime_source_metadata(),
                      "engine_version": importlib.metadata.version("nautilus_trader")},
         # Binance's terms: rates 1 at --leverage lock what the Sandbox's loader rates at the derived leverage do.
-        "account": dict(ACCOUNT_CONTRACT, execution=EXECUTION, default_leverage=args.leverage),
+        "account": dict(ACCOUNT_CONTRACT, execution=EXECUTION, default_leverage=args.leverage,
+                        fill_model="DefaultFillModel"),  # engine.fill.fill_model
         "fees": {"maker": str(args.maker_fee), "taker": str(args.taker_fee)},
         "symbols": args.symbols, "started_ns": started_ns, "stopped_ns": time.time_ns(),
         "stop_reason": paper_journal.STOP_REASON[0] if paper_journal.STOP_REASON else "node_stopped",

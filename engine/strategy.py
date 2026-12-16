@@ -65,6 +65,7 @@ def metrics_data_type(instrument_id) -> DataType:
 NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
+MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar
 BREACHES: list[tuple[str, str]] = []  # (refusal code, what the source did)
 KLINE_BARS = re.compile(r"(?P<iid>.+?)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-EXTERNAL")
 # The native subscriptions the contract serves as asked; Subscriptions checks bars and data itself and refuses
@@ -121,6 +122,8 @@ class Subscriptions:
 
     def subscribe_data(self, data_type, *args, **kwargs):
         kind = data_type.type_name
+        if kind == MINUTE_LEVEL:
+            return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
         if kind in NOT_SERVED:
             served = (data_type.metadata or {}).get("instrument_id")
             if served not in SERVED[kind]:
@@ -134,6 +137,11 @@ class Subscriptions:
         if data_type.type_name == "Metrics" and hasattr(self, "_metrics_unfollow"):
             return self._metrics_unfollow((data_type.metadata or {}).get("instrument_id"))
         return super().unsubscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
+
+    def publish_data(self, data_type, *args, **kwargs):
+        if data_type.type_name == MINUTE_LEVEL:
+            return self._runner_breach(OUTSIDE, f"{self.strategy_id}: publish_data {MINUTE_LEVEL}, the runner's own")
+        return super().publish_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def subscribe_trades(self, instrument_id, *args, **kwargs):
         return self._runner_breach("TRADES_NOT_SERVED", f"{self.strategy_id}: subscribe_trades {instrument_id}; "

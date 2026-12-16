@@ -50,7 +50,7 @@ from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import Strategy
 
 from engine import report, strategy as strategy_runtime
-from engine.fill import fill_model
+from engine.fill import minute_levels, replay_model
 from engine.order_rules import MARKET_CAP, OrderRules, set_caps
 from engine.config import (
     ACCOUNT_CONTRACT,
@@ -704,9 +704,8 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
         margin_model=StandardMarginModel() if account["margin_model"] == "StandardMarginModel" else None,
         reject_stop_orders=account["reject_stop_orders"], support_gtd_orders=account["support_gtd_orders"],
         support_contingent_orders=account["support_contingent_orders"], bar_execution=account["bar_execution"],
-        bar_adaptive_high_low_ordering=account["bar_adaptive_high_low_ordering"], fill_model=fill_model(account),
-        fee_model=fees,
-        liquidity_consumption=account["liquidity_consumption"], queue_position=account["queue_position"],
+        bar_adaptive_high_low_ordering=account["bar_adaptive_high_low_ordering"], fill_model=replay_model(engine, account),
+        fee_model=fees, liquidity_consumption=account["liquidity_consumption"], queue_position=account["queue_position"],
         liquidation_enabled=account["liquidation_enabled"])
 
 
@@ -790,7 +789,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     engine.add_actor(observer)
     account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
-    events = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
+    events = minute_levels(market_events(rows, window.start_ns, window.end_ns, quotes, periods),
+                           [] if quotes else rows, levels := [0])
     if cuts is not None:
         events = cuts.mark(events, settled, trade_start_by_strategy.values())
     del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
@@ -806,7 +806,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     result = engine.get_result()
     skipped = () if quotes else ("quote",)
     expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped)
-                              for row in rows) + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
+                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
                                              f"and its declared klines hold {expected_iterations}")

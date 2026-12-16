@@ -1,9 +1,131 @@
-"""Construct the shared native Replay/Sandbox fill model from the existing account contract."""
+"""The fill model of Replay's venue in bars execution (#5317) and the native one of Paper's Sandbox and quote execution.
 
-from nautilus_trader.execution import DefaultFillModel
+rc7 leaves the L1 level of an earlier bar in the book after a bar that puts no sized price leg into it: one under four
+size steps of volume, whose quarter rounds to zero, or a flat one at the previous close. A limit-priced order in such a
+minute met volume another minute had. Sent at that bar's stamp, it now meets the bar's own: the size a flat one leaves
+its close leg, at the close, once per side; nothing in the thinner one. Otherwise it rests until a bar renews the
+level. The stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and
+a source may neither read nor publish, so everything else, market orders included, is the engine's own."""
+
+from collections.abc import Callable, Iterable, Iterator
+
+from nautilus_trader.common import DataActor
+from nautilus_trader.execution import DefaultFillModel, FillModel
+from nautilus_trader.model import (
+    Bar, BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, Price, Quantity, QuoteTick, TimeInForce,
+)
+
+from engine.config import EXECUTION_BAR_MINUTES
+from engine.strategy import MINUTE_LEVEL, execution_failure
+from engine.warmup import bar_type
+
+
+def minute_levels(events: Iterable, rows: Iterable[dict], count: list[int]) -> Iterator:
+    """The replay's events with a MINUTE_LEVEL before each bar that renews no level in the book, holding what it offers
+    a limit on either side (its close and its close leg's size, 0 under four size steps), and one without a price
+    before the next other bar, for the contracts of `rows`. `count[0]` grows by the levels given."""
+    steps = {bar_type(row["instrument_id"], f"{EXECUTION_BAR_MINUTES}-MINUTE"): row["instrument"].size_increment
+             for row in rows}
+    closes: dict = {}
+    marked: dict = {}  # bar type -> the raw size of its last level
+    for event in events:
+        if type(event) is Bar and (step := steps.get(event.bar_type)) is not None:
+            kind, close, before = event.bar_type, event.close, marked.pop(event.bar_type, None)
+            size, level = event.volume.raw // step.raw, None
+            if size < 4:
+                marked[kind] = 0
+                level = None if before == 0 else (close, 0)
+            elif closes.get(kind) == close and event.open == event.high == event.low == close:
+                marked[kind] = (size - 3 * (size // 4)) * step.raw
+                level = (close, marked[kind])
+            elif before is not None:
+                level = (Price.from_raw(0, close.precision), 0)
+            closes[kind] = close
+            if level is not None:
+                price, offered = level[0], Quantity.from_raw(level[1], event.volume.precision)
+                count[0] += 1
+                yield CustomData(DataType(MINUTE_LEVEL), QuoteTick(
+                    kind.instrument_id, price, price, offered, offered, event.ts_event, event.ts_init))
+        yield event
+
+
+class MinuteFillModel(FillModel):
+    """Nautilus's default fill model with both probabilities 0 (a touch alone never fills a limit, no slippage), except
+    that while a contract has a MINUTE_LEVEL a limit-priced order meets that level, or nothing, instead of the book's."""
+
+    def __init__(self):
+        # contract -> the bar's stamp, its close, what each side can still take
+        self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity]]] = {}
+        self.now: Callable[[], int] = lambda: 0  # the replay's time, from MinuteLevels
+
+    def is_limit_filled(self) -> bool:
+        return False
+
+    def is_slipped(self) -> bool:
+        return False
+
+    def fill_limit_inside_spread(self) -> bool:
+        return False
+
+    def get_orderbook_for_fill_simulation(self, _instrument, _order, _best_bid=None, _best_ask=None) -> OrderBook | None:
+        try:
+            level = self.levels.get(str(_instrument.id))
+            return None if level is None else self.take(_instrument, _order, *level)
+        except Exception as exc:  # the engine only logs it and leaves the order unfilled: the run must fail
+            execution_failure("fill_model", exc, None)
+            raise
+
+    def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity]) -> OrderBook | None:
+        """The book a limit meets, its quantity taken from what the level still offers: nothing unless it is sent and
+        matched at the bar's stamp, nor for a FOK order the level cannot fill whole. A market order keeps the engine's own book,
+        and what it fills is no longer offered."""
+        book, buys, left = OrderBook(instrument.id, BookType.L2_MBP), order.side == OrderSide.BUY, offered[order.side]
+        limit, quantity = getattr(order, "price", None), min(left, order.leaves_qty)
+        if limit is not None and (
+                quantity.is_zero() or not order.ts_init == stamp == self.now()
+                or (price.raw > limit.raw if buys else price.raw < limit.raw)
+                or order.time_in_force == TimeInForce.FOK and left < order.leaves_qty):
+            return book
+        offered[order.side] = Quantity.from_raw(left.raw - quantity.raw, left.precision)
+        if limit is None:
+            return None
+        book.add(BookOrder(OrderSide.SELL if buys else OrderSide.BUY, price, quantity, 1), 0, 1, 0)
+        return book
+
+
+class MinuteLevels(DataActor):
+    """Hands the stream's levels to the venue's model."""
+
+    def __new__(cls, _model):
+        return super().__new__(cls)
+
+    def __init__(self, model: MinuteFillModel):
+        super().__init__(None)
+        self.model = model
+
+    def on_start(self):
+        self.model.now = self.clock.timestamp_ns
+        self.subscribe_data(DataType(MINUTE_LEVEL))
+
+    def on_data(self, data):
+        level = data.data
+        if level.bid_price.is_zero():
+            self.model.levels.pop(str(level.instrument_id), None)
+        else:
+            self.model.levels[str(level.instrument_id)] = (
+                level.ts_init, level.bid_price, {OrderSide.BUY: level.ask_size, OrderSide.SELL: level.bid_size})
 
 
 def fill_model(account) -> DefaultFillModel:
-    """engine.fill_model: a fresh native fill model per engine; with probabilities 0 it draws nothing."""
+    """engine.fill_model: the native model of Paper, whose rc7 Sandbox takes built-in ones only and so still meets a
+    level an earlier minute left, and of quote execution; with probabilities 0 it draws nothing."""
     return DefaultFillModel(prob_fill_on_limit=float(account["prob_fill_on_limit"]),
                             prob_slippage=float(account["prob_slippage"]))
+
+
+def replay_model(engine, account) -> MinuteFillModel | DefaultFillModel:
+    """The model of the replay's venue, its actor added to `engine` in bars execution."""
+    if not account["bar_execution"]:
+        return fill_model(account)
+    engine.add_actor(MinuteLevels(model := MinuteFillModel()))
+    return model
