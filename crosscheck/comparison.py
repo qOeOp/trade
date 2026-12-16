@@ -37,7 +37,7 @@ suspect. Once the paths part, the positions they trade from differ, so each late
 agreeing group is a consequence of that first one.
 
 A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
-engine.kline_events): only the run's own delay (user 2026-11-18). A bar with no E is neither late nor on
+engine.kline_events): only the run's own delay (user 2026-11-18), without a lead of the run's clock (late_closes). A bar with no E is neither late nor on
 time: it counts as the side connection's gap, with the reason, when that connection was down then (its kline_socket
 lines), else as unknown.
 
@@ -389,11 +389,28 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     return {**kept, "warmup": warmup, **run}
 
 
+CLOCK_BARS = 30  # bars in a row that all came late by some time show a clock that much ahead, not thirty slow minutes
+
+
+def late_closes(delays: Mapping[int, int]) -> list[int]:
+    """The closes whose delay ({close: ts_init − E, ns}) exceeds LATE_NS once the host clock's lead is taken out: the
+    most that any CLOCK_BARS bars in a row holding the bar all carry. Transit is never negative, so the lead is at most
+    that. A clock behind Binance's is not corrected: this only ever makes fewer bars late, and lateness explains a
+    difference."""
+    closes = sorted(delays)
+    waits = [delays[close] for close in closes]
+    if max(waits, default=0) <= LATE_NS:
+        return []
+    shared = [*map(min, *(waits[at:] for at in range(CLOCK_BARS)), strict=False)]  # what each CLOCK_BARS in a row all carry
+    return [close for at, (close, wait) in enumerate(zip(closes, waits, strict=True))
+            if wait - max([0, *shared[max(at + 1 - CLOCK_BARS, 0):at + 1]]) > LATE_NS]
+
+
 def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: int, end: int,
          events: Iterable[Mapping] = (), sockets: Iterable[Mapping] = (), starts: Iterable[int] = ()) -> dict[str, dict]:
     """Per contract, the one-minute bars the run's source received against the archive's: {missing: closes of
     archive bars no live bar matched, late: closes of live bars received (ts_init) more than LATE_NS after Binance
-    sent them (their E in `events`, engine.kline_events), unknown: closes of live bars with no E,
+    sent them (their E in `events`, engine.kline_events), a lead of the run's clock left out (late_closes), unknown: closes of live bars with no E,
     side_down: {close: reason} of those with none while the side connection was down (`sockets`: its kline_socket
     lines, `starts`: the run's process starts, engine.kline_events.received), sent: {close: ns from the close to Binance sending it}, early: {close: ns by which the source's clock stamped
     (ts_init) the live bar before its close}, differing: {close: {field: [live, archive]}}, live_only}.
@@ -417,10 +434,12 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
                           if Decimal(mine[close][name]) != Decimal(bar[name])}
                 if fields:
                     differing[close] = fields
-        timing = sent.get(instrument_id(symbol)) or {"late": [], "unknown": [], "side_down": {}, "sent": {}}
+        timing = sent.get(instrument_id(symbol)) or {"unknown": [], "side_down": {}, "sent": {}}
+        late = late_closes({close: mine[close]["ts_init"] - close - MILLISECOND_NS - delay
+                            for close, delay in timing["sent"].items()})
         early = {close: close - bar["ts_init"] for close, bar in sorted(mine.items())
                  if isinstance(bar.get("ts_init"), int) and bar["ts_init"] < close}
-        result[symbol] = {"archive": len(stored), "live": len(mine), "late": sorted(timing["late"]),
+        result[symbol] = {"archive": len(stored), "live": len(mine), "late": late,
                           "unknown": sorted(timing["unknown"]), "side_down": dict(sorted(timing["side_down"].items())),
                           "sent": Sent(timing["sent"].items()),
                           "early": early,
