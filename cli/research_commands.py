@@ -162,7 +162,8 @@ def research_runs(args):
 def research_history(args):
     from report import history
     named = None if args.market is None else profiles.market(args.market)
-    return history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line)
+    found = history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line)
+    return found if args.holdout else history.without_holdout(found)
 
 
 def research_unchanged(args):
@@ -226,7 +227,7 @@ COMMANDS = [
         "INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--all", action="store_true", help="list the closed lines too"),
          option("--full", action="store_true", help="add each closed line's closing summary (up to 32 KiB a line; "
-                "one line's is also `line.summary` of research state --line)"),
+                "one line's is also `line.summary` of research state --line --full)"),
          option("--readings", action="store_true",
                 help="add each line's recommendation as its research graph's summary reads it, without the graph"),
          AT),
@@ -315,7 +316,7 @@ COMMANDS = [
                 help="UTF-8 text file (at most 32 KB), the index later research searches: the direction, what was "
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
-                     "copying each candidate's verdicts (`research history` gives them); the holdout's earlier "
+                     "copying each candidate's verdicts (`research history --holdout` gives them); the holdout's earlier "
                      "searches (holdout_prior_trials of `research history`, and outside this ledger, which does not count "
                      "them: the trials overlapping the holdout of each earlier generation, from v0.4 on counted with "
                      "SELECTs on its branch, and about 3,000 before v0.4 on 2024-10 to 2026-10, kept on no branch); the date `line history` read the forward segment, after which only Paper and later data "
@@ -426,7 +427,8 @@ COMMANDS = [
                 help="include the next history page before this judgment ID (use next_before; implies --history)"),
          option("--full", action="store_true",
                 help="every current interpretation and search exposure, the read-time facts of each current "
-                     "judgment's subjects, and the candidate list and research status as facts (default: those "
+                     "judgment's subjects, the candidate list and research status as facts, and a closed line's "
+                     "closing summary, which tells its holdout (line.summary, else null) (default: those "
                      "after the current recommendation, earlier ones counted, no facts)"),
          option("--without-image", action="store_true",
                 help="pull no runtime image: current_image and runs_behind_image are null (the IDE's read)"),
@@ -456,6 +458,9 @@ COMMANDS = [
         "targets at --at (reader); the market's first and latest complete days at its newest day (the segments the "
         "test plans), read only when there is a line to read",
         "nothing",
+        "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
+        "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
+        "withheld (the kinds of cell left out). With --holdout: "
         "ledger_commit, short_days, lines [{line, closed, dev_start, dev_end, targets, participants, research_trials, "
         "rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
@@ -491,7 +496,10 @@ COMMANDS = [
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
         "LINE_UNKNOWN; INVALID_REF, UNKNOWN_REF (--at); MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
-         option("--line", help="one research line (default: every line with history trials)"), AT),
+         option("--line", help="one research line (default: every line with history trials)"),
+         option("--holdout", action="store_true",
+                help="add the holdout and forward readings and the verdicts: for closing a line; a session that read "
+                     "them designs or researches no line whose holdout starts before they end"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "what changed between --since and --at, with the line's versions, trials, registrations and reviews (reader)",
         "nothing",

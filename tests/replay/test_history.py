@@ -465,6 +465,12 @@ class HistoryRunTests(unittest.TestCase):
                          (None, None, ["holdout", "targets"]),
                          "no whole veto year and the part year passed, so it is read in no summary; "
                          "no countable holdout to judge by, and the fixture line has no targets")
+        shown = report_history.without_holdout({"lines": [read]})["lines"][0]
+        self.assertEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
+                         "another line of the quarter holds the rest out")
+        self.assertEqual(shown["rows"][0]["summary"], {"veto": row["summary"]["veto"], "holdout": None,
+                                                       "meets_targets": None, "judged_on": None, "missing": None})
+        self.assertEqual((shown["discount"], shown["withheld"]), (None, ["holdout"]))
         self.assertEqual(undecided(), [f"{line}: {item}" for item in row["summary"]["missing"]],
                          "a candidate is refused while the verdict lacks a reading")
 
@@ -488,6 +494,8 @@ class HistoryRunTests(unittest.TestCase):
         with patch.object(report_history, "market_days", return_value=days):
             closed = research_commands.line_close(profile, line, b"summary", {})
         self.assertFalse(closed["replayed"])
+        self.assertEqual([status.research_state(world.profile, line, full=full)["line"]["summary"] for full in (False, True)],
+                         [None, "summary"], "a closing summary tells the holdout: read only when asked for")
         self.assertEqual(closed["backup"]["ledger_commit"], closed["ledger_commit"], "U2: closing syncs the backup")
         self.assertEqual(admin.backup_head(admin.backup_path(profile)), closed["ledger_commit"])
         self.assertEqual(refused(history.run_history, world.profile, world.market, MARKET_DAY, line).code, "LINE_ENDED")

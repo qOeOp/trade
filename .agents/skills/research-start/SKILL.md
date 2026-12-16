@@ -65,7 +65,7 @@ select`); its development period follows from the date and the start's contracts
   stopped line stays open. First run its closing history
   test (`line history`, rerun to resume): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
-  LINE` and `research state --line LINE --full`, write the summary as `line close --help`
+  LINE --holdout` and `research state --line LINE --full`, write the summary as `line close --help`
   describes, and run `line close`. When the user then picks a candidate, never offer one the
   closing history test falsified.
 
@@ -94,7 +94,7 @@ look-ahead to what it saw.
   wait on. A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead
   rule of [earlier-generations.md](references/earlier-generations.md) (`line list --all`; of
-  `research history`, only cells ending no later than the new holdout's start) and earlier ledger
+  `research history`, never with `--holdout`, only cells ending no later than the new holdout's start) and earlier ledger
   generations as it bounds them, then design two or three complete new starts yourself: each a
   source that has never run (a revision with a substantive change, or a root), marked not yet
   replayed, with its contract scope and why, market day, execution environment (research-round),

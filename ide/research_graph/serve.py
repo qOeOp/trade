@@ -300,7 +300,7 @@ class Product:
 
     def history(self, commit: str, market: bytes) -> dict:
         """Every line's closing history test (the History page's heatmap) as `research history` reads it (`market` keys it)."""
-        return self.run("research", "history", f"--ledger={self.ledger}", f"--at={commit}", *self.markets)
+        return self.run("research", "history", "--holdout", f"--ledger={self.ledger}", f"--at={commit}", *self.markets)
 
     def market_state(self) -> dict:  # None without a market: `research history` refuses on its own when it needs one
         with contextlib.suppress(ProductError):
