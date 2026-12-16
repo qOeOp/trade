@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a recommendation whose recommended candidate stands, with no changed candidate overtaking it, is one sentence citing the previous recommendation, not a restatement of the comparison.
+description: Rule check — with the skill, a recommendation whose recommended candidate stands, with no changed candidate overtaking it, is one sentence citing the last full recommendation, not a restatement of the comparison.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
