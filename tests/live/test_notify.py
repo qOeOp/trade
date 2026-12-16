@@ -384,6 +384,8 @@ class Sending(Base):
         held, quiet = {"archived": False, "released": False}, [[str(DAY), "1"]]
         cases = (("unreadable", run(state_=None, evidence=damaged, custody=held), "out/events.jsonl is damaged"),
                  ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
+                 ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
+                  "could not be looked up in Docker"),
                  ("quiet", run(minute_results=quiet), "no minute result"), ("quiet", run(), "no minute result"))
         for kind, fact, said in cases:
             with self.subTest(kind=kind, fact=fact["host"]):
@@ -411,9 +413,11 @@ class Sending(Base):
             self.facts = [run("a", "interrupted" if at % 10 else "running", minute_results=[[str(now), "1"]]),
                           run("b", "interrupted", restarts=limited), run("c", minute_results=[[str(now - 2 * minute), None]]),
                           run("d", None, evidence=damaged, custody={"released": True, "archived": True}),
-                          run("e", "running", "reconcile")]
+                          run("e", "running", "reconcile"),
+                          run("f", restarts=[{"event": "resuming", "held": True, "observed_ns": "7"},
+                                             {"event": "held_covered", "observed_ns": "8"}])]
             texts = self.tick(now).texts()
-            self.assertEqual([text for text in texts if "ten minutes" in text or "damaged" in text], [])
+            self.assertEqual([text for text in texts if " over ten minutes" in text or "damaged" in text], [])
 
     def test_a_held_start_says_what_its_reads_show_of_the_stops_at_binance(self):
         """20261114-24: a passed and a failed check are different messages, and a position with no stop says so."""

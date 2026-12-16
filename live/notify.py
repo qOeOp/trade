@@ -217,9 +217,9 @@ _TROUBLES: dict[str, tuple[str, int]] = {}  # run ID -> its trouble's key and wh
 
 def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] | None:
     """What leaves a run without its strategy or its control and writes no record of its own, as (key, text, how long
-    it must last): records that cannot be read while the run may hold the account, an interrupted run the control has
-    not started again, and a running one whose minutes stopped (its brake, its STOP and its exits run on the same
-    timer and feed)."""
+    it must last): records that cannot be read while the run may hold the account, a run whose container Docker does
+    not show, an interrupted run the control has not started again, and a trading one whose minutes stopped (its brake,
+    its STOP and its exits run on the same timer and feed). A held start follows no prices and writes no minutes."""
     run_id, host = run["run_id"], run.get("host") or {}
     damaged = [RECORDS[item["source"]] for item in run.get("evidence") or []
                if item["source"] in RECORDS and item["state"] == "invalid"]
@@ -228,13 +228,20 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             f"cannot be read and needs attention now: {', '.join(damaged)} is damaged. Exposure may remain at Binance, "
             "and the control can neither finish the run nor free the account for another. Check the account at Binance; "
             "keep the records as they are and follow 'Unresolved Live runs' in live/README.md."), DAMAGED_NS
-    latest: dict = (run.get("restarts") or [{}])[-1]
+    unread = any(item["source"] == "host" and item["state"] == "unknown" for item in run.get("evidence") or [])
+    if unread and (run.get("custody") or {}).get("released") is not True:
+        return f"{run_id}:unseen", (
+            "could not be looked up in Docker for over ten minutes, so the control can neither see whether it runs nor "
+            "start it again. Check Docker on the host, and the run's position at Binance."), PERSISTS_NS
+    restarts = run.get("restarts") or []
+    latest: dict = restarts[-1] if restarts else {}
+    held = next((row.get("held") for row in reversed(restarts) if row["event"] in ("resuming", "finishing")), None)
     if host.get("state") == "interrupted" and latest.get("event") != "restart_limited":
         return f"{run_id}:not-restarted:{latest.get('observed_ns', 0)}", (
             "was interrupted and has not started again for over ten minutes"
             + (f" ({refusal})" if refusal else "") + ". It closed no position and cancelled no stop at Binance, and "
             "nothing manages its exits now. The control keeps trying; look at the run, and at its position at Binance."), PERSISTS_NS
-    if host.get("state") == "running" and host.get("mode") == "run":
+    if host.get("state") == "running" and host.get("mode") == "run" and not held:
         last = next((_ns(minute) for minute, _ in reversed(run.get("minute_results") or [])), None)
         if last is None or now - last > QUIET_NS:
             return f"{run_id}:quiet:{last or latest.get('observed_ns', 0)}", (
