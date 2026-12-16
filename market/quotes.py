@@ -3,7 +3,7 @@
 The rule `RULE`: a trade whose buyer is the maker was a sell hitting the best bid, so its price is the
 best bid at that moment; a trade whose buyer is the taker lifted the best ask. Each side is carried
 forward until that side trades again. When the carried side has gone stale and crosses the fresh one,
-the stale side is pushed one price increment off the fresh side (counted, never silent); the increment is the
+the stale side is pushed one price increment off the fresh side; the increment is the
 day's own (`increment`), since a contract's increment changes over its history and its terms are observed only
 at import. Every state change is kept: thinning to per-second extremes was measured to move a liquidation to the
 second's adverse extreme up to a second late.

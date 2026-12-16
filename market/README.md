@@ -212,7 +212,7 @@ trade-ID place among its aggregates): the rule
 reads a trade whose buyer is the maker as a sell into the best bid and takes its price as the inferred
 bid, and a buyer-taker trade as a lift of the best ask; each side is carried forward until it trades
 again; a stale side that crosses the
-fresh one is pushed one price increment off it (counted, never silent). Every state
+fresh one is pushed one price increment off it. Every state
 change is exported: thinning to each second's extremes was measured to move a liquidation to the second's
 adverse extreme up to a second late (2025-10-01: 84 USDT worse, 0.9 s later), so there is no thinned form.
 About 0.9M states a day for BTCUSDT. Sizes are not
