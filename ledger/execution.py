@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import tempfile
 from typing import TypeGuard
 
 from engine.compare import TABLES, WORKING
@@ -352,8 +353,9 @@ def _bounded(name: str, data: bytes) -> bytes:
 
 
 def _capture_files(workdir: Path, purpose: str, facts: Mapping,
-                   outcome: Mapping | None = None) -> tuple[dict, dict[str, bytes]]:
-    """(manifest entries, stored bytes) of what exists in the working directory, by the capture rule.
+                   outcome: Mapping | None = None) -> tuple[dict, dict[str, bytes], dict[str, bytes]]:
+    """(manifest entries, stored bytes, the bounded ones among them) of what exists in the working directory, by
+    the capture rule.
 
     A clean precheck with a completed fingerprint hashes its regenerable native tables, retaining
     its summary, audit and fingerprint once. Failed, interrupted or nonreproducible prechecks keep
@@ -377,17 +379,14 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
     not_started = {name for stage, files in STAGE_FILES.items() if not _ran(facts.get(stage)) for name in files}
     listed: dict[str, dict[str, str | int]] = {}
     stored: dict[str, bytes] = {}
+    cut: dict[str, bytes] = {}
     for name in dict.fromkeys([*names, *hashed]):
         if name in not_started:
             listed[name] = {"status": "not_started"}
             continue
         data = read_regular(workdir / name)
         if data is not None and name not in hashed and (bounded := _bounded(name, data)) != data:
-            # The working directory keeps what the capture stores, so ingest and a kept-directory read verify it.
-            temporary = workdir / f"{name}.bounded"
-            temporary.write_bytes(bounded)
-            os.replace(temporary, workdir / name)
-            data = bounded
+            cut[name] = data = bounded
         if data is None:
             listed[name] = {"status": "missing"}
         elif name in hashed:
@@ -397,7 +396,21 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
         else:
             listed[name] = {"status": "captured", "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
             stored[name] = data
-    return listed, stored
+    return listed, stored, cut
+
+
+def _keep_bounded(workdir: Path, cut: Mapping[str, bytes]) -> None:
+    """Put each bounded file (`_bounded`) in the working directory in place of its file, so ingest and a kept-directory
+    read verify it against the capture; the original stays beside it as `<name>.full`, which no capture lists."""
+    for name, data in cut.items():
+        path = workdir / name
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+        full = path.with_name(f"{path.name}.full")
+        if not full.exists() and not full.is_symlink():
+            os.link(path, full)
+        os.replace(temporary, path)
 
 
 def _check_size(stored: dict[str, bytes], purpose: str, trial_id: int) -> None:
@@ -484,7 +497,7 @@ def _capture_rows(trial_id: int, listed: Mapping[str, Mapping]) -> list[tuple]:
 def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages: Mapping, outcome: Mapping, *,
                  table_hashes: bool = False) -> dict:
     """Seal the stages, outcome and files the working directory holds, in one write. A bounded log or audit result
-    (`_bounded`) replaces its file in the working directory first, so the directory holds what the capture stores;
+    (`_bounded`) replaces its file in the working directory once the size is checked (`_keep_bounded`);
     a trial that already has a run (a capture refused for size before ceremony audit C2) is refused.
 
     `stages` {native: {state, exit_code}, audit and fingerprint: same or None (did not run)}, as the
@@ -508,8 +521,9 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
     facts = _stage_facts(stages)
     _require_process(workdir, trial_id, trial["runner_argv"], facts)
     _require_coverage(workdir, trial_id, coverage)
-    listed, stored = _capture_files(workdir, trial["purpose"], facts, outcome)
+    listed, stored, cut = _capture_files(workdir, trial["purpose"], facts, outcome)
     _check_size(stored, trial["purpose"], trial_id)
+    _keep_bounded(workdir, cut)
     detail = outcome.get("detail")
     hashes = _table_hashes(workdir) if table_hashes else None
     head = (trial_id, *(value for name in STAGES for value in (

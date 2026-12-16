@@ -299,13 +299,14 @@ class CaptureTests(LedgerCase):
         self.seal(precheck_id, prechecked)
         self.assertEqual(execution.read_capture(self.conn, precheck_id)["files"]["reports/orders.csv"],
                          reports["reports/orders.csv"])
-        oversized = self.workdir({"native.stdout.txt": b"x" * 64})
+        oversized = self.workdir({"native.stdout.txt": b"x" * 400})
         oversized_id = self.trial(oversized)
         process(oversized, oversized_id, EXITED)
-        with patch.object(execution, "CAPTURE_LIMIT", 32):
+        with patch.object(execution, "CAPTURE_LIMIT", 32), patch.object(execution, "LOG_LIMIT", 300):
             self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, oversized_id, oversized, EXITED,
                                                                          DONE)), "EXECUTION_CAPTURE_LIMIT")
         self.assertEqual(execution.read_capture(self.conn, oversized_id)["status"], "missing")
+        self.assertEqual((oversized / "native.stdout.txt").read_bytes(), b"x" * 400)  # a refusal cuts nothing
 
 
     def test_a_sealed_capture_stores_an_oversized_log_and_audit_bounded_as_its_directory_then_holds_them(self):
@@ -323,6 +324,7 @@ class CaptureTests(LedgerCase):
         self.assertIn(f"sha256 {sha(log)}".encode(), read["files"]["native.stdout.txt"])
         self.assertEqual(json.loads(read["files"][problems.AUDIT_RESULT])["findings_total"], 3)
         self.assertEqual(set(trials._verified_files(read, trial_id, workdir)), set(read["files"]))
+        self.assertEqual((workdir / "native.stdout.txt.full").read_bytes(), log)  # the original stays beside it
 
 class BoundedTests(unittest.TestCase):
     """Ceremony audit C2: an oversized log keeps its head and tail, an oversized audit result its first findings."""
