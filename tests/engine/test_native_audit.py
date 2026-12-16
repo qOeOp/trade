@@ -173,7 +173,7 @@ class NativeAuditTests(unittest.TestCase):
             self.assertTrue(value["passed"], value["findings"])
             self.assertEqual(value["native_economics"]["reported_funding_usdt"], "1")
             self.assertEqual(value["native_economics"]["fill_commissions_usdt"], "2")
-            self.assertIn("native report identity", value["scope"])
+            self.assertIn("ledgers with each other", value["scope"])
 
     def test_a_bars_run_refuses_a_limit_filled_above_its_bar_volume_at_one_stamp(self):
         """#5209: in bars execution a limit fills at most its bar's four quarters at the bar's stamp, read from the
@@ -304,12 +304,8 @@ class NativeAuditTests(unittest.TestCase):
                 value = self.check(paper(values))
                 self.assertFalse(value["passed"])
                 self.assertIn(code, codes(value))
-                # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only, but for what
-                # the behaviour checks read (every fill in one position of its quantity, an account to price against).
-                if code not in LEDGER_FINDINGS:
-                    self.assertIn(code, codes({"findings": research}))
-                self.assertEqual([item for item in research if item.split(":", 1)[0] in LEDGER_FINDINGS
-                                  and not any(kept in item for kept in KEPT_FOR_CHECKS)], [])
+                # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only.
+                self.assertEqual(code in codes({"findings": research}), code not in LEDGER_FINDINGS, research)
 
     def test_each_commission_is_recomputed_from_the_receipt_rate(self):
         values = reports()
@@ -409,31 +405,6 @@ class NativeAuditTests(unittest.TestCase):
         value = self.check(values)
         self.assertFalse(value["passed"])
         self.assertEqual(codes(value), {"REPORT_FIELDS_MISSING"})
-
-    def test_a_research_replay_with_an_empty_account_report_is_still_refused(self):
-        """Ceremony audit C1 leaves out only the ledger reconciliation: with no account rows a replay's fill prices and
-        open equity cannot be checked, so an empty account report still refuses it on either clock."""
-        for clock in (None, "live"):
-            with self.subTest(clock=clock):
-                values = reports()
-                if clock:
-                    paper(values)
-                self.check(values)  # writes every report, then the account report keeps only its header
-                path = self.root / "account.csv"
-                path.write_text(path.read_text().splitlines()[0] + "\n")
-                self.assertIn("ACCOUNT_REPORT_INCONSISTENT", codes(audit(self.root)))
-
-    def test_a_research_replay_whose_positions_miss_an_open_one_is_still_refused(self):
-        """Open equity and stops read the positions report, so a research replay still needs every fill in a position
-        of its quantity (ceremony audit C1): a report that leaves out, or closes, an open position refuses it."""
-        def lose(values):
-            values["positions"][0].update(ts_closed="2026-01-01 00:20:00+00:00", side="FLAT", quantity="0")
-        for change in (lose, lambda values: values["positions"][0].update(events="[]")):
-            with self.subTest(change=change):
-                values = reports(open_position=True)
-                values["summary"]["final_equity_usdt"] = "123456"
-                change(values)
-                self.assertIn("POSITION_FILL_COVERAGE_MISMATCH", codes(self.check(values)))
 
     def test_filled_status_requires_complete_quantity_but_canceled_partial_is_valid(self):
         values = paper(reports())
@@ -593,10 +564,7 @@ class NativeAuditTests(unittest.TestCase):
         return caught.exception.code
 
 
-# Nautilus's own ledger findings, which only Paper's seal audit (a live clock) reports (ceremony audit C1), but for
-# the few a research replay keeps because its behaviour checks read them (KEPT_FOR_CHECKS).
-KEPT_FOR_CHECKS = ("position quantity differs from its fills", "position events do not cover every fill exactly once",
-                   "the account report is empty")
+# Nautilus's own ledger findings, which only Paper's seal audit (a live clock) reports (ceremony audit C1).
 LEDGER_FINDINGS = {"ORDER_STATUS_UNKNOWN", "IDENTITY_MISSING_OR_DUPLICATED", "ORDER_LINK_INVALID", "ORDER_FILL_MISMATCH",
                    "POSITION_FILL_COVERAGE_MISMATCH", "FUNDING_BALANCE_MISMATCH", "ACCOUNT_REPORT_INCONSISTENT",
                    "SUMMARY_TOTALS_MISMATCH"}

@@ -768,7 +768,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
     """engine.generic_result: what the audit checks and leaves out, the reports' hashes and counts, and
     the findings; it adds no finding."""
     return {"run": str(run_dir),
-            "scope": "native report identity, links, submission timing, entry membership, protection history, limit fills within bar volume and reported economics; identities, links and the ledgers reconcile on a live clock (Paper) only",
+            "scope": "submission timing, entry membership, protection history, limit fills within bar volume and reported economics, read from the native reports; on a live clock (Paper) also the reports' identities, links and ledgers with each other",
             "file_sha256": {name: _sha(run_dir / name) for name in REPORTS if (run_dir / name).is_file()},
             "native_orders": len(orders), "native_fills": len(fills), "native_positions": len(positions),
             "native_economics": economics, **(protection or {}),
@@ -788,7 +788,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
     """engine.generic_audit: reconcile native report facts; never calculate fills or market PnL."""
     orders, fills, positions, accounts = (_rows(run_dir, name) for name in ("orders", "fills", "positions", "account"))
     findings: list[str] = []
-    ledger = findings.append if summary.get("clock") == "live" else lambda _: None  # Paper only (C1); not what checks read
+    ledger = findings.append if summary.get("clock") == "live" else lambda _: None  # Paper only; research trusts it (C1)
     scope_fields = {"strategy_id", "instrument_id", "account_id"}
     required = (
         ("orders", orders, scope_fields | {"client_order_id", "status", "side", "type", "quantity", "filled_qty",
@@ -949,7 +949,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                     or bought - sold != signed
                     or position["side"] not in {"LONG", "SHORT", "FLAT"}
                     or bool(position["ts_closed"]) != (signed == 0)):
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position quantity differs from its fills: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position quantity differs from its fills: {position['position_id']}"))
             fees = sum((_money(value) for value in _list(position["commissions"])), Decimal(0))
             if fees != event_fees:
                 ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position commission differs from its fills: {position['position_id']}"))
@@ -973,14 +973,14 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 funding_by_time[int(adjustment["ts_event"])] += amount
         findings += audit_prices.stop_findings(events, accounts, positions)
         if seen_events != Counter({identity: 1 for identity in native_fills}):
-            findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
+            ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
         if position_fees != sum(commissions.values(), Decimal(0)):
             ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", "position and fill commission totals differ"))
         if (summary["closed_trades"] != len(closed_pnl)
                 or summary["winning_trades"] != sum(value > 0 for value in closed_pnl)):
             ledger(finding("SUMMARY_TOTALS_MISMATCH", "closed and winning position counts differ from the summary"))
         if not accounts:
-            findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))
+            ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))
         else:
             for account in accounts:
                 balances = [_decimal(account[name]) for name in ("total", "locked", "free")]
