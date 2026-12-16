@@ -308,33 +308,45 @@ class CaptureTests(LedgerCase):
         self.assertEqual(execution.read_capture(self.conn, oversized_id)["status"], "missing")
 
 
-    def test_a_sealed_capture_stores_an_oversized_log_bounded(self):
-        log = b"x" * 64
-        workdir = self.workdir({"native.stdout.txt": log})
+    def test_a_sealed_capture_stores_an_oversized_log_and_audit_bounded_as_its_directory_then_holds_them(self):
+        log = b"x" * 1000
+        audit = json.dumps({"passed": False, "findings": ["one", "two", "three"]}).encode()
+        workdir = self.workdir({"native.stdout.txt": log, problems.AUDIT_RESULT: audit})
         trial_id = self.trial(workdir)
-        with patch.object(execution, "LOG_LIMIT", 16):
-            self.seal(trial_id, workdir)
-        stored = execution.read_capture(self.conn, trial_id)["files"]["native.stdout.txt"]
-        self.assertTrue(stored.startswith(b"x" * 8) and stored.endswith(b"x" * 8) and len(stored) < len(log) + 200)
-        self.assertIn(f"sha256 {sha(log)}".encode(), stored)
+        with patch.object(execution, "LOG_LIMIT", 300), patch.object(execution, "FINDINGS_KEPT", 2):
+            audited = {**EXITED, "audit": {"state": "exited", "exit_code": 0}}
+            self.seal(trial_id, workdir, audited)
+            self.seal(trial_id, workdir, audited)  # the same capture again: its directory now holds the bounded bytes
+        read = execution.read_capture(self.conn, trial_id)
+        for name in ("native.stdout.txt", problems.AUDIT_RESULT):
+            self.assertEqual(read["files"][name], (workdir / name).read_bytes())
+        self.assertIn(f"sha256 {sha(log)}".encode(), read["files"]["native.stdout.txt"])
+        self.assertEqual(json.loads(read["files"][problems.AUDIT_RESULT])["findings_total"], 3)
+        self.assertEqual(set(trials._verified_files(read, trial_id, workdir)), set(read["files"]))
 
 class BoundedTests(unittest.TestCase):
     """Ceremony audit C2: an oversized log keeps its head and tail, an oversized audit result its first findings."""
 
     def test_a_log_over_its_limit_keeps_its_head_and_tail_and_names_what_it_left_out(self):
-        data = b"h" * 10 + b"m" * 100 + b"t" * 10
-        with patch.object(execution, "LOG_LIMIT", 20):
+        data = b"h" * 300 + b"m" * 1000 + b"t" * 300
+        with patch.object(execution, "LOG_LIMIT", 400):
             kept = execution._bounded("native.stderr.txt", data)
-            self.assertEqual(execution._bounded("native.stderr.txt", data[:20]), data[:20])
+            self.assertEqual(execution._bounded("native.stderr.txt", kept), kept)  # bounding again keeps it
+            self.assertEqual(execution._bounded("native.stderr.txt", data[:400]), data[:400])
             self.assertEqual(execution._bounded(problems.SUMMARY, data), data)  # only logs are cut
-        self.assertTrue(kept.startswith(b"h" * 10) and kept.endswith(b"t" * 10))
-        self.assertIn(f"[... 100 bytes left out of {len(data)} bytes, sha256 {sha(data)} ...]".encode(), kept)
+        self.assertLessEqual(len(kept), 400)
+        head, marker, tail = kept.partition(b"\n[... ")
+        self.assertTrue(head and set(head) == {ord("h")} and tail.endswith(b"t" * 100))
+        left = len(data) - len(head) - len(tail.partition(b" ...]\n")[2])
+        self.assertIn(f"{left} bytes left out of {len(data)} bytes, sha256 {sha(data)} ...]".encode(), tail)
 
     def test_an_audit_result_over_its_findings_keeps_the_first_and_their_total(self):
         audit = {"passed": False, "findings": [f"finding {n}" for n in range(5)]}
         data = json.dumps(audit).encode()
         with patch.object(execution, "FINDINGS_KEPT", 2):
-            kept = json.loads(execution._bounded(problems.AUDIT_RESULT, data))
+            bounded = execution._bounded(problems.AUDIT_RESULT, data)
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, bounded), bounded)
+            kept = json.loads(bounded)
             self.assertEqual(execution._bounded(problems.AUDIT_RESULT, b"not json"), b"not json")
         self.assertEqual(kept, {"passed": False, "findings": ["finding 0", "finding 1"], "findings_total": 5,
                                 "truncated_from": f"{len(data)} bytes, sha256 {sha(data)}"})

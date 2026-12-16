@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import TypeGuard
 
@@ -333,13 +334,14 @@ def completed_cleanly(capture: Mapping) -> bool:
 
 def _bounded(name: str, data: bytes) -> bytes:
     """The bytes a capture stores of a file: an output log over LOG_LIMIT keeps its head and tail around a line naming
-    what was left out; an audit result with more than FINDINGS_KEPT findings keeps the first of them and
-    `findings_total` (and `truncated_from`, the original's length and hash). Every other file, and one within its bound, is stored as it is."""
+    what was left out, LOG_LIMIT bytes in all; an audit result with more than FINDINGS_KEPT findings keeps the first
+    of them and `findings_total` (and `truncated_from`, the original's length and hash). Every other file, and one
+    within its bound, is stored as it is; bounded bytes are within their bound, so bounding them again keeps them."""
     original = f"{len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}"
     if name in LOGS and len(data) > LOG_LIMIT:
-        half = LOG_LIMIT // 2
+        half = max(0, (LOG_LIMIT - len(f"\n[... {len(data)} bytes left out of {original} ...]\n")) // 2)
         left = len(data) - 2 * half
-        return data[:half] + f"\n[... {left} bytes left out of {original} ...]\n".encode() + data[-half:]
+        return data[:half] + f"\n[... {left} bytes left out of {original} ...]\n".encode() + data[len(data) - half:]
     if name == problems.AUDIT_RESULT:
         audit = _json(data)
         if isinstance(audit, dict) and isinstance(audit.get("findings"), list) and len(audit["findings"]) > FINDINGS_KEPT:
@@ -380,8 +382,12 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
             listed[name] = {"status": "not_started"}
             continue
         data = read_regular(workdir / name)
-        if data is not None and name not in hashed:
-            data = _bounded(name, data)
+        if data is not None and name not in hashed and (bounded := _bounded(name, data)) != data:
+            # The working directory keeps what the capture stores, so ingest and a kept-directory read verify it.
+            temporary = workdir / f"{name}.bounded"
+            temporary.write_bytes(bounded)
+            os.replace(temporary, workdir / name)
+            data = bounded
         if data is None:
             listed[name] = {"status": "missing"}
         elif name in hashed:
@@ -477,7 +483,9 @@ def _capture_rows(trial_id: int, listed: Mapping[str, Mapping]) -> list[tuple]:
 
 def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages: Mapping, outcome: Mapping, *,
                  table_hashes: bool = False) -> dict:
-    """Seal the stages, outcome and files the working directory holds, in one write.
+    """Seal the stages, outcome and files the working directory holds, in one write. A bounded log or audit result
+    (`_bounded`) replaces its file in the working directory first, so the directory holds what the capture stores;
+    a trial that already has a run (a capture refused for size before ceremony audit C2) is refused.
 
     `stages` {native: {state, exit_code}, audit and fingerprint: same or None (did not run)}, as the
     process record holds them;
@@ -492,6 +500,9 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
                      expected="stages {native, audit, fingerprint} of {state: started|exited, exit_code}; outcome "
                               "kind " + "|".join(OUTCOMES))
     bundle = f"trial-{trial_id}-capture"
+    if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):  # a capture refused for size before C2
+        raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run; its capture stays missing",
+                     missing=(str(trial_id),))
     workdir = Path(workdir)
     require_marker(workdir, trial)
     facts = _stage_facts(stages)
