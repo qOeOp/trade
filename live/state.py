@@ -207,7 +207,10 @@ def set_cut_aside(path: Path, launch: dict) -> None:
 
 def was_cut(path: Path, launch: dict) -> bool:
     """Whether the journal's final line is cut short, or the one `launch`'s runner left was set aside."""
-    return bool(journal(path)[1]) or os.path.lexists(_aside(path, launch))
+    if journal(path)[1]:
+        return True
+    aside, kept = os.path.realpath(_aside(path, launch)), os.path.realpath(path.parent) + os.sep
+    return not aside.startswith(kept) or os.path.lexists(aside)  # a link that leads out of the run is no whole journal
 
 
 def since_removal(directory: Path) -> list[dict]:
