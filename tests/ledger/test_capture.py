@@ -1,5 +1,5 @@
-"""Execution captures: sealing what a working directory holds, the capacity refusal, recovery material
-that never replaces the capture, and coverage at ingest read only from the original capture."""
+"""Execution captures: sealing what a working directory holds, the bounds on its logs and audit result, the
+capacity refusal, and coverage at ingest read only from the original capture."""
 
 from __future__ import annotations
 
@@ -306,6 +306,40 @@ class CaptureTests(LedgerCase):
             self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, oversized_id, oversized, EXITED,
                                                                          DONE)), "EXECUTION_CAPTURE_LIMIT")
         self.assertEqual(execution.read_capture(self.conn, oversized_id)["status"], "missing")
+
+
+    def test_a_sealed_capture_stores_an_oversized_log_bounded(self):
+        log = b"x" * 64
+        workdir = self.workdir({"native.stdout.txt": log})
+        trial_id = self.trial(workdir)
+        with patch.object(execution, "LOG_LIMIT", 16):
+            self.seal(trial_id, workdir)
+        stored = execution.read_capture(self.conn, trial_id)["files"]["native.stdout.txt"]
+        self.assertTrue(stored.startswith(b"x" * 8) and stored.endswith(b"x" * 8) and len(stored) < len(log) + 200)
+        self.assertIn(f"sha256 {sha(log)}".encode(), stored)
+
+class BoundedTests(unittest.TestCase):
+    """Ceremony audit C2: an oversized log keeps its head and tail, an oversized audit result its first findings."""
+
+    def test_a_log_over_its_limit_keeps_its_head_and_tail_and_names_what_it_left_out(self):
+        data = b"h" * 10 + b"m" * 100 + b"t" * 10
+        with patch.object(execution, "LOG_LIMIT", 20):
+            kept = execution._bounded("native.stderr.txt", data)
+            self.assertEqual(execution._bounded("native.stderr.txt", data[:20]), data[:20])
+            self.assertEqual(execution._bounded(problems.SUMMARY, data), data)  # only logs are cut
+        self.assertTrue(kept.startswith(b"h" * 10) and kept.endswith(b"t" * 10))
+        self.assertIn(f"[... 100 bytes left out of {len(data)} bytes, sha256 {sha(data)} ...]".encode(), kept)
+
+    def test_an_audit_result_over_its_findings_keeps_the_first_and_their_total(self):
+        audit = {"passed": False, "findings": [f"finding {n}" for n in range(5)]}
+        data = json.dumps(audit).encode()
+        with patch.object(execution, "FINDINGS_KEPT", 2):
+            kept = json.loads(execution._bounded(problems.AUDIT_RESULT, data))
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, b"not json"), b"not json")
+        self.assertEqual(kept, {"passed": False, "findings": ["finding 0", "finding 1"], "findings_total": 5,
+                                "truncated_from": f"{len(data)} bytes, sha256 {sha(data)}"})
+        with patch.object(execution, "FINDINGS_KEPT", 5):
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, data), data)
 
 
 class VerifyCoverageTests(unittest.TestCase):

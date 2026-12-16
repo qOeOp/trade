@@ -3,8 +3,7 @@
 A refusal says which code was refused, what is missing, the expected shape, whether this call
 wrote anything, and the commands that supply what is missing. It never carries SQL, service
 paths, credentials or a way around a check (a server error carries only the server's own text,
-truncated). It is not stored, except a capture-size refusal (`EXECUTION_CAPTURE_LIMIT`), kept as
-recovery material and as its invalid run's failure reason. This module depends on nothing else;
+truncated). It is not stored. This module depends on nothing else;
 the commands come from `shared.refusals`, passed in by the raiser.
 """
 
@@ -20,7 +19,7 @@ WRITE_STATUSES: tuple[str, ...] = get_args(WriteStatus)
 
 
 class Refusal(Exception):
-    """A coded refusal. `as_dict()` is its stored form (a capture-size refusal's recovery material) and leaves out
+    """A coded refusal. `as_dict()` is its printed form and leaves out
     `next_actions`, which a command or service adds to what it prints. Malformed arguments are programming errors
     (ValueError)."""
 

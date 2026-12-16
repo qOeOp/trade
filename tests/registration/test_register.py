@@ -11,7 +11,7 @@ from unittest.mock import patch
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
 from registration import duties, precheck, register, seams
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
+from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, reviewed,
                                pinned, sha, source)
 from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
@@ -860,19 +860,6 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(refused(self.world.register, {**other, "retry_of": child}).code, "RETRY_NOT_ALLOWED")
         self.assertFalse(self.world.register(body(self.world.publish("repaired child"), duties=["G3"],
                                                   retry_of=child))["replayed"])
-
-    def test_a_trial_with_a_recovery_bundle_and_no_run_needs_its_interpretation(self):
-        registration = self.world.register(self.body)["registration_id"]
-        trial = self.world.research_trial(registration, source("root"))
-        line = self.world.line["line_id"]
-        other = self.world.open_precheck(source("root"))
-        product_bundle(self.world.conn, f"trial-{other}-recovery-1", {"manifest.json": b"{}"}, kind="recovery",
-                       trial_id=other)
-        self.assertIsNone(register.require_line_records(self.world.conn, line), "another trial's recovery")
-        product_bundle(self.world.conn, f"trial-{trial}-recovery-1", {"manifest.json": b"{}"}, kind="recovery",
-                       trial_id=trial)
-        exc = refused(register.require_line_records, self.world.conn, line)
-        self.assertEqual((exc.code, exc.missing), ("INTERPRETATION_REQUIRED", (f"trial {trial}",)))
 
     def test_only_a_retry_on_the_same_line_exempts_an_invalid_run(self):
         first = self.world.register(self.body)["registration_id"]
