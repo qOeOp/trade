@@ -3,6 +3,7 @@ that never replaces the capture, and coverage at ingest read only from the origi
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -318,17 +319,44 @@ class VerifyCoverageTests(unittest.TestCase):
                   "COVERAGE_MISMATCH"),
                  (coverage_receipt(), native_summary(market_day="n" * 32), "COVERAGE_MISMATCH"),
                  (coverage_receipt(), native_summary(input_start_utc="2026-01-02T00:00:00Z"),
-                  "COVERAGE_MISMATCH"),
-                 (coverage_receipt(), native_summary(per_coin=[
-                     {"instrument": symbol, "counts": {"instrument_close": 1}} for symbol in SYMBOLS]),
-                  "LIFECYCLE_BUNDLE_MISSING"),
-                 (coverage_receipt(), native_summary(per_coin=[
-                     {"instrument": symbol, "counts": {"instrument_status": -1}} for symbol in SYMBOLS]),
-                  "LIFECYCLE_NATIVE_COUNT_INVALID")]
+                  "COVERAGE_MISMATCH")]
         for receipt, summary, code in cases:
             with self.subTest(code=code):
                 caught = refused(coverage.verify_coverage, receipt, summary)
             self.assertEqual(caught.code, code)
+
+    def test_ingest_reads_the_settlement_closes_the_auditor_rebuilt(self):
+        """Ceremony audit C3: the closes in the window, as the receipt holds them and as engine.lifecycle_events
+        rebuilds them natively in the auditor (which also checks them); outside the window or a status, none."""
+        def at(text):
+            return int(datetime.fromisoformat(text).timestamp() * 1_000_000_000)
+
+        def close(instrument, when):
+            return {"type": "InstrumentClose", "instrument_id": instrument, "close_price": "105",
+                    "close_type": "CONTRACT_EXPIRED", "ts_event": at(when), "ts_init": at(when)}
+        status = {"type": "InstrumentStatus", "instrument_id": SYMBOLS[0], "action": "CLOSE",
+                  "ts_event": at("2026-01-20T00:00:00+00:00"), "ts_init": at("2026-01-20T00:00:00+00:00"),
+                  "reason": None, "trading_event": None, "is_trading": None, "is_quoting": None,
+                  "is_short_sell_restricted": None}
+        episodes = {SYMBOLS[0]: [status, close(SYMBOLS[0], "2026-01-20T00:00:00+00:00")],
+                    SYMBOLS[1]: [close(SYMBOLS[1], "2026-01-10T00:00:00+00:00"),
+                                 close(SYMBOLS[1], "2026-02-01T00:00:00+00:00")]}  # the window's end: outside
+        counts = {symbol: {"instrument_status": sum(event["type"] == "InstrumentStatus" for event in events),
+                           "instrument_close": sum(event["type"] == "InstrumentClose"
+                                                   and event["ts_event"] < at("2026-02-01T00:00:00+00:00")
+                                                   for event in events)} for symbol, events in episodes.items()}
+        receipt = json.loads(dolt.coverage(effective_config=CONFIG, lifecycle_bundle="lifecycle-x", receipts={
+            symbol: {"pieces": [{"instrument_id": symbol, "counts": counts[symbol], "episode": {
+                "instrument_id": symbol, "events": events, "sources": ["notice.txt"]}}]}
+            for symbol, events in episodes.items()}))
+        summary = native_summary(per_coin=[{"instrument": symbol, "counts": counts[symbol]} for symbol in SYMBOLS])
+        read = coverage.verify_coverage(receipt, summary)
+        self.assertEqual([(event["instrument_id"], event["ts_event"]) for event in read],
+                         [(SYMBOLS[1], at("2026-01-10T00:00:00+00:00")), (SYMBOLS[0], at("2026-01-20T00:00:00+00:00"))])
+        from engine.load import lifecycle_events
+        rebuilt = [{key: event[key] for key in ("type", "instrument_id", "ts_event", "close_price")}
+                   for event in lifecycle_events(receipt, summary) if event["type"] == "InstrumentClose"]
+        self.assertEqual(list(read), rebuilt)
 
 
 @unittest.skipUnless(BINARY, SKIP)

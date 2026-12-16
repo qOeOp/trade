@@ -195,7 +195,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
 RUN_PURPOSES = ("research", "history")
 SEALED_REPORTS = (native_reports.SUMMARY, *native_reports.REPORT_FILES.values())
 # Refusals of the coverage check that come from what the runner wrote: they make the run invalid.
-CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", *coverage.LIFECYCLE_REFUSALS})
+CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH"})
 METRIC_ERRORS = (ValueError, ArithmeticError, KeyError, TypeError, IndexError)  # Decimal and native value errors
 
 
