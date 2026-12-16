@@ -110,10 +110,10 @@ def admission_locked(binding: Binding | None, *, maintenance: bool = False) -> N
         raise _unavailable() from None
 
 
-def _events(path: Path) -> list[dict]:
+def _events(path: Path, read=state.events):
     if os.path.lexists(path) and not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("unavailable custody journal")
-    return state.events(path)
+    return read(path)
 
 
 def idle_locked(root: Path) -> str:
@@ -151,7 +151,7 @@ def idle_locked(root: Path) -> str:
             if (sum(row.get("event") == "prepared" for row in rows) != 1
                     or any(row.get("run_id") != item.name for row in rows)):
                 return "unavailable"
-            native = _events(run_dir / "out" / "events.jsonl")
+            native = any(_events(run_dir / "out" / "events.jsonl", state.journal))  # a final line may be cut (#5455)
             if not any(row.get("event") == "launch_requested" for row in rows) and (
                     native or os.path.lexists(run_dir / "out" / "armed.json")):
                 return "unavailable"

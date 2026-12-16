@@ -119,7 +119,7 @@ def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> b
     if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json") \
             or os.path.lexists(directory / "out" / "STOP") and stop_reason(directory, begun_stop) is None:
         return False
-    if state.was_cut(directory / "out" / "events.jsonl", launch["observed_ns"]):
+    if state.was_cut(directory / "out" / "events.jsonl", launch):
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
@@ -632,7 +632,8 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")
     if mode != "reconcile":
         key.require_limits(credentials, manifest["config"]["environment"])
-    state.set_cut_aside(directory / "out" / "events.jsonl")  # this runner's events must start a line of their own
+    if latest:
+        state.set_cut_aside(directory / "out" / "events.jsonl", latest)  # the next event must start its own line
     _recycle_others(root, run_id)
     if mode != "preflight" and active_run(root) is None:
         state.append(root / "account.jsonl", "reserved", run_id)

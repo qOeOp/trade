@@ -152,8 +152,12 @@ class Session:
             raise Refusal("LIVE_JOURNAL_UNAVAILABLE", "failed persistence cannot publish a clean terminal event")
         try:
             row = {"event": event, "run_id": self.manifest["run_id"], "observed_ns": time.time_ns(), **fields}
-            with (self.output / "events.jsonl").open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(row, sort_keys=True, default=str) + "\n")
+            with (self.output / "events.jsonl").open("ab+") as stream:
+                # A failed write may have left a line cut short. Nothing is written behind it: the host reads a cut
+                # final line as a run to reconcile, and a damaged line elsewhere not at all (live.state.journal).
+                if stream.seek(0, os.SEEK_END) and (stream.seek(-1, os.SEEK_END), stream.read(1))[1] != b"\n":
+                    raise OSError("the journal ends in a cut line")
+                stream.write((json.dumps(row, sort_keys=True, default=str) + "\n").encode())
                 stream.flush()
                 os.fsync(stream.fileno())
             self.ended = self.ended or event in ENDED_EVENTS

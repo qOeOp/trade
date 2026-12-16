@@ -38,7 +38,8 @@ export type LiveCandidateDto = {
 };
 type LiveEvidenceDto = {
   source: string; cursor: string | null; observed_ns: string | null; read_ns: string; complete: boolean;
-  state: "complete" | "missing" | "invalid" | "changed" | "unknown";
+  /** "cut": a journal whose final line is cut short (live/views.py Cut). */
+  state: "complete" | "missing" | "invalid" | "cut" | "changed" | "unknown";
 };
 export type LiveEventRow = {
   event_type: string; observed_ns: string | null; event_ref: { source: string; cursor: string };

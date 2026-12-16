@@ -184,26 +184,30 @@ def events(path: Path) -> list[dict]:
     return rows
 
 
-def set_cut_aside(path: Path) -> None:
-    """Move a final line cut short out of the journal into <path>.cut-<time_ns>, kept as evidence, so what is
-    appended next starts a line of its own. The copy is durable first; a call cut short leaves the line in place."""
+def _aside(path: Path, launch: dict) -> Path:
+    return path.with_name(f"{path.name}.cut-{launch['observed_ns']}")
+
+
+def set_cut_aside(path: Path, launch: dict) -> None:
+    """Move a final line cut short, which the runner of `launch` left, out of the journal into
+    <path>.cut-<that launch's observed_ns>, kept as evidence, so what is appended next starts a line of its own. The
+    copy is durable first; a call cut short is finished by the next."""
     _, cut = journal(path)
     if not cut:
         return
     descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
     try:
         offset = os.fstat(descriptor).st_size - len(cut)
-        write_new(path.with_name(f"{path.name}.cut-{time.time_ns()}"), cut)
+        replace(_aside(path, launch), cut)
         os.ftruncate(descriptor, offset)
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
 
 
-def was_cut(path: Path, since_ns: int) -> bool:
-    """Whether the journal's final line is cut short, or one was set aside since `since_ns`."""
-    return bool(journal(path)[1]) or any(int(aside.name.rsplit("-", 1)[1]) >= since_ns
-                                         for aside in path.parent.glob(f"{path.name}.cut-*"))
+def was_cut(path: Path, launch: dict) -> bool:
+    """Whether the journal's final line is cut short, or the one `launch`'s runner left was set aside."""
+    return bool(journal(path)[1]) or os.path.lexists(_aside(path, launch))
 
 
 def since_removal(directory: Path) -> list[dict]:

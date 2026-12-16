@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import notify, runs, state, views
+from live import notify, release, runs, state, views
 from tests.helpers import refused
 from tests.live.authority_fixture import launch, maintain
 from tests.live.test_runs import LiveFixture
@@ -79,29 +79,43 @@ class CutJournalTests(LiveFixture):
 
     def test_a_launch_lost_after_the_line_was_set_aside_never_makes_the_run_interrupted(self):
         self.started()
-        state.set_cut_aside(self.journal)
+        with patch.object(state.time, "time_ns", return_value=1):  # whatever the clock says then
+            state.set_cut_aside(self.journal, runs.latest_launch(self.directory))
         with self.ended(137):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "unresolved")
 
     def test_a_line_cut_before_the_latest_launch_does_not_count_against_it(self):
         """An account check's cut line, set aside by the first start, leaves that start restartable."""
         self.started()
-        state.set_cut_aside(self.journal)
+        state.set_cut_aside(self.journal, runs.latest_launch(self.directory))
         self.launch_record()
         with self.ended(137):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "interrupted")
 
     def test_a_run_cut_before_it_armed_releases_the_slot(self):
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id)
         self.started(armed=False)
         with self.ended(2):
+            self.assertEqual(release.idle_locked(self.root), "busy")
             self.assertEqual(maintain(self.root, self.run_id)["state"], "not_armed")
-        self.assertIsNone(runs.active_run(self.root))
+            self.assertIsNone(runs.active_run(self.root))
+            self.assertEqual(release.idle_locked(self.root), "idle", "its cut journal holds up no deploy")
+            with self.journal.open("ab") as stream:
+                stream.write(b"\n")
+            self.assertEqual(release.idle_locked(self.root), "unavailable")
+
+    def test_a_runner_still_up_behind_a_cut_line_is_told_as_unreadable(self):
+        run = {"run_id": "r", "host": {"state": "running", "mode": "run"}, "custody": {"released": False},
+               "evidence": [{"source": "native", "state": "cut"}]}
+        self.assertEqual(notify._trouble(run, 0, None)[0], "r:unreadable")
+        run["host"]["state"] = "unresolved"
+        self.assertIsNone(notify._trouble(run, 0, None), "told as unresolved")
 
     def test_a_damaged_line_elsewhere_or_in_the_control_s_journals_is_still_refused(self):
         self.started(cut=CUT + b"\n")
         with self.ended(137):
             self.assertEqual(refused(maintain, self.root, self.run_id, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
-        self.assertEqual(refused(state.set_cut_aside, self.journal, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
+        self.assertEqual(refused(state.set_cut_aside, self.journal, {}, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         for path in (self.directory / "lifecycle.jsonl", self.root / "account.jsonl"):
             with path.open("ab") as stream:
                 stream.write(CUT)
