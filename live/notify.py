@@ -208,6 +208,60 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     return result
 
 
+PERSISTS_NS = 600 * 10**9  # a trouble is told once it has lasted this long: a restart or a brief outage has passed by then
+DAMAGED_NS = 60 * 10**9  # damaged records: they do not mend, and only a line read while it is written looks damaged
+QUIET_NS = 180 * 10**9  # a minute's result is written within two minutes of that minute's start (engine.live_lifecycle)
+RECORDS = {"inputs": "manifest", "lifecycle": "lifecycle.jsonl", "custody": "account.jsonl", "native": "out/events.jsonl"}
+_TROUBLES: dict[str, tuple[str, int]] = {}  # run ID -> its trouble's key and when this control first saw it
+
+
+def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] | None:
+    """What leaves a run without its strategy or its control and writes no record of its own, as (key, text, how long
+    it must last): records that cannot be read while the run may hold the account, an interrupted run the control has
+    not started again, and a running one whose minutes stopped (its brake, its STOP and its exits run on the same
+    timer and feed)."""
+    run_id, host = run["run_id"], run.get("host") or {}
+    damaged = [RECORDS[item["source"]] for item in run.get("evidence") or []
+               if item["source"] in RECORDS and item["state"] == "invalid"]
+    if damaged and (run.get("custody") or {}).get("released") is not True:
+        return f"{run_id}:unreadable", (
+            f"cannot be read and needs attention now: {', '.join(damaged)} is damaged. Exposure may remain at Binance, "
+            "and the control can neither finish the run nor free the account for another. Check the account at Binance; "
+            "keep the records as they are and follow 'Unresolved Live runs' in live/README.md."), DAMAGED_NS
+    latest: dict = (run.get("restarts") or [{}])[-1]
+    if host.get("state") == "interrupted" and latest.get("event") != "restart_limited":
+        return f"{run_id}:not-restarted:{latest.get('observed_ns', 0)}", (
+            "was interrupted and has not started again for over ten minutes"
+            + (f" ({refusal})" if refusal else "") + ". It closed no position and cancelled no stop at Binance, and "
+            "nothing manages its exits now. The control keeps trying; look at the run, and at its position at Binance."), PERSISTS_NS
+    if host.get("state") == "running" and host.get("mode") == "run":
+        last = next((_ns(minute) for minute, _ in reversed(run.get("minute_results") or [])), None)
+        if last is None or now - last > QUIET_NS:
+            return f"{run_id}:quiet:{last or latest.get('observed_ns', 0)}", (
+                "is up but has written no minute result for over ten minutes: its runner is stuck or gets no mark "
+                "price. Its strategy's exits, drawdown brake and Stop may not work; positions keep their exchange stops. "
+                "Look at the run and at its position at Binance."), PERSISTS_NS
+    return None
+
+
+def watch(facts: list[dict], now: int, refusal: Callable[[str], str | None] = lambda _: None) -> None:
+    """Give each run its `trouble` once that has lasted long enough. `refusal`: the code the control's last pass over
+    the run was refused with. Kept in this process only: a control started again tells it that much later, and
+    never twice (its key)."""
+    for run in facts:
+        code = refusal(run["run_id"])
+        found = _trouble(run, now, code if code and REASON.fullmatch(code) else None)
+        if found is None:
+            _TROUBLES.pop(run["run_id"], None)
+            continue
+        key, since = _TROUBLES.get(run["run_id"], (None, now))
+        if key != found[0]:
+            since = now
+        _TROUBLES[run["run_id"]] = found[0], since
+        if now - since >= found[2]:
+            run["trouble"] = found[:2]
+
+
 def _shown_fills(run: dict) -> list[dict]:
     """The fills among the run's latest order rows (views.MAX_ROWS): a row leaves them as later ones come and never
     comes back, so a fill's message is asked, and its key kept, only while it is among them."""
@@ -256,6 +310,9 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     result.extend(_restart_messages(run, name))
     result.extend(_brake_and_key_messages(run, name))
     result.extend(_compare_messages(run, name))
+    if run.get("trouble"):
+        key, text = run["trouble"]
+        result.append((key, f"{name} {text}"))
     result.extend((_fill_key(run, row), f"{name} fill: {row.get('order_side') or 'side unknown'} "
                    f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
                   for row in _shown_fills(run))
@@ -632,8 +689,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
 
 
 def tick(config: configuration.Configuration, *, call: Call = telegram, now: int | None = None,
-         stop: Callable[[], bool] = lambda: False) -> None:
-    """One sender pass from a control's maintenance thread. Never raises, never touches a run."""
+         stop: Callable[[], bool] = lambda: False, refusal: Callable[[str], str | None] = lambda _: None) -> None:
+    """One sender pass from a control's maintenance thread. Never raises, never touches a run. `refusal`: see watch."""
     try:
         directory = config.root / "notify"
         if not _private(directory, stat.S_IFDIR) or not _private(directory / "telegram.json", stat.S_IFREG):
@@ -644,7 +701,9 @@ def tick(config: configuration.Configuration, *, call: Call = telegram, now: int
             token, chat = _settings(directory)
             record = _load(directory)
             facts = collect(config, set(record["closed"]))
-            step(record, facts, time.time_ns() if now is None else now,
+            now = time.time_ns() if now is None else now
+            watch(facts, now, refusal)
+            step(record, facts, now,
                  lambda text: call(token, "sendMessage", {"chat_id": chat, "text": text,
                                                           "link_preview_options": {"is_disabled": True}}),
                  lambda: _save(directory, record), stop, _log)
