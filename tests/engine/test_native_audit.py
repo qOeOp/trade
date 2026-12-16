@@ -204,7 +204,7 @@ class NativeAuditTests(unittest.TestCase):
         self.assertTrue(result["passed"], result["findings"])
         self.assertEqual((result["native_economics"]["fill_account_updates"],
                           result["native_economics"]["fill_account_lag_ns_max"]), (2, 700_000))
-        self.assertEqual(codes(lagged(700_000, clock=None)), {"FUNDING_BALANCE_MISMATCH"})
+        self.assertEqual(codes(lagged(700_000, clock=None)), set())  # a replay reconciles no ledger (ceremony audit C1)
         self.assertEqual(codes(lagged(1_000_000_001)), {"FUNDING_BALANCE_MISMATCH"})
         self.assertIn("FUNDING_BALANCE_MISMATCH", codes(lagged(700_000, realized_pnl="8 USDT")),
                       "the closing fill's change must match the position's PnL")
@@ -300,9 +300,12 @@ class NativeAuditTests(unittest.TestCase):
             with self.subTest(index=index, code=code):
                 values = reports()
                 change(values)
-                value = self.check(values)
+                research = codes(self.check(copy.deepcopy(values)))
+                value = self.check(paper(values))
                 self.assertFalse(value["passed"])
                 self.assertIn(code, codes(value))
+                # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only.
+                self.assertEqual(code in research, code not in LEDGER_FINDINGS, research)
 
     def test_each_commission_is_recomputed_from_the_receipt_rate(self):
         values = reports()
@@ -404,7 +407,7 @@ class NativeAuditTests(unittest.TestCase):
         self.assertEqual(codes(value), {"REPORT_FIELDS_MISSING"})
 
     def test_filled_status_requires_complete_quantity_but_canceled_partial_is_valid(self):
-        values = reports()
+        values = paper(reports())
         values["orders"][0]["quantity"] = "2"
         value = self.check(values)
         self.assertFalse(value["passed"])
@@ -417,10 +420,10 @@ class NativeAuditTests(unittest.TestCase):
     def test_position_opening_and_closing_links_follow_first_and_last_fill(self):
         for opening, closing in (("close", "close"), ("entry", "entry"), ("close", "entry")):
             with self.subTest(opening=opening, closing=closing):
-                values = reports()
+                values = paper(reports())
                 values["positions"][0].update(opening_order_id=opening, closing_order_id=closing)
                 self.assertFalse(self.check(values)["passed"])
-        values = reports()
+        values = paper(reports())
         position = values["positions"][0]
         position["opening_order_id"], position["closing_order_id"] = "close", "entry"
         position["events"] = repr(list(reversed(ast.literal_eval(position["events"]))))
@@ -559,6 +562,18 @@ class NativeAuditTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
             audit_main(self.root, output)
         return caught.exception.code
+
+
+# Nautilus's own ledger findings, which only Paper's seal audit (a live clock) reports (ceremony audit C1).
+LEDGER_FINDINGS = {"ORDER_STATUS_UNKNOWN", "IDENTITY_MISSING_OR_DUPLICATED", "ORDER_LINK_INVALID", "ORDER_FILL_MISMATCH",
+                   "POSITION_FILL_COVERAGE_MISMATCH", "FUNDING_BALANCE_MISMATCH", "ACCOUNT_REPORT_INCONSISTENT",
+                   "SUMMARY_TOTALS_MISMATCH"}
+
+
+def paper(values: dict) -> dict:
+    """The reports as Paper's seal audit reads them: a live clock (Sandbox)."""
+    values["summary"]["clock"] = "live"
+    return values
 
 
 def codes(value) -> set[str]:
