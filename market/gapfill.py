@@ -355,8 +355,8 @@ def _identity(path: Path, raw: Path, symbol: str, day: str, accepted: frozenset,
                 [pa.array(block["transact_time"], files.INT), ids, pa.array(block["price"], files.INT), ids, ids,
                  pa.array(block["is_buyer_maker"])], names=quotes.TRADE_COLUMNS)
 
-    sides = [quotes.derive(merged(), tick, quotes.State(), label, {}, raw=True),
-             quotes.derive(raw_rows(), tick, quotes.State(), label, {}, raw=True)]
+    sides = [quotes.derive(merged(), tick, quotes.State(), label, raw=True),
+             quotes.derive(raw_rows(), tick, quotes.State(), label, raw=True)]
     held = [np.empty((0, 3), np.int64), np.empty((0, 3), np.int64)]
     done = [False, False]
     changes = moved = 0

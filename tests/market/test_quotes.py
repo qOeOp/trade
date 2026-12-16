@@ -40,28 +40,24 @@ def table(rows: list[tuple]) -> pa.Table:
 
 
 def derived(day: pa.Table, tick: Decimal, state: quotes.State, label: str, size: int | None = None
-            ) -> tuple[list[tuple], dict]:
+            ) -> list[tuple]:
     """quotes.derive of `day` read `size` rows a batch, with its rows as (agg_trade_id, ts, bid, ask) tuples."""
-    readings: dict = {}
-    rows = [row for batch in quotes.derive(day.to_batches(size), tick, state, label, readings)
+    return [row for batch in quotes.derive(day.to_batches(size), tick, state, label)
             for row in zip(*(column.to_pylist() for column in batch.columns), strict=True)]
-    return rows, readings
 
 
 class RuleTests(unittest.TestCase):
     def test_each_side_comes_from_its_own_trades_and_is_carried_forward(self):
-        rows, readings = derived(table([(1, "100.00", 1_000, True), (2, "100.02", 1_010, False),
+        rows = derived(table([(1, "100.00", 1_000, True), (2, "100.02", 1_010, False),
                                               (3, "99.99", 2_000, True)]), Decimal("0.01"), quotes.State(), "t")
         self.assertEqual(rows, [(2, 1_010, scaled("100.00"), scaled("100.02")), (3, 2_000, scaled("99.99"), scaled("100.02"))])
-        self.assertEqual(readings, {"trades": 3, "quote_changes": 2, "stale_side_adjustments": 0, "minutes_with_trades": 1,
-                                    "trade_gap_max_ms": 990, "trade_gap_p99_ms": 980})
 
     def test_a_day_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
         # Terms observed after a tick change (0.01 to 0.10) must not push an earlier day by the newer tick.
         day = table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False), (3, "100.05", 1_002, True)])
         tick = quotes.increment(day.select(["price"]).to_batches(1), Decimal("0.10"))
         self.assertEqual(tick, Decimal("0.01"))
-        rows, _ = derived(day, tick, quotes.State(), "t")
+        rows = derived(day, tick, quotes.State(), "t")
         self.assertEqual((rows[-1][2], rows[-1][3]), (scaled("100.05"), scaled("100.06")))
         # A thin day whose prices share a coarser divisor keeps the terms' increment; no trades keep it too.
         self.assertEqual(quotes.increment(table([(1, "100.05", 1_000, True), (2, "100.10", 1_001, False)]).to_batches(),
@@ -73,18 +69,17 @@ class RuleTests(unittest.TestCase):
             batch = pa.RecordBatch.from_arrays([pa.array(coarse + off, pa.int64())], names=["price"])
             self.assertEqual(quotes.increment([batch], Decimal("0.10")), Decimal(tick))
 
-    def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side_and_counted(self):
+    def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side(self):
         state = quotes.State()
-        rows, readings = derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False),
+        rows = derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False),
                                               (3, "100.05", 1_002, True), (4, "99.90", 1_003, False)]),
                                        Decimal("0.01"), state, "t")
         self.assertEqual([(r[2], r[3]) for r in rows], [(scaled("100.00"), scaled("100.01")),
                                                         (scaled("100.05"), scaled("100.06")),
                                                         (scaled("99.89"), scaled("99.90"))])
-        self.assertEqual(readings["stale_side_adjustments"], 2)
         self.assertEqual((state.bid, state.ask, state.last_id), (scaled("99.89"), scaled("99.90"), 4))
         crossing = table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False), (3, "100.05", 1_002, True)])
-        rows, _ = derived(crossing.slice(0, 2), Decimal("0.000000001"), quotes.State(), "t")
+        rows = derived(crossing.slice(0, 2), Decimal("0.000000001"), quotes.State(), "t")
         self.assertEqual(len(rows), 1)  # an increment finer than the stored scale is refused only where it pushes
         self.assertEqual(refused(derived, crossing, Decimal("0.000000001"), quotes.State(), "t",
                                  error=Refusal).code, "SCALE_LOSS")
@@ -94,14 +89,14 @@ class RuleTests(unittest.TestCase):
         for size in (None, 1):
             caught = refused(derived, low, Decimal("0.002"), quotes.State(), "t", size, error=Refusal)
             self.assertEqual(caught.code, "INCREMENT_TOO_COARSE")
-        rows, _ = derived(table([(1, "0.005", 1_000, True), (2, "0.004", 1_001, False)]), Decimal("0.002"),
+        rows = derived(table([(1, "0.005", 1_000, True), (2, "0.004", 1_001, False)]), Decimal("0.002"),
                           quotes.State(), "t")
         self.assertEqual([(r[2], r[3]) for r in rows], [(scaled("0.002"), scaled("0.004"))])
 
     def test_the_state_continues_across_days_and_a_sequence_gap_or_time_reversal_refuses(self):
         state = quotes.State()
         derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False)]), Decimal("0.01"), state, "day 1")
-        rows, _ = derived(table([(3, "100.01", 90_000_000, False)]), Decimal("0.01"), state, "day 2")
+        rows = derived(table([(3, "100.01", 90_000_000, False)]), Decimal("0.01"), state, "day 2")
         self.assertEqual(rows, [])  # the same ask again: no change, nothing emitted
         self.assertEqual(refused(derived, table([(5, "100.00", 100_000_000, True)]), Decimal("0.01"), state,
                                  "day 3", error=Refusal).code, "SEQUENCE_GAP")
@@ -119,12 +114,12 @@ class RuleTests(unittest.TestCase):
 
     def test_a_repeated_id_feeds_a_later_distinct_trade_and_any_other_repeat_refuses(self):
         state = quotes.State()
-        rows, readings = derived(table([(1, "100.00", 1_000, True, 1), (1, "100.02", 1_200, False, 3),
+        rows = derived(table([(1, "100.00", 1_000, True, 1), (1, "100.02", 1_200, False, 3),
                                               (2, "99.99", 1_300, True, 4)]), Decimal("0.01"), state, "day 1")
         self.assertEqual(rows, [(1, 1_200, scaled("100.00"), scaled("100.02")),
                                 (2, 1_300, scaled("99.99"), scaled("100.02"))])
-        self.assertEqual((readings["trades"], state.last_id, state.last_time, state.last_trade), (3, 2, 1_300, 4))
-        rows, _ = derived(table([(2, "100.01", 90_000_000, False, 6)]), Decimal("0.01"), state, "day 2")
+        self.assertEqual((state.last_id, state.last_time, state.last_trade), (2, 1_300, 4))
+        rows = derived(table([(2, "100.01", 90_000_000, False, 6)]), Decimal("0.01"), state, "day 2")
         self.assertEqual(rows, [(2, 90_000_000, scaled("99.99"), scaled("100.01"))])  # continues across days
         for second in [(1, "100.00", 1_000, True, 1), (1, "100.02", 1_000, False, 3), (1, "100.02", 1_200, False, 1)]:
             with self.subTest(second=second):
@@ -152,7 +147,7 @@ class RuleTests(unittest.TestCase):
                             "transact_time": pa.array([t[2] for t in trades], pa.int64()),
                             "is_buyer_maker": [t[3] for t in trades]})
             whole = quotes.State()
-            rows, readings = derived(day, tick, whole, "t")
+            rows = derived(day, tick, whole, "t")
             for previous, row in zip([None, *rows], rows, strict=False):
                 _, price, moment, maker = trades[row[0] - 1]
                 self.assertLess(row[2], row[3])  # never crossed or locked
@@ -163,11 +158,10 @@ class RuleTests(unittest.TestCase):
                     # the other side moved without trading: it had crossed and is pushed one increment off
                     self.assertTrue(carried <= price if maker else carried >= price)
                     self.assertEqual(row[3] - row[2], step)
-            self.assertEqual((readings["trades"], readings["quote_changes"]), (len(trades), len(rows)))
             cut = draw.randint(1, len(trades))
             parted = quotes.State()
-            first, _ = derived(day.slice(0, cut), tick, parted, "t")
-            second, _ = derived(day.slice(cut), tick, parted, "t") if cut < len(trades) else ([], {})
+            first = derived(day.slice(0, cut), tick, parted, "t")
+            second = derived(day.slice(cut), tick, parted, "t") if cut < len(trades) else []
             self.assertEqual((first + second, parted), (rows, whole))
 
     def test_a_day_is_derived_in_memory_bounded_by_its_batch(self):
@@ -181,17 +175,17 @@ class RuleTests(unittest.TestCase):
         ids = np.arange(1, count + 1, dtype=np.int64)
         day = pa.table({"agg_trade_id": ids, "price": prices.astype(np.int64), "first_trade_id": ids,
                         "last_trade_id": ids, "transact_time": ids * 100, "is_buyer_maker": makers})
-        readings: dict = {}
+        changes = 0
         gc.collect()
         tracemalloc.start()
         try:
-            for _ in quotes.derive(day.to_batches(20_000), Decimal("0.1"), quotes.State(), "t", readings):
-                pass
+            for found in quotes.derive(day.to_batches(20_000), Decimal("0.1"), quotes.State(), "t"):
+                changes += found.num_rows
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
         self.assertLess(peak / count, 20)
-        self.assertGreater(readings["quote_changes"], count // 2)
+        self.assertGreater(changes, count // 2)
         whole = derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t")
         with patch.object(quotes, "CHUNK", 7):
             self.assertEqual(derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t", 333), whole)

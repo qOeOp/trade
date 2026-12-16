@@ -1,0 +1,1 @@
+- Market (fix): the quote inference no longer computes a day's trade gaps, active minutes and stale-side adjustments, which no command gave since `market import-quotes` was removed; the inferred quotes are unchanged. The replay environment page now says how a minute the monthly and daily archives hold differently is settled (#5462).
