@@ -202,24 +202,35 @@ class Notices:
             pass
 
     def backup(self, ledger: dict | None) -> dict[str, str]:
-        """The Paper backup's delay, which the ledger service's health check prints (ledger/service.py check). One not
-        up for LEDGER_LAG_SECONDS yet has not had its retries: the delay may be the time it was down."""
+        """The Paper backup's delay, which the ledger service's health check prints (ledger/service.py check). Raises
+        when it cannot be told, so what was sent stays sent: no answer, or a service not up for LEDGER_LAG_SECONDS yet,
+        whose delay may be the time it was down."""
         if ledger is None:
             return {}  # not deployed on this host
-        behind = json.loads(ledger["output"])["paper_backup_behind_seconds"]  # no such answer: unknown this tick
+        behind = json.loads(ledger["output"])["paper_backup_behind_seconds"]
         up = self.now() / 10**9 - datetime.fromisoformat(ledger["started"][:19] + "+00:00").timestamp()
-        if type(behind) is not int or min(behind, up) < LEDGER_LAG_SECONDS:
+        if type(behind) is not int or behind >= LEDGER_LAG_SECONDS > up:
+            raise LookupError
+        if behind < LEDGER_LAG_SECONDS:
             return {}
         return {"backup:paper": f"The Paper database has not been backed up for {behind // 60} minutes: its sync keeps "
                                 "failing. That backup is the only copy of the Paper runs; see docker logs "
                                 f"{LEDGER}."}
 
     def space(self, *paths: Path) -> None:
-        """Free space on the disks that hold `paths`."""
+        """Free space on the disks that hold `paths`; one that cannot be read keeps what was sent of it."""
         with contextlib.suppress(Exception):  # unknown this tick: what was sent stays sent
-            told, low = self._record()[0].get("disk", []), {}
-            for path in {path.stat().st_dev: path for path in reversed(paths)}.values():
-                key, free = f"disk:{path}", shutil.disk_usage(path).free
+            told, low, devices = self._record()[0].get("disk", []), {}, set()
+            for path in paths:
+                key = f"disk:{path}"
+                try:
+                    device, free = path.stat().st_dev, shutil.disk_usage(path).free
+                except OSError:
+                    free = 0 if key in told else CLEAR_BYTES
+                else:
+                    if device in devices:
+                        continue
+                    devices.add(device)
                 if free < (CLEAR_BYTES if key in told else LOW_BYTES):
                     low[key] = (f"The host's disk that holds {path} has {free / 2**30:.1f} GiB free. Once it is full, "
                                 "Live and Paper runs stop and the ledger refuses writes.")
@@ -270,7 +281,7 @@ class Notices:
     def _unsaved(self, held: bool, new: list[tuple[str, str, str]], error: OSError) -> None:
         """The one message of a host that cannot save its record (see the class)."""
         texts = [text for _, _, text in new]
-        print(f"Failure notices cannot be saved ({type(error).__name__}), so they are not sent: "
+        print(f"Failure notices cannot be saved ({type(error).__name__}): "
               f"{json.dumps(texts, ensure_ascii=False)}", file=sys.stderr, flush=True)
         found = None if held else self._token()
         if found is None:

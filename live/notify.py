@@ -149,6 +149,7 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
                     _private(path, stat.S_IFREG)
                     path.unlink(missing_ok=True)
                 state.fsync_parent(directory / "telegram.json")
+                _UNSAVED.clear()  # a chat saved later starts with no history
             return view(config.root)
         record = _load(directory)
         if action == "notify_save":

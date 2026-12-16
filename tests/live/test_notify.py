@@ -234,6 +234,17 @@ class Sending(Base):
         self.assertEqual([text[:14] for text in texts], ["Live run run-a", "Live run run-b"])
         self.assertEqual(len([key for key in self.record()["done"] if ":unresolved:" in key]), 2, "saved once it can be")
 
+    def test_what_a_removed_chat_was_sent_unsaved_gives_a_new_chat_no_history(self):
+        self.tick(DAY + HOUR)
+        self.facts = [run(daily_fills={"2026-11-09": 1})]
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            for second in range(3):
+                self.tick(DAY + 25 * HOUR + second * 10**10)  # the start, then the daily summary
+        self.assertTrue(any(key.startswith(notify.DAILY) for key in notify._UNSAVED))
+        notify.execute(self.config, "notify_remove", {})
+        notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(43)]))
+        self.assertEqual(self.tick(DAY + 26 * HOUR).texts(), [])
+
     def test_daily_summary_comes_once_at_the_first_tick_of_the_utc_day_with_the_previous_days_fills(self):
         self.facts = [run(account={"usdt_wallet": "100.5", "observed_ns": str(DAY - HOUR)},
                           positions=[{"event_type": "PositionOpened", "position_id": "p1", "instrument_id": "BTCUSDT-PERP.BINANCE",

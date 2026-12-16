@@ -346,6 +346,17 @@ class Notices(unittest.TestCase):
         tick(16)
         tick(9)
         self.assertEqual(len(self.call.texts()), 2)
+        with patch.object(notices_module.shutil, "disk_usage", side_effect=OSError("unmounted")):
+            notices = notices_module.Notices(self.state, self.call, self.logged.append)
+            notices.space(self.root, self.state)
+            notices.send()  # unread: what was sent stays sent
+        tick(9)
+        self.assertEqual(len(self.call.texts()), 2)
+        with patch.object(notices_module.shutil, "disk_usage", lambda path: Mock(free=2**30)):
+            notices = notices_module.Notices(self.state, self.call, self.logged.append)
+            notices.space(self.state / "unmounted", self.state)  # one unread path hides no other disk
+            notices.send()
+        self.assertIn(f"holds {self.state} has 1.0 GiB free", self.call.texts()[-1])
 
     def test_a_paper_backup_behind_for_half_an_hour_is_sent_once_and_never_for_the_time_the_service_was_down(self):
         def tick(behind, up=86400, output=None):
@@ -358,6 +369,8 @@ class Notices(unittest.TestCase):
         self.assertEqual(self.call.texts(), [])
         tick(3600)
         tick(0, output="")  # a check that printed nothing: unknown, nothing clears
+        tick(None)
+        tick(3650, up=60)  # a restarted service, still behind
         tick(3700)
         self.assertEqual(self.call.texts(), [
             "The Paper database has not been backed up for 60 minutes: its sync keeps failing. That backup is the only "
