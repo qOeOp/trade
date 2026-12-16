@@ -768,7 +768,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
     """engine.generic_result: what the audit checks and leaves out, the reports' hashes and counts, and
     the findings; it adds no finding."""
     return {"run": str(run_dir),
-            "scope": "submission timing, entry membership, protection history, limit fills within bar volume and reported economics, read from the native reports; on a live clock (Paper) also the reports' identities, links and ledgers with each other",
+            "scope": "submission timing, entry membership, protection history, limit fills within bar volume and reported economics, read from the native reports; on a live clock (Paper) also identities and links, and the ledgers reconciled with each other",
             "file_sha256": {name: _sha(run_dir / name) for name in REPORTS if (run_dir / name).is_file()},
             "native_orders": len(orders), "native_fills": len(fills), "native_positions": len(positions),
             "native_economics": economics, **(protection or {}),
