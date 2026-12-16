@@ -190,7 +190,7 @@ ORDER_COMMANDS = frozenset({"submit_order", "modify_order", "modify_orders", "ca
                             "cancel_all_orders", "close_position", "market_exit"})
 # The native data commands, which engine.strategy.Subscriptions, history.Warming and Paper refuse or record before
 # the source (#4500). Each route-past check: its refusal, the command names it guards, what they would skip.
-DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_")
+DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_", "publish_data")
 BYPASSES: tuple[tuple[str, Callable[[str], bool], str], ...] = (
     ("ORDER_RULE", ORDER_COMMANDS.__contains__, "the native order commands past the order rules (engine.order_rules)"),
     ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS) and hasattr(Strategy, name),

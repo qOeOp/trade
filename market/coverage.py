@@ -37,7 +37,7 @@ INTERPRETATION = (
     "every run and the market holds no synthetic rows, so the strategy decides only how it reacts. A zero-volume "
     "minute is the exchange's record (sources holding the same minute agree at import): the strategy receives the "
     "bar, and bar execution moves the last price through it: an order already resting that it crosses waits for the "
-    "next traded bar, and an order submitted in that minute can fill at once at the engine's last quote. A LAST gap has no bar and matches nothing; a derived bar is built from the minutes present, and "
+    "next traded bar, and so does a limit submitted in that minute, while a market order fills at the engine's last level. A LAST gap has no bar and matches nothing; a derived bar is built from the minutes present, and "
     "a bucket with none does not exist. Through a MARK gap an open position is valued at its latest MARK while that "
     "is at most engine.config.MARK_CARRY_MAX_MINUTES old (the summary's mark_carry, a limitation). Valuation runs at the "
     "MARK times of the run's input contracts: a longer gap while a position is open fails the run's integrity "

@@ -147,7 +147,8 @@ ACCOUNT_CONTRACT: AccountContract = {
     "margin_model": "default",
     "initial_margin_rate": "1",
     "maintenance_margin_rate": "1",
-    # Fill model (Nautilus DefaultFillModel; user decision 2026-10-20): a resting limit fills only
+    # Fill model (engine.fill.MinuteFillModel, user decision 2026-10-20: Nautilus's default one, except that a limit
+    # meets only its own minute's trades, owner 2026-12-16, #5317): a resting limit fills only
     # when a bar trades through its price, never on a touch alone (prob_fill_on_limit 0); no model slippage
     # (prob_slippage 0). Both probabilities are 0, so the model draws no random numbers and needs no seed.
     # Adaptive ordering visits the bar extreme nearer the open first. Consumed liquidity is on (owner 2026-12-12,
@@ -157,7 +158,7 @@ ACCOUNT_CONTRACT: AccountContract = {
     # one stamp share the close's quarter: one finding it all taken is REJECTED ("No market"), which fails the run.
     # Queue tracking stays off: on bars it never fills limits.
     "bar_adaptive_high_low_ordering": True,
-    "fill_model": "DefaultFillModel",
+    "fill_model": "MinuteFillModel",
     "prob_fill_on_limit": "0.0",
     "prob_slippage": "0.0",
     "liquidity_consumption": True,
@@ -184,7 +185,7 @@ def execution_account(execution: str, margin_rates: tuple[str, str] | None,
         return account
     assert execution == "quotes" and margin_rates is not None  # parse_configuration checked both
     # Quotes keep consumed liquidity off: #5209 switched and measured bars only.
-    return {**account, "execution": "quotes", "bar_execution": False, "liquidation_enabled": True,
+    return {**account, "execution": "quotes", "bar_execution": False, "fill_model": "DefaultFillModel", "liquidation_enabled": True,
             "liquidity_consumption": False,
             "margin_model": "StandardMarginModel", "initial_margin_rate": margin_rates[0],
             "maintenance_margin_rate": margin_rates[1]}
