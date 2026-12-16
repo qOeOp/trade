@@ -154,7 +154,7 @@ def view(qty: str, fill: tuple[str, str, str] | None) -> dict:
 
 
 def row(role: str, side: str, run: dict | None, replay: dict | None, bps: float | None = None) -> dict:
-    return {"role": role, "side": side, "run": run, "replay": replay,
+    return {"role": role, "side": side, "run": run, "replay": replay, "stage": None, "class": "same",
             **({"price_bps": bps} if bps is not None else {})}
 
 
@@ -366,6 +366,15 @@ class Compare(unittest.TestCase):
                                  "holds": {"held": 2, "held_ns": [5 * 10**9, 60 * 10**9], "held_ns_median": 5 * 10**9,
                                            "held_ns_p90": 60 * 10**9, "ended_runs": 1}})
         self.assertEqual(compare.measures({"groups": groups, "equity": equity}, events)["groups"], 4)
+        # #5461: orders sent at other times differ by the market's move, which is no slippage. A stop priced off each
+        # side's own entry fill has another trigger, and its slippage counts.
+        apart = row("stop", "SELL", view("0.002", ("0.002", "95", "0.05")), view("0.002", ("0.002", "103", "0.04")), -776.7)
+        for stage, kind, count in (("decision", "time", 3), ("decision", "type", 3), ("decision", "quantity", 4),
+                                   ("decision", "price", 4), ("fill", "time", 4), ("fill", "price", 4)):
+            with self.subTest(stage=stage, kind=kind):
+                added = {"at_ns": 40, "orders": [{**apart, "stage": stage, "class": kind}]}
+                read = compare.measures({"groups": [*groups, added], "equity": equity}, events, 0, 50)
+                self.assertEqual((read["fills_paired"], read["adverse_slippage_bps"] == 5.0), (count, count == 3))
         # A held entry denied at a missing bar ended its hold too; it ended no run.
         denied = events + [{"event": "entry_held", "ts_init": 40},
                            {"event": "entry_denied", "ts_init": 40, "held_ns": 9 * 10**9}]
