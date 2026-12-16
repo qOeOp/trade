@@ -132,7 +132,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LINEAGE_MISMATCH": ("Register only candidates published from the parent with one and the same "
                          "--difference.",),
     "EXECUTION_MISMATCH": ("Replay with the registered execution identity, or register again.",),
-    "SOURCE_PRECHECK_REQUIRED": ("Run `replay precheck` and record `source review` for the source.",),
+    "SOURCE_PRECHECK_REQUIRED": ("Run `replay precheck` and record `source review` for the source.",
+                                 "For `line select`, a precheck of the start that completed cleanly is enough.",),
     "SOURCE_PRECHECK_FAILED": ("Fix a defect of the source, publish it and precheck it again.",
                                "When the review failed only on activity and its completed precheck sealed no fill and "
                                "no position, precheck the same source where its order paths run and cite that "

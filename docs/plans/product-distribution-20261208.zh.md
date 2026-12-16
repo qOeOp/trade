@@ -198,7 +198,7 @@ Docker 里跑的东西分四类，生命周期各不相同：
 清单按各技能及其参考文件实际用到的命令逐条整理，实施时以这张对照表为准。目前已知需要：
 
 - 研究线：`line list`、`line select`、`line targets`、`line close`；`line history` 会运行多段历史检验回放，归入长任务；
-- 开题与审查：`source review`（没有它 `line select` 会拒绝）；
+- 开题与审查：`source review`（没有它第一次登记会拒绝；2026-12-16 起 `line select` 只要一次干净完成的预检，见 ceremony audit B4）；
 - 候选：`candidate new`、`candidate publish`、`candidate show`、`candidate list`、`candidate export`；
 - 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay reseal`、`replay report`；
 - 研究状态：`research status`、`research state`、`research runs`、`research history`、`research counts`、`research unchanged`、`research comparison`、`research graph`、`research multiple-testing`、`hypothesis compare`；

@@ -460,25 +460,29 @@ def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
                       "ORDER BY t.trial_id", (line_id,))
 
 
-def clean_precheck(conn: db.LedgerConnection, source_sha256: str, before: datetime | None = None) -> int | None:
+def clean_precheck(conn: db.LedgerConnection, source_sha256: str, sealed_by: str | None = None) -> int | None:
     """The trial ID of the source's latest precheck that completed cleanly (execution.completed_cleanly), of those
-    opened by `before` when given; None without one. select_line's `precheck`."""
-    for (trial_id,) in conn.rows("SELECT trial_id FROM trial WHERE source_sha256 = %s AND purpose = 'precheck' AND "
-                                 "(%s IS NULL OR created_at <= %s) ORDER BY trial_id DESC",
-                                 (source_sha256, before, before)):
-        try:
-            if execution.completed_cleanly(execution.read_capture(conn, trial_id)):
-                return trial_id
-        except Refusal as exc:
-            if exc.code != "EXECUTION_IDENTITY":
-                raise
+    whose capture was sealed by commit `sealed_by` when given; None without one. select_line's `precheck`."""
+    sealed = ("" if sealed_by is None else " AND trial_id IN (SELECT to_trial_id FROM dolt_diff_trial_capture WHERE "
+              "diff_type = 'added' AND to_commit IN (SELECT commit_hash FROM dolt_log(%s)))")
+    ids = [trial_id for (trial_id,) in conn.rows("SELECT trial_id FROM trial WHERE source_sha256 = %s AND purpose = "
+                                                 f"'precheck'{sealed}", (source_sha256, *([sealed_by] if sealed else [])))]
+    captures = execution.read_captures(conn, ids, listing=True)
+    for trial_id in sorted(ids, reverse=True):
+        capture = captures[trial_id]
+        if isinstance(capture, Refusal) and capture.code != "EXECUTION_IDENTITY":
+            raise capture
+        if not isinstance(capture, Refusal) and execution.completed_cleanly(capture):
+            return trial_id
     return None
 
 
 def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
-    """The precheck `line select` read the line's coverage from: its start's latest clean precheck opened by the
-    line's opening, so a later precheck does not move it (clean_precheck); None without one."""
-    return clean_precheck(conn, record["start_sha256"], record["created_at"])
+    """The precheck `line select` read the line's coverage from: its start's latest clean precheck sealed by the
+    commit that added the line, so a later precheck does not move it (clean_precheck); None without one."""
+    added = conn.rows("SELECT to_commit FROM dolt_diff_research_line WHERE to_line_id = %s AND diff_type = 'added' "
+                      "LIMIT 1", (record["line_id"],))
+    return clean_precheck(conn, record["start_sha256"], added[0][0] if added else None)
 
 
 def line_covered(conn: db.LedgerConnection, record: Mapping, market: Mapping) -> date | None:

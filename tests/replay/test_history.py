@@ -837,14 +837,14 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_a_run_requiring_data_the_line_start_did_not_names_the_years_it_cannot_cover(self):
         """A participant's --metrics run loses a whole veto year the line's start covered: the plan marks it
-        uncovered, from the review line select read; a later review of the start with metrics does not move it."""
+        uncovered, from the precheck line select read; a later precheck of the start with metrics does not move it."""
         world = self.world
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
         world.market.tracks = {"metrics": months_rows([month for month in YEARS_MONTHS if month >= "2025-01"])}
         registration, (ref,) = registered_grid(world, ["kept"])
         passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, [*RUNNER_ARGV, "--metrics"],
                            registration=registration)
-        world.prechecked(source("root"))  # the start's review a line opened now reads: bars only
+        world.prechecked(source("root"))  # the start's precheck a line opened now reads: bars only
         line = lines.select_line(world.conn, MARKET_DAY, "rsi@1", slug="rsi-reviewed",
                                  market=line_market(latest_complete_day=date(2026, 3, 31)),
                                  precheck=lines.clean_precheck)
@@ -861,7 +861,7 @@ class HistoryRunTests(unittest.TestCase):
             "receipts": {"AAAUSDT": {"pieces": [{"counts": {"bar": 1, "metrics": 1}}]}}})
         capture(world.conn, trial_id, source("root"))
         precheck.record_review(world.profile, world.review_body(trial_id), "reviewer-c")
-        self.assertEqual(uncovered(), ["2024-01"], "a review after the line opened does not move its coverage")
+        self.assertEqual(uncovered(), ["2024-01"], "a precheck sealed after the line opened does not move its coverage")
 
     def test_named_contracts_count_from_their_listing(self):
         """#3759: a contract listed in 2024-12 and in the universe from 2025-02 gives a run naming it no veto year

@@ -242,6 +242,39 @@ class PrecheckTests(unittest.TestCase):
         trial_id, passed = precheck_of(quiet, 3)
         self.assertEqual(precheck.require_precheck(self.conn, passed, sha(quiet), self.identity()), trial_id)
 
+    def test_an_activity_only_failure_yields_only_to_a_later_traded_pass_with_no_other_failure(self):
+        """review_activity.resolved, as the first registration reads it (moved here from line select's own copy,
+        ceremony audit B4): each case keeps the earlier failure counted."""
+        quiet = {"status": "unresolved", "note": "no order filled, so activity cannot be judged"}
+
+        def reviewed(data: bytes, fills: int, *verdicts: dict) -> int | None:
+            """One precheck sealing `fills` fills and positions, a review per items mapping; the last passed one."""
+            trial_id, passed = self.sealed(data, fingerprint=untraded(fills, fills)), None
+            for items in verdicts:
+                failed = any(item["status"] in ("failed", "unresolved") for item in items.values())
+                review = self.review(trial_id, "failed" if failed else "passed", **items)
+                passed = passed if failed else review
+            return passed
+
+        failed_too = {"activity": quiet, "causal": {"status": "failed", "note": "reads the next close"}}
+        cases = {"a later pass without fills": ((0, {"activity": quiet}), (0, {})),
+                 "a source item failed too": ((0, failed_too), (3, {})),
+                 "readiness unresolved": ((0, {"activity": quiet, "readiness": {"status": "unresolved",
+                                                                                "note": "indicator cold"}}), (3, {})),
+                 "the failed precheck traded": ((2, {"activity": {"status": "failed", "note": "fills off the signal"}}),
+                                                (3, {})),
+                 "the later traded precheck failed too": ((0, {"activity": quiet}),
+                                                          (3, {}, {"activity": {"status": "failed",
+                                                                                "note": "one fill only"}})),
+                 "the traded pass came first": ((3, {}), (0, {"activity": quiet}))}
+        for label, (first, later) in cases.items():
+            with self.subTest(label=label):
+                data = self.world.publish(label.replace(" ", "-"))["source"]
+                passed = [reviewed(data, *first), reviewed(data, *later)]
+                review = next(item for item in reversed(passed) if item is not None)
+                self.assertEqual(refused(precheck.require_precheck, self.conn, review, sha(data),
+                                         self.identity()).code, "SOURCE_PRECHECK_FAILED")
+
     def test_a_comment_or_layout_rewrite_keeps_the_failed_review_of_the_same_code(self):
         failed = self.world.publish("reworded")
         self.review(self.sealed(failed["source"]), "failed", causal={"status": "failed", "note": "reads the next close"})
@@ -376,6 +409,12 @@ def untraded(fills: int = 0, positions: int = 0) -> dict:
             "positions": {"rows": positions, "sha256": "3" * 64}}
 
 
+def precheck_trials(world: World, line_id: int) -> tuple[int | None, int | None]:
+    """(the start's latest clean precheck now, the one the line opened with: lines.opening_precheck)."""
+    line = lines.read_line(world.conn, line_id)
+    return lines.clean_precheck(world.conn, line["start_sha256"]), lines.opening_precheck(world.conn, line)
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class LineStartTests(unittest.TestCase):
     """line select starts a line at a revision with a precheck that completed cleanly; its source review is the
@@ -418,5 +457,9 @@ class LineStartTests(unittest.TestCase):
         capture(world.conn, crashed, failing["source"], native_exit=1)
         self.assertEqual(lines.clean_precheck(world.conn, sha(failing["source"])), latest,
                          "the latest precheck that completed cleanly, reviewed or not")
+        running = world.open_precheck(failing["source"])
         selected = self.select(world, failing["candidate"], "failing-start")
         self.assertEqual((selected["line"], selected["created"]), ("failing-start", True))
+        capture(world.conn, running, failing["source"])
+        self.assertEqual(precheck_trials(world, selected["line_id"]), (running, latest),
+                         "a precheck sealed after the line opened does not move the line's coverage")
