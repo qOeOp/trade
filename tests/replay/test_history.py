@@ -29,7 +29,7 @@ from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
 from tests.registration.test_register import second_line
-from tests.ledger.dolt import market as line_market, source
+from tests.ledger.dolt import market as line_market, pinned, source
 from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
@@ -465,6 +465,16 @@ class HistoryRunTests(unittest.TestCase):
                          (None, None, ["holdout", "targets"]),
                          "no whole veto year and the part year passed, so it is read in no summary; "
                          "no countable holdout to judge by, and the fixture line has no targets")
+        with patch.object(report_history, "research_history", lambda *_: {"lines": [read]}), \
+             patch.object(research_commands, "research_profile", lambda _: world.profile):
+            shown, whole = (research_commands.research_history(SimpleNamespace(
+                market=None, at=None, line=line, holdout=holdout))["lines"][0] for holdout in (False, True))
+        self.assertEqual(whole, read)
+        self.assertEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
+                         "another line of the quarter holds the rest out")
+        self.assertEqual(shown["rows"][0]["summary"], {"veto": row["summary"]["veto"], "holdout": None,
+                                                       "meets_targets": None, "judged_on": None, "missing": None})
+        self.assertEqual((shown["discount"], shown["withheld"]), (None, ["holdout"]))
         self.assertEqual(undecided(), [f"{line}: {item}" for item in row["summary"]["missing"]],
                          "a candidate is refused while the verdict lacks a reading")
 
@@ -488,6 +498,8 @@ class HistoryRunTests(unittest.TestCase):
         with patch.object(report_history, "market_days", return_value=days):
             closed = research_commands.line_close(profile, line, b"summary", {})
         self.assertFalse(closed["replayed"])
+        self.assertEqual([status.research_state(world.profile, line, full=full)["line"]["summary"] for full in (False, True)],
+                         [None, "summary"], "a closing summary tells the holdout: read only when asked for")
         self.assertEqual(closed["backup"]["ledger_commit"], closed["ledger_commit"], "U2: closing syncs the backup")
         self.assertEqual(admin.backup_head(admin.backup_path(profile)), closed["ledger_commit"])
         self.assertEqual(refused(history.run_history, world.profile, world.market, MARKET_DAY, line).code, "LINE_ENDED")
@@ -497,6 +509,14 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual([item["trial_id"] for item in status.research_runs(world.profile, line=line)["runs"]],
                          [passed["trial_id"]])
         self.assertEqual(status.research_status(world.profile, line=line)["research_attempts"], 1)
+
+        with pinned(date(2026, 1, 1), date(2026, 2, 1)):
+            started = lines.select_line(world.conn, MARKET_DAY, ref, slug="started-from-it", reviews=precheck.review_records,
+                                        market=line_market(latest_complete_day=date(2026, 3, 31)))["line"]
+        shown = {name: {t["purpose"] for c in graph.research_graph(world.profile, name, comparisons=False, counts=False)
+                        ["candidates"] for t in c["trials"]} for name in (line, started)}
+        self.assertEqual(("history" in shown[line], "history" in shown[started]), (True, False),
+                         "the closing test stays on its own line's graph")
 
     def test_a_corrupt_captured_file_no_reading_uses_refuses_the_test(self):
         """The reading, and with it the Live gate (require_unfalsified), checks every captured byte of

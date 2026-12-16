@@ -113,7 +113,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "HISTORY_MARKET_DAY_EARLY": ("Run `line history` at the line's own market day or later; without --market-day "
                                  "it runs at the line's own.",),
     "HISTORY_INCOMPLETE": ("Run `line history` for the line (it resumes where it stopped), then close again.",),
-    "LINE_CLOSED": ("Read its summary (`research state --line`, or line_close with `ledger sql`); leave it as it is.",),
+    "LINE_CLOSED": ("Read its summary (`research state --line LINE --full`, or line_close with `ledger sql`); leave it as it is.",),
     "LINE_SUMMARY_INVALID": ("Shorten the summary to the line's directions, results, failures and lessons, then "
                              "close again.",),
     "LINE_UNKNOWN": ("Name an existing line (`line list`), or omit --line to use the only open line; select a line "
@@ -258,10 +258,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PRECHECK_CAPTURE_MISSING": ("Run `replay precheck` for the source and review that trial.",),
     # The closing history test's verdict (report/history.py), required by Live
     "CANDIDATE_FALSIFIED": ("Pick another candidate whose line's closing history test meets the targets "
-                            "(`research history`); a falsified candidate takes no Live run.",),
+                            "(`research history --holdout`); a falsified candidate takes no Live run.",),
     "HISTORY_UNDECIDED": ("Supply what the message names: `line history` for the candidate's open line (it resumes "
                           "where it stopped), the line's targets, or the economic evidence of its research run; then "
-                          "read `research history` and pick a candidate it decided. A candidate without a passed "
+                          "read `research history --holdout` and pick a candidate it decided. A candidate without a passed "
                           "research run before its line's first history trial is no participant: no test decides it.",),
     "RETRY_NOT_ALLOWED": ("Retry only attempts whose replay was captured without a run, invalid or without "
                           "economic evidence. For a research runtime rebuild, keep the declarations, source grid, "

@@ -478,6 +478,20 @@ def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -
     return verdict(source_sha256, tested_lines(conn, source_sha256, market))
 
 
+def without_holdout(found: dict) -> dict:
+    """research_history's answer without what its tests read past the development period, which every line opened in
+    the same quarter holds out: the holdout and forward cells, the summary's readings and verdicts of them (its veto
+    part stays) and the holdout `discount`. Each line's `withheld` names the cells left out."""
+    shown = []
+    for line in found["lines"]:
+        rows = [{**row, "cells": [cell for cell in row["cells"] if cell["kind"] in ("veto", "control")],
+                 "summary": row["summary"] and {**dict.fromkeys(row["summary"]), "veto": row["summary"]["veto"]}}
+                for row in line["rows"]]
+        shown.append({**line, "discount": None, "rows": rows, "withheld": sorted(
+            {cell["kind"] for row in line["rows"] for cell in row["cells"]} - {"veto", "control"})})
+    return {**found, "lines": shown}
+
+
 def research_history(ledger, market: Callable[[], dict], at: str | None = None, line: str | None = None) -> dict:
     """`research history`: the closing history test of `line`, or of every line with history trials, planned on the
     days of the market `market()` names, resolved only when a line is named or has history trials."""
