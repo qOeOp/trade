@@ -125,6 +125,10 @@ class Sending(Base):
         super().setUp()
         notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(42)]))
         self.facts = []
+        notify._TROUBLES.clear()
+        self.unwatched = patch.object(notify, "watch")  # the runs of most tests write no minutes for hours
+        self.unwatched.start()
+        self.addCleanup(patch.stopall)
         collect = patch.object(notify, "collect", side_effect=lambda config, skip: [
             fact for fact in self.facts if fact["run_id"] not in skip])
         collect.start()
@@ -370,6 +374,50 @@ class Sending(Base):
         self.assertIn("flat account", texts[3])
         self.assertIn("no longer started again automatically", texts[4])
         self.assertIn("closes its positions and is then over", texts[5])
+
+    def test_a_run_left_without_its_strategy_is_told_once_when_that_lasts(self):
+        """#5455, #5456: damaged records, a restart refused every pass and a stuck runner each left a position with
+        nothing managing it and sent nothing."""
+        self.unwatched.stop()
+        minute = 60 * 10**9
+        damaged = [{"source": "native", "state": "invalid"}, {"source": "custody", "state": "complete"}]
+        held, quiet = {"archived": False, "released": False}, [[str(DAY), "1"]]
+        cases = (("unreadable", run(state_=None, evidence=damaged, custody=held), "out/events.jsonl is damaged"),
+                 ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
+                 ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
+                  "could not be looked up in Docker"),
+                 ("quiet", run(minute_results=quiet), "no minute result"), ("quiet", run(), "no minute result"))
+        for kind, fact, said in cases:
+            with self.subTest(kind=kind, fact=fact["host"]):
+                notify._TROUBLES.clear()
+                (self.root / "notify" / "state.json").unlink(missing_ok=True)
+                self.facts = []
+                self.tick(DAY)
+                self.facts = [fact]
+                start, sent = DAY + HOUR, []
+                for at in (0, 1, 2, 9, 10, 11, 60):
+                    call = Telegram()
+                    notify.tick(self.config, call=call, now=start + at * minute, refusal=lambda _: "LIVE_KEY_UNVERIFIED")
+                    sent += [(at, text) for text in call.texts() if "started." not in text]
+                self.assertEqual([at for at, _ in sent], [1 if kind == "unreadable" else 10])
+                self.assertIn(said, sent[0][1])
+
+    def test_a_passing_trouble_and_a_run_the_control_or_user_already_ended_are_not_told(self):
+        self.unwatched.stop()
+        minute = 60 * 10**9
+        self.tick(DAY)
+        limited = [{"event": "restart_limited", "observed_ns": "5"}]
+        damaged = [{"source": "native", "state": "invalid"}]
+        for at in range(40):
+            now = DAY + HOUR + at * minute
+            self.facts = [run("a", "interrupted" if at % 10 else "running", minute_results=[[str(now), "1"]]),
+                          run("b", "interrupted", restarts=limited), run("c", minute_results=[[str(now - 2 * minute), None]]),
+                          run("d", None, evidence=damaged, custody={"released": True, "archived": True}),
+                          run("e", "running", "reconcile"),
+                          run("f", restarts=[{"event": "resuming", "held": True, "observed_ns": "7"},
+                                             {"event": "held_covered", "observed_ns": "8"}])]
+            texts = self.tick(now).texts()
+            self.assertEqual([text for text in texts if " over ten minutes" in text or "damaged" in text], [])
 
     def test_a_held_start_says_what_its_reads_show_of_the_stops_at_binance(self):
         """20261114-24: a passed and a failed check are different messages, and a position with no stop says so."""

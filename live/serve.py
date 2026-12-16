@@ -277,15 +277,20 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
                 config.socket.unlink()
 
 
-# The failure each run's last maintenance step ended in, so a step that keeps failing is logged once.
-_failing: dict[str, str] = {}
+# The failure each run's last maintenance step ended in and its code, so a step that keeps failing is logged once.
+_failing: dict[str, tuple[str, str]] = {}
 
 
 def _failed(step: str, exc: Exception) -> None:
     said = f"{type(exc).__name__}: {exc}"
-    if _failing.get(step) != said:  # once per step and failure, not every pass
+    if _failing.get(step, ("", ""))[0] != said:  # once per step and failure, not every pass
         print(f"live run {step} failed ({said}); the next pass retries", file=sys.stderr)
-    _failing[step] = said
+    _failing[step] = said, exc.code if isinstance(exc, LiveRefusal) else type(exc).__name__
+
+
+def refusal(run_id: str) -> str | None:
+    """The code the last maintenance pass over the run ended in, None when it passed."""
+    return _failing.get(f"{run_id}: maintenance", ("", None))[1]
 
 
 def _passed(step: str) -> None:
@@ -344,7 +349,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     def notifier():
         # Its own thread: a slow or failing Telegram call never delays run maintenance.
         while not done.is_set():
-            notify.tick(config, stop=done.is_set)
+            notify.tick(config, stop=done.is_set, refusal=refusal)
             done.wait(10)
 
     evidence = control.Evidence()

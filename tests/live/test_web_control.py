@@ -575,9 +575,13 @@ class LiveWebControlTests(unittest.TestCase):
             with patch.object(serve.runs, "observe_locked", side_effect=OSError("disk gone")):
                 serve.maintain_existing(self.config, binding=self.binding)
                 serve.maintain_existing(self.config, binding=self.binding)
+            self.assertEqual(serve.refusal("logged-once"), "OSError", "what a notice of the run names")
             with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
                     patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
                 serve.maintain_existing(self.config, binding=self.binding)
+            self.assertIsNone(serve.refusal("logged-once"))
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
                 serve.maintain_existing(self.config, binding=self.binding)
             with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
                     patch.object(serve.runs, "write_months_locked"):
