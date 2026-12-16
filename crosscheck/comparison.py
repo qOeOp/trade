@@ -37,9 +37,9 @@ suspect. Once the paths part, the positions they trade from differ, so each late
 agreeing group is a consequence of that first one.
 
 A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
-engine.kline_events): only the run's own delay (user 2026-11-18), without what the run's clock was ahead
-of Binance's (clock_leads). A bar with no E is neither late nor on time: it counts as the side connection's gap,
-with the reason, when that connection was down then (its kline_socket lines), else as unknown.
+engine.kline_events): only the run's own delay (user 2026-11-18), less its clock's lead (rows.Clock). A bar with no E is neither late nor on
+time: it counts as the side connection's gap, with the reason, when that connection was down then (its kline_socket
+lines), else as unknown.
 
 A kline longer than a minute is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its
 close (the run's late_aggregate rows, engine.realtime.MarketRows).
@@ -63,7 +63,7 @@ from pathlib import Path
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_times
 from ledger import native_reports
-from crosscheck.rows import Contracts, Sent
+from crosscheck.rows import Clock, Contracts, Sent, late_aggregates
 from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
                            replay_equity)
 
@@ -376,44 +376,26 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
-                  "late_aggregates": [], "metrics": []}
-    written: dict[int, int] = {}
+                  "late_aggregates": [], "metrics": [], "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
         if (into := RECORD_KINDS.get(row["kind"])) is not None:
             kept[into].append(row)
         elif row["kind"] == KLINE_EVENTS:
             for iid, close, sent in sent_times(row):
                 kept["kline_events"].append({"instrument_id": iid, "ts_event": close, "event_ns": sent})
-                if isinstance(row.get("wall_ns"), int):
-                    written[close] = min(written.get(close, row["wall_ns"] - sent), row["wall_ns"] - sent)
+                kept["clock"].add(close, sent, row.get("wall_ns"))
     warmup: dict[str, dict[str, dict]] = {}
     for row in kept.pop("warmup"):
         warmup.setdefault(row["instrument_id"], {})[row["period"]] = {key: row.get(key) for key in DIGEST}
-    return {**kept, "warmup": warmup, "kline_events_written": written, **run}
-
-
-ROW_NS = 1_500_000_000  # a kline event's row is written within this of its receipt: the runs take them once a second
-CLOCK_NS = 30 * MINUTE_NS  # a bar's clock lead is read from the kline events written this long before or after it
-
-
-def clock_leads(written: Mapping[int, int], closes: Iterable[int]) -> dict[int, int]:
-    """{close: ns the run's clock was ahead of Binance's at least} (#5460). `written`: {close: the least wall_ns − E of
-    its kline_events rows}. The side connection reads E apart from the source's own, so a source whose bars alone come
-    late does not move it: a row is written at the clock's lead, plus its transit, plus ROW_NS at most. The least of
-    the rows around a bar, less ROW_NS, is taken as that lead; with a right clock it is 0. A delay of both connections
-    (the run's proxy) in every row around the bar reads as a lead too: a difference then goes unexplained, not hidden."""
-    at = sorted(written)
-    return {close: max(0, min((written[row] for row in at[bisect_left(at, close - CLOCK_NS):bisect_right(at, close + CLOCK_NS)]),
-                              default=0) - ROW_NS) for close in closes}
+    return {**kept, "warmup": warmup, **run}
 
 
 def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: int, end: int,
          events: Iterable[Mapping] = (), sockets: Iterable[Mapping] = (), starts: Iterable[int] = (),
-         written: Mapping[int, int] | None = None) -> dict[str, dict]:
+         clock: Clock | None = None) -> dict[str, dict]:
     """Per contract, the one-minute bars the run's source received against the archive's: {missing: closes of
     archive bars no live bar matched, late: closes of live bars received (ts_init) more than LATE_NS after Binance
-    sent them (their E in `events`, engine.kline_events), what the run's clock was ahead
-    left out (clock_leads of `written`), unknown: closes of live bars with no E,
+    sent them (their E in `events`, engine.kline_events) once `clock`'s lead is taken out, unknown: closes of live bars with no E,
     side_down: {close: reason} of those with none while the side connection was down (`sockets`: its kline_socket
     lines, `starts`: the run's process starts, engine.kline_events.received), sent: {close: ns from the close to Binance sending it}, early: {close: ns by which the source's clock stamped
     (ts_init) the live bar before its close}, differing: {close: {field: [live, archive]}}, live_only}.
@@ -438,29 +420,16 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
                 if fields:
                     differing[close] = fields
         timing = sent.get(instrument_id(symbol)) or {"late": [], "unknown": [], "side_down": {}, "sent": {}}
-        leads = clock_leads(written or {}, timing["late"])
-        late = [close for close in sorted(timing["late"]) if
-                mine[close]["ts_init"] - leads[close] - (close + MILLISECOND_NS + timing["sent"][close]) > LATE_NS]
+        late = [close for close in sorted(timing["late"]) if clock is None or mine[close]["ts_init"] - clock.lead(close)
+                > close + MILLISECOND_NS + timing["sent"][close] + LATE_NS]
         early = {close: close - bar["ts_init"] for close, bar in sorted(mine.items())
                  if isinstance(bar.get("ts_init"), int) and bar["ts_init"] < close}
         result[symbol] = {"archive": len(stored), "live": len(mine), "late": late,
                           "unknown": sorted(timing["unknown"]), "side_down": dict(sorted(timing["side_down"].items())),
-                          "sent": Sent(timing["sent"].items()),
-                          "early": early,
+                          "sent": Sent(timing["sent"].items()), "early": early,
                           "missing": sorted(set(stored) - set(mine)), "live_only": sorted(set(mine) - set(stored)),
                           "differing": differing}
     return result
-
-
-def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
-    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) whose bucket ends
-    in (start, end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
-    found: dict[str, list[tuple[int, str, int]]] = {}
-    for row in rows:
-        closed = row["ts_event"] + 1_000_000  # a kline's ts_event is 1 ms before its close
-        if start < closed <= end:
-            found.setdefault(symbol_of(row["bar_type"]), []).append((closed, row["bar_type"], row["wall_ns"] - closed))
-    return {symbol: sorted(items) for symbol, items in found.items()}
 
 
 def _followed(arrivals: Iterable[int], unsubscribed: list[int], end: int) -> list[tuple[int, int]]:
@@ -740,7 +709,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
             reports: Path | None, start: int, end: int, *, archived_warmup: Mapping | None = None,
             replay_terms: Mapping | None = None, replay_fees: Mapping | None = None,
             archived_metrics: Mapping | None = None, archived_marks: Mapping | None = None) -> dict:
-    """A run against its replay. `run`: {bars, kline_events, kline_events_written (clock_leads), warmup ({instrument: {period: digest}}), metrics (rows received and
+    """A run against its replay. `run`: {bars, kline_events, clock (rows.Clock), warmup ({instrument: {period: digest}}), metrics (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
     ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
     terms}), fees ({symbol: {maker, taker}})}.
@@ -752,7 +721,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     found: dict[str, dict] = {}
     for symbol in archive:  # a contract at a time: its bars, kline events and archived minutes (#4783)
         found |= bars(run_bars.of_contract(symbol), {symbol: archive[symbol]}, start, end,
-                      run_events.of_contract(symbol), sockets, starts, run.get("kline_events_written"))
+                      run_events.of_contract(symbol), sockets, starts, run.get("clock"))
     aggregates = late_aggregates(run.get("late_aggregates") or [], start, end)
     for symbol, item in found.items():
         item["late_aggregate"] = aggregates.get(symbol, [])

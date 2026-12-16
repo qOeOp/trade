@@ -270,7 +270,7 @@ class Attribution(unittest.TestCase):
                       **kline_events.lines([(BTC, close_of(at), sent(at, 0)["event_ns"])])[0]} for at in range(count)]
             run = comparison.run_record(rows)
             item = comparison.bars(run["bars"], {"BTCUSDT": archived(count)}, START, START + count * MINUTE,
-                                   run["kline_events"], written=run["kline_events_written"])["BTCUSDT"]
+                                   run["kline_events"], clock=run["clock"])["BTCUSDT"]
             entry = {"instrument": BTC, "class": "replay_only", "stage": "decision", "at_ns": close_of(0),
                      "orders": [{"run": None, "replay": {"init_ns": close_of(0), "fill": None}}]}
             (group,) = comparison.attribute([entry], {"BTCUSDT": item | {"late_aggregate": []}}, {}, {}, START,
