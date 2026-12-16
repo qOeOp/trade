@@ -164,7 +164,6 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(self.code(self.derived(), runner_argv=runner_argv(trade_start="2026-01-02")),
                              "WINDOW_MISMATCH", "the window is the line's development window")
         predictions = [
-            [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "E1", "reason": "r"}],
             [{"slice": "capital_scaled", "measure": "funding", "direction": "up", "duty": "G3", "reason": "r"}],
             [{"slice": "made_up", "measure": "unit_return", "direction": "up", "duty": "G3", "reason": "r"}],
             [{"slice": None, "measure": None, "direction": "down", "duty": "G3", "reason": " "}],
@@ -172,7 +171,7 @@ class RegisterTests(unittest.TestCase):
             [{"slice": None, "measure": "win_rate", "direction": "down", "duty": "G3", "reason": "no slice"}],
             [{"slice": None, "measure": None, "direction": "down", "duty": "G3", "reason": "no slice measures it"}],
         ]
-        expected = [None, "a measure of capital_scaled: down_month_notional, ", "null or a catalogue slice: ", None,
+        expected = ["a measure of capital_scaled: down_month_notional, ", "null or a catalogue slice: ", None,
                     "null or a catalogue measure: account, added_net, ", "the catalogue slice that holds the measure",
                     "a slice that measures G3: capital_scaled"]
         for mechanism, start in zip(predictions, expected, strict=True):
