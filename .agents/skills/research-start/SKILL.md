@@ -94,7 +94,7 @@ look-ahead to what it saw.
   wait on. A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead
   rule of [earlier-generations.md](references/earlier-generations.md) (`line list --all`; of
-  `research history`, never with `--holdout`, only cells ending no later than the new holdout's start) and earlier ledger
+  `research history`, only cells ending no later than the new holdout's start) and earlier ledger
   generations as it bounds them, then design two or three complete new starts yourself: each a
   source that has never run (a revision with a substantive change, or a root), marked not yet
   replayed, with its contract scope and why, market day, execution environment (research-round),
