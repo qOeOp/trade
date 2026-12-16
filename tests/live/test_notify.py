@@ -426,7 +426,7 @@ class Sending(Base):
         self.assertIn("2 of its decisions differ from the replay's with no known cause (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
-                      "mean adverse slippage: 2.2 bps over 7 fills; fees Live less replay: 0.01 USDT; equity change Live less "
+                      "mean adverse slippage: 2.2 bps over 7 fills sent alike; fees Live less replay: 0.01 USDT; equity change Live less "
                       "replay: -0.4 USDT; held entries: 2 (median 4 s, p90 31 s)", sent[1][1])
         weekday = {**done, "day": "2026-11-09", "unexplained_count": 0}
         self.assertEqual([key for key, _ in notify.messages(run(compare=weekday)) if ":compare" in key], [])

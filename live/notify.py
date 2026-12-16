@@ -411,7 +411,7 @@ def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
                        f"{record.get('unexplained_week', 0)} unexplained; entries the replay filled and Live did not: "
                        f"{measures.get('entries_unfilled', 0)}; partial fills: {measures.get('partial_fills', 0)}; "
                        f"mean adverse slippage: "
-                       f"{'none' if slippage is None else f'{slippage:.1f} bps over {measures["fills_paired"]} fills'}; "
+                       f"{'none sent alike' if slippage is None else f'{slippage:.1f} bps over {measures["fills_paired"]} fills sent alike'}; "
                        f"fees Live less replay: {(measures.get('fees') or {}).get('difference') or 'none'} USDT; "
                        f"equity change Live less replay: "
                        f"{(measures.get('equity_change') or {}).get('difference') or 'none'} USDT; held entries: "
