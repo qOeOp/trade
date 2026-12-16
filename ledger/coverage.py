@@ -29,14 +29,17 @@ def _instant(value):
         return None
 
 
-def window_closes(receipts: list[Mapping], start: int, end: int) -> tuple[dict, ...]:
-    """The InstrumentClose events in [start, end) of the export receipts' episodes, read as the receipts hold them,
+def window_closes(receipts: list[Mapping], bundle: bool, start: int, end: int) -> tuple[dict, ...]:
+    """The InstrumentClose events in [start, end) of the export receipts' episodes, read as the receipts hold them
+    and only where engine.lifecycle_events reads them (with a lifecycle `bundle`, or a derived piece's),
     by clock: what the metrics read (ledger.metrics.expiry_plan_owners). The auditor rebuilt and checked every
     lifecycle event natively in the run's own image (engine.lifecycle_events), and ingest reads only a run whose audit
     passed, so ingest neither rebuilds them with the host's Nautilus nor checks them again (ceremony audit C3)."""
+    from engine.load import derived_instruments
     found = [{"type": "InstrumentClose", "instrument_id": piece["instrument_id"], "ts_event": event["ts_event"],
               "close_price": event["close_price"]}
-             for receipt in receipts for piece in receipt["pieces"]
+             for receipt in receipts
+             for piece in receipt["pieces"] if bundle or piece["instrument_id"] in derived_instruments(receipt["pieces"])
              for event in ((piece.get("episode") or {}).get("events") or ())
              if event.get("type") == "InstrumentClose" and start <= event["ts_event"] < end]
     return tuple(sorted(found, key=lambda value: (value["ts_event"], value["instrument_id"])))
@@ -82,7 +85,7 @@ def verify_coverage(coverage, summary) -> tuple[dict, ...]:
     if conflicts:
         raise refuse("COVERAGE_MISMATCH", "the coverage receipt and the native summary differ in "
                      + ", ".join(conflicts), missing=tuple(conflicts))
-    return window_closes([receipts[symbol] for symbol in symbols], *receipt_bounds)
+    return window_closes([receipts[symbol] for symbol in symbols], bool(identity.get("lifecycle_bundle")), *receipt_bounds)
 
 
 def original_coverage(capture: Mapping, trial_id: int) -> tuple[dict, ...]:

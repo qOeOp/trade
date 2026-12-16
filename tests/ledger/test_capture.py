@@ -358,6 +358,19 @@ class VerifyCoverageTests(unittest.TestCase):
                    for event in lifecycle_events(receipt, summary) if event["type"] == "InstrumentClose"]
         self.assertEqual(list(read), rebuilt)
 
+    def test_without_a_lifecycle_bundle_ingest_reads_no_listed_episode(self):
+        """As engine.lifecycle_events: with no lifecycle bundle, a listed (not derived) piece's episode is not read,
+        so even a malformed one neither yields closes nor fails ingest (ceremony audit C3)."""
+        counts = {"instrument_status": 0, "instrument_close": 0}
+        receipt = json.loads(dolt.coverage(effective_config=CONFIG, receipts={
+            symbol: {"pieces": [{"instrument_id": symbol, "counts": counts, "episode": {
+                "instrument_id": symbol, "events": [{"type": "InstrumentClose"}, "not an event"],
+                "sources": []}}]} for symbol in SYMBOLS}))
+        summary = native_summary(per_coin=[{"instrument": symbol, "counts": counts} for symbol in SYMBOLS])
+        self.assertEqual(coverage.verify_coverage(receipt, summary), ())
+        from engine.load import lifecycle_events
+        self.assertEqual(lifecycle_events(receipt, summary), ())
+
 
 @unittest.skipUnless(BINARY, SKIP)
 class OriginalCoverageTests(LedgerCase):
