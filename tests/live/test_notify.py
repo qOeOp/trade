@@ -222,6 +222,29 @@ class Sending(Base):
         self.assertFalse(any('"' in line or "run-a:" in line for line in self.logged), self.logged)
         self.assertNotIn(TOKEN, "".join(self.logged))
 
+    def test_a_control_that_cannot_save_what_it_sent_sends_each_message_once(self):
+        """#5458: with the disk full, the first message was sent again every pass and the later ones never."""
+        self.tick(DAY + HOUR)
+        self.facts = [run("run-a", "unresolved"), run("run-b", "unresolved")]
+        texts = []
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            for second in range(10, 60, 10):
+                texts += self.tick(DAY + HOUR + second * 10**9).texts()
+        texts += self.tick(DAY + HOUR + 60 * 10**9).texts()
+        self.assertEqual([text[:14] for text in texts], ["Live run run-a", "Live run run-b"])
+        self.assertEqual(len([key for key in self.record()["done"] if ":unresolved:" in key]), 2, "saved once it can be")
+
+    def test_what_a_removed_chat_was_sent_unsaved_gives_a_new_chat_no_history(self):
+        self.tick(DAY + HOUR)
+        self.facts = [run(daily_fills={"2026-11-09": 1})]
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            for second in range(3):
+                self.tick(DAY + 25 * HOUR + second * 10**10)  # the start, then the daily summary
+        self.assertTrue(any(key.startswith(notify.DAILY) for key in notify._UNSAVED))
+        notify.execute(self.config, "notify_remove", {})
+        notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(43)]))
+        self.assertEqual(self.tick(DAY + 26 * HOUR).texts(), [])
+
     def test_daily_summary_comes_once_at_the_first_tick_of_the_utc_day_with_the_previous_days_fills(self):
         self.facts = [run(account={"usdt_wallet": "100.5", "observed_ns": str(DAY - HOUR)},
                           positions=[{"event_type": "PositionOpened", "position_id": "p1", "instrument_id": "BTCUSDT-PERP.BINANCE",

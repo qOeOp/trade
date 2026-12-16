@@ -50,6 +50,7 @@ and dolt_backup needs one.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 import os
 from pathlib import Path
 import secrets
@@ -487,9 +488,29 @@ def serve(action: str, process: subprocess.Popen, publishing: bool = True,
     return {"action": action, "server_exit": code}, 0 if code in (0, -signal.SIGTERM, -signal.SIGINT) else 1
 
 
+def paper_backup_behind() -> int | None:
+    """Seconds since the oldest Paper commit later than the last sync of Paper's backup (_back_up_paper), 0 when there
+    is none; None when it cannot be told. Read from the commits' dates and the time of the backup's manifest, which a
+    sync writes last: reading the backup's own head starts a Dolt each time."""
+    try:
+        profile = db.profiles().get(PAPER)
+        target = None if profile is None or profile.holds != "paper" else admin.backup_path(profile)
+        if profile is None or target is None:
+            return None
+        manifest = target / "manifest"
+        synced = datetime.fromtimestamp(manifest.stat().st_mtime if manifest.exists() else 0, UTC).replace(tzinfo=None)
+        with db.read_as_of(profile) as conn:
+            behind = conn.rows("SELECT TIMESTAMPDIFF(SECOND, MIN(date), UTC_TIMESTAMP()) FROM dolt_log "
+                               "WHERE date > %s", (synced,))[0][0]
+        return 0 if behind is None else int(behind)
+    except Exception:
+        return None  # the check says whether the ledger answers; an unknown delay never fails it
+
+
 def check(ledger: db.LedgerProfile, controllers: Path | None = None) -> dict:
     """ledger service check: the ledger read with its reader account at the schema version this code reads
-    (the container's healthcheck). With `controllers`, also both databases with the accounts of
+    (the container's healthcheck), and how long Paper's backup has been behind, which the host's release tick reads
+    (deploy/notices.py). With `controllers`, also both databases with the accounts of
     `<controllers>/service.json`, as the Paper controller reads them: a start writes that file last, after it made
     the Paper database, so until then (or while it still holds a previous service's accounts) the check fails."""
     with db.read_as_of(ledger) as conn:
@@ -498,4 +519,5 @@ def check(ledger: db.LedgerProfile, controllers: Path | None = None) -> dict:
         for name, holds in ((LEDGER, "research"), (PAPER, "paper")):
             with db.read_as_of(db.LedgerProfile(name, name, Path(controllers), kind=None, holds=holds)):
                 pass
-    return {"action": "check", "running": True, "ledger_commit": commit}
+    return {"action": "check", "running": True, "ledger_commit": commit,
+            "paper_backup_behind_seconds": paper_backup_behind()}
