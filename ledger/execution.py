@@ -401,16 +401,19 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
 
 def _keep_bounded(workdir: Path, cut: Mapping[str, bytes]) -> None:
     """Put each bounded file (`_bounded`) in the working directory in place of its file, so ingest and a kept-directory
-    read verify it against the capture; the original stays beside it as `<name>.full`, which no capture lists."""
+    read verify it against the capture; a copy of the original replaces `<name>.full` beside it, which no capture
+    lists. Each is written to a fresh temporary file first, removed if the write fails."""
     for name, data in cut.items():
         path = workdir / name
-        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(data)
-        full = path.with_name(f"{path.name}.full")
-        if not full.exists() and not full.is_symlink():
-            os.link(path, full)
-        os.replace(temporary, path)
+        for target, content in ((path.with_name(f"{path.name}.full"), path.read_bytes()), (path, data)):
+            descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            try:
+                with os.fdopen(descriptor, "wb") as file:
+                    file.write(content)
+                os.replace(temporary, target)
+            except BaseException:
+                Path(temporary).unlink(missing_ok=True)
+                raise
 
 
 def _check_size(stored: dict[str, bytes], purpose: str, trial_id: int) -> None:
