@@ -142,17 +142,14 @@ def read_runnable(conn: db.LedgerConnection, ref: str) -> dict:
 
 
 def export_source(profile: db.LedgerProfile, ref: str, target: Path, at: str | None = None) -> dict:
-    """Write the source bytes of `ref` at ledger version `at` (default: the research head) to the new file `target`,
-    reread against its content hash (a mismatch removes it: LEDGER_CORRUPT)."""
+    """Write the source bytes of `ref` at ledger version `at` (default: the research head) to the new file `target`
+    (read_candidate already checked them against their content hash)."""
     with db.read_as_of(profile, at) as conn:
         row = read_candidate(conn, ref)
         commit = conn.resolved_commit
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(row["source"])
-    if hashlib.sha256(target.read_bytes()).hexdigest() != row["source_sha256"]:
-        target.unlink(missing_ok=True)
-        raise refuse("LEDGER_CORRUPT", f"{target} does not reread to the source hash of {ref}", missing=(ref,))
     return {"source_sha256": row["source_sha256"], "path": str(target), "bytes": len(row["source"]),
             "ledger_commit": commit}
 

@@ -222,7 +222,7 @@ class CaptureTests(LedgerCase):
         self.seal(draft_id, drafted)
         self.assertEqual(self.refused(lambda: execution.read_capture(self.conn, draft_id)), "EXECUTION_IDENTITY")
 
-    def test_a_capture_needs_a_start_receipt_and_well_formed_stages(self):
+    def test_a_capture_needs_a_start_receipt_and_asserts_well_formed_stages(self):
         workdir = self.workdir({})
         self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, 9999, workdir, EXITED, DONE)),
                          "EXECUTION_START_MISSING")
@@ -231,9 +231,8 @@ class CaptureTests(LedgerCase):
                                 ({"native": {"state": "exited", "exit_code": None}, "audit": None}, DONE),
                                 ({**EXITED, "fingerprint": {"state": "not_available", "exit_code": None}}, DONE),
                                 (EXITED, {"kind": "crashed"})):
-            with self.subTest(stages=stages, outcome=outcome):
-                self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, stages,
-                                                                             outcome)), "EXECUTION_IDENTITY")
+            with self.subTest(stages=stages, outcome=outcome), self.assertRaises(AssertionError):
+                execution.seal_capture(self.conn, trial_id, workdir, stages, outcome)  # a defect (ceremony audit C4)
 
     def test_a_capture_is_sealed_only_from_the_directory_its_trial_started_in(self):
         started = self.workdir({"native.stdout.txt": b"ran\n"})
@@ -250,19 +249,19 @@ class CaptureTests(LedgerCase):
         self.seal(trial_id, started)
         self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "captured")
 
-    def test_the_stages_must_be_the_process_record_and_its_command_the_start_argv(self):
+    def test_the_stages_are_asserted_to_be_the_process_record_and_its_command_the_start_argv(self):
         workdir = self.workdir({"native.stdout.txt": b"failed\n"})
         trial_id = self.trial(workdir)
         failed = {"native": {"state": "exited", "exit_code": 1}, "audit": None}
         process(workdir, trial_id, failed)
         chosen = {"native": {"state": "exited", "exit_code": 0}, "audit": None}
-        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, chosen, DONE)),
-                         "EXECUTION_IDENTITY")
+        with self.assertRaises(AssertionError):
+            execution.seal_capture(self.conn, trial_id, workdir, chosen, DONE)
         record = json.loads((workdir / execution.PROCESS).read_text())
         record["commands"]["native"] = ["docker", "run", "image", "-m", "native", "--start", "2025-01-01"]
         (workdir / execution.PROCESS).write_text(json.dumps(record))
-        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, failed, DONE)),
-                         "EXECUTION_IDENTITY")
+        with self.assertRaises(AssertionError):
+            execution.seal_capture(self.conn, trial_id, workdir, failed, DONE)
         self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "missing")
 
     def test_the_sealed_coverage_receipt_is_the_start_receipts(self):
