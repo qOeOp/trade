@@ -233,7 +233,7 @@ class HubTests(unittest.TestCase):
         self.product.listed = [{"name": "current", "closed": False}]
         self.hub.join(serve.Client("asked", None, None))
         self.hub.refresh(wait=True)
-        until(lambda: len(self.product.drawn) == 2)
+        until(lambda: len(self.hub.views) == 2)
         self.assertEqual([key.line for key in self.hub.views], ["asked", "current"])
 
     def test_a_line_a_page_asks_for_after_the_head_moves_is_drawn_before_the_open_lines(self):
