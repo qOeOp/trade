@@ -313,17 +313,26 @@ def _change(path: list[list], since: int | None, until: int | None) -> Decimal |
     return inside[-1] - inside[0] if inside else None
 
 
+def _decided_alike(row: Mapping) -> bool:
+    """Both sides sent the order at one time, of one type, at the same prices; its quantity may differ."""
+    if row["stage"] != "decision":
+        return True
+    return row["class"] == "quantity" and all(row["run"][key] == row["replay"][key] for key in ("price", "trigger"))
+
+
 def measures(compared: Mapping, events: list[dict], since: int | None = None, until: int | None = None) -> dict:
     """The comparison's sums over the groups decided in [since, until) (§3.6's fills and holds): entries the replay
     filled and Live did not, Live orders filled in part, the mean adverse fill price difference in basis points (Live's
-    buy above or sell below the replay's is positive), fees (Live's less the replay's), the equity change in the window
+    buy above or sell below the replay's is positive) over the `fills_paired` orders both sides filled and decided alike
+    (_decided_alike: orders sent hours apart or at other prices differ by the market's move, #5461), fees (Live's less the replay's), the equity change in the window
     (Live's less the replay's), and the entries Live's gate held: how many, how long until each was sent or refused,
     and how many runs a hold ended."""
     def inside(ns) -> bool:
         return isinstance(ns, int) and (since is None or ns >= since) and (until is None or ns < until)
 
     rows = [row for group in compared["groups"] or [] if inside(group["at_ns"]) for row in group["orders"]]
-    filled = [row for row in rows if row["run"] and row["replay"] and row["run"]["fill"] and row["replay"]["fill"]]
+    filled = [row for row in rows if row["run"] and row["replay"] and row["run"]["fill"] and row["replay"]["fill"]
+              and _decided_alike(row)]
     adverse = [row["price_bps"] * (1 if row["side"] == "BUY" else -1) for row in filled]
     fees = {side: sum((Decimal(row[side]["fill"]["commission"] or 0) for row in rows
                        if row[side] and row[side]["fill"]), Decimal(0)) for side in ("run", "replay")}

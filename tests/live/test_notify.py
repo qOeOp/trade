@@ -418,7 +418,7 @@ class Sending(Base):
     def test_the_daily_comparison_reports_unexplained_decisions_the_week_and_repeated_failures(self):
         done = {"day": "2026-11-08", "state": "done", "unexplained_count": 2, "unexplained_week": 3,
                 "unexplained": [{"at": "2026-11-08T03:00:00Z", "at_ns": 1, "class": "run_only"}],
-                "measures": {"groups": 9, "entries_unfilled": 1, "partial_fills": 0, "adverse_slippage_bps": 2.25,
+                "measures": {"groups": 9, "entries_unfilled": 1, "partial_fills": 0, "fills_paired": 7, "adverse_slippage_bps": 2.25,
                              "fees": {"difference": "0.01"}, "equity_change": {"difference": "-0.4"},
                              "holds": {"held": 2, "held_ns_median": 4 * 10**9, "held_ns_p90": 31 * 10**9}}}
         sent = [(key, text) for key, text in notify.messages(run(compare=done)) if ":compare" in key]
@@ -426,7 +426,7 @@ class Sending(Base):
         self.assertIn("2 of its decisions differ from the replay's with no known cause (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
-                      "mean adverse slippage: 2.2 bps; fees Live less replay: 0.01 USDT; equity change Live less "
+                      "mean adverse slippage: 2.2 bps over 7 fills; fees Live less replay: 0.01 USDT; equity change Live less "
                       "replay: -0.4 USDT; held entries: 2 (median 4 s, p90 31 s)", sent[1][1])
         weekday = {**done, "day": "2026-11-09", "unexplained_count": 0}
         self.assertEqual([key for key, _ in notify.messages(run(compare=weekday)) if ":compare" in key], [])

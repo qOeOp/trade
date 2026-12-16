@@ -150,11 +150,11 @@ def restart(pack: Pack) -> None:
 
 
 def view(qty: str, fill: tuple[str, str, str] | None) -> dict:
-    return {"qty": qty, "fill": None if fill is None else dict(zip(("qty", "px", "commission"), fill, strict=True))}
+    return {"qty": qty, "price": None, "trigger": None, "fill": None if fill is None else dict(zip(("qty", "px", "commission"), fill, strict=True))}
 
 
 def row(role: str, side: str, run: dict | None, replay: dict | None, bps: float | None = None) -> dict:
-    return {"role": role, "side": side, "run": run, "replay": replay,
+    return {"role": role, "side": side, "run": run, "replay": replay, "stage": None, "class": "same",
             **({"price_bps": bps} if bps is not None else {})}
 
 
@@ -366,6 +366,16 @@ class Compare(unittest.TestCase):
                                  "holds": {"held": 2, "held_ns": [5 * 10**9, 60 * 10**9], "held_ns_median": 5 * 10**9,
                                            "held_ns_p90": 60 * 10**9, "ended_runs": 1}})
         self.assertEqual(compare.measures({"groups": groups, "equity": equity}, events)["groups"], 4)
+        # #5461: orders decided at other times or prices differ by the market's move, which is no slippage.
+        apart = row("target", "SELL", view("0.002", ("0.002", "95", "0.05")), view("0.002", ("0.002", "103", "0.04")), -776.7)
+        repriced = {**apart, "run": {**apart["run"], "price": "95"}}
+        for changed, count in (({**apart, "stage": "decision", "class": "time"}, 3), ({**apart, "stage": "fill", "class": "price"}, 4),
+                               ({**apart, "stage": "decision", "class": "price"}, 3), ({**apart, "stage": "decision", "class": "type"}, 3),
+                               ({**apart, "stage": "decision", "class": "quantity"}, 4),
+                               ({**repriced, "stage": "decision", "class": "quantity"}, 3)):
+            with self.subTest(stage=changed["stage"], kind=changed["class"], count=count):
+                read = compare.measures({"groups": [*groups, {"at_ns": 40, "orders": [changed]}], "equity": equity}, events, 0, 50)
+                self.assertEqual((read["fills_paired"], read["adverse_slippage_bps"] == 5.0), (count, count == 3))
         # A held entry denied at a missing bar ended its hold too; it ended no run.
         denied = events + [{"event": "entry_held", "ts_init": 40},
                            {"event": "entry_denied", "ts_init": 40, "held_ns": 9 * 10**9}]
