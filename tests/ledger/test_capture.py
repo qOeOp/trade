@@ -323,7 +323,8 @@ class CaptureTests(LedgerCase):
             self.assertEqual(read["files"][name], (workdir / name).read_bytes())
         self.assertIn(f"sha256 {sha(log)}".encode(), read["files"]["native.stdout.txt"])
         self.assertEqual(json.loads(read["files"][problems.AUDIT_RESULT])["findings_total"], 3)
-        self.assertEqual(set(trials._verified_files(read, trial_id, workdir)), set(read["files"]))
+        verified = trials._verified_files(read, trial_id, workdir)  # ingest takes the directory as it was sealed
+        self.assertEqual({name: verified[name] for name in read["files"]}, read["files"])
         self.assertEqual((workdir / "native.stdout.txt.full").read_bytes(), log)  # the original stays beside it
 
 class BoundedTests(unittest.TestCase):
