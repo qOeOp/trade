@@ -27,11 +27,13 @@ candidates and other lines. Never reconstruct counts or progress from memory. Co
 those with economic evidence on the line's identity, whichever line ran them, not merely passed audits; runs of another
 identity are history, never ranked against it. Compare them all. Its
 subject is the recommended candidate, and its body weighs the recommended candidate and each comparable candidate whose evidence
-or availability changed since the previous recommendation (at the first, every one in `candidates` and each
+or availability changed since the last recommendation that weighed the table (at the first, every one in `candidates` and each
 other line's run the table marks non_dominated) on these readings, naming measures and trials but
-never their numbers, which your message to the user gives under the reports' names; it cites the previous recommendation for
+never their numbers, which your message to the user gives under the reports' names; it cites that recommendation for
 the rest instead of restating it. When the recommended candidate stays and no changed candidate
-overtakes it, one sentence is the whole body: `Unchanged since judgment N:` and why it still stands. Among candidates that differ only in constants
+overtakes it, one sentence is the whole body: `Unchanged since judgment N:`, why no changed candidate
+overtakes it, and any candidate that lost its evidence. N stays the last recommendation that weighed
+the table, so the next one that does weighs everything changed since N. Among candidates that differ only in constants
 and that their comparisons leave undistinguished, recommend one whose neighbours on each changed
 constant also hold up, not the highest reading, and give the neighbours' range of Sharpe and annual
 return beside it in your message, not the body. Among any candidates their comparisons, and for
