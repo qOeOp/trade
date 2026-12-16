@@ -1,5 +1,1 @@
-### Changed
-
-- `seal_capture` asserts, instead of refusing `EXECUTION_IDENTITY`, that the stages and outcome it is given and the
-  process record in the working directory are the replay entry's own, and `candidate export` no longer rereads the
-  file it has just written: the product writes all of them itself (ceremony audit C4, #PR).
+- Replay: the capture seal no longer refuses its own receipts (ceremony audit C4). The stages, outcome and process record that the replay entry writes are asserted instead of refused with `EXECUTION_IDENTITY`, and the replay entry seals what its process record holds, as the watchdog does: an interrupt before the first record seals nothing and reaches the caller as the interrupt, and one while a stage's exit is recorded seals that stage as started. `candidate export` no longer rereads the file it has just written, since the ledger read before it already checked the source against its hash (#PR).
