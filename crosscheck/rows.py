@@ -1,10 +1,11 @@
 """A run's rows as crosscheck.comparison keeps them while it compares a contract at a time (#4783): its bars and kline
-events written out by contract as they are read (Contracts), and each contract's bar publication delays (Sent)."""
+events written out by contract as they are read (Contracts), each contract's bar publication delays (Sent), and what
+the run's clock was ahead of Binance's (Clock)."""
 
 from __future__ import annotations
 
 from array import array
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping
 import pickle
 import tempfile
@@ -12,6 +13,17 @@ import weakref
 import zlib
 
 from engine.config import symbol_of
+
+
+def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
+    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) whose bucket ends
+    in (start, end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
+    found: dict[str, list[tuple[int, str, int]]] = {}
+    for row in rows:
+        closed = row["ts_event"] + 1_000_000  # a kline's ts_event is 1 ms before its close
+        if start < closed <= end:
+            found.setdefault(symbol_of(row["bar_type"]), []).append((closed, row["bar_type"], row["wall_ns"] - closed))
+    return {symbol: sorted(items) for symbol, items in found.items()}
 
 
 class Contracts:
@@ -90,3 +102,29 @@ class Sent(Mapping[int, int]):
 
     def __len__(self) -> int:
         return len(self.closes)
+
+
+class Clock:
+    """What the run's clock was ahead of Binance's, from its kline_events rows (#5460). The side connection reads E
+    apart from the source's own, so a source whose bars alone come late does not move it: a row is written at the
+    clock's lead, plus its transit, plus ROW_NS at most. The least of the rows within NEAR_NS of a bar, less ROW_NS, is
+    taken as that lead; with a right clock it is 0. A delay of both connections (the run's proxy) in every such row
+    reads as a lead too: a difference then goes unexplained, not hidden."""
+
+    ROW_NS = 1_500_000_000  # the runs take the events read once a second
+    NEAR_NS = 30 * 60 * 10**9
+
+    def __init__(self) -> None:
+        self._least: dict[int, int] = {}  # close -> the least wall_ns − E of its rows
+        self._closes: list[int] = []
+
+    def add(self, close: int, sent: int, wall_ns: object) -> None:
+        if isinstance(wall_ns, int):
+            self._least[close] = min(self._least.get(close, wall_ns - sent), wall_ns - sent)
+
+    def lead(self, at: int) -> int:
+        """Its lead in ns around the bar closing `at`."""
+        if len(self._closes) != len(self._least):
+            self._closes = sorted(self._least)
+        near = self._closes[bisect_left(self._closes, at - self.NEAR_NS):bisect_right(self._closes, at + self.NEAR_NS)]
+        return max(0, min((self._least[close] for close in near), default=0) - self.ROW_NS)
