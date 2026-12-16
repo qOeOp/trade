@@ -357,8 +357,8 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     written = db.write(conn, "select_line", choice, "research_line", insert, replay)
     line = read_line(conn, written["record"]["line_id"])
     # a replay states the years the line opened with: the precheck read then, not a later one (line_covered)
-    trial_id = opening_precheck(conn, line) if written["replayed"] else None
-    opened = (facts["covered"](conn, trial_id) if trial_id is not None else None) or covered
+    opening = opening_precheck(conn, line) if written["replayed"] else None
+    opened = (facts["covered"](conn, opening) if opening is not None else None) or covered
     return {"line": line["name"], "line_id": line["line_id"], "market_day": line["market_day"],
             "universe_rule": line["universe_rule"], "op_id": written["op_id"], "created": not written["replayed"],
             "targets": line_targets.targets_for(conn, line["line_id"]), "veto_years": veto_years(
