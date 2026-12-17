@@ -50,12 +50,11 @@ def private_directory(path: Path) -> Path:
 
 
 def directory(root: Path, run_id: str) -> Path:
-    runs = os.path.abspath(root.resolve() / "runs")
-    path = os.path.abspath(os.path.join(runs, run_id))
+    path = os.path.normpath(f"runs/{run_id}")
     # RUN_ID admits no separator or dot; CodeQL's path query recognizes only the containment check.
-    if not RUN_ID.fullmatch(run_id) or not path.startswith(runs + os.sep):
+    if not RUN_ID.fullmatch(run_id) or not path.startswith("runs/"):
         raise fail("LIVE_RUN_ID", "run-id must contain 1–24 lowercase letters, digits or hyphens")
-    return Path(path)
+    return root / path
 
 
 def fsync_parent(path: Path) -> None:

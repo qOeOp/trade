@@ -1,1 +1,1 @@
-- Live (fix): a run's directory is now also checked to lie inside the Live root's `runs/`, beside the run ID's own pattern, so code scanning no longer reports every file the Live service opens for a run.
+- Live (fix): a run's directory is now also checked to lie inside `runs/`, beside the run ID's own pattern, so code scanning no longer reports the files the Live service opens for a run.
