@@ -126,11 +126,11 @@ class RunTests(unittest.TestCase):
         self.addCleanup(self.log.close)
 
     def start(self, origin: str | None = None, credentials: Path | None = None, readers: Path | None = None,
-              controllers: Path | None = None):
+              controllers: Path | None = None, researchers: Path | None = None):
         process, config = service.start(self.service_root, self.data, self.backups,
                                        self.credentials if credentials is None else credentials,
                                        origin or self.origin, self.port, BINARY, "isolated", self.log, readers,
-                                       controllers=controllers)
+                                       controllers=controllers, researchers=researchers)
         self.addCleanup(server.stop, process)
         return process, config
 
@@ -286,6 +286,25 @@ class RunTests(unittest.TestCase):
             self.assertEqual(conn.role, "writer")
         server.stop(process)
         self.assertEqual(refused(self.start, controllers=self.service_root).code, "USAGE_ERROR")
+
+    def test_the_research_writer_file_writes_research_and_holds_nothing_else(self):
+        """Product distribution step 1: the service that writes research on the user's behalf mounts this
+        directory, never the service directory, so it holds neither Paper's accounts nor the administrator."""
+        researchers = self.root / "researchers"
+        process, config = self.start(researchers=researchers)
+        written = json.loads((researchers / "service.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, {"port": self.port, "databases": {"research": config["databases"]["research"]}})
+        self.assertEqual(sorted(written["databases"]["research"]), ["reader", "writer"])
+        research = db.LedgerProfile(name="research", database="research", service_root=researchers, kind=None)
+        with db.connect(research, "writer") as conn:
+            self.assertEqual(conn.role, "writer")
+        with db.read_as_of(research) as conn:
+            self.assertEqual(conn.rows("SELECT strategy_id FROM candidate"), [("cloned",)])
+        paper = db.LedgerProfile(name="paper", database="paper", service_root=researchers, kind="isolated",
+                                 holds="paper")
+        self.assertEqual(refused(db.connect, paper, "reader").code, "LEDGER_UNKNOWN", "nor Paper's accounts")
+        for administrator in (server.admin, lambda profile: admin.sync_backup(profile, self.root / "backup", "")):
+            self.assertEqual(refused(administrator, research).code, "LEDGER_UNKNOWN", "nor the service administrator")
 
     def test_the_release_host_check_passes_only_once_paper_answers_with_the_controller_s_accounts(self):
         """#3861: a new data generation reads both databases with the controller's accounts as soon as the ledger
@@ -686,6 +705,51 @@ class RunTests(unittest.TestCase):
         self.assertEqual(refused(self.start, origin=newer.as_uri()).code, "SERVICE_CHECK_FAILED")
         self.assertEqual(list(self.data.iterdir()), [], "nothing is kept")
         self.assertEqual(list(profiles.home().glob("*.json")), [])
+
+
+class ResearchWriterFileTests(unittest.TestCase):
+    def test_it_holds_the_port_and_the_research_ledger_s_two_accounts_only(self):
+        researchers = tempdir(self.addCleanup) / "researchers"
+        accounts = {role: {"user": f"lg-{role}", "password": role} for role in db.ROLES}
+        config = {"port": 13330, "root_password": "never copied", "secured": True,
+                  "databases": {"research": accounts, "paper": {"writer": {"user": "p", "password": "p"}}}}
+        service.write_researchers(researchers, config)
+        self.assertEqual(json.loads((researchers / "service.json").read_text(encoding="utf-8")),
+                         {"port": 13330, "databases": {"research": accounts}})
+        self.assertEqual((researchers / "service.json").stat().st_mode & 0o777, 0o600)
+
+    def test_no_two_service_files_share_a_directory_nor_the_service_s(self):
+        """One directory for two would leave the research writer, or Paper's accounts, in a reader's file."""
+        root = tempdir(self.addCleanup)
+        shared = root / "shared"
+        for given in ({"readers": shared, "researchers": shared}, {"controllers": shared, "researchers": shared},
+                      {"readers": shared, "controllers": shared}, {"readers": shared, "researchers": shared / "in"},
+                      {"researchers": shared, "controllers": shared / "in"}, {"researchers": root / "service"}):
+            with self.subTest(given=sorted(given)):
+                failure = refused(service.start, root / "service", root / "data", root / "backups", None, None,
+                                  **given)
+                self.assertEqual(failure.code, "USAGE_ERROR")
+                self.assertFalse(shared.exists())
+
+    def test_a_first_start_the_ide_finishes_writes_it_too(self):
+        root = tempdir(self.addCleanup)
+        starts = []
+
+        def finish(setup, origin, credentials, binary, listen, check, start):
+            start("origin", print)
+
+        with patch.object(service.first_run, "serve", finish), patch.object(server, "binary", lambda given: "dolt"), \
+                patch.object(service, "start", lambda *args, **kwargs: starts.append(kwargs) or (None, {})):
+            service._first_start(root / "service", root / "data", root / "backups", root / "key", None, 1,
+                                 None, "127.0.0.1:1", researchers=root / "researchers")
+        self.assertEqual(starts[0]["researchers"], root / "researchers")
+
+    def test_a_mirror_writes_none(self):
+        root = tempdir(self.addCleanup)
+        failure = refused(service.start, root / "service", root / "data", root / "backups", None, None, kind=None,
+                          researchers=root / "researchers")
+        self.assertEqual(failure.code, "USAGE_ERROR")
+        self.assertFalse((root / "researchers").exists())
 
 
 class PortTests(unittest.TestCase):
