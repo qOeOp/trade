@@ -1,5 +1,5 @@
-"""The heads, graph jobs, kept views and reads, and open pages behind `ide.py serve` (Hub; moved out of serve, whose
-docstring says how the service follows a ledger)."""
+"""What `ide.py serve` holds of one ledger (Hub): its head, the open pages, the queue of graphs to draw or spare, up
+to `CACHED` views and `KEPT` bytes of other reads, and the ledger state for `STATUS_SECONDS`."""
 from __future__ import annotations
 
 from collections import OrderedDict

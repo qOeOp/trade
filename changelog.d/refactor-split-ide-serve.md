@@ -1,1 +1,0 @@
-- IDE (refactor): the research graph service's product command line (`Product`) and its heads, graph jobs and kept views and reads (`Hub`) move unchanged out of `ide/research_graph/serve.py` into `product.py` and `hub.py`, so `serve.py` keeps the routes, forwarding and checks and drops under the 800-line limit (#PR).

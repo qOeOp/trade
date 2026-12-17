@@ -1,5 +1,6 @@
-"""The product as `ide.py serve` reaches it: its command line, run while the container's memory has room (Product),
-and the refusals and heads it answers (moved out of serve, whose docstring says how the service uses them)."""
+"""The product as `ide.py serve` reaches it: its command line on one ledger and market profile (Product), each process
+started only while the container's memory leaves room for its peak (`HEAVY`, `HISTORY`, `LIGHT`), the refusal a command
+prints, and a research mirror's head read from its controller."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -9,8 +10,8 @@ from datetime import date
 import http.client
 import json
 from pathlib import Path
-import re
 import os
+import re
 import signal
 import subprocess
 import threading
