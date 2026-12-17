@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deploy.control import CONTROLS, CURRENT, HANDOFF, hand_off, running
-from deploy.paper_release import PaperRelease
 from deploy.release import Release, failure_summary
 from deploy.release_host import EXTRACTOR, IMAGE_DEPLOY, JOURNAL_FORMAT, SOURCE, Config, DockerHost
 
@@ -181,33 +180,42 @@ class TickTests(unittest.TestCase):
 
     def test_a_pending_transaction_is_recovered_by_the_newest_control_and_that_tick_goes_no_further(self):
         for control in (A, B):  # the control that wrote it, or the newer one it handed over to
-            for journal in ("transaction.json", "paper-transaction.json"):
-                with self.subTest(control=control, journal=journal):
-                    self.github.approved.return_value = {**TARGET, "revision": control}
-                    (self.state / journal).write_text("{}")
-                    settle = lambda *_: (self.state / journal).unlink(missing_ok=True)  # noqa: E731
-                    with patch.object(Release, "recover", side_effect=settle) as recover:
-                        self.assertFalse(self.tick(control))
-                    recover.assert_called_once()
-                    self.assertFalse((self.state / journal).exists())
-                    self.github.choose.assert_not_called()
-                    self.assertEqual(self.docker.calls, [])
-                    self.assertFalse((self.state / CONTROLS).exists())
+            with self.subTest(control=control):
+                self.github.approved.return_value = {**TARGET, "revision": control}
+                journal = self.state / "transaction.json"
+                journal.write_text("{}")
+                settle = lambda *_: journal.unlink(missing_ok=True)  # noqa: E731
+                with patch.object(Release, "recover", side_effect=settle) as recover:
+                    self.assertFalse(self.tick(control))
+                recover.assert_called_once()
+                self.assertFalse(journal.exists())
+                self.github.choose.assert_not_called()
+                self.assertEqual(self.docker.calls, [])
+                self.assertFalse((self.state / CONTROLS).exists())
+
+    def test_an_earlier_versions_paper_journal_is_left_for_the_operator(self):
+        """Ceremony audit D3: the release keeps one journal, so a Paper journal an earlier control left is refused
+        before anything recovers, and stays in place."""
+        journal = self.state / "paper-transaction.json"
+        journal.write_text("{}")
+        with patch.object(Release, "recover") as recover, \
+                self.assertRaisesRegex(RuntimeError, "earlier version's Paper release journal"):
+            self.tick(B)
+        recover.assert_not_called()
+        self.assertTrue(journal.exists())
+        self.assertEqual(self.docker.calls, [])
 
     def test_a_journal_not_in_the_recovering_controls_format_is_refused_and_left_in_place(self):
         web = {"candidate": "trade-release-web-" + A, "previous": "trade-release-web-" + C}
         for name, value in (("transaction.json", {**web, "unexpected": "trade-release-web-" + C}),
                             ("transaction.json", {"candidate": web["candidate"]}),
                             ("transaction.json", {**web, "previous": 7}),
-                            ("paper-transaction.json", {**web, "unexpected": "trade-release-web-" + C}),
-                            ("paper-transaction.json", ["not", "an", "object"])):
+                            ("transaction.json", ["not", "an", "object"])):
             with self.subTest(name=name, value=value):
                 path = self.state / name
                 path.write_text(json.dumps(value))
-                recovering = (Release(self.docker, self.github, live=Mock()) if name == "transaction.json"
-                              else PaperRelease(Mock(state=self.state), self.github))
                 with self.assertRaisesRegex(RuntimeError, re.escape(JOURNAL_FORMAT)) as raised:
-                    recovering.recover()
+                    Release(self.docker, self.github, live=Mock()).recover()
                 self.assertEqual(failure_summary(raised.exception), "pending journal not in this control's format")
                 self.assertEqual(json.loads(path.read_text()), value)
                 self.assertEqual(self.docker.calls, [])

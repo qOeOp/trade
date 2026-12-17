@@ -351,8 +351,7 @@ class Generation:
         return value
 
     def done(self) -> bool:
-        """The host holds a new generation that the routed version may not read: a rollback
-        cannot check it."""
+        """The host holds a new generation that the routed version may not read."""
         try:
             value = self.read()
         except RuntimeError:
@@ -360,8 +359,7 @@ class Generation:
         return value is not None and value["phase"] in ("started", "done")
 
     def finish(self, routed: str) -> None:
-        """Every tick, once a version that reads the new generation is routed: its own or a later one. Rollbacks then
-        check the previous version again."""
+        """Every tick, once a version that reads the new generation is routed: its own or a later one."""
         value = self.read() if self.done() else None
         if value is not None and self.release.github.ancestor(value["revision"], routed):
             self.journal.unlink()

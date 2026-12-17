@@ -152,7 +152,7 @@ class ReleaseProxyTests(unittest.TestCase):
         self.reload(self.config(0))
         self.assertEqual(self.get("/health")[1]["version"], "blue")
 
-    def test_paper_handoff_pauses_mutations_then_only_starts_until_commit(self):
+    def test_paper_freeze_pauses_mutations_and_one_switch_moves_the_api(self):
         from deploy.paper_host import PAPER, route_config as paper_config
 
         def config(index, freeze=None):
@@ -176,11 +176,9 @@ class ReleaseProxyTests(unittest.TestCase):
         self.assertEqual(self.get("/")[1]["host"], "paper:8767")
         self.assertEqual(self.get("/")[0], 200)
         self.assertEqual(post("/api/paper/runs/3/stop")[0], 503)
-        self.reload(config(1, "starts"))
+        self.reload(config(1))  # one switch (ceremony audit D3)
         self.assertEqual(self.get("/")[1]["version"], "green")
-        self.assertEqual(post("/api/paper/runs")[0], 503)
         self.assertEqual(post("/api/paper/runs/3/stop")[0], 200)
-        self.reload(config(1))
         self.assertEqual(post("/api/paper/runs")[1]["version"], "green")
 
     def test_invalid_reload_keeps_the_last_loaded_working_configuration(self):

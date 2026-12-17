@@ -20,7 +20,7 @@ Live is idle ([Compose services](#compose-services)). A merge to `main` is not a
 `sh deploy/remote/install-release.sh`, after the whole-project `up` below (step 6). It hands control to the newest
 admitted version, whose control creates the first Paper controller, Live control and Web, starts the internal Web and
 Paper routers that OAuth2 Proxy forwards to, waits until the first release is ready behind the OAuth
-allowlist, then enables `trade-release.timer`. Web switches reload the internal proxy.
+allowlist, then enables `trade-release.timer`. Each release reloads the internal proxy once, onto its Web.
 
 `release-ready` in GitHub Actions checks the same source's push workflows (except `docs-pages`) and third-party
 checks, downloads the native tested digest artifact for that run/attempt, and appends
@@ -32,15 +32,18 @@ service source and its source still has successful CI and a retained tested arti
 qualification afresh; without a match, a null image withholds admission. See the [runtime pairing
 contract](../../docs/plans/runtime-release-pairing.zh.md) for input coverage, retained artifact expiry and the
 installed-controller update. The host polls this public Git channel every two minutes and does not need a new key or
-token. Candidates draw no research graph to warm: each must answer its line list (`/api/lines`, what its version
-picker lists) and its service health, then pass routed health, authentication, container-identity and data-progress
-checks.
+token. The Web is replaced in place: the release stops the routed Web, starts the candidate and routes to it, so the
+remote pages are out until it answers (seconds to minutes). A candidate draws no research graph to warm: it must
+answer its line list (`/api/lines`, what its version picker lists) and its service health, and the protected
+containers must be unchanged at commit. Nothing probes the public sign-in or watches Paper data advance after the
+switch (ceremony audit D1, the owner's 「就地重启发布」 of 2026-12-16).
 
 The [Paper release](../../docs/plans/paper-continuous-delivery.zh.md) publishes the admitted service and runtime
 digests inside the Web release of the same version: a version moves Web, Live control and the Paper controller
-together, or none of them. Only new starts wait until the Web commits. A failure on either side before the Web commit
-rolls back the Paper controller, then the Web, and marks the version failed; a crash after the Web commit finishes the
-Paper commit on recovery. Existing runner/egress containers, checkpoint originals and image_ref stay unchanged. 0.x
+together, or none of them, under one journal (`transaction.json`). The candidate controller warms beside the routed
+one, unrouted; the Web route is the commit, and the Paper API moves to the candidate in one route change right after
+it, under the same Live account lock. A failure before the Web commit stops the candidate controller, rolls the Web
+back and marks the version failed; an interruption after it finishes the Paper switch on recovery. Existing runner/egress containers, checkpoint originals and image_ref stay unchanged. 0.x
 keeps no compatibility between versions: a new controller does not read or migrate a run an earlier version left in
 another format; it stays on disk.
 
@@ -66,8 +69,8 @@ changed, host memory below what a candidate needs, a Live run that started durin
 starts a new data generation ([below](#a-version-that-starts-a-new-data-generation)). The tick says the version waits
 and why, one Telegram notice says the same, and the next tick tries again. A transaction found pending at the start of
 a tick (an interrupted release) still marks its version. A pending transaction is recovered before any new selection.
-Paper keeps its own recovery journal beside the Web's (one `failed/` marker covers the version). Unknown independent
-routing changes stop automatic operations and preserve the journal for the operator. After a settled tick the two
+Paper has no journal of its own: a `paper-transaction.json` an earlier version left stops every tick for the
+operator ([An earlier version's Paper journal](#an-earlier-versions-paper-journal), ceremony audit D3). After a settled tick the two
 newest good containers of each kind (Web, Paper controller, Live controller: the routed version and the previous one)
 and the newest failed one stay, older stopped ones are removed, and so are images no container uses, since they can be
 pulled again by digest. A failed version older than the routed one can no longer be chosen: its stopped containers go,
@@ -166,8 +169,8 @@ releases the version as any other; until then the routed earlier version cannot 
 `/var/lib/trade-release/generation.json` records the cutover's step. Every tick takes the next step before it recovers
 or releases anything, never archiving twice; a tick that would archive again after a crash or a failure (a full disk,
 say) waits for the same Paper and Live conditions first. Once the new ledger runs the journal stays until a version's
-Web release commits: until then a failed release rolls back to the earlier version without waiting for it to answer
-healthy, since it cannot read the new ledger. Watch it with `journalctl -u trade-release.service` (`Starting line`,
+Web release commits: until then a failed release rolls back to the earlier version, which cannot read the new ledger.
+Watch it with `journalctl -u trade-release.service` (`Starting line`,
 `Archived the ledger's data`, `Data generation cutover started`, `Data generation cutover done`) and the notices.
 
 ### Compose services
@@ -503,15 +506,16 @@ good Web and controller containers stay on the host for inspection.
 
 A regression that shows only after the release committed would otherwise run until the revert above is tagged and
 admitted. The host keeps the previous version's containers (`KEPT_RELEASES`, `Release.prune`), and the code already
-rolls a version back when it finds both journals open with the Web route on the candidate, the state of a crash just
-before the Web journal is removed (`Release._recover` after `PaperRelease.recover`). To return by hand, put the host
-in that state and let the next tick's recovery do the rest: it routes the previous Web, Live control and Paper
-controller back with its own health, authentication and lock checks, persists `router/active.json`, writes
+rolls a version back when it finds the journal open with the Web route on disk not on the candidate
+(`Release._recover`). To return by hand, put the host in that state and let the next tick's recovery do the rest: it
+starts and warms the previous Paper controller and hands it the Paper API (`PaperRelease.restore`), starts the previous
+Web and Live control, routes the Web back and persists `router/active.json` under the account lock, writes
 `failed/<revision>` so `GitSource.choose` never selects the version again, and stops the bad version's containers.
+After a data generation cutover the previous controller cannot read the new ledger, so this does not apply.
 Below, `NEW` is the bad version's commit and `OLD` the previous one.
 
-1. [Pause releases](#pausing-releases). If `/var/lib/trade-release/transaction.json` or `paper-transaction.json`
-   exists, a release is still open: start the timer, let the control recover it, and pause again.
+1. [Pause releases](#pausing-releases). If `/var/lib/trade-release/transaction.json` exists, a release is still open:
+   start the timer, let the control recover it, and pause again.
 2. Make sure Live is idle: no run is running or unresolved on the Live page (or in `live status`, [Live on this
    host](#live-on-this-host)). The recovery takes the account lock but does not ask whether Live is idle, and then
    stops the bad version's Live control (`Release.stop_controls`); the previous control may not read a run a later
@@ -525,10 +529,8 @@ Below, `NEW` is the bad version's commit and `OLD` the previous one.
    docker ps -a --filter name=trade-release-web- --format '{{.CreatedAt}}  {{.Names}}' | sort -r
    ```
 
-4. As root, from the running control's code, freeze new Paper starts on `NEW`'s controller and write the two journals
-   in the formats `PaperRelease.switch` and `Release.journal` write, after the checks `Release.journal` makes. Paper's
-   journal goes first: alone, the next tick rolls Paper forward again, since the Web route already names `NEW`
-   (`PaperRelease.web_committed`).
+4. As root, from the running control's code, write the journal in the format `Release.journal` writes and point the
+   Web route on disk back at `OLD` (the loaded route stays on `NEW` until the recovery switches it):
 
    ```sh
    cd "$(readlink -f /var/lib/trade-release/control/current)"
@@ -541,29 +543,24 @@ Below, `NEW` is the bad version's commit and `OLD` the previous one.
    web, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
-       for path in ("transaction.json", "paper-transaction.json"):
-           if (config.state / path).exists():
-               raise SystemExit(f"{path} exists: a release is still open")
-       if {web.disk_route(), web.live_route()} != {WEB + new} or {paper.disk_route(), paper.live_route()} != {PAPER + new}:
+       if (config.state / "transaction.json").exists():
+           raise SystemExit("transaction.json exists: a release is still open")
+       if web.disk_route() != WEB + new or paper.disk_route() != PAPER + new:
            raise SystemExit("the routes do not name NEW")
        web.checked(WEB + old)
        paper.checked(PAPER + old)
-       paper.known({PAPER + new})
-       paper.persist_route(PAPER + new, "starts")
-       paper.switch(PAPER + new, "starts")
-       durable_json(config.state / "paper-transaction.json", {"candidate": PAPER + new, "previous": PAPER + old})
        durable_json(config.state / "transaction.json", {"candidate": WEB + new, "previous": WEB + old})
-   print("Journals written; start trade-release.timer")
+       web.persist_route(WEB + old)
+   print("Journal written; start trade-release.timer")
    EOF
    ```
 
 5. Start the timer: `sudo systemctl start trade-release.timer`. The next tick, under the same control, prints
-   `Restored Paper controller trade-release-paper-OLD`, `Rolling back uncommitted Web release NEW` (the code's word
-   for any open journal), `Restored previous Web release trade-release-web-OLD` and `Recovered a pending release
-   transaction`; the one after prints `Nothing to release from deploy-ready (…); keeping trade-release-web-OLD`. Check the
-   About dialog names `OLD`.
+   `Rolling back uncommitted Web release NEW` (the code's word for any open journal), `Paper API on controller OLD`,
+   `Restored previous Web release trade-release-web-OLD` and `Recovered a pending release transaction`; the one after
+   prints `Nothing to release from deploy-ready (…); keeping trade-release-web-OLD`. Check the About dialog names `OLD`.
 
-If the recovery fails, both journals stay and every tick tries again, with a failure notice each time; read the
+If the recovery fails, the journal stays and every tick tries again, with a failure notice each time; read the
 reason in `journalctl -u trade-release.service`. Do not delete or edit a journal then: the code does not tell a
 half-done rollback from a half-done release, and it keeps the journal for exactly this. Do not delete
 `failed/NEW` later either: that retries `NEW` (see above).
@@ -710,10 +707,51 @@ to its tag (`git fetch --tags && git checkout vX.Y.Z`) and run `sudo sh deploy/r
 from it. It refuses while the timer or a tick runs; otherwise it installs them and the bootstrap copy, reloads
 systemd and starts the timer.
 
+### An earlier version's Paper journal
+
+Controls before ceremony audit D3 kept a second journal, `/var/lib/trade-release/paper-transaction.json`, for the
+Paper controller alone. This control does not read it, so a tick that finds one stops before any recovery and says
+so. Hand the Paper API to the controller of the Web's revision on disk, then remove the file; the release journal, if
+one is open, is recovered by the next tick as usual.
+
+1. [Pause releases](#pausing-releases).
+2. As root, from the running control's code:
+
+   ```sh
+   cd "$(readlink -f /var/lib/trade-release/control/current)"
+   python3 - <<'EOF'
+   import fcntl
+   from deploy.paper_host import PAPER, PaperHost
+   from deploy.paper_release import PaperRelease
+   from deploy.release_host import Config, DockerHost, read_journal, revision, sync_directory
+   config = Config.installed()
+   web, paper = DockerHost(config), PaperHost(config)
+   with (config.state / "lock").open("a") as lock:
+       fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
+       pair = read_journal(config.state / "paper-transaction.json", frozenset({"candidate", "previous"}))
+       paper.known({pair["candidate"], pair["previous"]})  # both Paper routes name a controller of the journal
+       controller = PAPER + revision(web.disk_route())
+       if controller not in pair.values():
+           raise SystemExit(f"the Web's revision has no controller in the journal: {pair}")
+       paper.start(controller)
+       paper.warm_controller(controller, paper.protected())
+       PaperRelease(paper, None).switch(controller)  # under the lifecycle barrier, when another one serves
+       paper.normalize()  # ends a write barrier the earlier release left
+       (config.state / "paper-transaction.json").unlink()
+       sync_directory(config.state)
+   print(f"Paper API on {controller}; start trade-release.timer")
+   EOF
+   ```
+
+   It stops before changing anything when either Paper route names a controller outside the journal's pair, or the
+   Web's revision is neither of them; read the routes in `/var/lib/trade-release/paper-router/` and ask before going
+   on.
+3. Start the timer: `sudo systemctl start trade-release.timer`.
+
 ### When the running control fails before it hands over
 
 A tick runs, in order, `Config.installed()` (`deploy/release.py` `main`), then `Release.tick`: `handoff()` first, and
-only when it does not hand over `DockerHost.prepare()` and `recover()` (Paper's journal, then the Web's). A control
+only when it does not hand over `DockerHost.prepare()` and `recover()` (the release journal). A control
 whose preparation or recovery fails therefore still hands over to the next admitted version, and that version's
 control recovers whatever is pending (in its own journal format only, see above): nothing below is needed then. Only a
 control that fails before or inside `handoff()` (reading the env file, importing, reading `deploy-ready`, the handoff
@@ -722,8 +760,8 @@ operator's way out; it changes no code and no recovery rule.
 
 1. [Pause releases](#pausing-releases).
 2. Look for a pending transaction: `ls -l /var/lib/trade-release/transaction.json
-   /var/lib/trade-release/paper-transaction.json` (`Release.transaction`, `PaperRelease.transaction`; a leftover
-   `*.pending` file is an unfinished write, not a journal). Do not delete, edit or move a journal. With one pending,
+   /var/lib/trade-release/paper-transaction.json` (`Release.transaction`; the second is an earlier version's Paper
+   journal, see above; a leftover `*.pending` file is an unfinished write, not a journal). Do not delete, edit or move a journal. With one pending,
    point `current` only at a control that hands over before it recovers (any version after 0.4.0): it hands over to
    the fixed version, whose control recovers the journal. A control of 0.4.0 or earlier recovers first with its own
    code; with a journal pending, keep the timer stopped rather than point `current` at one.
