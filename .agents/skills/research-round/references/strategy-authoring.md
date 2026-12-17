@@ -201,12 +201,12 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   a passing audit does not prove continuous protection. This tolerance applies only to stop
   coverage; the entry cutoff above has no such grace period.
 - The price can pass a STOP_LIMIT's limit within one minute, on Binance too, and leave it open and
-  unfilled. When a one-minute bar closes past the limit of a stop that is still open (below a sell's,
-  above a buy's), close the position with a marketable reduce-only IOC limit from that close, again
-  on each later bar until it is flat. Test the price, not `is_triggered`, which Live never sets. If
-  that order ends with the position open (`OrderCanceled` in replay, `OrderExpired` in Live), cancel
-  the old stop and, on its `OrderCanceled`, submit a new stop past the current price for what is
-  left; sent beside the closing order it is denied.
+  unfilled. When a one-minute bar closes past both the trigger and the limit of a stop that is still
+  open (below a sell's, above a buy's), close the position with a marketable reduce-only IOC limit
+  from that close, again on each later bar until it is flat. Test the price, not `is_triggered`,
+  which Live never sets. If that order ends with the position open (`OrderCanceled` in replay and
+  Paper, `OrderExpired` in Live), cancel the old stop and, on its `OrderCanceled`, submit a new stop
+  past the current price for what is left; sent beside the closing order it is denied.
 - An entry can end partly filled (GTD expiry, `cancel_order`): size its stop and exits from the
   native position, and once it is flat cancel the plan's remaining orders.
 - Nautilus can reject a cancel (`OrderCancelRejected`) and the old order keeps working. Handle the
