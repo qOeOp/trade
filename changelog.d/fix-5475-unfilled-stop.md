@@ -1,0 +1,1 @@
+- Research (skill): a source closes a position when the price has run past its STOP_LIMIT's limit and left the stop open, in Replay, Paper and Live, instead of taking that stop for protection (#5475).

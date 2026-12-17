@@ -11,9 +11,10 @@ and the captured bytes (trial-<trial_id>-capture). The source and the coverage r
 (their bytes are the candidate's or the start bundle's), and so are a sealed run's native reports and
 semantic fingerprint (their bytes stay a working copy the ingest checks against; the run row keeps the
 fingerprint). `read_capture` reads it back with every hash checked; `precheck_rows` gives the table row
-counts a complete precheck capture fingerprints. A trial is sealed once: never again after a capture or
-recovery material exists. A research or history capture refused for size leaves no capture; its
-recovery material goes to trial-<trial_id>-recovery (`recovery_material`) and never replaces it.
+counts a complete precheck capture fingerprints. A trial is sealed once. A capture keeps the head and tail
+of an output log over `LOG_LIMIT` and the first `FINDINGS_KEPT` findings of its audit result, so a replay's
+capture stays inside its limit (ceremony audit C2); a capture still over it is refused and writes nothing
+itself (a research or history replay then stores an invalid run, `ledger.trials.ingest_capture_refusal`).
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 import hashlib
 import json
+import os
 from pathlib import Path
+import tempfile
 from typing import TypeGuard
 
 from engine.compare import TABLES, WORKING
@@ -116,7 +119,7 @@ def read_capture(conn: db.LedgerConnection, trial_id: int) -> dict:
 
     Always: `start` (the trial's start facts: purpose, runtime_identity, argv and the coverage receipt's
     input_identity), `input_coverage` (the parsed receipt, None when it is not JSON) and
-    `input_coverage_bytes`. Without a capture: {status: missing, reason}; recovery bundles are never read.
+    `input_coverage_bytes`. Without a capture: {status: missing, reason}.
     With one: {status: captured, purpose, stages, outcome, argv, files (captured bytes by path), statuses
     (status by path), listed (each file: status, sha256, length), runtime_failures, table_hashes}. A hashed
     file's bytes are elsewhere (`listed_sha256` gives the hash its readers check them against). Whether the
@@ -258,7 +261,7 @@ def read_files(workdir: Path, paths) -> dict[str, bytes]:
     return {path: data for path in paths if (data := read_regular(Path(workdir) / path)) is not None}
 
 
-# Sealing (seal_capture) and recovery (recovery_material)
+# Sealing (seal_capture)
 
 PROCESS = "process.json"  # the replay entry's record of stages and commands; checked, not stored
 CAPTURE_FILES = ("native.stdout.txt", "native.stderr.txt", "audit.stdout.txt", "audit.stderr.txt",
@@ -282,10 +285,9 @@ OUTCOMES = ("completed", "interrupted", "host_failure")
 STATES = ("started", "exited")
 CAPTURE_LIMIT = 32 * 1024 * 1024  # bytes of one capture; an uncalibrated example value
 PRECHECK_CAPTURE_LIMIT = 512 * 1024 * 1024  # failed/nonreproducible prechecks retain originals; unchanged limit
-RECOVERY_MANIFEST = "recovery.json"
-HOST_ERROR = "host-error.json"
-RECOVERY_LIMITATION = ("Recovered from the kept working directory after the original capture was refused; it is not "
-                       "the original capture and is no evidence")
+LOGS = frozenset(name for name in CAPTURE_FILES if name.endswith((".stdout.txt", ".stderr.txt")))
+LOG_LIMIT = 1024 * 1024  # bytes of one stored output log, head and tail; an uncalibrated example value
+FINDINGS_KEPT = 1000  # findings an audit result keeps, its first; an uncalibrated example value
 
 
 def _stage_valid(value, required: bool) -> bool:
@@ -332,9 +334,29 @@ def completed_cleanly(capture: Mapping) -> bool:
             and not capture.get("runtime_failures"))
 
 
+def _bounded(name: str, data: bytes) -> bytes:
+    """The bytes a capture stores of a file: an output log over LOG_LIMIT keeps its head and tail around a line naming
+    what was left out, LOG_LIMIT bytes in all; an audit result with more than FINDINGS_KEPT findings keeps the first
+    of them and `findings_total` (and `truncated_from`, the original's length and hash). Every other file, and one
+    within its bound, is stored as it is; bounded bytes are within their bound, so bounding them again keeps them."""
+    original = f"{len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}"
+    if name in LOGS and len(data) > LOG_LIMIT:
+        half = max(0, (LOG_LIMIT - len(f"\n[... {len(data)} bytes left out of {original} ...]\n")) // 2)
+        left = len(data) - 2 * half
+        return data[:half] + f"\n[... {left} bytes left out of {original} ...]\n".encode() + data[len(data) - half:]
+    if name == problems.AUDIT_RESULT:
+        audit = _json(data)
+        if isinstance(audit, dict) and isinstance(audit.get("findings"), list) and len(audit["findings"]) > FINDINGS_KEPT:
+            kept = {**audit, "findings": audit["findings"][:FINDINGS_KEPT], "findings_total": len(audit["findings"]),
+                    "truncated_from": original}
+            return (json.dumps(kept, indent=2) + "\n").encode("utf-8")
+    return data
+
+
 def _capture_files(workdir: Path, purpose: str, facts: Mapping,
-                   outcome: Mapping | None = None) -> tuple[dict, dict[str, bytes]]:
-    """(manifest entries, stored bytes) of what exists in the working directory, by the capture rule.
+                   outcome: Mapping | None = None) -> tuple[dict, dict[str, bytes], dict[str, bytes]]:
+    """(manifest entries, stored bytes, the bounded ones among them) of what exists in the working directory, by
+    the capture rule.
 
     A clean precheck with a completed fingerprint hashes its regenerable native tables, retaining
     its summary, audit and fingerprint once. Failed, interrupted or nonreproducible prechecks keep
@@ -358,11 +380,14 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
     not_started = {name for stage, files in STAGE_FILES.items() if not _ran(facts.get(stage)) for name in files}
     listed: dict[str, dict[str, str | int]] = {}
     stored: dict[str, bytes] = {}
+    cut: dict[str, bytes] = {}
     for name in dict.fromkeys([*names, *hashed]):
         if name in not_started:
             listed[name] = {"status": "not_started"}
             continue
         data = read_regular(workdir / name)
+        if data is not None and name not in hashed and (bounded := _bounded(name, data)) != data:
+            cut[name] = data = bounded
         if data is None:
             listed[name] = {"status": "missing"}
         elif name in hashed:
@@ -372,7 +397,24 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
         else:
             listed[name] = {"status": "captured", "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
             stored[name] = data
-    return listed, stored
+    return listed, stored, cut
+
+
+def _keep_bounded(workdir: Path, cut: Mapping[str, bytes]) -> None:
+    """Put each bounded file (`_bounded`) in the working directory in place of its file, so ingest and a kept-directory
+    read verify it against the capture; a copy of the original replaces `<name>.full` beside it, which no capture
+    lists. Each is written to a fresh temporary file first, removed if the write fails."""
+    for name, data in cut.items():
+        path = workdir / name
+        for target, content in ((path.with_name(f"{path.name}.full"), path.read_bytes()), (path, data)):
+            descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            try:
+                with os.fdopen(descriptor, "wb") as file:
+                    file.write(content)
+                os.replace(temporary, target)
+            except BaseException:
+                Path(temporary).unlink(missing_ok=True)
+                raise
 
 
 def _check_size(stored: dict[str, bytes], purpose: str, trial_id: int) -> None:
@@ -422,27 +464,20 @@ def recorded_inputs(coverage: Mapping) -> dict:
             "include_metrics": any("metrics" in piece.get("counts", {}) for piece in pieces)}
 
 
-def recovery_bundles(conn: db.LedgerConnection, trial_id: int) -> list[str]:
-    """The recovery bundles of a trial."""
-    return [bundle for bundle, in conn.rows("SELECT bundle FROM evidence_bundle WHERE kind = 'recovery' AND "
-                                            "trial_id = %s ORDER BY bundle", (trial_id,))]
-
-
 def _require_process(workdir: Path, trial_id: int, argv: list, facts: Mapping) -> None:
-    """The stages must be the ones the entry's process record holds, its runner command the trial's argv."""
+    """The stages are the ones the entry's process record holds, its runner command the trial's argv: the product
+    wrote both, so a difference is a defect, asserted (ceremony audit C4)."""
     process = _json(read_regular(workdir / PROCESS) or b"")
     commands = process.get("commands") if isinstance(process, dict) else None
     recorded = process.get("stages") if isinstance(process, dict) else None
     argv = argv if isinstance(argv, list) else []
     ran = {name for name, stage in facts.items() if _ran(stage)}
-    if (not isinstance(recorded, Mapping) or not _stages_valid(recorded) or _stage_facts(recorded) != dict(facts)
-            or process.get("trial_id") != trial_id or not isinstance(commands, Mapping) or set(commands) != ran
-            or any(not isinstance(command, list) or any(not isinstance(item, str) for item in command)
-                   for command in commands.values())
-            or not argv or list(commands.get("native", []))[-len(argv):] != argv):
-        raise refuse("EXECUTION_IDENTITY", f"the stages or commands of trial {trial_id} differ from the process record "
-                                           f"{workdir / PROCESS} or the trial's runner argv",
-                     missing=(PROCESS,), expected="the stages the replay entry recorded and the trial's runner argv")
+    assert (isinstance(recorded, Mapping) and _stages_valid(recorded) and _stage_facts(recorded) == dict(facts)
+            and process.get("trial_id") == trial_id and isinstance(commands, Mapping) and set(commands) == ran
+            and all(isinstance(command, list) and all(isinstance(item, str) for item in command)
+                    for command in commands.values())
+            and argv and list(commands.get("native", []))[-len(argv):] == argv), \
+        f"the stages or commands of trial {trial_id} differ from the process record {workdir / PROCESS}"
 
 
 def _require_coverage(workdir: Path, trial_id: int, coverage: bytes) -> None:
@@ -464,32 +499,33 @@ def _capture_rows(trial_id: int, listed: Mapping[str, Mapping]) -> list[tuple]:
 
 def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages: Mapping, outcome: Mapping, *,
                  table_hashes: bool = False) -> dict:
-    """Seal the stages, outcome and files the working directory holds, in one write.
+    """Seal the stages, outcome and files the working directory holds, in one write. A bounded log or audit result
+    (`_bounded`) replaces its file in the working directory once the size is checked (`_keep_bounded`);
+    a trial that already has a run (its capture was refused for size) is refused.
 
     `stages` {native: {state, exit_code}, audit and fingerprint: same or None (did not run)}, as the
     process record holds them;
     `outcome` {kind: completed | interrupted | host_failure, detail}. The same capture again is an
-    idempotent replay; any other capture, or one after recovery material, is refused. `table_hashes`
+    idempotent replay; any other capture is refused. `table_hashes`
     (a reproduction on another image) keeps the semantic fingerprint itself, in run.fingerprints' shape:
     the capture otherwise holds only the fingerprint file's hash, which cannot agree across images.
     """
     trial, coverage = _start_of(conn, trial_id)
-    if not _stages_valid(stages) or not isinstance(outcome, Mapping) or outcome.get("kind") not in OUTCOMES:
-        raise refuse("EXECUTION_IDENTITY", "the stages or outcome of the capture are malformed",
-                     expected="stages {native, audit, fingerprint} of {state: started|exited, exit_code}; outcome "
-                              "kind " + "|".join(OUTCOMES))
+    # The stages and outcome are the replay entry's own (its process record): asserted, not refused (C4).
+    assert _stages_valid(stages) and isinstance(outcome, Mapping) and outcome.get("kind") in OUTCOMES, \
+        "the stages or outcome of the capture are malformed"
     bundle = f"trial-{trial_id}-capture"
-    recovered = recovery_bundles(conn, trial_id)
-    if recovered:
-        raise refuse("BUNDLE_EXISTS", f"trial {trial_id} has recovery material {recovered[0]}; its capture stays "
-                                      "missing", missing=(bundle,))
+    if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):  # a capture refused for size is spent as a run
+        raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run; its capture stays missing",
+                     missing=(str(trial_id),))
     workdir = Path(workdir)
     require_marker(workdir, trial)
     facts = _stage_facts(stages)
     _require_process(workdir, trial_id, trial["runner_argv"], facts)
     _require_coverage(workdir, trial_id, coverage)
-    listed, stored = _capture_files(workdir, trial["purpose"], facts, outcome)
+    listed, stored, cut = _capture_files(workdir, trial["purpose"], facts, outcome)
     _check_size(stored, trial["purpose"], trial_id)
+    _keep_bounded(workdir, cut)
     detail = outcome.get("detail")
     hashes = _table_hashes(workdir) if table_hashes else None
     head = (trial_id, *(value for name in STAGES for value in (
@@ -525,40 +561,3 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
                        attempts=db.WRITE_ATTEMPTS)
     return {"bundle": bundle, "status": "captured", "files": {path: digests[path] for path in stored},
             "ledger_commit": written["commit"], "replayed": written["replayed"]}
-
-
-def _recovery_start(conn: db.LedgerConnection, trial_id: int, workdir: Path, receipt) -> dict:
-    """The trial row of a trial whose original capture is missing and whose working directory and size
-    refusal are the ones recorded; refuses otherwise."""
-    capture = read_capture(conn, trial_id)
-    if capture["status"] != "missing":
-        raise refuse("RECOVERY_NOT_APPLICABLE", f"trial {trial_id} has its original capture",
-                     missing=(f"trial-{trial_id}-capture",))
-    trial, _ = _start_of(conn, trial_id)
-    try:
-        require_marker(workdir, trial)
-    except Refusal as exc:
-        raise refuse("RECOVERY_NOT_APPLICABLE", f"{workdir} is not the working directory trial {trial_id} started in",
-                     missing=(WORKDIR_MARKER,)) from exc
-    if not isinstance(receipt, dict) or receipt.get("code") != "EXECUTION_CAPTURE_LIMIT":
-        raise refuse("RECOVERY_INCOMPLETE", "the failure receipt is not the capture-limit refusal of this trial",
-                     missing=(HOST_ERROR,))
-    return trial
-
-
-def recovery_material(conn: db.LedgerConnection, trial_id: int, workdir: Path, host_error: Mapping) -> dict:
-    """The recovery material of a research or history trial whose capture was refused for size:
-    trial-<trial_id>-recovery holding a manifest (every file's status, hash and length, no report
-    bytes) and the host error. `ledger.ingest_capture_refusal` writes it with the trial's invalid run."""
-    workdir = Path(workdir)
-    trial = _recovery_start(conn, trial_id, workdir, dict(host_error) if isinstance(host_error, Mapping) else None)
-    process = _json(read_regular(workdir / PROCESS) or b"")
-    stages = process.get("stages") if isinstance(process, dict) else None
-    facts = _stage_facts(stages) if _stages_valid(stages) else {name: None for name in STAGES}
-    listed, stored = _capture_files(workdir, trial["purpose"], facts)
-    for name, data in stored.items():  # the bytes stay in the kept directory; only their hashes are recovered
-        listed[name] = {"status": "hashed", "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
-    receipt = db.canonical_json(dict(host_error)).encode("utf-8")
-    manifest = {"stages": facts, "files": listed, "host_error": dict(host_error), "limitation": RECOVERY_LIMITATION}
-    return {"bundle": f"trial-{trial_id}-recovery",
-            "files": {RECOVERY_MANIFEST: db.canonical_json(manifest).encode("utf-8"), HOST_ERROR: receipt}}

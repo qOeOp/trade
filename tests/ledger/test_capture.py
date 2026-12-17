@@ -1,8 +1,9 @@
-"""Execution captures: sealing what a working directory holds, the capacity refusal, recovery material
-that never replaces the capture, and coverage at ingest read only from the original capture."""
+"""Execution captures: sealing what a working directory holds, the bounds on its logs and audit result, the
+capacity refusal, and coverage at ingest read only from the original capture."""
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -222,7 +223,7 @@ class CaptureTests(LedgerCase):
         self.seal(draft_id, drafted)
         self.assertEqual(self.refused(lambda: execution.read_capture(self.conn, draft_id)), "EXECUTION_IDENTITY")
 
-    def test_a_capture_needs_a_start_receipt_and_well_formed_stages(self):
+    def test_a_capture_needs_a_start_receipt_and_asserts_well_formed_stages(self):
         workdir = self.workdir({})
         self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, 9999, workdir, EXITED, DONE)),
                          "EXECUTION_START_MISSING")
@@ -231,9 +232,8 @@ class CaptureTests(LedgerCase):
                                 ({"native": {"state": "exited", "exit_code": None}, "audit": None}, DONE),
                                 ({**EXITED, "fingerprint": {"state": "not_available", "exit_code": None}}, DONE),
                                 (EXITED, {"kind": "crashed"})):
-            with self.subTest(stages=stages, outcome=outcome):
-                self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, stages,
-                                                                             outcome)), "EXECUTION_IDENTITY")
+            with self.subTest(stages=stages, outcome=outcome), self.assertRaises(AssertionError):
+                execution.seal_capture(self.conn, trial_id, workdir, stages, outcome)  # a defect (ceremony audit C4)
 
     def test_a_capture_is_sealed_only_from_the_directory_its_trial_started_in(self):
         started = self.workdir({"native.stdout.txt": b"ran\n"})
@@ -250,19 +250,19 @@ class CaptureTests(LedgerCase):
         self.seal(trial_id, started)
         self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "captured")
 
-    def test_the_stages_must_be_the_process_record_and_its_command_the_start_argv(self):
+    def test_the_stages_are_asserted_to_be_the_process_record_and_its_command_the_start_argv(self):
         workdir = self.workdir({"native.stdout.txt": b"failed\n"})
         trial_id = self.trial(workdir)
         failed = {"native": {"state": "exited", "exit_code": 1}, "audit": None}
         process(workdir, trial_id, failed)
         chosen = {"native": {"state": "exited", "exit_code": 0}, "audit": None}
-        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, chosen, DONE)),
-                         "EXECUTION_IDENTITY")
+        with self.assertRaises(AssertionError):
+            execution.seal_capture(self.conn, trial_id, workdir, chosen, DONE)
         record = json.loads((workdir / execution.PROCESS).read_text())
         record["commands"]["native"] = ["docker", "run", "image", "-m", "native", "--start", "2025-01-01"]
         (workdir / execution.PROCESS).write_text(json.dumps(record))
-        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, failed, DONE)),
-                         "EXECUTION_IDENTITY")
+        with self.assertRaises(AssertionError):
+            execution.seal_capture(self.conn, trial_id, workdir, failed, DONE)
         self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "missing")
 
     def test_the_sealed_coverage_receipt_is_the_start_receipts(self):
@@ -299,13 +299,62 @@ class CaptureTests(LedgerCase):
         self.seal(precheck_id, prechecked)
         self.assertEqual(execution.read_capture(self.conn, precheck_id)["files"]["reports/orders.csv"],
                          reports["reports/orders.csv"])
-        oversized = self.workdir({"native.stdout.txt": b"x" * 64})
+        oversized = self.workdir({"native.stdout.txt": b"x" * 400})
         oversized_id = self.trial(oversized)
         process(oversized, oversized_id, EXITED)
-        with patch.object(execution, "CAPTURE_LIMIT", 32):
+        with patch.object(execution, "CAPTURE_LIMIT", 32), patch.object(execution, "LOG_LIMIT", 300):
             self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, oversized_id, oversized, EXITED,
                                                                          DONE)), "EXECUTION_CAPTURE_LIMIT")
         self.assertEqual(execution.read_capture(self.conn, oversized_id)["status"], "missing")
+        self.assertEqual((oversized / "native.stdout.txt").read_bytes(), b"x" * 400)  # a refusal cuts nothing
+
+
+    def test_a_sealed_capture_stores_an_oversized_log_and_audit_bounded_as_its_directory_then_holds_them(self):
+        log = b"x" * 1000
+        audit = json.dumps({"passed": False, "findings": ["one", "two", "three"]}).encode()
+        workdir = self.workdir({"native.stdout.txt": log, problems.AUDIT_RESULT: audit})
+        trial_id = self.trial(workdir)
+        with patch.object(execution, "LOG_LIMIT", 300), patch.object(execution, "FINDINGS_KEPT", 2):
+            audited = {**EXITED, "audit": {"state": "exited", "exit_code": 0}}
+            self.seal(trial_id, workdir, audited)
+            self.seal(trial_id, workdir, audited)  # the same capture again: its directory now holds the bounded bytes
+        read = execution.read_capture(self.conn, trial_id)
+        for name in ("native.stdout.txt", problems.AUDIT_RESULT):
+            self.assertEqual(read["files"][name], (workdir / name).read_bytes())
+        self.assertIn(f"sha256 {sha(log)}".encode(), read["files"]["native.stdout.txt"])
+        self.assertEqual(json.loads(read["files"][problems.AUDIT_RESULT])["findings_total"], 3)
+        verified = trials._verified_files(read, trial_id, workdir)  # ingest takes the directory as it was sealed
+        self.assertEqual({name: verified[name] for name in read["files"]}, read["files"])
+        self.assertEqual((workdir / "native.stdout.txt.full").read_bytes(), log)  # the original stays beside it
+
+class BoundedTests(unittest.TestCase):
+    """Ceremony audit C2: an oversized log keeps its head and tail, an oversized audit result its first findings."""
+
+    def test_a_log_over_its_limit_keeps_its_head_and_tail_and_names_what_it_left_out(self):
+        data = b"h" * 300 + b"m" * 1000 + b"t" * 300
+        with patch.object(execution, "LOG_LIMIT", 400):
+            kept = execution._bounded("native.stderr.txt", data)
+            self.assertEqual(execution._bounded("native.stderr.txt", kept), kept)  # bounding again keeps it
+            self.assertEqual(execution._bounded("native.stderr.txt", data[:400]), data[:400])
+            self.assertEqual(execution._bounded(problems.SUMMARY, data), data)  # only logs are cut
+        self.assertLessEqual(len(kept), 400)
+        head, marker, tail = kept.partition(b"\n[... ")
+        self.assertTrue(head and set(head) == {ord("h")} and tail.endswith(b"t" * 100))
+        left = len(data) - len(head) - len(tail.partition(b" ...]\n")[2])
+        self.assertIn(f"{left} bytes left out of {len(data)} bytes, sha256 {sha(data)} ...]".encode(), tail)
+
+    def test_an_audit_result_over_its_findings_keeps_the_first_and_their_total(self):
+        audit = {"passed": False, "findings": [f"finding {n}" for n in range(5)]}
+        data = json.dumps(audit).encode()
+        with patch.object(execution, "FINDINGS_KEPT", 2):
+            bounded = execution._bounded(problems.AUDIT_RESULT, data)
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, bounded), bounded)
+            kept = json.loads(bounded)
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, b"not json"), b"not json")
+        self.assertEqual(kept, {"passed": False, "findings": ["finding 0", "finding 1"], "findings_total": 5,
+                                "truncated_from": f"{len(data)} bytes, sha256 {sha(data)}"})
+        with patch.object(execution, "FINDINGS_KEPT", 5):
+            self.assertEqual(execution._bounded(problems.AUDIT_RESULT, data), data)
 
 
 class VerifyCoverageTests(unittest.TestCase):
@@ -318,17 +367,57 @@ class VerifyCoverageTests(unittest.TestCase):
                   "COVERAGE_MISMATCH"),
                  (coverage_receipt(), native_summary(market_day="n" * 32), "COVERAGE_MISMATCH"),
                  (coverage_receipt(), native_summary(input_start_utc="2026-01-02T00:00:00Z"),
-                  "COVERAGE_MISMATCH"),
-                 (coverage_receipt(), native_summary(per_coin=[
-                     {"instrument": symbol, "counts": {"instrument_close": 1}} for symbol in SYMBOLS]),
-                  "LIFECYCLE_BUNDLE_MISSING"),
-                 (coverage_receipt(), native_summary(per_coin=[
-                     {"instrument": symbol, "counts": {"instrument_status": -1}} for symbol in SYMBOLS]),
-                  "LIFECYCLE_NATIVE_COUNT_INVALID")]
+                  "COVERAGE_MISMATCH")]
         for receipt, summary, code in cases:
             with self.subTest(code=code):
                 caught = refused(coverage.verify_coverage, receipt, summary)
             self.assertEqual(caught.code, code)
+
+    def test_ingest_reads_the_settlement_closes_the_auditor_rebuilt(self):
+        """Ceremony audit C3: the closes in the window, as the receipt holds them and as engine.lifecycle_events
+        rebuilds them natively in the auditor (which also checks them); outside the window or a status, none."""
+        def at(text):
+            return int(datetime.fromisoformat(text).timestamp() * 1_000_000_000)
+
+        def close(instrument, when):
+            return {"type": "InstrumentClose", "instrument_id": instrument, "close_price": "105",
+                    "close_type": "CONTRACT_EXPIRED", "ts_event": at(when), "ts_init": at(when)}
+        status = {"type": "InstrumentStatus", "instrument_id": SYMBOLS[0], "action": "CLOSE",
+                  "ts_event": at("2026-01-20T00:00:00+00:00"), "ts_init": at("2026-01-20T00:00:00+00:00"),
+                  "reason": None, "trading_event": None, "is_trading": None, "is_quoting": None,
+                  "is_short_sell_restricted": None}
+        episodes = {SYMBOLS[0]: [status, close(SYMBOLS[0], "2026-01-20T00:00:00+00:00")],
+                    SYMBOLS[1]: [close(SYMBOLS[1], "2026-01-10T00:00:00+00:00"),
+                                 close(SYMBOLS[1], "2026-02-01T00:00:00+00:00")]}  # the window's end: outside
+        counts = {symbol: {"instrument_status": sum(event["type"] == "InstrumentStatus" for event in events),
+                           "instrument_close": sum(event["type"] == "InstrumentClose"
+                                                   and event["ts_event"] < at("2026-02-01T00:00:00+00:00")
+                                                   for event in events)} for symbol, events in episodes.items()}
+        receipt = json.loads(dolt.coverage(effective_config=CONFIG, lifecycle_bundle="lifecycle-x", receipts={
+            symbol: {"pieces": [{"instrument_id": symbol, "counts": counts[symbol], "episode": {
+                "instrument_id": symbol, "events": events, "sources": ["notice.txt"]}}]}
+            for symbol, events in episodes.items()}))
+        summary = native_summary(per_coin=[{"instrument": symbol, "counts": counts[symbol]} for symbol in SYMBOLS])
+        read = coverage.verify_coverage(receipt, summary)
+        self.assertEqual([(event["instrument_id"], event["ts_event"]) for event in read],
+                         [(SYMBOLS[1], at("2026-01-10T00:00:00+00:00")), (SYMBOLS[0], at("2026-01-20T00:00:00+00:00"))])
+        from engine.load import lifecycle_events
+        rebuilt = [{key: event[key] for key in ("type", "instrument_id", "ts_event", "close_price")}
+                   for event in lifecycle_events(receipt, summary) if event["type"] == "InstrumentClose"]
+        self.assertEqual(list(read), rebuilt)
+
+    def test_without_a_lifecycle_bundle_ingest_reads_no_listed_episode(self):
+        """As engine.lifecycle_events: with no lifecycle bundle, a listed (not derived) piece's episode is not read,
+        so even a malformed one neither yields closes nor fails ingest (ceremony audit C3)."""
+        counts = {"instrument_status": 0, "instrument_close": 0}
+        receipt = json.loads(dolt.coverage(effective_config=CONFIG, receipts={
+            symbol: {"pieces": [{"instrument_id": symbol, "counts": counts, "episode": {
+                "instrument_id": symbol, "events": [{"type": "InstrumentClose"}, "not an event"],
+                "sources": []}}]} for symbol in SYMBOLS}))
+        summary = native_summary(per_coin=[{"instrument": symbol, "counts": counts} for symbol in SYMBOLS])
+        self.assertEqual(coverage.verify_coverage(receipt, summary), ())
+        from engine.load import lifecycle_events
+        self.assertEqual(lifecycle_events(receipt, summary), ())
 
 
 @unittest.skipUnless(BINARY, SKIP)

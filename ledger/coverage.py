@@ -3,8 +3,9 @@
 Before a replay starts, its coverage receipt (input-coverage.json: export receipts, input
 identity, effective configuration) is fixed and sealed with the execution. At ingest only the
 receipt and native summary of the trial's original capture count: they must agree in format,
-input interval, market day and instrument set, and the lifecycle events rebuilt from them are
-checked against the native counts. Coverage facts (gaps, zero-volume minutes) pass through and
+input interval, market day and instrument set. The lifecycle events were rebuilt and checked against the native
+counts by the auditor in the run's image; ingest only reads the settlement closes from the receipt (ceremony audit
+C3). Coverage facts (gaps, zero-volume minutes) pass through and
 never make a run invalid. Nothing here writes.
 """
 
@@ -28,20 +29,24 @@ def _instant(value):
         return None
 
 
-LIFECYCLE_REFUSALS = ("LIFECYCLE_NATIVE_COUNT_INVALID", "LIFECYCLE_BUNDLE_MISSING", "LIFECYCLE_COVERAGE_MISMATCH",
-                      "LIFECYCLE_COUNT_MISMATCH", "LIFECYCLE_EVENT_INVALID", "LIFECYCLE_DUPLICATE_EVENT")
-
-
-def lifecycle_events(coverage: Mapping, summary: Mapping) -> tuple[dict, ...]:
-    """engine.lifecycle_events, the same implementation the auditor runs, its refusals as ledger refusals."""
-    from engine.config import Refusal as EngineRefusal
-    from engine.load import lifecycle_events as engine_lifecycle_events
-    try:
-        return engine_lifecycle_events(dict(coverage), dict(summary))
-    except EngineRefusal as exc:
-        if exc.code not in LIFECYCLE_REFUSALS:
-            raise
-        raise refuse(exc.code, str(exc).split(": ", 1)[1]) from exc
+def window_closes(receipts: list[Mapping], bundle: bool, start: int, end: int) -> tuple[dict, ...]:
+    """The InstrumentClose events in [start, end) of the export receipts' episodes, read as the receipts hold them
+    and only where engine.lifecycle_events reads them (with a lifecycle `bundle`, or a derived piece's),
+    by clock: what the metrics read (ledger.metrics.expiry_plan_owners). The auditor rebuilt and checked every
+    lifecycle event natively in the run's own image (engine.lifecycle_events), and ingest reads only a run whose audit
+    passed, so ingest neither rebuilds them with the host's Nautilus nor checks them again (ceremony audit C3)."""
+    def read(pieces: list) -> list:
+        if bundle:
+            return pieces
+        from engine.load import derived_instruments
+        derived = derived_instruments(pieces)
+        return [piece for piece in pieces if piece["instrument_id"] in derived]
+    found = [{"type": "InstrumentClose", "instrument_id": piece["instrument_id"], "ts_event": event["ts_event"],
+              "close_price": event["close_price"]}
+             for receipt in receipts for piece in read(receipt["pieces"])
+             for event in ((piece.get("episode") or {}).get("events") or ())
+             if event.get("type") == "InstrumentClose" and start <= event["ts_event"] < end]
+    return tuple(sorted(found, key=lambda value: (value["ts_event"], value["instrument_id"])))
 
 
 def _instruments(receipt: Mapping) -> list[str]:
@@ -54,7 +59,7 @@ def _instruments(receipt: Mapping) -> list[str]:
 
 
 def verify_coverage(coverage, summary) -> tuple[dict, ...]:
-    """The lifecycle events of a replay once its coverage receipt agrees with its native summary."""
+    """The settlement closes of a replay (`window_closes`) once its coverage receipt agrees with its native summary."""
     identity = coverage.get("input_identity") if isinstance(coverage, Mapping) else None
     symbols = identity.get("symbols") if isinstance(identity, Mapping) else None
     receipts = coverage.get("export_receipts") if isinstance(coverage, Mapping) else None
@@ -84,11 +89,11 @@ def verify_coverage(coverage, summary) -> tuple[dict, ...]:
     if conflicts:
         raise refuse("COVERAGE_MISMATCH", "the coverage receipt and the native summary differ in "
                      + ", ".join(conflicts), missing=tuple(conflicts))
-    return tuple(lifecycle_events(coverage, summary))
+    return window_closes([receipts[symbol] for symbol in symbols], bool(identity.get("lifecycle_bundle")), *receipt_bounds)
 
 
 def original_coverage(capture: Mapping, trial_id: int) -> tuple[dict, ...]:
-    """Lifecycle events rebuilt only from the trial's original capture as ingest read it (captured, every stage
+    """The settlement closes read only from the trial's original capture as ingest read it (captured, every stage
     exited 0, the native summary captured): the coverage receipt the container read must be the start receipt's."""
     sealed = execution.listed_sha256(capture, problems.COVERAGE)
     if sealed is None:

@@ -221,6 +221,31 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertEqual((self.world.stopped[-1], self.world.commands[-1]["name"]), (name, name),
                          "the interrupted container is stopped by its name")
 
+    def test_an_interrupt_before_the_first_process_record_seals_nothing_and_is_reraised(self):
+        """No container started: nothing to seal, as replay.watchdog says; the interrupt itself reaches the caller."""
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+        with seams.use(container_command=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.explore("unstarted")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+
+    def test_an_interrupt_while_a_stage_exit_is_recorded_seals_what_the_record_holds(self):
+        """The record keeps the stage as started (its write is whole or not at all), and the seal follows it."""
+        write = entry._write_json
+
+        def interrupted(path, value):
+            if path.name == execution.PROCESS and (value["stages"]["native"] or {}).get("state") == "exited":
+                raise KeyboardInterrupt
+            write(path, value)
+        with patch.object(entry, "_write_json", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.explore("half-recorded")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        capture = execution.read_capture(self.world.conn, trial_id)
+        self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]), ("interrupted",
+                                                                                     {"state": "started", "exit_code": None}))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+
     def test_a_terminated_replay_is_stopped_and_sealed_as_interrupted(self):
         """#4219: SIGTERM (a host restart, `kill`) stops the container and seals as SIGINT does, so retry_of resolves."""
         escaped = []
@@ -777,12 +802,14 @@ class SealedReplayTests(unittest.TestCase):
                          ("invalid", ["RUNNER_INTEGRITY_FAILED", "RUNTIME_FAILURE_RECORDED"]))
 
     def test_a_capture_refused_for_size_spends_the_point_as_an_invalid_run(self):
+        """Ceremony audit C2: a capture still over its limit once bounded is an invalid run with no evidence of it."""
         self.world.scenario = {"audit_passed": False, "findings": ["lookahead"]}
         sealing = trials.ingest_capture_refusal
 
         def then_another_write(*args, **kwargs):
-            sealing(*args, **kwargs)
+            found = sealing(*args, **kwargs)
             self.world.publish("after-the-refusal", parent=None)  # a later commit does not become the run's (#4968)
+            return found
 
         with self.keeps_directory("replay directory kept for diagnosis (capture refused for size): "), \
                 patch.object(execution, "CAPTURE_LIMIT", 64), \
@@ -795,19 +822,15 @@ class SealedReplayTests(unittest.TestCase):
             self.assertEqual(conn.rows("SELECT status FROM run WHERE trial_id = %s", (stored["trial_id"],)),
                              [("invalid",)])
         trial_id = stored["trial_id"]
-        capture = execution.read_capture(self.world.conn, trial_id)
-        self.assertEqual(capture["status"], "missing")
-        recovery = self.rows("SELECT path FROM evidence WHERE bundle = %s ORDER BY path",
-                             (f"trial-{trial_id}-recovery",))
-        self.assertEqual(recovery, [("host-error.json",), ("recovery.json",)])
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM evidence WHERE bundle LIKE %s", (f"trial-{trial_id}-%",)),
+                         self.rows("SELECT COUNT(*) FROM evidence WHERE bundle = %s", (f"trial-{trial_id}-start",)))
         workdir = self.workdir(trial_id)
-        (workdir / "native.stdout.txt").unlink()
-        (workdir / "audit" / "audit.json").write_text(json.dumps({"passed": True, "findings": []}))
         recorded = json.loads((workdir / execution.PROCESS).read_text())
         with db.connect(self.world.profile, "writer") as conn:
             self.assertEqual(refused(lambda: execution.seal_capture(
                 conn, trial_id, workdir, recorded["stages"], {"kind": "completed", "detail": None})).code,
-                "BUNDLE_EXISTS")
+                "RUN_ALREADY_INGESTED")
         self.assertEqual(refused(lambda: self.ingest(trial_id)).code, "RUN_ALREADY_INGESTED")
         self.assertEqual(refused(lambda: self.run_ref(self.refs[7])).code, "GRID_ALREADY_ATTEMPTED")
         shutil.rmtree(workdir)
@@ -828,7 +851,8 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
-        self.assertEqual(self.rows("SELECT status FROM run WHERE trial_id = %s", (trial_id,)), [("invalid",)])
+        (status, reasons), = self.rows("SELECT status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
+        self.assertEqual((status, codes(db.json_column(reasons))), ("invalid", ["EXECUTION_CAPTURE_LIMIT"]))
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),

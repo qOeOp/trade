@@ -524,14 +524,12 @@ def _retried(conn: db.LedgerConnection, line_id: int) -> set[int]:
 
 
 def _line_trial_records(conn: db.LedgerConnection, trial_ids: list[int]
-                        ) -> tuple[dict[int, str], dict[int, int], set[int], set[int]]:
+                        ) -> tuple[dict[int, str], dict[int, int], set[int]]:
     """Of the trials, in one read of each table per db.IN_BATCH trials: run status and registration by
-    trial, the trials an interpretation names (directly or through their registration) and the trials holding
-    a recovery bundle."""
+    trial and the trials an interpretation names (directly or through their registration)."""
     status: dict[int, str] = {}
     registered: dict[int, int] = {}
     covered: set[int] = set()
-    recovered: set[int] = set()
     status.update(conn.rows_in("SELECT trial_id, status FROM run WHERE trial_id IN ()", trial_ids))
     registered.update(conn.rows_in("SELECT trial_id, research_registration_id FROM trial WHERE trial_id IN ()",
                                    trial_ids))
@@ -541,9 +539,7 @@ def _line_trial_records(conn: db.LedgerConnection, trial_ids: list[int]
         "SELECT t.trial_id FROM judgment j JOIN judgment_subject s ON s.judgment_id = j.judgment_id "
         "JOIN trial t ON t.research_registration_id = s.research_registration_id "
         "WHERE j.kind = 'interpretation' AND t.trial_id IN ()", trial_ids))
-    recovered.update(trial_id for trial_id, in conn.rows_in(
-        "SELECT DISTINCT trial_id FROM evidence_bundle WHERE kind = 'recovery' AND trial_id IN ()", trial_ids))
-    return status, registered, covered, recovered
+    return status, registered, covered
 
 
 def require_line_records(conn: db.LedgerConnection, line_id: int, retry_of: int | None = None) -> None:
@@ -556,11 +552,11 @@ def require_line_records(conn: db.LedgerConnection, line_id: int, retry_of: int 
     lines.open_line(conn, line_id)
     lines.require_not_closing(conn, line_id)
     trial_ids = lines.line_trials(conn, line_id)["trials"]
-    status, registered, covered, recovered = _line_trial_records(conn, trial_ids)
+    status, registered, covered = _line_trial_records(conn, trial_ids)
     uncovered: list[int] = []
     retried: set[int] | None = None
     for trial_id in trial_ids:
-        if trial_id not in status and trial_id not in recovered or trial_id in covered:
+        if trial_id not in status or trial_id in covered:
             continue
         if status.get(trial_id) == "invalid":
             if retried is None:

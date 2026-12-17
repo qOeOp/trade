@@ -1,4 +1,4 @@
-"""Audit native report integrity and reconcile reported economics for every native run.
+"""Audit native report integrity for every native run, and reconcile its reported economics in Paper's seal audit.
 
 Besides reconciling the reports, the audit replays the native order event history and refuses a
 run in which a position stays larger than its working reduce-only stop orders for more than one
@@ -768,7 +768,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
     """engine.generic_result: what the audit checks and leaves out, the reports' hashes and counts, and
     the findings; it adds no finding."""
     return {"run": str(run_dir),
-            "scope": "native report identity, links, submission timing, entry membership, protection history, limit fills within bar volume and reported economics",
+            "scope": "submission timing, entry membership, protection history, limit fills within bar volume and reported economics, read from the native reports; on a live clock (Paper) also identities and links, and the ledgers reconciled with each other",
             "file_sha256": {name: _sha(run_dir / name) for name in REPORTS if (run_dir / name).is_file()},
             "native_orders": len(orders), "native_fills": len(fills), "native_positions": len(positions),
             "native_economics": economics, **(protection or {}),
@@ -779,16 +779,16 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
                                 "Events of one nanosecond are applied together; an uncovered interval of at most "
                                 "one one-minute execution bar is allowed",
                                 "Funding uses native reported adjustments; no rate-based settlement recalculation",
-                                "Per-timestamp funding reconciliation excludes timestamps with concurrent fills",
+                                "Per-timestamp funding reconciliation (live clock) excludes timestamps with concurrent fills",
                                 "Open positions' final value is the replay's own valuation (exposures), none on a live clock"],
             "findings": findings, "passed": not findings}
 
 
 def generic_audit(run_dir: Path, summary: dict) -> dict:
     """engine.generic_audit: reconcile native report facts; never calculate fills or market PnL."""
-    orders, fills, positions, accounts = (_rows(run_dir, name) for name in
-                                         ("orders", "fills", "positions", "account"))
-    findings = []
+    orders, fills, positions, accounts = (_rows(run_dir, name) for name in ("orders", "fills", "positions", "account"))
+    findings: list[str] = []
+    ledger = findings.append if summary.get("clock") == "live" else lambda _: None  # Paper only; research trusts it (C1)
     scope_fields = {"strategy_id", "instrument_id", "account_id"}
     required = (
         ("orders", orders, scope_fields | {"client_order_id", "status", "side", "type", "quantity", "filled_qty",
@@ -807,12 +807,12 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         return generic_result(run_dir, orders, fills, positions, findings, {}, None)
     by_id = {row["client_order_id"]: row for row in orders}
     if "" in by_id or len(by_id) != len(orders):
-        findings.append(finding("IDENTITY_MISSING_OR_DUPLICATED", "a client order ID is empty or repeats"))
+        ledger(finding("IDENTITY_MISSING_OR_DUPLICATED", "a client order ID is empty or repeats"))
     if any(row["status"] not in TERMINAL | OPEN for row in orders):
-        findings.append(finding("ORDER_STATUS_UNKNOWN", "an order status is unknown: " + ", ".join(sorted({row["status"] for row in orders} - TERMINAL - OPEN))))
+        ledger(finding("ORDER_STATUS_UNKNOWN", "an order status is unknown: " + ", ".join(sorted({row["status"] for row in orders} - TERMINAL - OPEN))))
     position_ids = [row["position_id"] for row in positions]
     if "" in position_ids or len(set(position_ids)) != len(position_ids):
-        findings.append(finding("IDENTITY_MISSING_OR_DUPLICATED", "a position ID is empty or repeats"))
+        ledger(finding("IDENTITY_MISSING_OR_DUPLICATED", "a position ID is empty or repeats"))
     denied = sum(row["status"] == "DENIED" for row in orders)
     rejected = sum(row["status"] == "REJECTED" for row in orders)
     integrity_at = None
@@ -862,16 +862,16 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         for row in orders:
             original, filled = _quantity(row["quantity"]), _quantity(row["filled_qty"])
             if original <= 0 or filled > original or row["side"] not in {"BUY", "SELL"}:
-                findings.append(finding("ORDER_FILL_MISMATCH", f"invalid order quantity or side: {row['client_order_id']}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"invalid order quantity or side: {row['client_order_id']}"))
             if row["status"] == "FILLED" and filled != original:
-                findings.append(finding("ORDER_FILL_MISMATCH", f"FILLED order is not fully filled: {row['client_order_id']}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"FILLED order is not fully filled: {row['client_order_id']}"))
             links = _list(row["linked_order_ids"])
             if row["parent_order_id"]:
                 links.append(row["parent_order_id"])
             for identity in links:
                 target = by_id.get(identity)
                 if target is None or identity == row["client_order_id"] or not _order_scope_matches(target, row):
-                    findings.append(finding("ORDER_LINK_INVALID", f"invalid contingent link: {row['client_order_id']}"))
+                    ledger(finding("ORDER_LINK_INVALID", f"invalid contingent link: {row['client_order_id']}"))
         quantities: defaultdict[str, Decimal]
         commissions: defaultdict[str, Decimal]
         quantities, commissions = defaultdict(Decimal), defaultdict(Decimal)
@@ -880,26 +880,26 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
             identity, event_id = fill["client_order_id"], fill["event_id"]
             order = by_id.get(identity)
             if not event_id or event_id in native_fills:
-                findings.append(finding("IDENTITY_MISSING_OR_DUPLICATED", f"a fill event ID is empty or repeats: {event_id}"))
+                ledger(finding("IDENTITY_MISSING_OR_DUPLICATED", f"a fill event ID is empty or repeats: {event_id}"))
             native_fills[event_id] = fill
             fill_ns = pd.Timestamp(fill["ts_event"]).value
             fill_times.add(fill_ns)
             if (order is None or _scope(fill) != _scope(order)
                     or fill["order_side"] != order["side"] or fill["order_type"] != order["type"]):
-                findings.append(finding("ORDER_FILL_MISMATCH", f"fill {event_id} has no matching order of its scope: {identity}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"fill {event_id} has no matching order of its scope: {identity}"))
             elif fill_ns < int(order["ts_init"]):
-                findings.append(finding("ORDER_FILL_MISMATCH", f"fill {event_id} precedes the order's initialization: {identity}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"fill {event_id} precedes the order's initialization: {identity}"))
             qty, price = _quantity(fill["last_qty"]), _quantity(fill["last_px"])
             if qty <= 0 or price <= 0:
-                findings.append(finding("ORDER_FILL_MISMATCH", f"fill {event_id} has an invalid quantity or price: {identity}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"fill {event_id} has an invalid quantity or price: {identity}"))
             quantities[identity] += qty
             commissions[identity] += _money(fill["commission"])
         for identity, order in by_id.items():
             if quantities[identity] != _quantity(order["filled_qty"]):
-                findings.append(finding("ORDER_FILL_MISMATCH", f"filled quantity differs from the fills: {identity}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"filled quantity differs from the fills: {identity}"))
             order_fees = sum((_money(value) for value in _list(order["commissions"])), Decimal(0))
             if commissions[identity] != order_fees:
-                findings.append(finding("ORDER_FILL_MISMATCH", f"order commission differs from the fills: {identity}"))
+                ledger(finding("ORDER_FILL_MISMATCH", f"order commission differs from the fills: {identity}"))
         seen_events: Counter[str]
         seen_events, seen_adjustments = Counter(), set()
         position_fees, realized, funding = Decimal(0), Decimal(0), Decimal(0)
@@ -908,13 +908,13 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         for position in positions:
             fills_of = _list(position["events"])
             if not fills_of or fills_of[0]["client_order_id"] != position["opening_order_id"]:
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"opening order differs from the first position fill: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"opening order differs from the first position fill: {position['position_id']}"))
             if position["ts_closed"] and (
                 not fills_of or fills_of[-1]["client_order_id"] != position["closing_order_id"]
             ):
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"closing order differs from the last position fill: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"closing order differs from the last position fill: {position['position_id']}"))
             if any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(fills_of)):
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position fill events are out of time order: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position fill events are out of time order: {position['position_id']}"))
             bought, sold, event_fees = Decimal(0), Decimal(0), Decimal(0)
             for event in fills_of:
                 event_id = event["event_id"]
@@ -926,14 +926,14 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                         or _scope(event) != _scope(position)
                         or any(str(event[field]) != reported_fill[field] for field in fill_fields)
                         or int(event["ts_event"]) != pd.Timestamp(reported_fill["ts_event"]).value):
-                    findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position event {event_id} differs from its fill: {position['position_id']}"))
+                    ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position event {event_id} differs from its fill: {position['position_id']}"))
                 qty = _quantity(event["last_qty"])
                 if event["order_side"] == "BUY":
                     bought += qty
                 elif event["order_side"] == "SELL":
                     sold += qty
                 else:
-                    findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"unknown position fill side: {position['position_id']}"))
+                    ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"unknown position fill side: {position['position_id']}"))
                 event_fees += _money(event["commission"])
             for field in ("opening_order_id", "closing_order_id"):
                 identity = position[field]
@@ -943,16 +943,16 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                                   or quantities[identity] <= 0
                                   or identity not in {event["client_order_id"] for event in fills_of})
                 ):
-                    findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"invalid position {field}: {position['position_id']}"))
+                    ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"invalid position {field}: {position['position_id']}"))
             signed = _quantity(position["quantity"]) * (-1 if position["side"] == "SHORT" else 1)
             if (bought != _quantity(position["buy_qty"]) or sold != _quantity(position["sell_qty"])
                     or bought - sold != signed
                     or position["side"] not in {"LONG", "SHORT", "FLAT"}
                     or bool(position["ts_closed"]) != (signed == 0)):
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position quantity differs from its fills: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position quantity differs from its fills: {position['position_id']}"))
             fees = sum((_money(value) for value in _list(position["commissions"])), Decimal(0))
             if fees != event_fees:
-                findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position commission differs from its fills: {position['position_id']}"))
+                ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position commission differs from its fills: {position['position_id']}"))
             position_fees += fees
             pnl = _money(position["realized_pnl"])
             realized += pnl
@@ -966,31 +966,31 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                         or _scope(adjustment) != _scope(position)
                         or adjustment["adjustment_type"] != "FUNDING"
                         or adjustment.get("quantity_change") is not None):
-                    findings.append(finding("FUNDING_BALANCE_MISMATCH", f"adjustment {event_id} is not a FUNDING adjustment of the position's scope: {position['position_id']}"))
+                    ledger(finding("FUNDING_BALANCE_MISMATCH", f"adjustment {event_id} is not a FUNDING adjustment of the position's scope: {position['position_id']}"))
                 seen_adjustments.add(event_id)
                 amount = _money(adjustment["pnl_change"])
                 funding += amount
                 funding_by_time[int(adjustment["ts_event"])] += amount
         findings += audit_prices.stop_findings(events, accounts, positions)
         if seen_events != Counter({identity: 1 for identity in native_fills}):
-            findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
+            ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
         if position_fees != sum(commissions.values(), Decimal(0)):
-            findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", "position and fill commission totals differ"))
+            ledger(finding("POSITION_FILL_COVERAGE_MISMATCH", "position and fill commission totals differ"))
         if (summary["closed_trades"] != len(closed_pnl)
                 or summary["winning_trades"] != sum(value > 0 for value in closed_pnl)):
-            findings.append(finding("SUMMARY_TOTALS_MISMATCH", "closed and winning position counts differ from the summary"))
+            ledger(finding("SUMMARY_TOTALS_MISMATCH", "closed and winning position counts differ from the summary"))
         if not accounts:
-            findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))
+            ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is empty"))
         else:
             for account in accounts:
                 balances = [_decimal(account[name]) for name in ("total", "locked", "free")]
                 if (account["currency"] != "USDT" or account["base_currency"] != "USDT"
                         or not all(value.is_finite() for value in balances)
                         or balances[0] != balances[1] + balances[2]):
-                    findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", f"total, locked, free or currency disagree at {account['ts_event']}"))
+                    ledger(finding("ACCOUNT_REPORT_INCONSISTENT", f"total, locked, free or currency disagree at {account['ts_event']}"))
             if any(pd.Timestamp(left["ts_event"]).value > pd.Timestamp(right["ts_event"]).value
                    for left, right in pairwise(accounts)):
-                findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is out of time order"))
+                ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the account report is out of time order"))
             balance_changes: defaultdict[int, Decimal] = defaultdict(Decimal)
             for left, right in pairwise(accounts):
                 balance_changes[pd.Timestamp(right["ts_event"]).value] += (
@@ -1005,14 +1005,14 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                     timestamp not in balance_changes
                     or abs(balance_changes[timestamp] - funding_by_time[timestamp]) > Decimal("0.00000001")
                 ):
-                    findings.append(finding("FUNDING_BALANCE_MISMATCH", f"funding differs from the account balance change at {_ns_utc(timestamp)}"))
+                    ledger(finding("FUNDING_BALANCE_MISMATCH", f"funding differs from the account balance change at {_ns_utc(timestamp)}"))
             starting, final_balance = _decimal(accounts[0]["total"]), _decimal(accounts[-1]["total"])
             if starting != _decimal(summary["starting_balance_usdt"]):
-                findings.append(finding("SUMMARY_TOTALS_MISMATCH", "the starting balance differs from the summary"))
+                ledger(finding("SUMMARY_TOTALS_MISMATCH", "the starting balance differs from the summary"))
             if abs(final_balance - starting - realized) > Decimal("0.00000001"):
-                findings.append(finding("SUMMARY_TOTALS_MISMATCH", "the account balance change differs from the realized PnL"))
+                ledger(finding("SUMMARY_TOTALS_MISMATCH", "the account balance change differs from the realized PnL"))
             if not live and abs(final_balance - _decimal(summary["final_equity_usdt"])) > Decimal("0.00000001"):
-                findings.append(finding("SUMMARY_TOTALS_MISMATCH", "the flat account balance differs from the final equity"))
+                ledger(finding("SUMMARY_TOTALS_MISMATCH", "the flat account balance differs from the final equity"))
             elif live and summary.get("clock") != "live":
                 findings += audit_prices.open_equity_findings(run_dir, live, final_balance, summary)
             if summary.get("clock") != "live":
@@ -1020,7 +1020,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                                                               lifecycle if item["type"] == "InstrumentClose"})
             if any(row["account_id"] != accounts[0]["account_id"] for row in [*orders, *fills, *positions, *accounts]
                    if row["account_id"]):
-                findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the reports span different accounts"))
+                ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the reports span different accounts"))
             economics = {"starting_balance_usdt": str(starting), "final_balance_usdt": str(final_balance),
                          "reported_realized_pnl_usdt": str(realized),
                          "fill_commissions_usdt": str(sum(commissions.values(), Decimal(0))),

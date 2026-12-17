@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 from engine.config import RUNTIME_CONTRACT, config_sha256
-from ledger import coverage, db, execution, metrics, native_reports, problems, evidence
+from ledger import coverage, db, execution, metrics, native_reports, problems
 from runtime.identity import IDENTITY_FIELDS, pinned_identity
 from shared import paths
 from shared.errors import Refusal
@@ -195,7 +195,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
 RUN_PURPOSES = ("research", "history")
 SEALED_REPORTS = (native_reports.SUMMARY, *native_reports.REPORT_FILES.values())
 # Refusals of the coverage check that come from what the runner wrote: they make the run invalid.
-CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", *coverage.LIFECYCLE_REFUSALS})
+CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH"})
 METRIC_ERRORS = (ValueError, ArithmeticError, KeyError, TypeError, IndexError)  # Decimal and native value errors
 
 
@@ -414,25 +414,20 @@ def run_record(row: Mapping) -> dict:
             "failure_reasons": (db.json_column(reasons)) or []}
 
 
-def ingest_capture_refusal(conn: db.LedgerConnection, trial_id: int, workdir: Path, host_error: Mapping) -> None:
-    """Store a sealed replay (research or history) whose capture was refused for size: its recovery material
-    and an invalid run (failure reason EXECUTION_CAPTURE_LIMIT) in one write, so the trial is spent.
-
-    The recovery material is no evidence and its trial can never be sealed or pass afterwards.
-    """
-    workdir = Path(workdir)
+def ingest_capture_refusal(conn: db.LedgerConnection, trial_id: int, message: str) -> dict:
+    """Store a sealed replay (research or history) whose capture was refused for size, even bounded, as an invalid
+    run (failure reason EXECUTION_CAPTURE_LIMIT), so its trial is spent and the attempt stays on record. Nothing of
+    its working directory is stored (ceremony audit C2, owner's choice 2026-12-16)."""
     _run_trial(conn, trial_id, require_new=False)
-    material = execution.recovery_material(conn, trial_id, workdir, host_error)
-    reasons = [problems.reason("EXECUTION_CAPTURE_LIMIT", str(host_error.get("message")), material["bundle"])]
-    digests = evidence.digests(material["files"])
-    payload = {"trial_id": trial_id, "status": "invalid", "failure_reasons": reasons, "recovery": digests}
+    reasons = [problems.reason("EXECUTION_CAPTURE_LIMIT", message)]
+    payload = {"trial_id": trial_id, "status": "invalid", "failure_reasons": reasons}
 
     def insert(c, op_id):
         _run_trial(c, trial_id, require_new=True)
-        evidence.write_files(c, material["bundle"], material["files"], kind="recovery", trial_id=trial_id)
         c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, NULL, %s)",
                (trial_id, db.canonical_json(reasons), op_id))
         return {"trial_id": trial_id, "status": "invalid", "failure_reasons": reasons}
 
-    db.write(conn, "ingest_capture_refusal", payload, "run", insert, lambda c, row: run_record(row),
-             attempts=db.WRITE_ATTEMPTS)
+    written = db.write(conn, "ingest_capture_refusal", payload, "run", insert, lambda c, row: run_record(row),
+                       attempts=db.WRITE_ATTEMPTS)
+    return {**written["record"], "ledger_commit": written["commit"]}
