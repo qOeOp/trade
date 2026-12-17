@@ -159,13 +159,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                            "retry registration.",),
     "COVERAGE_RECEIPT_INVALID": ("Export the market inputs again and replay through the product entry.",),
     "COVERAGE_MISMATCH": ("Replay with the inputs the receipt names; report the runner if it read others.",),
-    "LIFECYCLE_NATIVE_COUNT_INVALID": ("Report the runner defect; the run cannot be stored.",),
-    "LIFECYCLE_BUNDLE_MISSING": ("Replay with the lifecycle bundle of the market day (`--lifecycle-bundle`).",),
-    "LIFECYCLE_COVERAGE_MISMATCH": ("Replay with the inputs the receipt names; report the runner if it read others.",),
-    "LIFECYCLE_COUNT_MISMATCH": ("Export the inputs again with the lifecycle bundle; report the runner if the "
-                                 "engine delivered other events.",),
-    "LIFECYCLE_EVENT_INVALID": ("Write a corrected lifecycle bundle for the market day; never edit an export.",),
-    "LIFECYCLE_DUPLICATE_EVENT": ("Write a corrected lifecycle bundle for the market day.",),
     # Runs (ledger/trials.py, ledger/metrics.py, ledger/native_reports.py, ledger/sealed_runs.py)
     "TRIAL_PURPOSE_INVALID": ("Read the exploration or precheck from its directory; register to store a run.",),
     "RUN_ALREADY_INGESTED": ("Read it with `replay report --trial-id N`; a trial is stored once.",),
