@@ -473,13 +473,14 @@ def _compare_messages(run: dict, name: str) -> list[tuple[str, str]]:
     if current == "done" and date.fromisoformat(day).weekday() == 6:
         measures = record.get("measures") or {}
         holds = measures.get("holds") or {}
-        slippage = measures.get("adverse_slippage_bps")
+        slippage, apart = measures.get("adverse_slippage_bps"), measures.get("fills_apart")
         result.append((f"{run_id}:compare-week:{day}",
                        f"{name}, the week to {day} against its replay: {measures.get('groups', 0)} decisions, "
                        f"{record.get('unexplained_week', 0)} unexplained; entries the replay filled and Live did not: "
                        f"{measures.get('entries_unfilled', 0)}; partial fills: {measures.get('partial_fills', 0)}; "
                        f"mean adverse slippage: "
-                       f"{'none sent alike' if slippage is None else f'{slippage:.1f} bps over {measures["fills_paired"]} fills sent alike'}; "
+                       f"{'none sent alike' if slippage is None else f'{slippage:.1f} bps over {measures["fills_paired"]} fills sent alike'}"
+                       f"{f' ({apart} left out: sent at another time or as another type)' if apart else ''}; "
                        f"fees Live less replay: {(measures.get('fees') or {}).get('difference') or 'none'} USDT; "
                        f"equity change Live less replay: "
                        f"{(measures.get('equity_change') or {}).get('difference') or 'none'} USDT; held entries: "

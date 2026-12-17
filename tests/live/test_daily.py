@@ -30,8 +30,8 @@ DAY = daily.DAY_NS
 TODAY = "2026-11-12"  # Y is 2026-11-11, the day of the Pack's trading
 
 
-def measures(groups=1, fills=1, slippage=None, held=(), equity=("1", "1")) -> dict:
-    return {"groups": groups, "entries_unfilled": 0, "partial_fills": 0, "fills_paired": fills,
+def measures(groups=1, fills=1, slippage=None, held=(), equity=("1", "1"), apart=0) -> dict:
+    return {"groups": groups, "entries_unfilled": 0, "partial_fills": 0, "fills_paired": fills, "fills_apart": apart,
             "adverse_slippage_bps": slippage, "fees": {"run": "0.1", "replay": "0.1", "difference": "0"},
             "equity_change": {"run": equity[0], "replay": equity[1],
                               "difference": str(float(equity[0]) - float(equity[1]))},
@@ -75,8 +75,8 @@ class Daily(unittest.TestCase):
 
     def test_a_running_run_compares_every_trading_start_in_the_week_to_yesterday_cut_at_its_end(self):
         bound = clock.day_ns(date.fromisoformat(TODAY))
-        self.results = {1: {"measures": measures(fills=1, slippage=2.0, held=(5,), equity=("1", "2"))},
-                        2: {"measures": measures(fills=3, slippage=6.0, held=(1, 9), equity=("2", "0")),
+        self.results = {1: {"measures": measures(fills=1, slippage=2.0, held=(5,), equity=("1", "2"), apart=1)},
+                        2: {"measures": measures(fills=3, slippage=6.0, held=(1, 9), equity=("2", "0"), apart=2),
                             "unexplained": [{"at": "b", "at_ns": RESTART + MINUTE, "class": "run_only"},
                                             {"at": "a", "at_ns": START - 8 * DAY, "class": "differs"}]}}
         record = self.day()
@@ -86,7 +86,7 @@ class Daily(unittest.TestCase):
         self.assertEqual([row["at"] for row in record["unexplained"]], ["b"])  # the other is outside the week
         self.assertEqual((record["unexplained_count"], record["unexplained_week"]), (1, 1))
         found = record["measures"]
-        self.assertEqual((found["fills_paired"], found["adverse_slippage_bps"]), (4, 5.0))  # weighted by fills
+        self.assertEqual((found["fills_paired"], found["fills_apart"], found["adverse_slippage_bps"]), (4, 3, 5.0))  # weighted by fills
         self.assertEqual(found["holds"]["held_ns"], [1, 5, 9])
         self.assertEqual((found["holds"]["held_ns_median"], found["equity_change"]["difference"]), (5, "1"))
         self.assertEqual(daily.read_record(self.root / "runs" / self.pack.run_id)["state"], "done")

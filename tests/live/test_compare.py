@@ -360,7 +360,7 @@ class Compare(unittest.TestCase):
                   {"event": "entry_refused", "ts_init": 30, "held_ns": None}, {"event": "entry_held", "ts_init": 100}]
         found = compare.measures({"groups": groups, "equity": equity}, events, 0, 50)
         self.assertEqual(found, {"groups": 3, "entries_unfilled": 1, "partial_fills": 1, "fills_paired": 3,
-                                 "adverse_slippage_bps": 5.0,
+                                 "fills_apart": 0, "adverse_slippage_bps": 5.0,
                                  "fees": {"run": "0.12", "replay": "0.16", "difference": "-0.04"},
                                  "equity_change": {"run": "3", "replay": "4", "difference": "-1"},
                                  "holds": {"held": 2, "held_ns": [5 * 10**9, 60 * 10**9], "held_ns_median": 5 * 10**9,
@@ -374,7 +374,8 @@ class Compare(unittest.TestCase):
             with self.subTest(stage=stage, kind=kind):
                 added = {"at_ns": 40, "orders": [{**apart, "stage": stage, "class": kind}]}
                 read = compare.measures({"groups": [*groups, added], "equity": equity}, events, 0, 50)
-                self.assertEqual((read["fills_paired"], read["adverse_slippage_bps"] == 5.0), (count, count == 3))
+                self.assertEqual((read["fills_paired"], read["fills_apart"], read["adverse_slippage_bps"] == 5.0),
+                                 (count, 4 - count, count == 3))
         # A held entry denied at a missing bar ended its hold too; it ended no run.
         denied = events + [{"event": "entry_held", "ts_init": 40},
                            {"event": "entry_denied", "ts_init": 40, "held_ns": 9 * 10**9}]
