@@ -723,7 +723,8 @@ class ResearchWriterFileTests(unittest.TestCase):
         root = tempdir(self.addCleanup)
         shared = root / "shared"
         for given in ({"readers": shared, "researchers": shared}, {"controllers": shared, "researchers": shared},
-                      {"readers": shared, "controllers": shared}, {"researchers": root / "service"}):
+                      {"readers": shared, "controllers": shared}, {"readers": shared, "researchers": shared / "in"},
+                      {"researchers": shared, "controllers": shared / "in"}, {"researchers": root / "service"}):
             with self.subTest(given=sorted(given)):
                 failure = refused(service.start, root / "service", root / "data", root / "backups", None, None,
                                   **given)

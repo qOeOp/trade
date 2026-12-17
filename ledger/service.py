@@ -353,8 +353,9 @@ def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Pa
         resolved = Path(directory).absolute().resolve()
         if resolved == service_root.resolve():
             raise refuse("USAGE_ERROR", f"{option} names the service directory: its service.json is not replaced")
-        if resolved in named:  # one file would hold the accounts of both, e.g. the research writer for a reader
-            raise refuse("USAGE_ERROR", f"{named[resolved]} and {option} name the same directory")
+        for other, given in named.items():  # whoever mounts the outer one would read the inner one's accounts
+            if other == resolved or other in resolved.parents or resolved in other.parents:
+                raise refuse("USAGE_ERROR", f"{given} and {option} name the same directory or one inside the other")
         named[resolved] = option
     if controllers is not None and kind is None:
         raise refuse("USAGE_ERROR", "--controllers needs a writable service, which holds the Paper database")

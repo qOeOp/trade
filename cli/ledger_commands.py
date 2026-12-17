@@ -127,7 +127,7 @@ COMMANDS = [
         "LEDGER_NOT_INITIALIZED (start: the service holds no such ledger); LEDGER_START; SERVICE_START_FAILED "
         "(started but the ledger is not readable; stopped again unless compose runs it); SERVICE_MANAGED (stop: "
         "compose runs it); run: BOOTSTRAP_REFUSED, BOOTSTRAP_FAILED, DOLTHUB_CREDENTIALS, SERVICE_CHECK_FAILED, "
-        "ISOLATION_BREACH, USAGE_ERROR (--readers, --controllers or --researchers is the service directory, or two of them name one directory; --setup without --credentials or not "
+        "ISOLATION_BREACH, USAGE_ERROR (--readers, --controllers or --researchers is the service directory, or two of them name one directory or one inside the other; --setup without --credentials or not "
         "host:port); with --setup a first start's refusals go to the page, with REMOTE_INVALID and PUBLISH_FAILED; "
         "check: any refusal of reading either database"),
          option("action", choices=("start", "stop", "status", "check", "run"),
