@@ -74,7 +74,8 @@ class Recorder(DataActor):
         self.settling: dict[str, tuple[int, Price]] = {}  # the last MARK at or before each contract's next settlement
         self.cadence: dict[str, Cadence] = {}
         self.minute: int | None = None
-        self.gaps = protection.Gaps()  # position ID -> since when it exceeded its resting stops (engine.protection)
+        # The clock runs on before the next minute's bar, and a closing stop's next fill, arrives: Live's margin.
+        self.gaps = protection.Gaps(bar_delay_ns=protection.LIVE_DETECTION_NS)  # position ID -> since when it exceeded its resting stops (engine.protection)
         self.stopping_since: float | None = None
         self.handle = None
         self.checked_account = False
@@ -199,13 +200,14 @@ class Recorder(DataActor):
     def _protection(self) -> None:
         """engine.protection on the native cache, every tick: a position its resting stops do not cover for longer
         than the allowance is journalled once per gap."""
-        uncovered = {}
+        uncovered, filled = {}, {}
         for position in self.cache.positions_open():
-            held = signed(position)
-            stops = protection.stop_quantity(held, protection.of_position(self.cache, position))
+            held, orders = signed(position), protection.of_position(self.cache, position)
+            stops = protection.stop_quantity(held, orders)
             if stops < abs(held):
                 uncovered[str(position.id)] = (position, held, stops)
-        for key in self.gaps.update(self.clock.timestamp_ns(), uncovered):
+                filled[str(position.id)] = protection.filling(held, orders)
+        for key in self.gaps.update(self.clock.timestamp_ns(), filled):
             position, held, stops = uncovered[key]
             paper_journal.journal("protection_gap", position_id=key, instrument_id=str(position.instrument_id),
                                   position=str(held), stop_quantity=str(stops), since_ns=self.gaps.since[key])

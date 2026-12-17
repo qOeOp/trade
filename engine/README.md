@@ -309,8 +309,11 @@ the breach's code; Live refuses at once and takes the STOP path.
 - Stop coverage (`engine.protection`): a position is covered when its own reduce-only stops (submitted with its
   position ID) on the closing side that are ACCEPTED (neither triggered nor filled) hold its quantity in unfilled
   quantity. Native order events do not name a resting stop's position, so the replay audit sums positions and stops
-  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. A gap longer than one
-  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap`, and stops Live after
+  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. A triggered stop
+  whose unfilled quantity, with the resting stops', still holds the whole position starts the gap again with each
+  fill: closing over several thin minutes is no gap, a minute without a fill is. A gap longer than one
+  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap` (30 seconds later while a stop
+  fills, for the next bar to arrive), and stops Live after
   30 more seconds for its open-order check.
 
 ## Streaming and memory

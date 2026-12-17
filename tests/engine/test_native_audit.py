@@ -792,6 +792,23 @@ class UncoveredIntervalTests(unittest.TestCase):
             "y", 0, "BUY", "STOP_LIMIT", "1", True)
         self.assertEqual(uncovered_intervals(covered, 2 * BAR_NS), [])
 
+    def test_a_triggered_stop_protects_while_it_fills_every_minute(self):
+        """#5474 (trial 1482): a STOP_LIMIT that closed the position over three thin minutes refused the whole run."""
+        def closing(*minutes, quantity="4", left=()):
+            return [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),
+                    *placed("stop", 0, "SELL", "STOP_LIMIT", quantity, True), event("OrderTriggered", "stop", BAR_NS),
+                    *(filled("stop", minute * BAR_NS, "SELL", "1") for minute in minutes), *left]
+        self.assertEqual(uncovered_intervals(closing(1, 2, 3, 4), 9 * BAR_NS), [], "closed, never a minute without a fill")
+        interval, = uncovered_intervals(closing(1, 2, 4, 5), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["end_ns"], interval["position_quantity"],
+                          interval["ended_stop_order_ids"]), (2 * BAR_NS, 4 * BAR_NS, "2", ["stop"]), "one minute without")
+        interval, = uncovered_intervals(closing(), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["open_at_end"]), (BAR_NS, True), "triggered, nothing filled")
+        interval, = uncovered_intervals(closing(1, 2, left=[event("OrderCanceled", "stop", 2 * BAR_NS + 1)]), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["position_quantity"]), (2 * BAR_NS, "2"), "canceled while closing")
+        interval, = uncovered_intervals(closing(1, 2, 3, quantity="3"), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["stop_quantity"]), (0, "3"), "a stop smaller than the position")
+
     def test_growth_beyond_the_stop_and_a_shrunk_stop_are_uncovered(self):
         base = [*placed("entry", 0, "BUY", "LIMIT", "2", False), filled("entry", 0, "BUY", "1"),
                 *placed("stop", 0, "SELL", "STOP_MARKET", "1", True)]

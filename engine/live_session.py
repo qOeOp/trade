@@ -251,12 +251,13 @@ class Session:
         """engine.protection on the native cache (native orders keep reduce-only; Binance Hedge orders carry none),
         timed by its Gaps as Paper's, on the monotonic clock `now` in seconds."""
         try:
-            uncovered = []
+            uncovered = {}
             for position in owned(cache.positions_open, self.manifest):
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
-                if not protection.covered(held, protection.of_position(cache, position)):
-                    uncovered.append(str(position.id))
+                orders = protection.of_position(cache, position)
+                if not protection.covered(held, orders):
+                    uncovered[str(position.id)] = protection.filling(held, orders)
         except Exception as exc:
             self.failed = True
             self.event("protection_unverified", strict=False, failure_type=type(exc).__name__)

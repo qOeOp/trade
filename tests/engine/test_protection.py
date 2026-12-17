@@ -18,7 +18,7 @@ from nautilus_trader.model import (ClientOrderId, FundingRateUpdate, InstrumentI
 
 from engine import live, live_source as live_source_runtime, paper_journal, paper_recorder, strategy as strategy_runtime
 from engine.order_rules import stops_held
-from engine.protection import ALLOWANCE_NS, Gaps, Order, of_position, stop_quantity
+from engine.protection import ALLOWANCE_NS, LIVE_DETECTION_NS, Gaps, Order, filling, of_position, stop_quantity
 from engine.run import ACCOUNT_CONTRACT, add_venue
 from tests.engine import test_fill_model as fixture
 from tests.engine.test_order_rules import Probe
@@ -27,8 +27,8 @@ from tests.engine.test_live_venue import MARKET_DAY
 MINUTE_NS = 60_000_000_000
 
 
-def stop(side="SELL", kind="STOP_MARKET", reduce_only=True, status="ACCEPTED", leaves="1"):
-    return Order(side, kind, reduce_only, status, Decimal(leaves))
+def stop(side="SELL", kind="STOP_MARKET", reduce_only=True, status="ACCEPTED", leaves="1", filled="0"):
+    return Order(side, kind, reduce_only, status, Decimal(leaves), Decimal(filled))
 
 
 class RestoredCacheTests(unittest.TestCase):
@@ -42,10 +42,11 @@ class RestoredCacheTests(unittest.TestCase):
         position = SimpleNamespace(id=PositionId("P-1"), instrument_id=iid)
         entry = SimpleNamespace(client_order_id=ClientOrderId("entry"), instrument_id=iid, side=OrderSide.BUY,
                                 order_type=OrderType.LIMIT, is_reduce_only=False, status=OrderStatus.FILLED,
-                                leaves_qty=Quantity.from_str("0"), is_closed=True)
+                                leaves_qty=Quantity.from_str("0"), filled_qty=Quantity.from_str("1"), is_closed=True)
         stop_order = SimpleNamespace(client_order_id=ClientOrderId("stop"), instrument_id=iid, side=OrderSide.SELL,
                                      order_type=OrderType.STOP_MARKET, is_reduce_only=True,
-                                     status=OrderStatus.ACCEPTED, leaves_qty=Quantity.from_str("1"), is_closed=False)
+                                     status=OrderStatus.ACCEPTED, leaves_qty=Quantity.from_str("1"),
+                                     filled_qty=Quantity.from_str("0"), is_closed=False)
         other = SimpleNamespace(client_order_id=ClientOrderId("other"))
         links = {"entry": position.id, "stop": position.id, "other": PositionId("P-2")}
         cache = Mock()
@@ -77,13 +78,48 @@ class JudgmentTests(unittest.TestCase):
 
     def test_a_gap_is_reported_once_after_the_allowance(self):
         gaps = Gaps()
-        self.assertEqual(gaps.update(0, ["P"]), [])
-        self.assertEqual(gaps.update(ALLOWANCE_NS, ["P"]), [])
-        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, ["P"]), ["P"])
-        self.assertEqual(gaps.update(2 * ALLOWANCE_NS, ["P"]), [])
-        self.assertEqual(gaps.update(3 * ALLOWANCE_NS, []), [])  # covered: the next gap starts afresh
-        self.assertEqual(gaps.update(4 * ALLOWANCE_NS, ["P"]), [])
-        self.assertEqual(gaps.update(5 * ALLOWANCE_NS + 1, ["P"]), ["P"])
+        self.assertEqual(gaps.update(0, {"P": None}), [])
+        self.assertEqual(gaps.update(ALLOWANCE_NS, {"P": None}), [])
+        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, {"P": None}), ["P"])
+        self.assertEqual(gaps.update(2 * ALLOWANCE_NS, {"P": None}), [])
+        self.assertEqual(gaps.update(3 * ALLOWANCE_NS, {}), [])  # covered: the next gap starts afresh
+        self.assertEqual(gaps.update(4 * ALLOWANCE_NS, {"P": None}), [])
+        self.assertEqual(gaps.update(5 * ALLOWANCE_NS + 1, {"P": None}), ["P"])
+
+    def test_what_a_triggered_stop_has_filled_counts_only_while_it_holds_the_whole_position(self):
+        closing = stop(kind="STOP_LIMIT", status="PARTIALLY_FILLED", leaves="3", filled="2")
+        self.assertEqual(filling(Decimal(3), [closing]), Decimal(2))
+        self.assertEqual(filling(Decimal(4), [closing, stop()]), Decimal(2), "with the resting stop")
+        self.assertEqual(filling(Decimal(3), [stop(status="TRIGGERED", leaves="3")]), Decimal(0))
+        for name, held, order in (("too small", 4, closing), ("other side", -3, closing), ("resting", 1, stop()),
+                                  ("pending cancel", 1, stop(status="PENDING_CANCEL", filled="1")),
+                                  ("target", 1, stop(kind="LIMIT", status="PARTIALLY_FILLED", filled="1"))):
+            with self.subTest(name=name):
+                self.assertIsNone(filling(Decimal(held), [order]))
+
+    def test_each_fill_of_a_closing_stop_starts_the_gap_again(self):
+        """#5474: closing over several minutes is no gap; one minute without a fill is."""
+        gaps, minute = Gaps(), ALLOWANCE_NS
+        for at, done in ((0, 0), (1, 1), (2, 2), (3, 3)):
+            self.assertEqual(gaps.update(at * minute, {"P": Decimal(done)}), [])
+        self.assertEqual(gaps.update(4 * minute, {"P": Decimal(3)}), [])
+        self.assertEqual(gaps.update(4 * minute + 1, {"P": Decimal(3)}), ["P"])
+        self.assertEqual(gaps.update(5 * minute, {"P": Decimal(4)}), [], "a new fill, a new gap")
+        self.assertEqual(gaps.update(6 * minute + 1, {"P": Decimal(4)}), ["P"])
+
+    def test_a_restored_gap_is_not_started_again_by_an_earlier_fill(self):
+        gaps = Gaps()
+        gaps.since = {"P": 0}
+        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, {"P": Decimal(2)}), ["P"])
+
+    def test_only_a_filling_stop_waits_for_the_next_bar_to_arrive(self):
+        late = ALLOWANCE_NS + LIVE_DETECTION_NS
+        for filled, reported in ((None, ALLOWANCE_NS + 1), (Decimal(0), ALLOWANCE_NS + 1), (Decimal(1), late + 1)):
+            with self.subTest(filled=filled):
+                gaps = Gaps(bar_delay_ns=LIVE_DETECTION_NS)
+                self.assertEqual(gaps.update(0, {"P": filled}), [])
+                self.assertEqual(gaps.update(reported - 1, {"P": filled}), [])
+                self.assertEqual(gaps.update(reported, {"P": filled}), ["P"])
 
 
 class PaperProtectionTests(unittest.TestCase):

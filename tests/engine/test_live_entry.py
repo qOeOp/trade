@@ -1258,7 +1258,8 @@ class NativeEntryTests(unittest.TestCase):
         position = self.owned_position()
         stop = self.stop()
         fields = dict(client_order_id=stop.client_order_id, instrument_id=stop.instrument_id, is_reduce_only=True,
-                      side=stop.side, status=stop.status, order_type=stop.order_type, leaves_qty=stop.leaves_qty)
+                      side=stop.side, status=stop.status, order_type=stop.order_type, leaves_qty=stop.leaves_qty,
+                      filled_qty=stop.filled_qty)
         changes = [dict(instrument_id=InstrumentId.from_str("ETHUSDT-PERP.BINANCE")), dict(is_reduce_only=False),
                    dict(side=OrderSide.BUY), dict(order_type=OrderType.LIMIT), dict(leaves_qty=Quantity.from_str("0.499")),
                    *(dict(status=status) for status in (OrderStatus.SUBMITTED, OrderStatus.TRIGGERED,
@@ -1274,6 +1275,28 @@ class NativeEntryTests(unittest.TestCase):
                 self.session.gaps = protection.Gaps(live_session.PROTECTION_NS)
                 self.session.check_protection(cache, 0)
                 self.assertEqual(list(self.session.gaps.since), [str(position.id)] if changed else [])
+
+    def test_a_stop_that_keeps_filling_does_not_stop_the_run(self):
+        """#5474: Live stops only once the triggered stop has not filled for the allowance."""
+        position, stop, cache = self.owned_position(), self.stop(), Mock()
+        cache.orders_open.return_value = cache.orders_inflight.return_value = []
+        allowance = live_session.PROTECTION_NS / 1e9
+
+        def at(now, left):
+            size = Quantity.from_str(left)
+            cache.positions_open.return_value = [SimpleNamespace(
+                id=position.id, instrument_id=position.instrument_id, side=position.side, quantity=size,
+                strategy_id=position.strategy_id)]
+            cache.orders_for_position.return_value = [SimpleNamespace(
+                client_order_id=stop.client_order_id, instrument_id=stop.instrument_id, is_reduce_only=True, side=stop.side,
+                status=OrderStatus.PARTIALLY_FILLED, order_type=stop.order_type, leaves_qty=size,
+                filled_qty=Quantity.from_decimal_dp(Decimal("0.500") - Decimal(left), 3))]
+            self.session.check_protection(cache, now)
+        for step, left in enumerate(("0.400", "0.300", "0.200")):
+            at(step * allowance, left)
+        self.assertFalse(self.session.stopping)
+        at(3 * allowance + 0.001, "0.200")
+        self.assertTrue(self.session.stopping and self.session.failed)
 
     def test_first_limit_waits_for_fresh_account_then_native_accepts(self):
         order, observation = self.submit_pending()
