@@ -33,7 +33,9 @@ a restart nor a collection removes it, and before the server starts nothing hold
 With --readers, every start writes `<readers>/service.json` before serving: only the port and each
 database's reader account, for a container that only reads (the IDE), which never sees service.json. With
 --controllers it also writes the Paper controller's directory (write_controllers): Paper's two accounts and the
-research reader, never the administrator.
+research reader, never the administrator. With --researchers it also writes `<researchers>/service.json` with the
+research ledger's writer and reader only (write_researchers), for the service that writes research on the user's
+behalf, so that service never sees service.json, Paper's accounts or the administrator.
 Every start of a writable service (not a mirror, which makes its own) also makes the Paper database `paper`
 (ledger/paper.sql, an isolated profile) when the service lacks it: Paper's execution records never enter the
 research ledger.
@@ -309,6 +311,15 @@ def write_readers(readers: Path, config: dict) -> None:
         "databases": {name: {"reader": accounts["reader"]} for name, accounts in config["databases"].items()}})
 
 
+def write_researchers(researchers: Path, config: dict) -> None:
+    """`<researchers>/service.json` for the service that writes research (docs/plans/product-distribution-20261208.zh.md
+    §5): the port and the research ledger's writer and reader, derived from service.json at every start. No root
+    password, Paper account, binary or socket."""
+    researchers.mkdir(mode=0o700, parents=True, exist_ok=True)
+    profiles.private_write(researchers / "service.json", {
+        "port": config["port"], "databases": {LEDGER: {role: config["databases"][LEDGER][role] for role in db.ROLES}}})
+
+
 def write_controllers(controllers: Path, service_root: Path, backup_root: Path, config: dict) -> None:
     """`<controllers>/` for the Paper controller, which mounts it read-only at the service directory and as its
     profile directory: service.json with the port, the Paper database's writer and reader and the research
@@ -328,23 +339,26 @@ def write_controllers(controllers: Path, service_root: Path, backup_root: Path, 
 def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
           port: int = PORT, binary: str | None = None, kind: str | None = "active", log=None,
           readers: Path | None = None, say: Callable[[str], None] = first_run.log,
-          controllers: Path | None = None) -> tuple[subprocess.Popen, dict]:
+          controllers: Path | None = None, researchers: Path | None = None) -> tuple[subprocess.Popen, dict]:
     """Bootstrap or check the service and return its running server (the caller waits on it); with
-    `readers`, write the reader-only service file there before serving, and with `controllers` (a writable
-    service only) the Paper controller's (write_controllers)."""
+    `readers`, write the reader-only service file there before serving, with `controllers` (a writable
+    service only) the Paper controller's (write_controllers), and with `researchers` (a writable service only) the
+    research writer's (write_researchers)."""
     service_root, data_dir = Path(service_root).absolute(), Path(data_dir).absolute()
     backup_root = Path(backup_root).absolute()
-    for option, directory in (("--readers", readers), ("--controllers", controllers)):
+    for option, directory in (("--readers", readers), ("--controllers", controllers), ("--researchers", researchers)):
         if directory is not None and Path(directory).absolute().resolve() == service_root.resolve():
             raise refuse("USAGE_ERROR", f"{option} names the service directory: its service.json is not replaced")
     if controllers is not None and kind is None:
         raise refuse("USAGE_ERROR", "--controllers needs a writable service, which holds the Paper database")
+    if researchers is not None and kind is None:
+        raise refuse("USAGE_ERROR", "--researchers needs a writable service: a mirror's research ledger is read-only")
     binary = server.binary(binary)
     config = server.service_config(service_root)
     if config is None:
         process, config = bootstrap(service_root, data_dir, backup_root, credentials, origin, port, binary, kind, log,
                                    say)
-        return process, _serve_readers(process, readers, controllers, service_root, backup_root,
+        return process, _serve_readers(process, readers, controllers, researchers, service_root, backup_root,
                                       _with_paper(process, config, service_root, backup_root, binary, kind))
     if not server.managed(config) or int(config["port"]) != port:
         raise refuse("SERVICE_CHECK_FAILED", f"{service_root}/service.json names a socket or port "
@@ -362,7 +376,7 @@ def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Pa
         server.stop(process)
         raise
     first_run.log(f"serving on port {port}")
-    return process, _serve_readers(process, readers, controllers, service_root, backup_root,
+    return process, _serve_readers(process, readers, controllers, researchers, service_root, backup_root,
                                   _with_paper(process, config, service_root, backup_root, binary, kind))
 
 
@@ -378,13 +392,15 @@ def _with_paper(process: subprocess.Popen, config: dict, service_root: Path, bac
         raise
 
 
-def _serve_readers(process: subprocess.Popen, readers: Path | None, controllers: Path | None, service_root: Path,
-                   backup_root: Path, config: dict) -> dict:
+def _serve_readers(process: subprocess.Popen, readers: Path | None, controllers: Path | None,
+                   researchers: Path | None, service_root: Path, backup_root: Path, config: dict) -> dict:
     try:
         if readers is not None:
             write_readers(Path(readers).absolute(), config)
         if controllers is not None:
             write_controllers(Path(controllers).absolute(), service_root, backup_root, config)
+        if researchers is not None:
+            write_researchers(Path(researchers).absolute(), config)
     except BaseException:
         server.stop(process)
         raise
@@ -392,7 +408,8 @@ def _serve_readers(process: subprocess.Popen, readers: Path | None, controllers:
 
 
 def _first_start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
-                 port: int, readers: Path | None, setup: str, controllers: Path | None = None) -> subprocess.Popen:
+                 port: int, readers: Path | None, setup: str, controllers: Path | None = None,
+                 researchers: Path | None = None) -> subprocess.Popen:
     """The server of a first start the IDE's page finishes (`ledger.first_run`)."""
     if credentials is None:
         raise refuse("USAGE_ERROR", "ledger service run --setup needs --credentials, the directory of the DoltHub key")
@@ -401,7 +418,7 @@ def _first_start(service_root: Path, data_dir: Path, backup_root: Path, credenti
         setup, origin or None, Path(credentials), binary, LISTEN,
         lambda: _refuse_unless_empty(Path(service_root).absolute(), Path(data_dir).absolute()),
         lambda chosen, say: start(service_root, data_dir, backup_root, credentials, chosen, port, binary,
-                                  readers=readers, say=say, controllers=controllers)[0])
+                                  readers=readers, say=say, controllers=controllers, researchers=researchers)[0])
 
 
 def _publish_if_behind() -> None:
@@ -451,15 +468,15 @@ def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
 
 def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
         port: int = PORT, readers: Path | None = None, setup: str | None = None,
-        controllers: Path | None = None) -> tuple[dict, int]:
+        controllers: Path | None = None, researchers: Path | None = None) -> tuple[dict, int]:
     """ledger service run: serve until the server exits; SIGTERM and SIGINT are passed to it."""
     leave_on_signal()
     if setup is not None and server.service_config(Path(service_root).absolute()) is None:
         process = _first_start(service_root, data_dir, backup_root, credentials, origin, port, readers, setup,
-                              controllers)
+                              controllers, researchers)
     else:
         process, _ = start(service_root, data_dir, backup_root, credentials, origin, port, readers=readers,
-                          controllers=controllers)
+                          controllers=controllers, researchers=researchers)
     try:
         return serve("run", process)
     except BaseException:
