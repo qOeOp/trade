@@ -6,6 +6,7 @@ from unittest import mock
 
 from tests.research_graph.test_serve import FakeProduct, ask, serve, started
 from ledger import replica
+from research_graph.product import mirror_head
 
 
 class ResearchSyncTests(unittest.TestCase):
@@ -30,7 +31,7 @@ class ResearchSyncTests(unittest.TestCase):
     def test_a_mirror_head_comes_from_the_controller_and_a_page_follows_it_with_no_product_read(self):
         address = f"http://127.0.0.1:{self.upstream.server_port}"
         product = FakeProduct()
-        hub = serve.Hub(product, "build", mirror=serve.mirror_head(address))
+        hub = serve.Hub(product, "build", mirror=mirror_head(address))
         hub.refresh(wait=True)
         self.assertEqual(hub.head, "a" * 32)
         self.sync.status.return_value = {"state": "ready", "ledger_commit": "b" * 32}
@@ -42,7 +43,7 @@ class ResearchSyncTests(unittest.TestCase):
         address = f"http://127.0.0.1:{self.upstream.server_port}"
         self.sync.status.side_effect = replica.refuse("REPLICA_REQUIRED", "the mirror is not intact")
         product = FakeProduct()
-        hub = serve.Hub(product, "build", mirror=serve.mirror_head(address))
+        hub = serve.Hub(product, "build", mirror=mirror_head(address))
         hub.refresh(wait=True)
         self.assertEqual(hub.head, product.head)
         self.assertTrue(product.reading.is_set())

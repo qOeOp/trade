@@ -16,7 +16,7 @@ node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 
 ## Service
 
-`ide.py serve` serves one ledger's graph as a page that follows the ledger (`research_graph/serve.py`, the standard
+`ide.py serve` serves one ledger's graph as a page that follows the ledger (`research_graph/serve.py`, with `product.py` and `hub.py`, the standard
 library and `shared.http`). It runs the product's command line (`ledger sql` for the head, `research graph --at=<hash>
 --without-comparisons --without-counts` for a graph, `research counts` for its summary's trial counts at each commit
 it is served at, `research comparison` for the one version a page opens, under
