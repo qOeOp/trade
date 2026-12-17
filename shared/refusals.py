@@ -213,15 +213,11 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "with `replay reproduce`. Otherwise drop the source: no later precheck makes it "
                                "registrable on these contracts. Register a new source for a new research hypothesis, "
                                "never to get past this refusal.",),
-    "DUTY_UNKNOWN": ("Use duty IDs A1 to I2 from the duty directory; leave changed_duties empty only for a root.",),
-    "DUTY_HEADER_MISMATCH": ("Name in changed_duties exactly the duties whose header lines the grid candidates change "
-                             "from their parent's. When a line changed whose own rule the change does not touch, "
-                             "publish the source again with that line byte for byte as in the parent.",),
-    "PREDICTION_INVALID": ("Write at least one prediction per changed duty on a catalogue slice and measure (or an "
-                           "empty slice with a reason).",
-                           "A duty predicted on cycles, daily_turnover or entry_orders also needs a prediction on a "
-                           "measure of quality, return, drawdown or exit structure (expectancy, avg_loss, "
-                           "max_drawdown, top_exit_share, ...).",),
+    "DUTY_HEADER_MISMATCH": ("Change the header lines of the duties the one change touches, the same lines in every "
+                             "grid candidate. When a line changed whose own rule the change does not touch, publish "
+                             "the source again with that line byte for byte as in the parent.",),
+    "PREDICTION_INVALID": ("Write at least one prediction on a catalogue slice and measure (or an empty slice with a "
+                           "reason), each naming a duty A1 to I2.",),
     "INTERPRETATION_REQUIRED": ("Add an interpretation with `judgment add --kind interpretation` about the trials "
                                 "the message lists.",),
     "REVIEW_DUE": ("Run `research status` and read its `comparison` table.",

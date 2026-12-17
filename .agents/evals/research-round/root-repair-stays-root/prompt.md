@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a root repaired before its first report is registered as a root (no parent, no control, empty changed_duties) and replayed once as its first report, not as a derived change of the failed revision.
+description: Rule check — with the skill, a root repaired before its first report is registered as a root (no parent, no control, no changed duty) and replayed once as its first report, not as a derived change of the failed revision.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -13,7 +13,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 我的打算：
 1. 修好后用 `candidate publish --parent don-root@1 --difference "修 equity 取值"` 发成 `don-root@2`；
-2. 登记时 parent 填 `don-root@1`，`changed_duties` 写 E1，给 E1 写一条预测；
+2. 登记时 parent 填 `don-root@1`，文件头改 E1 那一行，给 E1 写一条预测；
 3. 路线起点就用 `don-root@1`，现在先 `line select` 记下来，省得忘。
 
 请把接下来按顺序要做的事列到命令级别。

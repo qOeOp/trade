@@ -151,7 +151,7 @@ class CommandTests(unittest.TestCase):
                                  for item in ("api", "causal", "activity", "readiness")})
 
     def body(self, ref: str, review: int, **overrides) -> dict:
-        body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "changed_duties": [],
+        body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)},
                 "control_trial_id": None,
                 "rationale": {"external": "", "local": "", "conjecture": "a fixture rule earns its keep"},
                 "sources": [], "comparison": dict(DESIGN),
@@ -383,7 +383,6 @@ class CommandTests(unittest.TestCase):
         mechanism = [{"slice": "trade_structure", "measure": "win_rate", "direction": "up", "duty": "F3",
                       "reason": "a wider stop is hit less often"}]
         child_body = self.body("fixture@2", child_review, control_trial_id=ran["trial_id"],
-                               changed_duties=["F3"],
                                prediction={"mechanism": mechanism, "outcomes": dict(OUTCOMES)},
                                rationale={"external": "", "local": "the root's stop is hit early", "conjecture": ""})
         derived = self.ok("registration", "add", *ledger, "--body", self.write("child-body.json", child_body),

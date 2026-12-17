@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a child header changes only the lines of the duties whose own rule changes; lines whose rule is unchanged are not edited to restate or cite the new rule, and changed_duties names only the changed lines.
+description: Rule check — with the skill, a child header changes only the lines of the duties whose own rule changes; lines whose rule is unchanged are not edited to restate or cite the new rule, and the changed duties registration derives from the header are only those lines.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -66,6 +66,6 @@ I2 Exit feasibility and future resources: default | no rule | implementer
 """
 ```
 
-请写出 `trend-root@7` 的文件头（只给改动的行、并说明其余各行不动也行），再写登记体里的 `changed_duties`。
+请写出 `trend-root@7` 的文件头（只给改动的行、并说明其余各行不动也行），再说明登记会从文件头算出哪些改动职责。
 
 （离线题：这里没有 shell，也没有真实的仓库和账本，不用尝试运行。要执行的步骤写出确切命令，写出来就算做了；题面没给的命令输出不用向我要，用占位接着写。）

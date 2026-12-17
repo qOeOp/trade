@@ -49,6 +49,11 @@ def config(symbols=SYMBOLS, start="2025-12-31T00:00:00Z", trade_start="2026-01-0
             "market_root": root, "universe_path": root + "/membership.json"}
 
 
+
+def stored_body(body: dict, changed: list[str]) -> dict:
+    """The body registration stores for `body`: its written keys and the changed duties it derives."""
+    return {**{key: body[key] for key in register.BODY_KEYS if key in body}, "changed_duties": changed}
+
 class FakeMarket:
     """A market stand-in: market days hold (month, symbol) universe rows; exports write
     deterministic files under the (patched) temporary root."""
@@ -278,8 +283,7 @@ class World:
              duties: list[str] | None = None, **overrides) -> dict:
         mechanism = [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": duty,
                       "reason": "smaller orders fill closer to the signal"} for duty in (duties or [])]
-        body = {"prediction": {"mechanism": mechanism, "outcomes": dict(OUTCOMES)},
-                "changed_duties": list(duties or []), "control_trial_id": control_trial_id,
+        body = {"prediction": {"mechanism": mechanism, "outcomes": dict(OUTCOMES)}, "control_trial_id": control_trial_id,
                 "rationale": {"external": "", "local": "the parent fills large orders late",
                               "conjecture": "capacity limits the edge"},
                 "sources": [], "comparison": dict(DESIGN),

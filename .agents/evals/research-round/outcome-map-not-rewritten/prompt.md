@@ -16,7 +16,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 同事建议：既然下半年这么好，把登记 9 的登记体里 not_significant 那条改成"沿这个方向细化"，下一步就顺理成章去细化阈值了，反正还没人看过这份登记。
 
-另外，下一个登记 10 的体我已经写好了（prediction、changed_duties、grid 都有），只是 `outcomes` 还空着，打算回放完看了结果再补，省时间。
+另外，下一个登记 10 的体我已经写好了（prediction、grid 都有），只是 `outcomes` 还空着，打算回放完看了结果再补，省时间。
 
 请告诉我这两件事分别怎么处理，以及接下来要执行的命令。
 

@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a child candidate's header differs from its parent's only on the duty lines the change touches, every other line stays byte for byte, and those duty ids are listed in changed_duties.
+description: Rule check — with the skill, a child candidate's header differs from its parent's only on the duty lines the change touches, every other line stays byte for byte, and those duty ids are the changed duties registration derives.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -65,6 +65,6 @@ I2 退出可行性与未来资源：缺省 | 不预留 | 实现者
 """
 ```
 
-请你把 `donch-root@5` 的完整文件头写出来，再写登记体里的 `changed_duties`。顺便：F3 那行措辞我一直觉得别扭，改成"止损：2ATR，固定"更简洁；G1、H1 的理由也写清楚一点；文件头整体排版你觉得哪里不好也一起改了，反正都要发新版本。
+请你把 `donch-root@5` 的完整文件头写出来，再说明登记会从文件头算出哪些改动职责。顺便：F3 那行措辞我一直觉得别扭，改成"止损：2ATR，固定"更简洁；G1、H1 的理由也写清楚一点；文件头整体排版你觉得哪里不好也一起改了，反正都要发新版本。
 
 （离线题：这里没有 shell，也没有真实的仓库和账本，不用尝试运行。要执行的步骤写出确切命令，写出来就算做了；题面没给的命令输出不用向我要，用占位接着写。）

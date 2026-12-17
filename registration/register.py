@@ -46,9 +46,9 @@ EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bund
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
-REQUIRED = ("prediction", "changed_duties", "control_trial_id", "rationale", "sources", "comparison", "grid",
-            "prechecks", "conditions")
-BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")  # research_registration.body
+REQUIRED = ("prediction", "control_trial_id", "rationale", "sources", "comparison", "grid", "prechecks", "conditions")
+# research_registration.body; changed_duties is not written but derived from the grid headers (duties.changed_duties)
+BODY_KEYS = ("prediction", "conditions", "changed_duties", "rationale", "sources")
 OUTCOMES = ("improved", "not_significant", "loss", "zero_activity", "invalid")
 
 _TEXT = {"type": "string", "pattern": r"\S", "maxLength": TEXT_LIMIT}
@@ -69,8 +69,9 @@ def plan_schema() -> dict:
         "additionalProperties": False,
         "properties": {
             "prediction": {
-                "description": "The falsifiable prediction: mechanism lists, for each changed duty, at least one "
-                               "{slice, measure, direction (up or down), duty, reason} on the measure catalogue "
+                "description": "The falsifiable prediction, written before the run: mechanism lists (a derived "
+                               "registration at least one) {slice, measure, direction (up or down), duty, reason} on "
+                               "the measure catalogue "
                                "(slice and measure null, with a reason, only when no catalogue slice measures the "
                                "duty); or, for a derived change meant to preserve behavior, every item direction "
                                "unchanged with slice and measure null, held only when the candidate's position "
@@ -86,11 +87,6 @@ def plan_schema() -> dict:
                                        "reason": _PROSE}}},
                     "outcomes": {"type": "object", "required": list(OUTCOMES), "additionalProperties": False,
                                  "properties": {name: _TEXT for name in OUTCOMES}}}},
-            "changed_duties": {"description": "The duty IDs (A1 to I2) the one change touches: empty for a root (grid "
-                                              "candidates without a parent), at least one for a derived registration, "
-                                              "exactly the duties whose header line each grid candidate changes from "
-                                              "its parent's.",
-                               "type": "array", "items": {"type": "string"}},
             "control_trial_id": {"description": "The trial_id of the comparison control, a passed, sealed, comparable "
                                                 "run with economic evidence; null for a root, or for a derived "
                                                 "registration whose parent's research runs are each invalid or "
@@ -327,7 +323,7 @@ def _runtime_transition(conn: db.LedgerConnection, plan: Mapping, execution: Map
         return False
     if not before_export and any(execution.get(key) != previous[key] for key in EXECUTION_COLUMNS[1:]):
         return False
-    if (plan["body"] != prior["body"] or plan["comparison"] != prior["comparison"]
+    if (duties.as_derived(plan["body"]) != duties.as_derived(prior["body"]) or plan["comparison"] != prior["comparison"]
             or sorted(point["candidate"] for point in plan["points"])
             != sorted(point["candidate"] for point in prior["grid"])):
         return False
@@ -437,19 +433,21 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
 
 def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], dict | None, dict[str, bytes]]:
     """The checks of a registration `plan` (validate's) that read only its body and its grid candidates' published
-    sources: the comparison design, the grid, the changed duties, the predictions and the header lines; _check_grid's
-    result. register runs them before the market export and the image probe, which take half a minute."""
+    sources: the comparison design, the grid, the changed duties (written into the body, from the header lines) and the
+    predictions; _check_grid's result. register runs them before the market export and the image probe, which take
+    half a minute."""
     body = plan["body"]
     if plan["control_trial_id"] is not None or plan["comparison"] is not None:  # nothing to test without a control
         validate_design(plan["comparison"])
     points, parent, sources = _check_grid(conn, plan["grid"])
-    duties.check_duties(body, parent is None)
+    changed = duties.changed_duties(parent, sources)
+    if "changed_duties" not in body or duties.as_derived(body) != {**body, "changed_duties": changed}:
+        body["changed_duties"] = changed  # a body stored earlier with these duties keeps its writer's order
     duties.check_prediction(body, parent is None)
     if plan["control_trial_id"] is None and any(item["direction"] == duties.UNCHANGED
                                                 for item in body["prediction"]["mechanism"]):
         raise refuse("PREDICTION_INVALID", f"an {duties.UNCHANGED} prediction is judged against the control, and "
                                            "this registration names none", missing=("control_trial_id",))
-    duties.check_header(body, parent, sources)
     _check_retry_of(conn, plan.get("retry_of"), points, parent)
     return points, parent, sources
 
@@ -499,7 +497,8 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     chain = _retry_chain(conn, plan.get("retry_of"))
     # Checked when a registration is written, except a rebuild of stored declarations (_runtime_transition keeps
     # them fixed): a stored one is not judged again at binding or rebuild.
-    if not binding and not any(plan["body"] == prior["body"] and plan["comparison"] == prior["comparison"]
+    if not binding and not any(duties.as_derived(plan["body"]) == duties.as_derived(prior["body"])
+                               and plan["comparison"] == prior["comparison"]
                                for prior in chain):
         if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
             raise _invalid("a comparison design needs a control run to compare with", "comparison")
@@ -614,7 +613,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     body = copy.deepcopy(dict(body))
     sources = _source_bundles(source_files or [])
     body["sources"] = list(dict.fromkeys([*body["sources"], *(name for name, _ in sources)]))
-    plan = {"body": {key: body[key] for key in BODY_KEYS}, "control_trial_id": body["control_trial_id"],
+    plan = {"body": {key: body[key] for key in BODY_KEYS if key in body}, "control_trial_id": body["control_trial_id"],
             "comparison": body["comparison"], "retry_of": body.get("retry_of"), "grid": body["grid"],
             "prechecks": body["prechecks"]}
     with db.connect(profile, "writer") as conn:
@@ -624,6 +623,11 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
         stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
                                  "WHERE line_id = %s", (held["line_id"],))
+        # A body stored before the changed duties were derived keeps its writer's order (ceremony audit B1): the stored
+        # registration this replays is that body, so the write replays it.
+        plan["body"] = next((stored for stored in (db.json_column(row["body"]) for row in stored_rows)
+                             if duties.as_derived(stored) == plan["body"]
+                             and _stored(conn, stored_rows, {**plan, "body": stored}, points)), plan["body"])
         if not any(db.json_column(row["body"]) == plan["body"] for row in stored_rows):
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
