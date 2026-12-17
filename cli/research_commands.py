@@ -286,8 +286,8 @@ COMMANDS = [
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no candidate ran on an "
-        "image with the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
+        "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no history run "
+        "is invalid for the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
         "commit on main, or one giving a candidate another configuration), all before any trial; a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
         "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
         "any other failure of a segment stops the test (the segments already running still seal, and no other "
@@ -497,7 +497,7 @@ COMMANDS = [
         "alone when the test has no whole veto year. whole_years counts every whole veto year replayed. The verdict "
         "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
         "market; an untradable one is no reading) without a history run yet, a whole veto year whose run is invalid or missing or lacks a reading, "
-        "a part veto year without a passed run (a passed one is read in no summary), a control without a run, a holdout without a countable reading and a line without targets are named in "
+        "a part veto year without a passed run (a passed one is read in no summary), a control without a run (or, on `image`, without a passed one), a holdout without a countable reading and a line without targets are named in "
         "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",

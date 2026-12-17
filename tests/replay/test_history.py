@@ -1299,8 +1299,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.enterContext(patch.object(replay_world, "inspect_stand_in", inspect))
         return {name: identity["image_ref"] for name, identity in found.items()}
 
-    def moved_world(self, name, own="DefaultFillModel"):
-        """(world, line, image references, run): a line whose candidates ran on `own`."""
+    def moved_world(self, name, own="DefaultFillModel", struck=True):
+        """(world, line, image references, run): a line whose candidates ran on `own`, the first segment of its test
+        invalid for the defect when `struck`."""
         self.enterContext(patch.dict(ACCOUNT, {"bar_execution": True, "fill_model": own}))
         world = ReplayWorld(name)
         self.addCleanup(world.close)
@@ -1312,11 +1313,15 @@ class ConcurrentHistoryTests(unittest.TestCase):
         for daily in ([0.002, -0.001], [0.003, -0.001]):
             world.scenario = {"returns": daily}
             entry.run(world.profile, world.market, MARKET_DAY, grid.pop(0), None, RUNNER_ARGV, registration=registration)
-        world.scenario = {"returns": [0.002, -0.001]}
         line = world.line["line"]
 
         def run(runtime=None, limit=None):
             return history.run_history(world.profile, world.market, MARKET_DAY, line, limit, self.memory(1), runtime)
+        if struck:
+            world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
+                              "findings": ["FILL_ABOVE_BAR_VOLUME: order O-1 filled 2, bar volume 1"]}
+            self.assertEqual([item["status"] for item in run(limit=1)["ran"]], ["invalid"])
+        world.scenario = {"returns": [0.002, -0.001]}
         return world, line, refs, run
 
     def read(self, world, line):
@@ -1326,8 +1331,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         """#5317 (owner 2026-12-17: 「按方案做」): every segment of every candidate, passed ones too, is replayed on the
         corrected image, the earlier runs are superseded, and the line closes on the new ones alone."""
         world, line, refs, run = self.moved_world("history-moved")
-        self.assertEqual(len(run()["ran"]), 6)
-        self.assertEqual(run()["ran"], [], "complete on the runs' own image")
+        self.assertEqual(len(run()["ran"]), 5)
+        self.assertEqual([item["skipped"]["reason"] for item in run()["skipped"]], ["RERUN_UNCHANGED"],
+                         "the same image repeats the defect")
         self.assertIsNone(self.read(world, line)["image"])
         first = run("fixed", limit=1)["ran"]
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
@@ -1351,7 +1357,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def test_a_moved_test_needs_both_controls(self):
         world, line, _, run = self.moved_world("history-moved-controls")
-        done = run("fixed")["ran"]  # no history run before the move: each run's own image still replays the period
+        done = run("fixed")["ran"]  # moved before any control ran: each run's own image still replays the period
         self.assertEqual(sorted(item["segment"] for item in done).count("development on the run's own image"), 2)
         self.assertEqual(len(done), 8)
         (latest,) = world.conn.rows("SELECT MAX(trial_id) FROM trial WHERE purpose = 'history' AND image_ref = %s AND "
@@ -1371,7 +1377,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(refused(run, "defective").code, "REPRODUCTION_CONFIG_DIFFERS", "the same defect")
         with registration_seams.use(require_main_build=registration_seams.DEFAULT.require_main_build):
             self.assertEqual(refused(run, "fixed").code, "RUNTIME_NOT_MAIN", "no image of this repository")
-        self.assertEqual(lines.history_trials(world.conn, world.line["line_id"]), [])
+        with patch.object(report_history, "candidates", lambda *_: ([], [])):
+            self.assertEqual(refused(run, "other").code, "REPRODUCTION_CONFIG_DIFFERS",
+                             "a participant left out today may return: every one is checked")
+        self.assertEqual(len(lines.history_trials(world.conn, world.line["line_id"])), 1, "the run before the move")
 
     def test_a_line_moves_once(self):
         world, line, refs, run = self.moved_world("history-moved-once")
@@ -1394,9 +1403,15 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(len(run("fixed", limit=1)["ran"]), 1)
 
     def test_a_line_without_the_defect_does_not_move(self):
-        world, _, _, run = self.moved_world("history-not-moved", own="MinuteFillModel")
+        _, _, _, run = self.moved_world("history-not-moved", own="MinuteFillModel")
         self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED")
-        self.assertEqual(lines.history_trials(world.conn, world.line["line_id"]), [])
+
+    def test_a_test_that_read_whole_is_not_read_again(self):
+        """A move after a complete test with nothing the defect struck would be a second draw of a known verdict."""
+        _, _, _, run = self.moved_world("history-move-unstruck", struck=False)
+        self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED", "before any history run")
+        self.assertEqual({item["status"] for item in run()["ran"]}, {"passed"})
+        self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED")
 
     def test_a_rerun_sealed_after_the_line_closed_is_refused(self):
         """#5299: `line close` lands while a rerun of an invalid segment is between its container and its seal; the

@@ -276,11 +276,12 @@ def _unmounted(argv: list[str]) -> list[str]:
     return [value for at, value in enumerate(argv) if at not in dropped]
 
 
-def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str, candidates: list[dict]) -> str:
+def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str) -> str:
     """The image_ref `runtime` the line's test moves to, or is already on. Everything that could leave a move half
     done is refused before any trial: another image than the one it moved to (HISTORY_IMAGE_FIXED), so no second one is
-    tried on segments already read; no candidate with the defect _corrected names (HISTORY_IMAGE_UNNEEDED); an image
-    that is no build of a commit on main; and one that gives any candidate another configuration than _corrected
+    tried on segments already read; no replay of the test the defect _corrected names made invalid, so a test that read
+    whole is not read again (HISTORY_IMAGE_UNNEEDED); an image that is no build of a commit on main; and one that gives
+    any participant, left out for want of economic evidence or not, another configuration than _corrected
     (REPRODUCTION_CONFIG_DIFFERS)."""
     identity = registration_seams.current.resolve_runtime(runtime)
     image, moved = identity["image_ref"], lines.closing_image(conn, record["line_id"])
@@ -289,16 +290,19 @@ def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str, candidat
             raise lines.image_fixed(record["name"], image, moved)
         return image
     probes: dict[str, list[str]] = {}
+    struck = {row["source_sha256"] for row in lines.history_trials(conn, record["line_id"])
+              if row["status"] == "invalid" and any(str(reason.get("locator")).startswith("FILL_ABOVE_BAR_VOLUME:")
+                                                    for reason in db.json_column(row["failure_reasons"]) or ())}
     needed = False
-    for item in candidates:
+    for item in lines.history_participants(conn, record["line_id"]):
         effective = execution.recorded_coverage(conn, item["trial_id"])["effective_config"]
         corrected = _corrected(effective)
-        needed |= corrected != effective
+        needed |= corrected != effective and item["source_sha256"] in struck
         (argv,), = conn.rows("SELECT runner_argv FROM trial WHERE trial_id = %s", (item["trial_id"],))
         probes.setdefault(trials.comparable_config_sha256(corrected), _unmounted(db.json_column(argv)))
     if not needed:
-        raise refuse("HISTORY_IMAGE_UNNEEDED", f"no candidate of {record['name']} ran on an image with the fill defect "
-                                               "a move corrects", missing=(image,))
+        raise refuse("HISTORY_IMAGE_UNNEEDED", f"no history run of {record['name']} is invalid for the fill defect a "
+                                               "move corrects (FILL_ABOVE_BAR_VOLUME)", missing=(image,))
     for expected, argv in probes.items():
         inspection = registration_seams.current.probe_runtime(identity, argv)
         registration_seams.current.require_main_build(dict(identity), dict(inspection))
@@ -422,7 +426,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                          expected=f"{record['market_day']} or later")
         candidates, without = report_history.candidates(conn, record["line_id"])
         covered = registration_seams.coverage(source, market_day)
-        image = None if runtime is None else _moved_image(conn, record, runtime, candidates)
+        image = None if runtime is None else _moved_image(conn, record, runtime)
         plan = lines.history_plan(conn, record["line_id"], first_day, after_last, covered, candidates, image)
         order = {trial_id: _sharpe(conn, trial_id) for trial_id in {item["trial_id"] for item in plan}}
         todo = [item for item in plan if item["window"] is not None

@@ -17,7 +17,7 @@ run; the earlier trials are named in the cell's `superseded`.
 
 A verdict needs every reading it is defined on (20261114-12, user 2026-11-15): a whole veto year whose run is
 invalid or missing, or lacks one of the two readings, a part veto year without a passed run (20261120-01, user
-2026-11-21: an audit failure in it is not left out), a control without a run, or a holdout without a countable
+2026-11-21: an audit failure in it is not left out), a control without a run (on a corrected image, a passed one), or a holdout without a countable
 reading leaves the combined verdict undecided (None), and the summary's `missing` names each. A veto year the test
 plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
@@ -272,8 +272,8 @@ def _holdout(cells: list[dict], targets: dict | None) -> tuple[dict, list[str]]:
 def _summary(cells: list[dict], targets: dict | None, control: bool, planned: Iterable[str],
              uncovered: Iterable[str] = ()) -> dict:
     """The veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto).
-    `missing` names what the combined verdict lacks, in the order veto years, `control` (no control run: `control`
-    False), `holdout`, and `targets` for a line without any. The combination is a three-valued `and` (#3895, owner
+    `missing` names what the combined verdict lacks, in the order veto years, `control` (no control run, or on a corrected
+    image no passed one: `control` False), `holdout`, and `targets` for a line without any. The combination is a three-valued `and` (#3895, owner
     2026-11-29): with a reading missing, a part decided short of the targets still decides it (meets_targets False,
     judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; but not without a
     control run, which may yet void the row (line_history); otherwise it is undecided (meets_targets and judged_on
