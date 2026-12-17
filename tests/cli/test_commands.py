@@ -202,19 +202,30 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT 'NULL' AS literal, NULL AS absent, 7 AS n")["rows"],
                          [["NULL", None, 7]], "EXPLAIN compatibility does not change ordinary query types")
         self.refused("WRITE_VIA_SQL", "ledger", "sql", *ledger, "DELETE FROM candidate")
-        self.refused("WRITE_VIA_SQL", "ledger", "sql", *ledger, "SELECT 1; SELECT 2")
-        for executable in ("/*!SET PERSIST max_connections = */ (SELECT 7)",
-                           "/* SELECT ' */ /*!SET PERSIST max_connections = */ (SELECT 7) #'",
-                           "SELECT 1 /*+ SET_VAR(max_connections = 5) */"):
-            self.refused("WRITE_VIA_SQL", "ledger", "sql", *ledger, executable)
-        for server_file in ("SELECT version FROM ledger_schema INTO OUTFILE '/tmp/schema.txt'",
-                            "SELECT version INTO DUMPFILE '/tmp/schema.bin' FROM ledger_schema",
-                            "SELECT load_file('/etc/hosts') AS f"):
-            self.refused("WRITE_VIA_SQL", "ledger", "sql", *ledger, server_file)
+        self.refused("WRITE_VIA_SQL", "ledger", "sql", *ledger, "SELECT GET_LOCK('ledger/publish', 0)")
+        # The rest is the server's to refuse (ceremony audit D4): the reader writes nothing, sets no global and
+        # reaches no server file, whatever read word leads the statement.
+        globals_before = self.ok("ledger", "sql", *ledger, "SELECT @@GLOBAL.max_connections")["rows"]
+        self.call("ledger", "sql", *ledger, "SELECT 1 /*!; SET GLOBAL max_connections = 7 */")  # may answer SELECT 1
+        outfile, dumpfile = self.tmp / "schema.txt", self.tmp / "schema.bin"
+        for statement in ("WITH x AS (SELECT 1) DELETE FROM ledger_schema",
+                          f"SELECT version FROM ledger_schema INTO OUTFILE '{outfile}'",
+                          f"SELECT version INTO DUMPFILE '{dumpfile}' FROM ledger_schema"):
+            with self.subTest(statement=statement):
+                exit_code, _, err = self.call("ledger", "sql", *ledger, statement)
+                self.assertEqual(exit_code, 1, err)
+                self.assertIn(err["code"], ("SQL_STATEMENT_FAILED", "LEDGER_PERMISSION"), err)
+        self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT version FROM ledger_schema")["rows"],
+                         [[db.SCHEMA_VERSION]])
+        self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT @@GLOBAL.max_connections")["rows"], globals_before)
+        self.assertFalse(outfile.exists() or dumpfile.exists(), "no server file")
+        exit_code, out, err = self.call("ledger", "sql", *ledger, "SELECT load_file('/etc/hosts') AS f")
+        if exit_code == 0:  # the server's file stays unread: NULL, or an error
+            self.assertEqual(out["rows"], [[None]])
+        else:
+            self.assertIn(err["code"], ("SQL_STATEMENT_FAILED", "LEDGER_PERMISSION"), err)
         self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT 'INTO OUTFILE' AS `load_file`")["rows"],
-                         [["INTO OUTFILE"]], "the words inside a string or a quoted name hide nothing")
-        self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT '/*!' AS a /* it's */, ';' AS b")["rows"],
-                         [["/*!", ";"]], "a marker inside a string, a quote inside a comment, hide nothing")
+                         [["INTO OUTFILE"]])
         self.assertEqual(self.ok("ledger", "sql", *ledger, "SELECT REPLACE('a-b', '-', '') AS joined")["rows"],
                          [["ab"]], "a read is never refused for a keyword inside it")
         failed = self.refused("SQL_STATEMENT_FAILED", "ledger", "sql", *ledger, "SELECT bundle_name FROM evidence_bundles")
