@@ -14,10 +14,9 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 from registration import seams as registration_seams
-from replay import entry, seams as replay_seams
+from replay import seams as replay_seams
 from tests.ledger.dolt import IDENTITY, january
 from tests.replay import world
 
@@ -30,7 +29,6 @@ def _command(identity, mounts, module, argv, name, memory=None):
 def main() -> int:
     from cli import main as cli
     checkout = Path(os.environ["CLI_STANDIN_CHECKOUT"])
-    entry.WORK_ROOT = tempfile.gettempdir()
     with registration_seams.use(resolve_runtime=lambda reference: {**IDENTITY, "build_revision": world.BUILD_REVISION},
                                 inspect_runtime=world.inspect,
                                 require_ci_build=lambda identity, inspection: world.BUILD_REVISION,
