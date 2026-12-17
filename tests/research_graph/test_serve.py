@@ -22,6 +22,8 @@ from unittest import mock
 import zlib
 
 from research_graph import cli, serve
+from research_graph import product as graph_product
+from research_graph.hub import CACHED, Job, ViewKey
 from cli.common import _print, refusal_json
 from shared.errors import Refusal
 from tests.research_graph.test_research_graph import GRAPH
@@ -223,7 +225,7 @@ class HubTests(unittest.TestCase):
         self.product.same = True
         self.hub.join(serve.Client("followed", None, None, have="0" * 32))
         self.hub.refresh(wait=True)
-        until(lambda: serve.ViewKey("a" * 32, "current", None) in self.hub.views and not self.hub.running)
+        until(lambda: ViewKey("a" * 32, "current", None) in self.hub.views and not self.hub.running)
         self.assertEqual(self.hub.view("current", None, None)[0], 200, "choosing the open line finds its graph ready")
         drawn = {key.line for key in self.hub.views}
         self.assertNotIn("historical", drawn, "a closed line is drawn only when a page asks")
@@ -303,7 +305,7 @@ class HubTests(unittest.TestCase):
 
     def test_hot_line_versions_do_not_evict_every_other_line(self):
         until(lambda: self.hub.view("quiet", None, None)[0] == 200)
-        for n in range(serve.CACHED + 2):
+        for n in range(CACHED + 2):
             self.product.head = f"{n:032x}"
             self.hub.refresh(wait=True)
             until(lambda: self.hub.view("busy", None, None)[0] == 200
@@ -311,7 +313,7 @@ class HubTests(unittest.TestCase):
         code, view = self.hub.view("quiet", None, None)
         self.assertEqual(code, 200, "switching back still has that line's last completed graph")
         self.assertEqual(view["scope"]["ledger_commit"], "a" * 32)
-        self.assertLessEqual(len(self.hub.views), serve.CACHED)
+        self.assertLessEqual(len(self.hub.views), CACHED)
 
     def test_reading_or_drawing_a_pinned_old_snapshot_does_not_rewind_live_fallback(self):
         until(lambda: self.hub.view("line-a", None, None)[0] == 200)
@@ -349,7 +351,7 @@ class HubTests(unittest.TestCase):
         self.product.release = threading.Event()
         self.addCleanup(self.product.release.set)
         self.hub.join(serve.Client("other", None, None))  # a draw on the old history, in flight
-        until(lambda: serve.Job(serve.ViewKey("a" * 32, "other", None), False) in self.hub.running)
+        until(lambda: Job(ViewKey("a" * 32, "other", None), False) in self.hub.running)
         self.product.same, self.product.replaced, self.product.head = True, True, "b" * 32
         self.hub.refresh(wait=True)
         status, body = self.hub.view("gone", None, None)
@@ -360,7 +362,7 @@ class HubTests(unittest.TestCase):
         self.product.release.set()
         until(lambda: client.sent == {"state": "ready", "ledger_commit": "b" * 32})
         self.assertEqual(self.product.asked, [], "the old graph is not compared with the new head, it is drawn")
-        self.assertNotIn(serve.ViewKey("a" * 32, "other", None), self.hub.views, "the draw begun on the old history is dropped")
+        self.assertNotIn(ViewKey("a" * 32, "other", None), self.hub.views, "the draw begun on the old history is dropped")
         self.assertEqual(self.hub.view("gone", None, None)[1]["scope"]["ledger_commit"], "b" * 32)
 
     def test_a_head_that_advances_keeps_the_graphs_and_asks_once(self):
@@ -374,7 +376,7 @@ class HubTests(unittest.TestCase):
         until(lambda: client.sent == {"state": "ready", "ledger_commit": "b" * 32})
         self.assertEqual(self.product.followed, [("a" * 32, "b" * 32)], "one ancestry read per head move")
         self.assertEqual(self.product.drawn, ["a" * 32])
-        self.assertIn(serve.ViewKey("a" * 32, "line", None), self.hub.views)
+        self.assertIn(ViewKey("a" * 32, "line", None), self.hub.views)
 
     def drawn_page(self, line="line", **options):
         client = serve.Client(line, None, None, **options)
@@ -812,7 +814,7 @@ class HttpTests(unittest.TestCase):
             found = product.state("line-a", "c" * 32)
         self.assertEqual(run.call_args.args, ("research", "state", "--ledger=copy", "--line=line-a", f"--at={'c' * 32}",
                                               "--without-image"))
-        self.assertEqual(set(found), set(serve.STATE_KEYS))
+        self.assertEqual(set(found), set(graph_product.STATE_KEYS))
 
     def test_daily_bars_at_a_market_day_are_read_once_per_contract_and_days_and_their_refusal_reaches_the_page(self):
         at, days = "2026-10-15", "start=2026-09-01&end=2026-10-01"  # a line's market_day: a DATE, never a hash
@@ -951,7 +953,7 @@ class ProductReadsTests(unittest.TestCase):
     def test_a_light_read_does_not_wait_behind_heavy_ones(self):
         product = serve.Product(self.root, "copy", memory=lambda: (1536 * MiB, 420 * MiB))
         heavy = [("hold", str(n), "research", "graph", str(self.marks)) for n in range(4)]
-        with mock.patch.object(serve, "LIGHT_READS", (("hold", "light"),)):
+        with mock.patch.object(graph_product, "LIGHT_READS", (("hold", "light"),)):
             answers = self.burst(product, [*heavy, ("hold", "light", str(self.marks))], 3)
         self.assertEqual(len(answers), 5)
 
@@ -971,10 +973,10 @@ class ProductReadsTests(unittest.TestCase):
         (cgroup / "memory.max").write_text("1610612736\n")
         (cgroup / "memory.stat").write_text("anon 190889984\nfile 412061696\nkernel 7540736\nkernel_stack 294912\n"
                                             "pagetables 3723264\nsec_pagetables 0\npercpu 2736\nsock 0\n")
-        self.assertEqual(serve.container_memory(cgroup), (1610612736, 190889984 + 7540736))
+        self.assertEqual(graph_product.container_memory(cgroup), (1610612736, 190889984 + 7540736))
         (cgroup / "memory.max").write_text("max\n")
-        self.assertEqual(serve.container_memory(cgroup)[1], 0)
-        self.assertGreater(serve.container_memory(cgroup)[0], 0)
+        self.assertEqual(graph_product.container_memory(cgroup)[1], 0)
+        self.assertGreater(graph_product.container_memory(cgroup)[0], 0)
 
     def test_a_read_the_kernel_kills_is_out_of_memory_a_refusal_keeps_its_code_and_any_other_failure_is_product_failed(self):
         _print(printed := io.StringIO(), refusal_json(Refusal("LEDGER_UNAVAILABLE", "the ledger service is not answering")))

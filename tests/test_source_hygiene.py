@@ -22,7 +22,6 @@ MAX_LINES = 800
 OVERSIZED = {
     "engine/audit.py": 1077,
     "engine/run.py": 894,
-    "ide/research_graph/serve.py": 1130,
 }
 # Runtime dependencies no product module imports by name: nautilus_trader.analysis imports plotly when loaded, and
 # Nautilus 2.0.0rc7 declares no dependencies of its own.
