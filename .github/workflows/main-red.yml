@@ -15,7 +15,7 @@ on:
   # Here it reads only the triggering run's metadata, after checking that run is a push to main of this repository, and
   # writes issues. Nothing is checked out or executed.
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [quality, ide-web, docs-pages, runtime-image, ide-image, remote-paper-auth]
+    workflows: [quality, ide-web, docs-pages, runtime-image, ide-image, release-plane]
     types: [completed]
     branches: [main]
 

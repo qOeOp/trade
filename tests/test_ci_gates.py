@@ -23,9 +23,9 @@ GATES = {
     "ide-web": ("ide-web-gate", "", set()),
     "ide-image": ("ide-image-gate", "", set()),
     "quality": ("quality", "skill-names", set()),
-    "remote-paper-auth": ("remote-paper-auth-gate", "", set()),
+    "release-plane": ("release-plane-gate", "", set()),
 }
-PUSH_FILTERED = ("docs-pages", "ide-web", "ide-image", "runtime-image", "remote-paper-auth")
+PUSH_FILTERED = ("docs-pages", "ide-web", "ide-image", "runtime-image", "release-plane")
 TESTED = "**\n!docs/**\n!.agents/evals/**"
 
 

@@ -1,4 +1,4 @@
-name: remote-paper-auth
+name: release-plane
 on:
   push:
     branches: [main]
@@ -9,10 +9,10 @@ on:
       - deploy/*.py
       - tests/deploy/**
       - .github/scripts/check-remote-deploy.py
-      - .github/workflows/remote-paper-auth.yml
+      - .github/workflows/release-plane.yml
       - .github/actions/ci-paths/**
       - .github/scripts/ci-paths.py
-  # Every pull request, so remote-paper-auth-gate always reports; the changes job decides whether the tests run.
+  # Every pull request, so release-plane-gate always reports; the changes job decides whether the tests run.
   pull_request:
     branches: [main]
 
@@ -22,7 +22,7 @@ permissions:
 # A newer push to a pull request cancels the older run. On main every commit keeps its own run:
 # a cancelled run marks that merged commit red although nothing failed.
 concurrency:
-  group: remote-paper-auth-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: release-plane-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -100,7 +100,7 @@ jobs:
             sh -c 'caddy fmt /etc/caddy/Caddyfile >/dev/null && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile'
 
   gate:
-    name: remote-paper-auth-gate
+    name: release-plane-gate
     if: always()
     needs: [changes, native-auth]
     runs-on: ubuntu-latest
