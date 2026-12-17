@@ -1,5 +1,5 @@
 """What `ide.py serve` holds of one ledger (Hub): its head, the open pages, the queue of graphs to draw or spare, up
-to `CACHED` views and `KEPT` bytes of other reads, and the ledger state for `STATUS_SECONDS`."""
+to `CACHED` views, and up to `KEPT` bytes of other reads, the ledger and market state among them for `STATUS_SECONDS`."""
 from __future__ import annotations
 
 from collections import OrderedDict

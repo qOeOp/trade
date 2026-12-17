@@ -29,8 +29,9 @@ A head whose history does not continue the one read before (the old head is not 
 With --execution-plane (the release host) the graph, every read behind it and `/api/market/local` answer
 RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
 
-The product's command line is `product.Product` (where `HEAVY`, `HISTORY` and `LIGHT` are set) and what is held of the
-ledger is `hub.Hub` (`CACHED`, `KEPT`, `STATUS_SECONDS`); this module holds the routes, the forwarding and the checks.
+The product's command line is `product.Product` (that module sets `HEAVY`, `HISTORY` and `LIGHT`) and what is held of
+the ledger is `hub.Hub` (that module sets `CACHED`, `KEPT` and `STATUS_SECONDS`); this module holds the routes, the
+forwarding and the checks.
 
 With an agent URL (the trade IDE's chat service, `ide/agent`), requests under `/api/agent/`
 pass the same Host and cross-site checks, a write also the same-origin and token checks of a paper action below
