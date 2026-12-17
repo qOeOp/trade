@@ -467,9 +467,9 @@ def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) 
                         "position_quantity": str(abs(held)), "stop_quantity": str(covered),
                         "position_order_ids": [order_id for found in open_ids for order_id in opened_by[found]],
                         "ended_stop_order_ids": sorted(previous_stops[scope] - set(stops))}
-                elif abs(held) > Decimal(uncovered[scope]["position_quantity"]):
-                    uncovered[scope]["position_quantity"] = str(abs(held))
-                uncovered[scope]["closing"] = single
+                gap = uncovered[scope]
+                gap["position_quantity"] = str(max(Decimal(gap["position_quantity"]), abs(held)))
+                gap["closing"] = single and (gap.get("closing") or timestamp - gap["start_ns"] <= stop_coverage.ALLOWANCE_NS)
                 continue
             if scope in uncovered:
                 close(scope, timestamp)

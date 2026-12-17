@@ -825,6 +825,10 @@ class UncoveredIntervalTests(unittest.TestCase):
                 self.assertEqual(len(uncovered_intervals(events, 3 * BAR_NS, LIVE_DETECTION_NS)), 1)
         self.assertEqual(len(uncovered_intervals(closing(event("OrderCanceled", "stop", BAR_NS + 1)), BAR_NS + late,
                                                  LIVE_DETECTION_NS)), 1, "no stop is closing: no margin")
+        naked = [*placed("entry", 0, "BUY", "MARKET", "1", False), filled("entry", 0, "BUY", "1"),
+                 *placed("stop", BAR_NS + 1, "SELL", "STOP_LIMIT", "1", True), event("OrderTriggered", "stop", BAR_NS + 1),
+                 filled("stop", BAR_NS + 2, "SELL", "1")]
+        self.assertEqual(len(uncovered_intervals(naked, 9 * BAR_NS, LIVE_DETECTION_NS)), 1, "late before any stop closed")
 
     def test_two_stops_of_one_position_protect_by_either_fill(self):
         events = [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),
