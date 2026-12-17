@@ -63,6 +63,14 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 | 凭证按环境分目录：`credentials/<environment>/`（各自的版本、`metadata.jsonl` 与选中），环境是路径，不是记录里的值 | Live 页的 Live/Demo 开关（列出、保存、删除、检查哪个环境的 key）；准备运行时只从运行的环境里取选中的 key（`live/credentials.py`） | 这把 key 属于哪个环境 | 独立审阅（#3367）认为一次只跑一个运行时不必存：交易所在准入时拒绝另一环境的 key，运行经 `credential_ref` 绑定 key 版本，代价是换环境要重新保存。用户不接受这个代价，两个环境各有自己的 key；key 字符串、`credential_binding`、`credential_ref` 都推不出环境。选了最省的形状：按目录分，不在行里加值 | 2026-11-21 用户「为什么只存一把 这是两个不同的环境吧 应该有按钮切换 demo 和 live都有各自的key才对吧」（#3367） |
 | `evidence` 条目含义放宽（不加键、不改类型）：`{trial_id, starting_balance_usdt, image_ref}` 的 `starting_balance_usdt` 可以不是该试验自己的起始资金——是 Live 控制端按该已封存运行的记录身份、只换起始资金（账户检查读到的钱包，取到分）和镜像（执行镜像）重放、审计通过后的余额（`live/wallet_replay.py`） | 运行器 `require_evidence` 比钱包与余额（不改）；运行审阅与运行页列出证据 | 这次运行由哪次已审计的重放、从哪个余额支撑 | 重放结果只在控制端内存，账本里没有这次重放；但窗口、合约、杠杆、行情日都由 `trial_id` 在 `research_at` 推出，所以不新增键；是否为重新定额的条目可由余额与该试验存的 `starting_balance` 比较得出 | 2026-11-29 用户「保留，页面上补操作」（Keep gates, add buttons：Live 自己跑钱包规模的重放）；独立审阅推荐此形状（选项 d），审阅过程在 PR 正文 |
 
+## Live 每日对照记录
+
+只在 Live 私有根的 `runs/<run>/compare.json`，每天整份替换，不进研究账本、DoltHub 或 Git。
+
+| 字段 | 消费者 | 独立事实 | 为何不能派生 | 授权 |
+|---|---|---|---|---|
+| `measures.fills_apart`（整数；`live compare` 的 `comparison.json` 里同名同义）（#5461） | Telegram 周报：平均滑点之后说明排除了几笔 | 两边都成交、但因发单时刻相差超过一分钟或订单类型不同而不计入平均滑点的订单数 | 记录里只有计入的 `fills_paired` 与 `groups`、`entries_unfilled` 等汇总，凑不出它；逐笔配对只在对照容器的临时目录，对照结束即删，再算要重放整周 | 待用户批准 |
+
 ## 市场目录
 
 | 字段 | 消费者 | 独立事实 | 为何不能派生 | 授权 |

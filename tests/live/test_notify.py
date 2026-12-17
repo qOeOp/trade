@@ -499,6 +499,10 @@ class Sending(Base):
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
                       "mean adverse slippage: 2.2 bps over 7 fills sent alike; fees Live less replay: 0.01 USDT; equity change Live less "
                       "replay: -0.4 USDT; held entries: 2 (median 4 s, p90 31 s)", sent[1][1])
+        for slippage, told in ((2.25, "2.2 bps over 7 fills sent alike"), (None, "none sent alike")):
+            apart = {**done, "measures": {**done["measures"], "fills_apart": 2, "adverse_slippage_bps": slippage}}
+            self.assertIn(f"mean adverse slippage: {told} (2 left out: sent at another time or as another type); fees",
+                          [text for key, text in notify.messages(run(compare=apart)) if "compare-week" in key][0])
         weekday = {**done, "day": "2026-11-09", "unexplained_count": 0}
         self.assertEqual([key for key, _ in notify.messages(run(compare=weekday)) if ":compare" in key], [])
         for failures, expected in ((1, []), (2, ["run-a:compare-failed:2026-11-09"])):

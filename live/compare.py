@@ -317,15 +317,15 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
     """The comparison's sums over the groups decided in [since, until) (§3.6's fills and holds): entries the replay
     filled and Live did not, Live orders filled in part, the mean adverse fill price difference in basis points (Live's
     buy above or sell below the replay's is positive) over the `fills_paired` orders both sides filled, sent as one
-    type within a minute of each other (orders sent hours apart differ by the market's move, #5461), fees
-    (Live's less the replay's), the equity change in the window (Live's less the replay's), and the entries Live's gate held: how many, how long until each was sent or refused,
+    type within a minute of each other (orders sent hours apart differ by the market's move, #5461), the `fills_apart`
+    orders both sides filled that the mean leaves out, fees (Live's less the replay's), the equity change in the window (Live's less the replay's), and the entries Live's gate held: how many, how long until each was sent or refused,
     and how many runs a hold ended."""
     def inside(ns) -> bool:
         return isinstance(ns, int) and (since is None or ns >= since) and (until is None or ns < until)
 
     rows = [row for group in compared["groups"] or [] if inside(group["at_ns"]) for row in group["orders"]]
-    filled = [row for row in rows if row["run"] and row["replay"] and row["run"]["fill"] and row["replay"]["fill"]
-              and not (row["stage"] == "decision" and row["class"] in ("type", "time"))]
+    both = [row for row in rows if row["run"] and row["replay"] and row["run"]["fill"] and row["replay"]["fill"]]
+    filled = [row for row in both if not (row["stage"] == "decision" and row["class"] in ("type", "time"))]
     adverse = [row["price_bps"] * (1 if row["side"] == "BUY" else -1) for row in filled]
     fees = {side: sum((Decimal(row[side]["fill"]["commission"] or 0) for row in rows
                        if row[side] and row[side]["fill"]), Decimal(0)) for side in ("run", "replay")}
@@ -340,7 +340,7 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
             "partial_fills": sum(bool(row["run"] and row["run"]["fill"] and row["run"]["qty"] is not None
                                       and Decimal(row["run"]["fill"]["qty"]) < Decimal(row["run"]["qty"]))
                                  for row in rows),
-            "fills_paired": len(filled),
+            "fills_paired": len(filled), "fills_apart": len(both) - len(filled),
             "adverse_slippage_bps": sum(adverse) / len(adverse) if adverse else None,
             "fees": {"run": text(fees["run"]), "replay": text(fees["replay"]),
                      "difference": text(fees["run"] - fees["replay"])},

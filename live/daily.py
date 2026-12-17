@@ -92,6 +92,7 @@ def combine(found: list[dict]) -> dict:
     return {"groups": sum(item["groups"] for item in found),
             "entries_unfilled": sum(item["entries_unfilled"] for item in found),
             "partial_fills": sum(item["partial_fills"] for item in found), "fills_paired": paired,
+            "fills_apart": sum(item["fills_apart"] for item in found),
             "adverse_slippage_bps": (sum(value * count for value, count in slipped) / sum(count for _, count in slipped)
                                      if slipped and sum(count for _, count in slipped) else None),
             "fees": {side: text(total(lambda item, side=side: item["fees"][side])) for side in ("run", "replay")}
