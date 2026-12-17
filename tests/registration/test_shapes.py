@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime
 import unittest
+from unittest.mock import patch
 
 from ledger import strategies, trials
 from shared.errors import Refusal
@@ -37,11 +38,6 @@ class CatalogueTests(unittest.TestCase):
         linked = {duty for item in duties.measure_catalogue()["slices"] for duty in item["duties"]}
         self.assertEqual(linked, strategies.DUTIES)
 
-    def test_the_counting_measures_are_catalogue_measures(self):
-        """A renamed count would silently drop out of the counting-only prediction check."""
-        every = frozenset().union(*duties.slice_measures().values())
-        self.assertLessEqual(duties.counting_measures(), every)
-
     def test_the_changed_duties_are_the_header_lines_that_differ(self):
         """Only the module docstring's duty lines count, as written in any language; a removed line is a change."""
         parent = ('"""Root.\n\nE1 风险与数量：采用 | 权益的 2% | 实现者\nF3 Stop: adopted | 2 ATR | source\n'
@@ -58,10 +54,40 @@ class CatalogueTests(unittest.TestCase):
                 self.assertEqual(duties.header_changes(parent.encode(), child.encode()), changed)
 
 
+class StoredOrderTests(unittest.TestCase):
+    def test_a_body_stored_with_its_writers_order_of_changed_duties_keeps_it(self):
+        """Bodies stored before the changed duties were derived list them as written: binding or rebuilding one
+        compares it with itself as stored (ceremony audit B1)."""
+        from tests.registration.world import OUTCOMES
+        parent = {"strategy_id": "s", "revision": 1,
+                  "source": b'"""Root.\n\nF3 Stop: adopted | 2 ATR | source\nG3 Impact: default | no cap | implementer\n"""\nX = 1\n'}
+        child = parent["source"].replace(b"2 ATR", b"3 ATR").replace(b"no cap", b"1% cap")
+        for root, written, kept in ((False, ["G3", "F3"], ["G3", "F3"]), (False, ["G3"], ["F3", "G3"]),
+                                    (False, None, ["F3", "G3"]), (True, None, [])):
+            body = {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "conditions": "all",
+                    "rationale": {"external": "", "local": "l", "conjecture": "c"}, "sources": []}
+            if written is not None:
+                body["changed_duties"] = list(written)
+            body["prediction"]["mechanism"] = [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up",
+                                                "duty": "G3", "reason": "r"}]
+            plan = {"body": body, "control_trial_id": None, "comparison": None, "retry_of": None, "grid": ["s@2"],
+                    "prechecks": {"s@2": 1}}
+            with self.subTest(root=root, written=written), \
+                    patch.object(register, "_check_grid", return_value=([], None if root else parent, {"s@2": child})), \
+                    patch.object(register, "_check_retry_of"):
+                register._check_plan(None, plan)
+                self.assertEqual(body["changed_duties"], kept)
+        prior = {"execution": {"image_digest": "sha256:old"}, "body": {**body, "changed_duties": ["G3", "F3"]},
+                 "comparison": None, "grid": [{"candidate": "s@2"}], "control_trial_id": None}
+        rebuild = {**plan, "body": {**body, "changed_duties": ["F3", "G3"]}, "points": [{"candidate": "s@2"}]}
+        self.assertTrue(register._runtime_transition(None, rebuild, {"image_digest": "sha256:new"}, prior, True),
+                        "a new body rebuilds an old one stored in its writer's order")
+
+
 class SchemaTests(unittest.TestCase):
     def body(self) -> dict:
         from tests.registration.world import OUTCOMES
-        return {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)}, "changed_duties": [],
+        return {"prediction": {"mechanism": [], "outcomes": dict(OUTCOMES)},
                 "control_trial_id": None, "rationale": {"external": "", "local": "", "conjecture": "a guess"},
                 "sources": [], "comparison": dict(DESIGN), "grid": ["rsi@1"], "prechecks": {"rsi@1": 1},
                 "conditions": "all"}
@@ -82,9 +108,11 @@ class SchemaTests(unittest.TestCase):
         refused = self.refusal({**self.body(), "notes": "x"})
         self.assertEqual(refused.missing, ("notes",))
 
-    def test_parent_change_and_window_are_never_written(self):
-        """The grid candidates give the parent and change, the line the window: a body naming them is refused."""
-        for field, value in (("parent", "rsi@1"), ("change", None), ("window", {"trade_start": "2026-01-01"})):
+    def test_parent_change_changed_duties_and_window_are_never_written(self):
+        """The grid candidates give the parent, the change and its changed duties, the line the window: a body naming
+        them is refused."""
+        for field, value in (("parent", "rsi@1"), ("change", None), ("changed_duties", ["G3"]),
+                             ("window", {"trade_start": "2026-01-01"})):
             with self.subTest(field=field):
                 self.assertEqual(self.refusal({**self.body(), field: value}).missing, (field,))
 

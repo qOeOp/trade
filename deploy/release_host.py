@@ -9,8 +9,6 @@ import re
 import shutil
 import subprocess
 import time
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
 
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .registry import Registry
@@ -41,12 +39,12 @@ RUNTIME_REF = re.compile(r"ghcr\.io/qoeop/trade-runtime@sha256:[0-9a-f]{64}\Z")
 DOCKER_API_REF = re.compile(r"ghcr\.io/qoeop/trade-docker-api@sha256:[0-9a-f]{64}\Z")  # pinned in deploy/compose.yaml
 KEPT_RELEASES = 2  # per kind of container: the routed version and the previous good one, to return to by hand
 # A release needs this much MemAvailable before it starts a candidate, and Paper admission keeps it free after a new
-# run's limit (paper/runs.py): starting a run never takes the host below it. A handoff runs a candidate Web, Paper
-# control and Live control beside the routed ones, and a Live idle inspection (its own 256 MiB limit) during the
-# barrier. Their measured peaks, cgroup memory.peak since the v0.6.15 handoff on the release host (2026-12-08,
-# docs/plans/derived-host-limits-20261208.zh.md), times HANDOFF_SAFETY, not their limits: the limits are ceilings far
-# above what they hold (1536, 1024 and 768 MiB).
-HANDOFF_PEAK_MIB = {"web": 110, "paper control": 354, "live control": 587}
+# run's limit (paper/runs.py): starting a run never takes the host below it. A handoff runs a candidate Paper control
+# and Live control beside the routed ones, and a Live idle inspection (its own 256 MiB limit) during the barrier; the
+# Web is replaced in place (ceremony audit D1). Their measured peaks, cgroup memory.peak since the v0.6.15 handoff on
+# the release host (2026-12-08, docs/plans/derived-host-limits-20261208.zh.md), times HANDOFF_SAFETY, not their
+# limits: the limits are ceilings far above what they hold (1024 and 768 MiB).
+HANDOFF_PEAK_MIB = {"paper control": 354, "live control": 587}
 HANDOFF_SAFETY = 1.5
 INSPECT_MIB = 256
 RELEASE_MEMORY_MIB = -(-int(HANDOFF_SAFETY * sum(HANDOFF_PEAK_MIB.values())) // 64) * 64 + INSPECT_MIB
@@ -198,8 +196,8 @@ CONFIG_HASH = "com.docker.compose.config-hash"  # the label compose gives a cont
 # The variables deploy/compose.yaml takes those services' images from, and docker-api's (which defaults to its pin).
 SERVICE_IMAGE, DOCKER_API_IMAGE = "TRADE_SERVICE_IMAGE", "TRADE_DOCKER_API_IMAGE"
 FOLLOW_WAIT_SECONDS, FOLLOW_SETTLE_SECONDS = 600, 30
-# One image pull. A tick pulls up to three (service, IDE, runtime) and then may wait WARM_SECONDS and the
-# observation for the candidate: all of it must stay within trade-release.service's TimeoutStartSec (75 min),
+# One image pull. A tick pulls up to three (service, IDE, runtime) and then may wait WARM_SECONDS for the
+# candidate: all of it must stay within trade-release.service's TimeoutStartSec (75 min),
 # or systemd ends a tick whose journal the next one rolls back and marks failed.
 PULL_TIMEOUT_SECONDS = 800
 
@@ -225,7 +223,6 @@ class Config:
     state: Path = Path("/var/lib/trade-release")
     data: Path = Path("/srv/trade")
     domain: str = "trade.example.com"
-    observe_seconds: int = 90
     paper_memory: str = ""  # TRADE_PAPER_MEMORY for the Paper controllers it creates; empty: paper/runs.py's default
     research_origin: str = ""  # TRADE_RESEARCH_ORIGIN: the DoltHub repository each generation's is named after
 
@@ -624,7 +621,8 @@ class DockerHost:
     def health(self, name: str, routed: bool = False, live: bool = True, paper: bool = True) -> None:
         """`live` False leaves out /api/live: a caller holding the Live account lock (Live barrier) would wait on
         itself there, since the listing reads under that lock (live/state.py reading). `paper` False leaves out
-        /api/paper/health: a routed Paper controller that cannot stay up on its own (PaperRelease.serving). /api/lines
+        /api/paper/health: a candidate Web the release starts while the previous Paper controller still serves (0.x
+        keeps no compatibility between versions, Release.apply). /api/lines
         shows the Web reads the research mirror its version picker lists (it serves no research graph to warm)."""
         for path in [
             *(["/api/paper/health"] if paper else []),
@@ -643,46 +641,6 @@ class DockerHost:
 
         until_ready(lambda: self.health(name, paper=paper), WARM_SECONDS, PROBE_SECONDS, guard,
                     (RuntimeError, ValueError, KeyError))
-
-    def observe(self, name: str, protected: dict) -> None:
-        before = {
-            run["id"]: run["last"]
-            for run in self.answer(name, "/api/paper/runs", routed=True)["runs"]
-            if run["state"] == "running" and run["last"] is not None
-        }
-        deadline = time.monotonic() + self.config.observe_seconds
-        while True:
-            self.ensure_protected(protected)
-            self.health(name, routed=True)
-            if self.live_route() != name:
-                raise RuntimeError("loaded route changed during observation")
-            self.auth_denied()
-            if self.live_route() != name:
-                raise RuntimeError("loaded route changed during authentication probe")
-            if time.monotonic() >= deadline:
-                after = self.answer(name, "/api/paper/runs", routed=True)["runs"]
-                if any(
-                    run["id"] in before
-                    and run["state"] == "running"
-                    and (run["last"] is None or run["last"] <= before[run["id"]])
-                    for run in after
-                ):
-                    raise RuntimeError("Paper observations did not advance during release observation")
-                return
-            time.sleep(PROBE_SECONDS)
-
-    def auth_denied(self) -> None:
-        opener = build_opener(ProxyHandler({}))
-        # Execution-plane paths only: an unauthenticated request never reaches Paper, the line list or Live.
-        for path in ("/api/paper/health", "/api/lines", "/api/live"):
-            try:
-                with opener.open(Request(f"https://{self.config.domain}{path}"), timeout=15) as response:
-                    status = response.status
-            except HTTPError as error:
-                status = error.code
-                error.close()
-            if status != 401:
-                raise RuntimeError("public API authentication boundary is not healthy")
 
     def prune(self, prefixes: tuple[str, ...], active: set[str], failed: set[str],
               runtimes: set[str] | None = None, stale: frozenset[str] = frozenset(),

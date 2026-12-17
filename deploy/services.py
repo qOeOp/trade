@@ -342,7 +342,6 @@ class Follow:
                 # The services moved here are not on the Web to Live control path it would check.
                 self.host.health(web, routed=True, live=False)
                 paper.controller_health(controller)  # its listing reads Docker through docker-api
-                self.host.auth_denied()  # the public boundary: edge and OAuth2 Proxy
 
             until_ready(readers, 180, 5, errors=(RuntimeError, ValueError, KeyError, subprocess.SubprocessError))
         except Exception as error:

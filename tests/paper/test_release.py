@@ -34,7 +34,7 @@ class ReleaseRoleTests(unittest.TestCase):
             daemon.start.assert_not_called()
             daemon.seal_found()
             daemon.runs.assert_not_called()
-            path.write_text(json.dumps(route_config(name, "starts")))
+            path.write_text(json.dumps(route_config(name)))
             self.assertTrue(daemon.active())
             self.assertEqual(
                 request(

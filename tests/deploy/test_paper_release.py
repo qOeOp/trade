@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from deploy.paper_host import PAPER, PaperHost, route_config
+from deploy.paper_host import PAPER, PaperHost, held_starts, route_config
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, WEB, Config
-from deploy.refusals import DockerFailure, HostCondition, ReaderFailure
-from tests.deploy._fakes import Crash, PaperStandIn
+from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, Config
+from deploy.refusals import HostCondition
+from tests.deploy._fakes import PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
 TARGET = {
@@ -41,195 +41,116 @@ class PaperReleaseTests(unittest.TestCase):
         self.assertIsNone(self.release.prepare(TARGET))
 
     def apply(self):
-        """The Paper side as Release.apply drives it; the Web side is reduced to its observation and route."""
+        """The Paper side as Release.apply drives it: warmed inside the journal, switched right after the Web commit."""
         plan = self.release.prepare(TARGET)
-        try:
-            self.release.switch(TARGET, plan)
-            assert self.host.live == route_config(PAPER + B, "starts"), "new runtime starts must wait until commit"
-            if self.host.failure == "observe":
-                raise RuntimeError("bad observation")  # the Web's observation through Web B and Paper B
-            self.release.held(plan["candidate"])
-            self.host.web.disk_route.return_value = WEB + B  # the Web release commits
-            self.release.commit(plan["candidate"])
-        except Exception:
-            self.release.recover()
-            raise
+        self.release.start(TARGET, plan)
+        self.release.switch(plan["candidate"])
 
-    def test_success_drains_controller_only_and_unfreezes_starts_after_commit(self):
+    def test_start_warms_the_candidate_beside_the_routed_controller(self):
+        self.release.start(TARGET, self.release.prepare(TARGET))
+        self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
+        self.assertEqual(self.host.running, {PAPER + A: True, PAPER + B: True})
+        self.assertEqual(self.host.calls, [], "nothing is stopped or routed before the Web commit")
+
+    def test_success_switches_the_api_once_under_the_lifecycle_barrier(self):
         before = self.host.protected()
         self.apply()
-        self.assertEqual(self.host.live, route_config(PAPER + B))
-        self.assertFalse(self.host.running[PAPER + A])
-        self.assertTrue(self.host.running[PAPER + B])
-        self.assertFalse(self.release.transaction.exists())
+        self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + B),) * 2)
+        self.assertEqual(self.host.running, {PAPER + A: False, PAPER + B: True})
+        self.assertEqual(self.host.calls, [("held",), ("stop", PAPER + A), ("held",), ("switch", PAPER + B, None)])
         self.assertEqual(self.host.protected(), before)
-        self.assertIn(("switch", PAPER + A, "all"), self.host.calls)
-        self.assertGreater(sum(c[0] == "held" for c in self.host.calls), 1)
+        self.assertFalse((self.host.state / "paper-transaction.json").exists(), "one journal (ceremony audit D3)")
 
-    def test_a_runtime_built_off_main_stops_before_handoff_or_candidate_creation(self):
-        before = self.host.protected()
+    def test_a_switch_to_the_routed_controller_changes_nothing(self):
+        self.release.switch(PAPER + A)
+        self.assertEqual(self.host.calls, [])
+
+    def test_a_switch_interrupted_before_the_router_reload_reloads_it_when_it_runs_again(self):
+        self.host.running[PAPER + B] = True
+        self.host.disk = route_config(PAPER + B)  # on disk, never loaded
+        self.release.switch(PAPER + B)
+        self.assertEqual(self.host.live, route_config(PAPER + B))
+        self.assertEqual(self.host.calls, [("switch", PAPER + B, None)])
+
+    def test_a_held_starts_route_an_earlier_version_left_is_recognized_and_ended(self):
+        """Ceremony audit D3: the earlier protocol's held-starts phase. Its route is no independent change, and the
+        next release's `prepare` ends it."""
+        with tempfile.TemporaryDirectory() as root:
+            host = PaperHost(Config(state=Path(root)))
+            held = held_starts(PAPER + A)
+            host.disk_config = host.live_config = Mock(return_value=held)
+            host.persist_route, host.switch = Mock(), Mock()
+            host.known({PAPER + A})
+            host.normalize()
+            host.persist_route.assert_called_once_with(PAPER + A)
+            host.switch.assert_called_once_with(PAPER + A)
+            host.disk_config = Mock(return_value=route_config(PAPER + C, "all"))
+            with self.assertRaisesRegex(RuntimeError, "independent change"):
+                host.known({PAPER + A})
+
+    def test_a_runtime_built_off_main_stops_before_candidate_creation(self):
         self.source.ancestor.return_value = False
         with self.assertRaisesRegex(RuntimeError, "not built from main"):
             self.apply()
         self.assertEqual(self.host.running, {PAPER + A: True})
         self.assertEqual(self.host.live, route_config(PAPER + A))
         self.assertEqual(self.host.calls, [])
-        self.assertFalse(self.release.transaction.exists())
-        self.assertEqual(self.host.protected(), before)
 
-    def test_pre_and_post_cutover_failures_restore_previous_without_new_runtime_starts(self):
-        for failure in ("warm", "observe"):
-            with self.subTest(failure=failure):
-                self.setUp()
-                self.host.failure = failure
-                with self.assertRaises(RuntimeError):
-                    self.apply()
-                self.assertEqual(self.host.live, route_config(PAPER + A))
-                self.assertTrue(self.host.running[PAPER + A])
-                self.assertFalse(self.host.running[PAPER + B])
-                self.assertTrue((self.release.failed / B).exists())
-                self.assertFalse(self.release.transaction.exists())
-
-    def test_crash_keeps_frozen_starts_until_recovery(self):
-        self.host.failure = "crash"
-        with self.assertRaises(Crash):
-            self.apply()
-        self.assertTrue(self.release.transaction.exists())
-        self.assertEqual(self.host.disk, route_config(PAPER + B, "starts"))
-        self.host.failure = None
-        self.release.recover()
-        self.assertEqual(self.host.live, route_config(PAPER + A))
-        self.assertFalse(self.release.transaction.exists())
-
-    def test_unknown_route_and_lost_barrier_preserve_transaction(self):
-        self.host.failure = "crash"
-        with self.assertRaises(Crash):
-            self.apply()
-        self.host.live = route_config(PAPER + C)
-        with self.assertRaisesRegex(RuntimeError, "independent"):
-            self.release.recover()
-        self.assertTrue(self.release.transaction.exists())
-        self.setUp()
+    def test_a_lost_barrier_leaves_the_previous_controller_routed(self):
         self.host.failure = "lock"
         with self.assertRaisesRegex(RuntimeError, "lock lost"):
             self.apply()
+        self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
         self.assertTrue(self.host.running[PAPER + A])
-        self.assertTrue(self.release.transaction.exists())
 
-    def test_crash_after_the_web_commit_rolls_forward_and_an_open_web_journal_rolls_back(self):
+    def test_a_candidate_stopped_by_a_host_restart_is_started_and_warmed_before_the_switch(self):
         plan = self.release.prepare(TARGET)
-        self.release.switch(TARGET, plan)
-        self.host.web.disk_route.return_value = WEB + B
-        (self.host.state / "transaction.json").write_text("{}")  # Web routed B on disk but not yet committed
-        self.release.recover()
+        self.release.start(TARGET, plan)
+        self.host.running[PAPER + B] = False
+        self.host.failure = "warm"
+        with self.assertRaisesRegex(RuntimeError, "never became ready"):
+            self.release.switch(plan["candidate"])
         self.assertEqual(self.host.live, route_config(PAPER + A))
-        self.assertFalse(self.release.failed.exists(), "the Web's verified rollback marks the version")
-        self.setUp()
-        plan = self.release.prepare(TARGET)
-        self.release.switch(TARGET, plan)
-        self.host.web.disk_route.return_value = WEB + B  # the Web release committed B, then the process died
-        self.release.recover()
-        self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + B), route_config(PAPER + B)))
-        self.assertFalse(self.host.running[PAPER + A])
-        self.assertFalse(self.release.transaction.exists())
-        self.assertFalse(self.release.failed.exists())
+        self.host.failure = None
+        self.release.switch(plan["candidate"])
+        self.assertEqual(self.host.live, route_config(PAPER + B))
 
-    def test_a_rollback_to_a_controller_that_cannot_stay_up_completes_and_one_that_stays_up_keeps_the_journal(self):
-        """qOeOp/trade#4575: the previous controller is OOM-killed in a loop by its own image, so it never answers.
-        Holding the journal cannot repair it and blocks the newer version that does; one that does not answer
-        but is not restarting on its own keeps the journal, as does a changed protected container."""
-        for silent in (DockerFailure("exec", 137, ""), ReaderFailure("Paper controller", "/api/paper/runs", "URLError")):
-            with self.subTest(silent=silent):
-                self.setUp()
-                self.host.down = {PAPER + A: silent}
-                self.host.restarts[PAPER + A] = 473
-                self.host.failure = "observe"
-                with self.assertRaisesRegex(RuntimeError, "bad observation"):
-                    self.apply()
-                self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
-                self.assertTrue(self.host.running[PAPER + A])
-                self.assertFalse(self.host.running[PAPER + B])
-                self.assertTrue((self.release.failed / B).exists())
-                self.assertFalse(self.release.transaction.exists())
-        wrong = ReaderFailure("Paper controller", "/api/paper/health", "another active state")
-        for change in ("not restarting", "answers wrongly", "protected"):
-            with self.subTest(change=change):
-                self.setUp()
-                self.host.down = {PAPER + A: wrong if change == "answers wrongly" else DockerFailure("exec", 137, "")}
-                self.host.restarts[PAPER + A] = 0 if change == "not restarting" else 473
-                self.host.failure = "observe"
-                self.host.changed = change == "protected"
-                with self.assertRaisesRegex(RuntimeError, "docker exec failed|active state|protected container"):
-                    self.apply()
-                self.assertTrue(self.release.transaction.exists())
-                self.assertFalse(self.release.failed.exists())
+    def test_restore_stops_an_unrouted_candidate_without_the_lifecycle_barrier(self):
+        self.release.start(TARGET, self.release.prepare(TARGET))
+        self.release.restore(PAPER + B, PAPER + A)
+        self.assertEqual(self.host.running, {PAPER + A: True, PAPER + B: False})
+        self.assertEqual(self.host.calls, [("stop", PAPER + B)])
+        self.assertEqual(self.host.live, route_config(PAPER + A))
 
-    def test_a_rollback_holds_the_lifecycle_lock_on_the_previous_controller_s_image(self):
-        """A candidate whose own image cannot run the barrier would otherwise wedge every rollback (#5011); after a
-        cutover the previous image cannot read the new ledger, so the candidate's holds it."""
-        broken = "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64
-        images = {PAPER + A: TARGET["service"], PAPER + B: broken}
+    def test_restore_after_a_return_by_hand_routes_the_previous_controller_back(self):
+        """deploy/remote/README.md: the Web was returned by hand, so the routed candidate gives the API back."""
+        self.apply()
+        self.release.restore(PAPER + B, PAPER + A)
+        self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
+        self.assertEqual(self.host.running, {PAPER + A: True, PAPER + B: False})
+        del self.host.running[PAPER + A]  # no previous controller left: the rollback stops with its journal
+        self.host.disk = self.host.live = route_config(PAPER + B)
+        with self.assertRaisesRegex(RuntimeError, "previous Paper controller is gone"):
+            self.release.restore(PAPER + B, PAPER + A)
+        self.assertEqual(self.host.live, route_config(PAPER + B))
+
+    def test_a_switch_holds_the_lifecycle_lock_on_the_image_of_the_controller_it_routes(self):
+        """#5011: a candidate whose own image cannot run the barrier never wedges a return to the previous one."""
+        images = {PAPER + A: "ghcr.io/qoeop/trade-service@sha256:" + "8" * 64,
+                  PAPER + B: "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64}
         inspect, barrier, used = self.host.inspect, self.host.barrier, []
         self.host.inspect = lambda name: {**inspect(name), "image": images[name]}
 
         @contextmanager
-        def checked(service):
+        def recorded(service):
             used.append(service)
-            if service == broken:
-                raise RuntimeError("Paper lifecycle barrier was lost or did not become ready")
             with barrier(service) as held:
                 yield held
 
-        self.host.barrier = checked
-        self.host.failure = "observe"
-        with self.assertRaisesRegex(RuntimeError, "bad observation"):
-            self.apply()
-        self.assertNotIn(broken, used)
-        self.assertEqual(self.host.live, route_config(PAPER + A))
-        self.assertFalse(self.release.transaction.exists())
-        self.release.lenient = True
-        self.release.switch(TARGET, {"candidate": PAPER + B, "previous": PAPER + A})
-        with self.assertRaisesRegex(RuntimeError, "barrier was lost"):
-            self.release.recover()
-        self.assertEqual(used[-1], broken)
-
-    def test_rolling_forward_never_overwrites_an_independent_route(self):
-        plan = self.release.prepare(TARGET)
-        self.release.switch(TARGET, plan)
-        self.host.web.disk_route.return_value = WEB + B
-        self.host.live = route_config(PAPER + C)
-        with self.assertRaisesRegex(RuntimeError, "independent"):
-            self.release.recover()
-        self.assertEqual(self.host.live, route_config(PAPER + C))
-        self.assertTrue(self.release.transaction.exists())
-
-    def test_commit_before_unfreeze_is_repaired_without_rolling_back_a_new_runtime(self):
-        self.host.live = self.host.disk = route_config(PAPER + B, "starts")
-        self.host.running[PAPER + B] = True
-        self.release.recover()
-        self.assertEqual(self.host.disk, route_config(PAPER + B))
-        self.assertFalse(any(c[0] == "stop" for c in self.host.calls))
-
-    def test_independent_route_change_inside_the_lifecycle_barrier_is_not_overwritten(self):
-        self.host.ensure_protected = lambda _: setattr(self.host, "live", route_config(PAPER + C))
-        with self.assertRaisesRegex(RuntimeError, "independent"):
-            self.apply()
-        self.assertEqual(self.host.live, route_config(PAPER + C))
-        self.assertTrue(self.host.running[PAPER + A])
-        self.assertFalse(any(call[0] == "stop" for call in self.host.calls))
-        self.assertTrue(self.release.transaction.exists())
-
-    def test_uncommitted_candidate_independently_unfrozen_must_not_be_stopped_or_rolled_back(self):
-        self.host.failure = "crash"
-        with self.assertRaises(Crash):
-            self.apply()
-        self.host.live = route_config(PAPER + B)
-        before = list(self.host.calls)
-        with self.assertRaisesRegex(RuntimeError, "independent unfreeze"):
-            self.release.recover()
-        self.assertEqual(self.host.calls, before)
-        self.assertTrue(self.host.running[PAPER + B])
-        self.assertTrue(self.release.transaction.exists())
+        self.host.barrier = recorded
+        self.apply()
+        self.release.restore(PAPER + B, PAPER + A)
+        self.assertEqual(used, [images[PAPER + B], images[PAPER + A]])
 
     def test_real_boundary_rejects_all_native_strategy_names(self):
         host = PaperHost(Config())

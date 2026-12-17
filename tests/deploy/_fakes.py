@@ -156,9 +156,6 @@ class WebHost:
     def health(self, name, routed=False, paper=True):
         self.readings.append(("health", name, paper))
 
-    def auth_denied(self):
-        pass
-
     def switch(self, name):
         self.calls.append(("route", name))
         if self.rollback_fails and name == WEB + A:
@@ -169,12 +166,6 @@ class WebHost:
 
     def persist_route(self, name):
         self.disk = name
-
-    def observe(self, name, protected):
-        if getattr(self, "on_observe", None):
-            self.on_observe()
-        if self.fail == "observe":
-            raise RuntimeError("failed after switch")
 
 
 class PaperStandIn:
@@ -187,8 +178,6 @@ class PaperStandIn:
         self.calls = []
         self.locked = False
         self.failure = None
-        self.web = Mock()
-        self.web.disk_route.return_value = WEB + A  # the Web release has not committed B
         self.unread = {}  # PaperHost.generations: the databases the candidate's code does not read
         self.restarts = {}  # Docker's restart-policy restarts of a controller since it was last started
         self.down = {}  # controller: the failure its probe raises, never an answer
@@ -231,15 +220,6 @@ class PaperStandIn:
         if self.disk_route() not in names or self.live_route() not in names:
             raise RuntimeError("independent change")
 
-    def pending(self, candidate, previous):
-        self.known({candidate, previous})
-        if paper_route(candidate) in (self.live, self.disk):
-            raise RuntimeError("independent unfreeze")
-
-    def phase(self, name, live_freeze, disk_freeze):
-        if self.live != paper_route(name, live_freeze) or self.disk != paper_route(name, disk_freeze):
-            raise RuntimeError("independent change during handoff")
-
     def create_controller(self, name, *args):
         self.running[name] = False
 
@@ -248,7 +228,7 @@ class PaperStandIn:
         self.running[name] = True
 
     def stop(self, name):
-        assert self.locked, "must drain acknowledged lifecycle operations before stopping the controller"
+        assert self.locked or name != self.disk_route(), "drain lifecycle operations before stopping the routed controller"
         assert name.startswith(PAPER), "never stop a strategy"
         self.calls.append(("stop", name))
         self.running[name] = False
@@ -298,9 +278,8 @@ class PaperStandIn:
 
 def paper_release(web):
     """The real Paper side of a release over a stand-in controller host that shares the Web's state directory
-    and reads the Web's route, as PaperHost does on the host."""
+    as PaperHost does on the host."""
     host = PaperStandIn(web.state)
-    host.web = web
     return PaperRelease(host, Mock())
 
 

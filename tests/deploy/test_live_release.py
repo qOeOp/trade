@@ -99,7 +99,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_late_independent_cli_or_unknown_state_rolls_back_without_requiring_idle(self):
-        self.host.on_observe = lambda: setattr(self.host, "idle", "busy")
+        self.host.on_warm = lambda name: name == WEB + B and setattr(self.host, "idle", "busy")
         self.release.apply(PAIR)  # rolled back; a Live run is the host's, not a verdict on B (doctor 20261122-31)
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
         self.assertTrue(self.host.containers[LIVE + A])
@@ -120,7 +120,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.disk, WEB + A)
         self.assertEqual(self.host.controls, [("start", WEB + B), ("start", WEB + A), ("stop", WEB + B)])
 
-    def test_disk_commit_before_clear_crash_rolls_back_but_after_clear_never_does(self):
+    def test_a_crash_after_the_disk_commit_rolls_forward_whether_or_not_the_journal_was_removed(self):
         clear = self.release.clear
         self.release.clear = Mock(side_effect=Crash())
         with self.assertRaises(Crash):
@@ -129,11 +129,12 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertTrue(self.release.transaction.exists())
         self.release.clear = clear
         self.release.recover()
-        self.assertEqual(self.host.disk, WEB + A)
-        self.release.failed.joinpath(B).unlink()
-        del self.host.containers[WEB + B]
-        del self.host.containers[LIVE + B]
-        self.live.stop_others = Mock(side_effect=Crash())  # the process dies once the route is committed
+        self.assertEqual(self.host.disk, WEB + B)
+        self.assertFalse(self.release.transaction.exists())
+        self.assertFalse(self.release.failed.exists())
+        self.assertFalse(self.host.containers[LIVE + A], "the roll forward stops the previous control")
+        self.setUp()
+        self.live.stop_others = Mock(side_effect=Crash())  # the process dies once the journal is removed
         with self.assertRaises(Crash):
             self.release.apply(PAIR)
         self.assertFalse(self.release.transaction.exists())
@@ -228,7 +229,6 @@ class PairedReleaseTests(unittest.TestCase):
                 wait()
                 self.release.apply(PAIR)
                 self.assertFalse(self.release.transaction.exists())
-                self.assertFalse(paper.transaction.exists())
                 self.assertEqual(paper.host.live, route_config(PAPER + A))
                 self.assertNotIn(PAPER + B, paper.host.running)
                 self.assertFalse(self.release.failed.exists())
@@ -240,7 +240,6 @@ class PairedReleaseTests(unittest.TestCase):
             self.release.apply(PAIR)
         finally:
             os.close(fd)
-        self.assertFalse(paper.transaction.exists())
         self.assertNotIn(PAPER + B, paper.host.running)
         self.release.apply(PAIR)
         self.assertEqual((self.host.disk, paper.host.disk), (WEB + B, route_config(PAPER + B)))
