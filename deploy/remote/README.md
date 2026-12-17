@@ -70,7 +70,7 @@ starts a new data generation ([below](#a-version-that-starts-a-new-data-generati
 and why, one Telegram notice says the same, and the next tick tries again. A transaction found pending at the start of
 a tick (an interrupted release) still marks its version. A pending transaction is recovered before any new selection.
 Paper has no journal of its own: a `paper-transaction.json` an earlier version left stops every tick for the
-operator, who checks the Paper route and removes it (ceremony audit D3). After a settled tick the two
+operator ([An earlier version's Paper journal](#an-earlier-versions-paper-journal), ceremony audit D3). After a settled tick the two
 newest good containers of each kind (Web, Paper controller, Live controller: the routed version and the previous one)
 and the newest failed one stay, older stopped ones are removed, and so are images no container uses, since they can be
 pulled again by digest. A failed version older than the routed one can no longer be chosen: its stopped containers go,
@@ -706,6 +706,43 @@ version's own copy ([Notices](#notices)). [Pause releases](#pausing-releases). O
 to its tag (`git fetch --tags && git checkout vX.Y.Z`) and run `sudo sh deploy/remote/install-release.sh control`
 from it. It refuses while the timer or a tick runs; otherwise it installs them and the bootstrap copy, reloads
 systemd and starts the timer.
+
+### An earlier version's Paper journal
+
+Controls before ceremony audit D3 kept a second journal, `/var/lib/trade-release/paper-transaction.json`, for the
+Paper controller alone. This control does not read it, so a tick that finds one stops before any recovery and says
+so. Hand the Paper API to the controller of the Web's revision on disk, then remove the file; the release journal, if
+one is open, is recovered by the next tick as usual.
+
+1. [Pause releases](#pausing-releases).
+2. As root, from the running control's code:
+
+   ```sh
+   cd "$(readlink -f /var/lib/trade-release/control/current)"
+   python3 - <<'EOF'
+   import fcntl
+   from deploy.paper_host import PAPER, PaperHost
+   from deploy.paper_release import PaperRelease
+   from deploy.release_host import Config, DockerHost, revision, sync_directory
+   config = Config.installed()
+   web, paper = DockerHost(config), PaperHost(config)
+   with (config.state / "lock").open("a") as lock:
+       fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
+       controller = PAPER + revision(web.disk_route())
+       paper.start(controller)
+       paper.warm_controller(controller, paper.protected())
+       PaperRelease(paper, None).switch(controller)  # under the lifecycle barrier, when another one serves
+       paper.normalize()  # ends a write barrier the earlier release left
+       (config.state / "paper-transaction.json").unlink()
+       sync_directory(config.state)
+   print(f"Paper API on {controller}; start trade-release.timer")
+   EOF
+   ```
+
+   It stops with a traceback, changing nothing more, when no controller of that revision exists or either Paper route
+   names a controller outside the journal's pair; read the routes in `/var/lib/trade-release/paper-router/` and ask
+   before going on.
+3. Start the timer: `sudo systemctl start trade-release.timer`.
 
 ### When the running control fails before it hands over
 

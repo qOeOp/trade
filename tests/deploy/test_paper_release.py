@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from deploy.paper_host import PAPER, PaperHost, route_config
+from deploy.paper_host import PAPER, PaperHost, held_starts, route_config
 from deploy.paper_release import PaperRelease
 from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, Config
 from deploy.refusals import HostCondition
@@ -65,6 +65,29 @@ class PaperReleaseTests(unittest.TestCase):
         self.release.switch(PAPER + A)
         self.assertEqual(self.host.calls, [])
 
+    def test_a_switch_interrupted_before_the_router_reload_reloads_it_when_it_runs_again(self):
+        self.host.running[PAPER + B] = True
+        self.host.disk = route_config(PAPER + B)  # on disk, never loaded
+        self.release.switch(PAPER + B)
+        self.assertEqual(self.host.live, route_config(PAPER + B))
+        self.assertEqual(self.host.calls, [("switch", PAPER + B, None)])
+
+    def test_a_held_starts_route_an_earlier_version_left_is_recognized_and_ended(self):
+        """Ceremony audit D3: the earlier protocol's held-starts phase. Its route is no independent change, and the
+        next release's `prepare` ends it."""
+        with tempfile.TemporaryDirectory() as root:
+            host = PaperHost(Config(state=Path(root)))
+            held = held_starts(PAPER + A)
+            host.disk_config = host.live_config = Mock(return_value=held)
+            host.persist_route, host.switch = Mock(), Mock()
+            host.known({PAPER + A})
+            host.normalize()
+            host.persist_route.assert_called_once_with(PAPER + A)
+            host.switch.assert_called_once_with(PAPER + A)
+            host.disk_config = Mock(return_value=route_config(PAPER + C, "all"))
+            with self.assertRaisesRegex(RuntimeError, "independent change"):
+                host.known({PAPER + A})
+
     def test_a_runtime_built_off_main_stops_before_candidate_creation(self):
         self.source.ancestor.return_value = False
         with self.assertRaisesRegex(RuntimeError, "not built from main"):
@@ -105,9 +128,10 @@ class PaperReleaseTests(unittest.TestCase):
         self.release.restore(PAPER + B, PAPER + A)
         self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
         self.assertEqual(self.host.running, {PAPER + A: True, PAPER + B: False})
-        del self.host.running[PAPER + A]  # no previous controller left: the candidate stays routed
+        del self.host.running[PAPER + A]  # no previous controller left: the rollback stops with its journal
         self.host.disk = self.host.live = route_config(PAPER + B)
-        self.release.restore(PAPER + B, PAPER + A)
+        with self.assertRaisesRegex(RuntimeError, "previous Paper controller is gone"):
+            self.release.restore(PAPER + B, PAPER + A)
         self.assertEqual(self.host.live, route_config(PAPER + B))
 
     def test_a_switch_holds_the_lifecycle_lock_on_the_image_of_the_controller_it_routes(self):

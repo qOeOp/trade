@@ -50,6 +50,10 @@ runtime 镜像全部保留，因为运行固定了它们的摘要；控制器和
 已到同一 revision 后才切换，失败标记也分开，v0.3.0 的 Paper 切换失败后主机停在 Web 0.3.0 配 Paper 0.2.0 约 25
 分钟；Web 自己的观察也是经 Web N 读 Paper N-1。
 
+> 2026-12-16 更新（ceremony audit D3，`ceremony-audit-20261212.zh.md`）：下面的两段日志、只冻结新 start 的阶段、Web 观察和
+> `PaperRelease.recover` 已删除。现在一次发布只有一份日志：候选控制器在旧控制器仍服务时未路由地预热，Web 就地替换后
+> 提交磁盘路由，紧接着在同一 Live 账户锁内把 Paper API 一次切到候选；提交前中断回滚，提交后中断向前完成。下文保留为当时的记录。
+
 `deploy/release.py` `Release.apply` 的顺序：
 
 1. 事务前的拒绝：Web 侧照旧；Paper 侧的路由一致、内存余量、拉取与 runtime 祖先核对（`PaperRelease.prepare`）也在

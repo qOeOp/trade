@@ -41,9 +41,9 @@ class PaperRelease:
             raise HostCondition("insufficient memory for the release's candidates",
                                 f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
         candidate, previous = PAPER + sha, self.host.disk_route()
+        self.host.normalize()  # also ends a held-starts route an earlier version's control left (ceremony audit D3)
         if previous == candidate:
             return None
-        self.host.known({previous})
         if self.host.live_route() != previous:
             raise RuntimeError("Paper disk/live routes disagree")
         # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3);
@@ -66,6 +66,8 @@ class PaperRelease:
         routed controller; nothing when it is routed already. Runs again after an interruption (Release.finish)."""
         previous = self.host.disk_route()
         if previous == candidate:
+            if self.host.live_route() != candidate:  # interrupted between the route on disk and its reload
+                self.host.switch(candidate)
             return
         revision(candidate, PAPER)
         self.host.checked(previous)
@@ -84,10 +86,10 @@ class PaperRelease:
     def restore(self, candidate: str, previous: str) -> None:
         """A rollback's Paper side. A candidate that was never routed stops. One that is routed (a return by hand,
         deploy/remote/README.md) hands the API back to the `previous` controller, which starts and warms first; with no
-        such controller left it stays routed for the operator."""
+        such controller left the rollback stops and keeps its journal for the operator."""
         if self.host.disk_route() == candidate:
             if not self.host.exists(previous):
-                return
+                raise RuntimeError("the previous Paper controller is gone; the rollback keeps its journal")
             self.host.start(previous)
             self.host.warm_controller(previous, self.host.protected())
             self.switch(previous)

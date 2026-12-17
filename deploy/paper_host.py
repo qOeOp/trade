@@ -155,6 +155,14 @@ def route_config(name: str, freeze: str | None = None) -> dict:
     return router("paper", 8767, routes)
 
 
+def held_starts(name: str) -> dict:
+    """The route an earlier version's release left while only new run starts waited, which `normalize` ends: one
+    switch replaced that phase (ceremony audit D3)."""
+    config = route_config(name, "all")
+    config["apps"]["http"]["servers"]["paper"]["routes"][0]["match"][0]["path"] = ["/api/paper/runs"]
+    return config
+
+
 def route_name(config: dict) -> str:
     return upstream(config, "paper", 8767, PAPER)
 
@@ -208,7 +216,7 @@ class PaperHost(DockerHost):
     def known(self, names: set[str]) -> None:
         for value in (self.disk_config(), self.live_config()):
             name = route_name(value)
-            if name not in names or value not in [route_config(name, f) for f in (None, "all")]:
+            if name not in names or value not in [route_config(name, f) for f in (None, "all")] + [held_starts(name)]:
                 raise RuntimeError("Paper router has an independent change; preserve transaction")
 
     def write_route(self, file: str, config: dict) -> None:

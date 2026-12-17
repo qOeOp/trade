@@ -166,6 +166,15 @@ class JointReleaseTests(unittest.TestCase):
         self.assertFalse(self.controller.running[PAPER + A])
         self.assertEqual([call for call in self.controller.calls if call[0] == "switch"], [("switch", PAPER + B, None)])
         self.assertIn(("warm", WEB + B, False), self.host.readings, "the candidate Web does not read Paper N-1")
+        self.assertEqual(self.host.readings[-1], ("health", WEB + B, True), "it reads Paper N once routed")
+
+    def test_a_committed_release_whose_routed_read_fails_stays_and_says_so(self):
+        errors = io.StringIO()
+        with patch.object(self.host, "health", side_effect=RuntimeError("Paper unreachable")), \
+                redirect_stderr(errors):
+            self.release.apply(TARGET)
+        self.settled(B)
+        self.assertIn("Committed release unhealthy", errors.getvalue())
 
     def test_a_paper_failure_rolls_the_web_back_and_marks_the_version_failed(self):
         self.controller.failure = "warm"

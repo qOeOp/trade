@@ -83,7 +83,7 @@ def failure_summary(error: Exception) -> str:
 
 def report_failure(phase: str, error: Exception) -> None:
     labels = {"primary": "Primary release failure", "recovery": "Release recovery failure",
-              "previous": "Previous Web left running", "control": "Previous Live control left running",
+              "routed": "Committed release unhealthy", "control": "Previous Live control left running",
               "cleanup": "Release cleanup skipped", "release": "Release tick failed",
               "services": "Compose service move failed", "settled": "Settled check skipped"}
     with contextlib.suppress(OSError, ValueError):  # A closed diagnostic stream must not prevent transaction recovery.
@@ -279,6 +279,13 @@ class Release:
             if not waits:
                 raise
             self.wait(sha, error)
+            return
+        try:
+            # The candidate's warm-up could not read Paper through it while Paper N-1 served: read it once now. Nothing
+            # rolls back after the commit, so a failure is only reported, in the service journal.
+            self.host.health(candidate, routed=True)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            report_failure("routed", error)
 
     def wait(self, sha: str, condition: Exception) -> None:
         """A host condition stopped the release of `sha` (HostCondition, a Live that became busy): nothing is marked
