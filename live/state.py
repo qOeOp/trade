@@ -50,7 +50,7 @@ def private_directory(path: Path) -> Path:
 
 
 def directory(root: Path, run_id: str) -> Path:
-    runs = os.path.abspath(root / "runs")
+    runs = os.path.abspath(root.resolve() / "runs")
     path = os.path.abspath(os.path.join(runs, run_id))
     # RUN_ID admits no separator or dot; CodeQL's path query recognizes only the containment check.
     if not RUN_ID.fullmatch(run_id) or not path.startswith(runs + os.sep):
