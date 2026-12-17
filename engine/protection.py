@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 ALLOWANCE_NS = 60_000_000_000  # one execution bar (engine.config.EXECUTION_BAR_MINUTES)
 LIVE_DETECTION_NS = 30_000_000_000  # open-order check: 5 s threshold + 10 s interval, with margin
@@ -37,12 +37,14 @@ class Order:
     filled: Decimal = Decimal(0)
 
 
-def native(order) -> Order:
+def native(order, matching: Collection[str] = ()) -> Order:
     """A native order's coverage fields. rc7's Binance adapter reports a stop's trigger only by replacing the
     conditional order's venue ID with the new matching order's, and leaves the order ACCEPTED (#5482). The product
-    modifies no order (engine.order_rules), so an accepted stop with a second venue ID has triggered."""
+    modifies no order (engine.order_rules), so an accepted stop with a second venue ID has triggered. So has one whose
+    only ID is among `matching`, the IDs Binance's matching engine lists as open: its acceptance was never heard."""
     kind, status = order.order_type.name, order.status.name
-    if status == "ACCEPTED" and kind in STOP_TYPES and len(set(map(str, order.venue_order_ids))) > 1:
+    if status == "ACCEPTED" and kind in STOP_TYPES and (
+            len(set(map(str, order.venue_order_ids))) > 1 or str(order.venue_order_id) in matching):
         status = "TRIGGERED"
     return Order(order.side.name, kind, bool(order.is_reduce_only), status,
                  order.leaves_qty.as_decimal(), order.filled_qty.as_decimal())
@@ -61,9 +63,9 @@ def orders_of(cache, position_id) -> list:
     return list(found.values())
 
 
-def of_position(cache, position) -> list[Order]:
-    """The coverage fields of the native orders submitted for `position` (orders_of) on its contract."""
-    return [native(order) for order in orders_of(cache, position.id)
+def of_position(cache, position, matching: Collection[str] = ()) -> list[Order]:
+    """The coverage fields (native) of the native orders submitted for `position` (orders_of) on its contract."""
+    return [native(order, matching) for order in orders_of(cache, position.id)
             if order.instrument_id == position.instrument_id]
 
 

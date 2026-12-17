@@ -122,6 +122,8 @@ class Session:
     priced: dict[str, float] = field(default_factory=dict)  # contract -> when a finishing start last asked for its bars
     resent: Counter = field(default_factory=Counter)  # position ID -> closes sent again after a rejection
     gaps: protection.Gaps = field(default_factory=lambda: protection.Gaps(PROTECTION_NS))  # position ID -> gap start
+    # The order IDs Binance's matching engine listed as open at the last comparison (engine.protection.native).
+    matching: frozenset[str] = frozenset()
     submitted: dict[str, list[float]] = field(default_factory=dict)  # SUBMITTED order -> [since, last query]
     marks: dict[str, tuple[float, Any]] = field(default_factory=dict)  # contract -> when its latest mark arrived, its value
     exposed_since: dict[str, float] = field(default_factory=dict)  # contract -> since when the run holds a position on it
@@ -255,7 +257,7 @@ class Session:
             for position in owned(cache.positions_open, self.manifest):
                 quantity = position.quantity.as_decimal()
                 held = quantity if position.side == PositionSide.LONG else -quantity
-                orders = protection.of_position(cache, position)
+                orders = protection.of_position(cache, position, self.matching)
                 if not protection.covered(held, orders):
                     uncovered[str(position.id)] = protection.filling(held, orders)
         except Exception as exc:

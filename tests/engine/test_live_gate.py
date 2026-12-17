@@ -133,6 +133,8 @@ class GateTests(unittest.TestCase):
                                 algo_orders=[] if "orderId" in at_venue else [at_venue])
                 self.assertEqual(live_connection.compare(snapshot, Cache([], [held]), self.session.manifest), found)
                 live_connection.judge(self.session, Cache([], [held]), snapshot)
+                # What check_protection reads a stop's trigger from (#5482): regular orders only, not conditional ones.
+                self.assertEqual(self.session.matching, {"9"} if "orderId" in at_venue else set())
                 cancel_all.assert_not_called()
                 self.assertEqual(self.session.connection.closed, {})
                 self.assertTrue(self.session.connection.suspect)

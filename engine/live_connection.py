@@ -581,6 +581,8 @@ def judge(session, cache, snapshot: dict) -> None:
     state = session.connection
     contract(session, snapshot)
     found = compare(snapshot, cache, session.manifest)
+    if "response" not in found:
+        session.matching = frozenset(str(row["orderId"]) for row in snapshot["orders"] if "orderId" in row)
     settle_stale(state, found)
     if state.reconnected is not None and not state.bar_since_reconnect:
         found.setdefault("bars", []).append("no bar since the reconnect")
