@@ -464,9 +464,18 @@ class HistoryBinder:
 def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
     """The line's history trials with their run's status and failure_reasons (None while it has no run), in trial
     order."""
-    return conn.dicts("SELECT t.trial_id, t.source_sha256, t.input_start, t.trade_start, t.trade_end, r.status, "
+    return conn.dicts("SELECT t.trial_id, t.source_sha256, t.image_ref, t.input_start, t.trade_start, t.trade_end, r.status, "
                       "r.failure_reasons FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
                       "ORDER BY t.trial_id", (line_id,))
+
+
+def closing_image(conn: db.LedgerConnection, line_id: int) -> str | None:
+    """The corrected image the line's closing history test moved to (`line history --runtime`, #5317): the one of its
+    latest history trial on another image than its participant's research run; None while each replays on its own."""
+    own = {item["source_sha256"]: item["trial_id"] for item in history_participants(conn, line_id)}
+    images = dict(conn.rows_in("SELECT trial_id, image_ref FROM trial WHERE trial_id IN ()", sorted(set(own.values()))))
+    return next((row["image_ref"] for row in reversed(history_trials(conn, line_id))
+                 if row["source_sha256"] in own and row["image_ref"] != images[own[row["source_sha256"]]]), None)
 
 
 def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
@@ -484,13 +493,16 @@ def line_covered(conn: db.LedgerConnection, record: Mapping, market: Mapping) ->
 
 
 def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after_last: date,
-                 market: Mapping, participants: list[dict]) -> list[dict]:
+                 market: Mapping, participants: list[dict], image: str | None = None) -> list[dict]:
     """Every pair of participant and segment of the line's closing history test (`participants`: the
     history_participants the test replays; history_segments), participant by participant: the segment with the
     participant's `source_sha256`, its research run `trial_id`, `window` (input_start, trade_start, trade_end: the
     run's warm-up before a trade start no earlier than the segment's or than the run's coverage start plus that
     warm-up; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
-    covers it, or None) and `status` (that run's). The run's coverage start is the later of the market's
+    covers it, or None), `status` (that run's) and `image` (the one it replays on). That is the research run's, unless
+    the test moves (`image`) or has moved (closing_image) to a corrected one: then every segment of every participant
+    is replayed there, a run on an earlier image covers none of them, and the period is also replayed on the research
+    run's own image (labelled so), which alone can reproduce that run. The run's coverage start is the later of the market's
     `first_day` and its run_covered on `market` (registration.seams.coverage, `listed`: from the pool's first
     universe month, or its named contracts' listing, holding the data the run required), the first day when there
     is none: a year before it is no veto year to replay. A forward segment is covered by any history run trading from the holdout's end: its end moves with
@@ -501,9 +513,10 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     dev_start, dev_end = date.fromisoformat(record["dev_start"]), date.fromisoformat(record["dev_end"])
     segments = history_segments(dev_start, dev_end, first_day, after_last)
     ran = [row for row in history_trials(conn, line_id) if row["status"] is not None]
+    moved = image or closing_image(conn, line_id)
     line_from = max(first_day, line_covered(conn, record, market) or first_day)
     starts = {row["trial_id"]: row for row in conn.rows_in(
-        "SELECT trial_id, input_start, trade_start FROM trial WHERE trial_id IN ()",
+        "SELECT trial_id, image_ref, input_start, trade_start FROM trial WHERE trial_id IN ()",
         sorted({participant["trial_id"] for participant in participants}), dicts=True)}
     known: dict = {}
     plan = []
@@ -514,20 +527,23 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
         earliest = datetime.combine(max(first_day, covered), time()) + warmup
         own_from = max(first_day, covered)
         own = [row for row in reversed(ran) if row["source_sha256"] == participant["source_sha256"]]
-        for segment in segments:
+        here = moved or trial["image_ref"]
+        for segment, on in [*((segment, here) for segment in segments), *(
+                ({**segment, "label": f"{segment['label']} on the run's own image"}, trial["image_ref"]) for segment in segments
+                if segment["kind"] == "control" and here != trial["image_ref"])]:
             start = max(datetime.combine(segment["start"], time()), earliest)
             end = datetime.combine(segment["end"], time())
             window = ({"input_start": start - warmup, "trade_start": start, "trade_end": end} if start < end
                       else None)
             if segment["kind"] == "forward":
-                done = next((row for row in own if row["trade_start"] >= datetime.combine(
+                done = next((row for row in own if row["image_ref"] == on and row["trade_start"] >= datetime.combine(
                     holdout_end(dev_end), time())), None)
             else:
-                done = next((row for row in own if window is not None
+                done = next((row for row in own if window is not None and row["image_ref"] == on
                              and (row["trade_start"], row["trade_end"]) == (start, end)), None)
             year = veto_year_start(segment["end"])
             uncovered = segment["kind"] == "veto" and line_from <= year < own_from
-            plan.append({**segment, "source_sha256": participant["source_sha256"], "uncovered": uncovered,
+            plan.append({**segment, "source_sha256": participant["source_sha256"], "uncovered": uncovered, "image": on,
                          "trial_id": participant["trial_id"], "window": window,
                          "done": done["trial_id"] if done else None, "status": done["status"] if done else None})
     return plan

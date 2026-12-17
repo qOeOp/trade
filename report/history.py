@@ -26,7 +26,9 @@ nor is a veto year whose run the engine refused because no contract held the dec
 #5437): a history too short or with a hole in the market's klines, as a hole in another required table (#5423), and
 `line history` replays it once they are imported. A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
 either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
-control that does not reproduce the research run voids the row: it has no summary. Live takes
+control that does not reproduce the research run voids the row: it has no summary. Once the test moved to a corrected
+image (`line history --runtime`, #5317), every cell is a run there, and the control must both reproduce the research
+run on that run's own image and pass on the corrected one. Live takes
 only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21).
 
 A line's participants (ledger.lines.history_participants) are its sources with a passed research run. The test
@@ -98,9 +100,10 @@ def _whole_year(row: dict) -> bool:
     return row["input_start"] <= datetime.combine(lines.veto_year_start(row["trade_end"].date()), time())
 
 
-def _latest(rows: list[dict], kind) -> list[dict]:
+def _latest(rows: list[dict], kind, image: str | None = None) -> list[dict]:
     """Each segment's latest history trial with a run (`rows` in trial order; a segment by its kind and, for a veto
-    segment, its year), else its latest trial: a rerun of an invalid segment (`line history`) supersedes it. Each
+    segment, its year), else its latest trial: a rerun of an invalid segment (`line history`) supersedes it. Once the
+    test moved to `image` (lines.closing_image) only trials there are read, and a segment without one has none. Each
     carries `superseded`, the segment's other history trials, which stay in the ledger."""
     groups: dict[tuple, list[dict]] = {}
     for row in rows:
@@ -108,7 +111,10 @@ def _latest(rows: list[dict], kind) -> list[dict]:
         groups.setdefault((found, _veto_year(row) if found == "veto" else None), []).append(row)
     chosen = []
     for group in groups.values():
-        pick = ([row for row in group if row["status"] is not None] or group)[-1]
+        own = [row for row in group if image is None or row["image_ref"] == image]
+        if not own:
+            continue
+        pick = ([row for row in own if row["status"] is not None] or own)[-1]
         chosen.append({**pick, "superseded": [row["trial_id"] for row in group if row is not pick]})
     return sorted(chosen, key=lambda row: row["trial_id"])
 
@@ -365,6 +371,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     holdout_until = min(held, datetime.combine(days[1], time()))
     targets = line_targets.targets_for(conn, record["line_id"])
     found = lines.history_trials(conn, record["line_id"])
+    image = lines.closing_image(conn, record["line_id"])
     rows: list[dict] = []
     kept, without = candidates(conn, record["line_id"], checker, records, source)
     planned: dict[str, list[str]] = {}
@@ -379,11 +386,15 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
         return _kind(row, dev_start, dev_end, held)
 
     segments = {participant["source_sha256"]: _latest(
-        [row for row in found if row["source_sha256"] == participant["source_sha256"]], kind) for participant in kept}
-    controls = {sha: next((row for row in own if kind(row) == "control"), None) for sha, own in segments.items()}
+        [row for row in found if row["source_sha256"] == participant["source_sha256"]], kind, image)
+        for participant in kept}
     researched = {row["trial_id"]: {**row, "status": "passed"} for row in conn.rows_in(
-        "SELECT trial_id, trade_start, trade_end FROM trial WHERE trial_id IN ()",
+        "SELECT trial_id, image_ref, trade_start, trade_end FROM trial WHERE trial_id IN ()",
         [participant["trial_id"] for participant in kept], dicts=True)}
+    # Only a control on the research run's own image can reproduce that run, so a moved test keeps reading it.
+    controls = {item["source_sha256"]: next(iter(_latest(
+        [row for row in found if row["source_sha256"] == item["source_sha256"] and kind(row) == "control"], kind,
+        researched[item["trial_id"]]["image_ref"])), None) for item in kept}
     passed = [row for own in segments.values() for row in own if row["status"] == "passed"]
     readings, returns, prints, starts = _readings(conn, [*researched, *(row["trial_id"] for row in passed)],
                                                   {row["trial_id"] for row in passed if kind(row) == "holdout"})
@@ -399,7 +410,9 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                      "run": participant["trial_id"],
                      "development": development, "cells": cells, "control_reproduces": reproduces,
                      "summary": None if reproduces is False else _summary(
-                         cells, targets, reproduces is True, planned.get(participant["source_sha256"], ()),
+                         cells, targets, reproduces is True and any(
+                             cell["kind"] == "control" and (image is None or cell["status"] == "passed") for cell in cells),
+                         planned.get(participant["source_sha256"], ()),
                          uncovered.get(participant["source_sha256"], []))})
     rows.sort(key=lambda row: (row["development"]["measures"]["sharpe_365"] is None,
                                -(row["development"]["measures"]["sharpe_365"] or 0), row["run"]))
@@ -408,7 +421,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     discount = _discount(rows, returns, None if prior is None else prior["trials"])
     research = conn.one("SELECT COUNT(*) AS n FROM trial WHERE purpose = 'research' AND line_id = %s",
                         (record["line_id"],))
-    return {"line": record["name"], "closed": record["closed"], "dev_start": record["dev_start"],
+    return {"line": record["name"], "closed": record["closed"], "image": image, "dev_start": record["dev_start"],
             "dev_end": record["dev_end"], "targets": targets, "participants": len(rows),
             "research_trials": research["n"] if research else 0, "discount": discount,
             "holdout_prior_trials": prior,
