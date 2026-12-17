@@ -15,7 +15,12 @@ dependencies = [
 
 # Static checks and tests (quality CI); the images install with --no-dev and do not carry them.
 [dependency-groups]
+# The MCP service's (mcp_service), installed only in the service image: a group, not a runtime dependency, so the
+# replay and execution images, and every replay's dependency_lock_sha256 (engine/config.py runtime_lock), stay as
+# they are.
+mcp = ["mcp==2.3.0"]
 dev = [
+  { include-group = "mcp" },
   "mypy==1.19.1",
   "pathspec==1.1.1",
   "ruff==0.15.1",
@@ -28,6 +33,6 @@ requires = ["uv_build>=0.12.1,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["cli", "crosscheck", "deploy", "engine", "ledger", "live", "market", "paper", "registration", "replay",
-               "report", "runtime", "shared"]
+module-name = ["cli", "crosscheck", "deploy", "engine", "ledger", "live", "market", "mcp_service", "paper",
+               "registration", "replay", "report", "runtime", "shared"]
 module-root = ""

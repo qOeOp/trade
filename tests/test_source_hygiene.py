@@ -88,6 +88,20 @@ def requirement(spec: str) -> str:
     return canonical(re.split(r"[\s<>=!~;\[]", spec, maxsplit=1)[0])
 
 
+def lock_closure(names: set[str]) -> set[str]:
+    """`names` and every package they depend on, by uv.lock."""
+    packages = {canonical(package["name"]): package
+                for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]}
+    found, waiting = set(), list(names)
+    while waiting:
+        name = waiting.pop()
+        if name in found:
+            continue
+        found.add(name)
+        waiting.extend(canonical(dependency["name"]) for dependency in packages[name].get("dependencies", []))
+    return found
+
+
 def third_party_imports() -> dict[str, set[str]]:
     """Distribution -> the top-level directories whose Python files import it. Local modules (product packages,
     tests, research_graph on the IDE's path, a script's own siblings) and the standard library are left out."""
@@ -126,12 +140,21 @@ class SourceHygieneTests(unittest.TestCase):
     def test_imports_match_declared_dependencies(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         runtime = {requirement(spec) for spec in project["project"]["dependencies"]}
-        dev = {requirement(spec) for spec in project["dependency-groups"]["dev"]}
+        groups = project["dependency-groups"]
+        dev = {requirement(spec) for spec in groups["dev"] if isinstance(spec, str)}
+        dev |= {requirement(spec) for include in groups["dev"] if isinstance(include, dict)
+                for spec in groups[include["include-group"]]}
+        # The MCP service's own group, installed only in the service image (deploy/Dockerfile): its packages and
+        # theirs, from uv.lock, so mcp_service may import starlette or anyio without naming each.
+        service = lock_closure({requirement(spec) for spec in groups["mcp"]})
         imports = third_party_imports()
-        product = {*RANK, *ISOLATED}
+        product = {*RANK, *ISOLATED} - {"mcp_service"}
         self.assertEqual(sorted(dist for dist, where in imports.items() if where & product and dist not in runtime),
                          [], "product packages import these: declare them in [project].dependencies")
-        self.assertEqual(sorted(dist for dist in imports if dist not in runtime | dev), [],
+        self.assertEqual(sorted(dist for dist, where in imports.items()
+                                if "mcp_service" in where and dist not in runtime | service),
+                         [], "mcp_service imports these: declare them in the mcp dependency group")
+        self.assertEqual(sorted(dist for dist in imports if dist not in runtime | dev | service), [],
                          "declare these in the dev dependency group")
         self.assertEqual(sorted(dist for dist, where in imports.items() if "deploy" in where), [],
                          "deploy runs on the host's system Python: use the standard library")

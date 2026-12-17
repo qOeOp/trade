@@ -16,8 +16,8 @@ from tests.helpers import refused
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES = ("cli", "crosscheck", "ledger", "live", "market", "paper", "registration", "replay", "report", "runtime",
-            "shared")
+PACKAGES = ("cli", "crosscheck", "ledger", "live", "market", "mcp_service", "paper", "registration", "replay", "report",
+            "runtime", "shared")
 
 
 def literal_codes(names: tuple[str, ...]) -> dict[str, list[str]]:
