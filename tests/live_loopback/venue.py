@@ -130,6 +130,7 @@ class Venue:
         self.faults: list[dict] = []
         self.errors: list[str] = []
         self.repeat_kline = 0
+        self.missed_iocs = 0
         self.market_silent = False
         self.user_muted = False
         self.user_sockets: list[Socket] = []
@@ -226,6 +227,10 @@ class Venue:
     def repeat_next_kline(self, times: int = 1) -> None:
         """Push the next closed kline this many more times (a duplicate push)."""
         self.repeat_kline = times
+
+    def miss_next_ioc(self, times: int = 1) -> None:
+        """Expire the next IOC orders unfilled: the price left them before they arrived."""
+        self.missed_iocs = times
 
     def set_symbol(self, symbol: str, *, status: str | None = None, tick: str | None = None,
                    delivery: int | None = None) -> None:
@@ -696,10 +701,19 @@ class Venue:
         self._order_update(order, "NEW")
         row = self._order_row(order)
         last = self.last[symbol]
-        if kind == "MARKET" or (order.side == "BUY" and order.price >= last) or \
+        if order.time_in_force == "IOC" and self.missed_iocs:
+            self.missed_iocs -= 1
+            threading.Timer(0.05, self._expire_later, (order.order_id,)).start()
+        elif kind == "MARKET" or (order.side == "BUY" and order.price >= last) or \
                 (order.side == "SELL" and order.price <= last):
             threading.Timer(0.05, self._fill_later, (order.order_id, last)).start()
         return 200, row
+
+    def _expire_later(self, order_id: int) -> None:
+        with self.lock:
+            order = self.orders[order_id]
+            order.status, order.update_ms = "EXPIRED", now_ms()
+            self._order_update(order, "EXPIRED")
 
     def _fill_later(self, order_id: int, price: Decimal) -> None:
         with self.lock:
