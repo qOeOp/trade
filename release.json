@@ -1,1 +1,1 @@
-{"revision":"6cbab6f4a9d552f9eb1e9633bf6cc8e0f95aeb2b","image":"ghcr.io/qoeop/trade-ide@sha256:d12e114eef378e7f46e0b0ee5d5e1ddd63d840fe2a7a8c8e4011765d7c1a4fd1","service":"ghcr.io/qoeop/trade-service@sha256:65435d964ea18ef9bca40adda7bc2c3f3df5a00239fe27099c454d5af378f031","runtime":"ghcr.io/qoeop/trade-runtime@sha256:4df7aace0e99e9778d69d23e806275d5c8169dc4a888eb36b6e7dd8b1e025dc0"}
+{"revision":"7547fd8084dd519b3a4a89b0186331211baf5c70","image":null,"service":null,"runtime":null}
