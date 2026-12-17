@@ -38,8 +38,13 @@ class Order:
 
 
 def native(order) -> Order:
-    """A native order's coverage fields."""
-    return Order(order.side.name, order.order_type.name, bool(order.is_reduce_only), order.status.name,
+    """A native order's coverage fields. rc7's Binance adapter reports a stop's trigger only by replacing the
+    conditional order's venue ID with the new matching order's, and leaves the order ACCEPTED (#5482). The product
+    modifies no order (engine.order_rules), so an accepted stop with a second venue ID has triggered."""
+    kind, status = order.order_type.name, order.status.name
+    if status == "ACCEPTED" and kind in STOP_TYPES and len(set(map(str, order.venue_order_ids))) > 1:
+        status = "TRIGGERED"
+    return Order(order.side.name, kind, bool(order.is_reduce_only), status,
                  order.leaves_qty.as_decimal(), order.filled_qty.as_decimal())
 
 

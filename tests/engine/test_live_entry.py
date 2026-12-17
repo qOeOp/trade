@@ -1259,9 +1259,10 @@ class NativeEntryTests(unittest.TestCase):
         stop = self.stop()
         fields = dict(client_order_id=stop.client_order_id, instrument_id=stop.instrument_id, is_reduce_only=True,
                       side=stop.side, status=stop.status, order_type=stop.order_type, leaves_qty=stop.leaves_qty,
-                      filled_qty=stop.filled_qty)
+                      filled_qty=stop.filled_qty, venue_order_ids=stop.venue_order_ids)
         changes = [dict(instrument_id=InstrumentId.from_str("ETHUSDT-PERP.BINANCE")), dict(is_reduce_only=False),
                    dict(side=OrderSide.BUY), dict(order_type=OrderType.LIMIT), dict(leaves_qty=Quantity.from_str("0.499")),
+                   dict(venue_order_ids=["1", "2"]),
                    *(dict(status=status) for status in (OrderStatus.SUBMITTED, OrderStatus.TRIGGERED,
                                                         OrderStatus.PARTIALLY_FILLED, OrderStatus.PENDING_CANCEL,
                                                         OrderStatus.CANCELED, OrderStatus.FILLED))]

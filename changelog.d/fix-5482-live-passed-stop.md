@@ -1,0 +1,1 @@
+- Live (fix): a `STOP_LIMIT` that triggered but did not fill no longer counts as protection. The Binance adapter keeps such a stop `ACCEPTED`, so a run whose price ran past the limit held its position without protection and without a word; it now ends as `protection_missing` after the usual 90 seconds and closes the position (#5482).

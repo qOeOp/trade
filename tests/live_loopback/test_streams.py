@@ -1,4 +1,5 @@
-"""Live on the loopback venue when its streams misbehave: the user stream drops, a closed kline arrives twice."""
+"""Live on the loopback venue when its streams misbehave (the user stream drops, a closed kline arrives twice) and when
+the price runs past a stop's limit."""
 
 import time
 import unittest
@@ -20,6 +21,23 @@ class UserStreamTests(unittest.TestCase):
             run.stop()
             self.assertEqual(run.wait_exit(), 0)
             self.assertEqual(run.events()[-1]["event"], "clean_stop")
+
+
+class PassedStopTests(unittest.TestCase):
+    def test_a_triggered_stop_the_price_ran_past_leaves_the_position_uncovered_and_ends_the_run_flat(self):
+        """#5482: rc7's adapter keeps the order ACCEPTED; only its venue ID changes."""
+        with Loopback() as run:
+            run.start()
+            run.ready()
+            run.venue.bar(SYMBOL, TERMS["price"], volume=8)
+            run.wait(lambda: run.venue.open_algos(), what="the entry's limited stop")
+            run.venue.bar(SYMBOL, "70000", high="70000", low="70000", open="70000", volume=1)
+            run.wait(lambda: run.named("stopping"), timeout=240, what="the run stopping")
+            self.assertEqual(run.named("stopping")[0]["reason"], "protection_missing")
+            self.assertEqual(run.native("OrderTriggered"), [])
+            run.wait_exit()
+            self.assertEqual(run.venue.position(SYMBOL, "LONG"), 0)
+            self.assertEqual(run.venue.errors, [])
 
 
 class DuplicateKlineTests(unittest.TestCase):

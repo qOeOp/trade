@@ -8,8 +8,9 @@ streams subscribed over `/ws` plus the combined `/market/stream?streams=…` the
 
 Matching is deliberately simple: a marketable LIMIT fills whole at once at the last close; a resting LIMIT fills whole
 at its price when a later minute's range reaches it; an Algo STOP_MARKET triggers when a minute's range reaches its
-trigger and fills at the trigger. Each minute's kline comes from `bar()` (or repeats the last close) and is pushed
-just after the minute closes, by the wall clock, as Binance does.
+trigger and fills at the trigger; an Algo STOP (a stop with a limit) then rests at its limit. Each minute's kline
+comes from `bar()` (or repeats the last close) and is pushed just after the minute closes, by the wall clock, as
+Binance does.
 
 Faults are injected through the public methods: `fail` (an HTTP answer for the next matching requests), `hang`,
 `drop_user_streams`, `expire_listen_key`, `external_fill`, `set_symbol`, `repeat_next_kline`, `silence_market`.
@@ -89,6 +90,7 @@ class Algo:
     trigger: Decimal
     time_in_force: str
     reduce_only: bool
+    price: Decimal = Decimal(0)  # a STOP's limit
     status: str = "NEW"
     actual_order_id: str = ""
     filled: Decimal = Decimal(0)
@@ -297,11 +299,12 @@ class Venue:
         self._account_update(order.symbol, order.position_side)
 
     def _match(self, symbol: str, bar: Bar) -> None:
+        resting = [found for found in self.orders.values() if found.symbol == symbol and found.status == "NEW"]
         for algo in [found for found in self.algos.values() if found.symbol == symbol and found.status == "NEW"]:
             hit = bar.low <= algo.trigger if algo.side == "SELL" else bar.high >= algo.trigger
             if hit:
                 self._trigger(algo, algo.trigger)
-        for order in [found for found in self.orders.values() if found.symbol == symbol and found.status == "NEW"]:
+        for order in resting:
             if order.type == "LIMIT" and (bar.low <= order.price if order.side == "BUY" else bar.high >= order.price):
                 self._fill(order, order.price, maker=True)
             elif order.good_till is not None and order.good_till <= now_ms():
@@ -315,9 +318,11 @@ class Venue:
         return (leg, side) in (("LONG", "SELL"), ("SHORT", "BUY")) and quantity > abs(held)
 
     def _trigger(self, algo: Algo, price: Decimal) -> None:
+        """A STOP_MARKET fills at its trigger. A STOP (a stop with a limit) becomes a resting LIMIT: the price ran
+        past its limit too, and a later minute that comes back to it fills it."""
         position = self.positions.get((algo.symbol, algo.position_side))
-        order = Order(next(self.ids), algo.client_id, algo.symbol, algo.side, algo.position_side, "MARKET",
-                      algo.quantity, Decimal(0), "GTC", algo.reduce_only)
+        order = Order(next(self.ids), algo.client_id, algo.symbol, algo.side, algo.position_side,
+                      "LIMIT" if algo.type == "STOP" else "MARKET", algo.quantity, algo.price, "GTC", algo.reduce_only)
         algo.status, algo.actual_order_id, algo.update_ms = "TRIGGERED", str(order.order_id), now_ms()
         self._algo_update(algo)
         self.orders[order.order_id] = order
@@ -327,6 +332,8 @@ class Venue:
             self._order_update(order, "EXPIRED")
         else:
             self._order_update(order, "NEW")
+            if algo.type == "STOP":
+                return
             self._fill(order, price, maker=False)
             algo.filled = algo.quantity
         algo.status = "FINISHED"
@@ -357,9 +364,9 @@ class Venue:
         self._user({"e": "ALGO_UPDATE", "E": stamp, "T": stamp, "o": {
             "caid": algo.client_id, "aid": algo.algo_id, "at": "CONDITIONAL", "o": algo.type, "s": algo.symbol,
             "S": algo.side, "ps": algo.position_side, "f": algo.time_in_force, "q": text(algo.quantity),
-            "X": algo.status, "tp": text(algo.trigger), "p": "0", "wt": "CONTRACT_PRICE", "pm": "NONE",
+            "X": algo.status, "tp": text(algo.trigger), "p": text(algo.price), "wt": "CONTRACT_PRICE", "pm": "NONE",
             "cp": False, "pP": False, "R": algo.reduce_only, "tt": 0, "gtd": 0, "ai": algo.actual_order_id,
-            "ap": "0", "aq": text(algo.filled), "act": "MARKET" if algo.actual_order_id else ""}})
+            "ap": "0", "aq": text(algo.filled), "act": ("LIMIT" if algo.type == "STOP" else "MARKET") if algo.actual_order_id else ""}})
 
     def _account_update(self, symbol: str, position_side: str) -> None:
         position = self.positions.get((symbol, position_side), Position())
@@ -535,8 +542,8 @@ class Venue:
         return {"algoId": algo.algo_id, "clientAlgoId": algo.client_id, "algoType": "CONDITIONAL",
                 "orderType": algo.type, "symbol": algo.symbol, "side": algo.side, "positionSide": algo.position_side,
                 "timeInForce": algo.time_in_force, "quantity": text(algo.quantity), "algoStatus": algo.status,
-                "triggerPrice": text(algo.trigger), "price": "0", "icebergQuantity": None, "selfTradePreventionMode":
-                "NONE", "workingType": "CONTRACT_PRICE", "priceMatch": "NONE", "closePosition": False,
+                "triggerPrice": text(algo.trigger), "price": text(algo.price), "icebergQuantity": None,
+                "selfTradePreventionMode": "NONE", "workingType": "CONTRACT_PRICE", "priceMatch": "NONE", "closePosition": False,
                 "priceProtect": False, "reduceOnly": algo.reduce_only, "activatePrice": None, "callbackRate": None,
                 "createTime": algo.update_ms, "updateTime": algo.update_ms, "triggerTime": 0, "goodTillDate": 0,
                 "actualOrderId": algo.actual_order_id or None, "actualQty": text(algo.filled), "actualPrice": "0"}
@@ -719,7 +726,8 @@ class Venue:
             return 400, {"code": -2021, "msg": "Order would immediately trigger."}
         algo = Algo(next(self.ids), params.get("clientAlgoId") or f"fake-{next(self.ids)}", symbol, params["side"],
                     params.get("positionSide", "BOTH"), params["type"], Decimal(params["quantity"]), trigger,
-                    params.get("timeInForce", "GTC"), params.get("reduceOnly") == "true")
+                    params.get("timeInForce", "GTC"), params.get("reduceOnly") == "true",
+                    Decimal(params.get("price") or "0"))
         self.algos[algo.algo_id] = algo
         self._algo_update(algo)
         return 200, self._algo_row(algo)
