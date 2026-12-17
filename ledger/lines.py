@@ -1,7 +1,7 @@
 """Research lines (`ledger.select_line`, `ledger.open_line`, `ledger.set_targets`, `ledger.read_line`,
 `ledger.line_trials`, `ledger.close_line`).
 
-A research line is the user's choice of start candidate (a revision whose source review passed) and
+A research line is the user's choice of start candidate (a revision with a precheck that completed cleanly) and
 pinned market day, one research_line row named by a slug for the line's direction. Its development
 period is the product's rule, not a choice (`development_period`, line-close-history-test-20261110.zh.md 3.1):
 the calendar quarters before the last two years the market covers, followed by those two years as the
@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 import re
 
-from ledger import db, execution, review_activity, strategies
+from ledger import db, execution, strategies
 from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
@@ -285,7 +285,7 @@ def check_replay_window(conn: db.LedgerConnection, line: str | None, trade_start
 
 
 def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *, slug: str, market: Callable[[str], dict],
-                reviews: Callable[[db.LedgerConnection, str], list[dict]],
+                precheck: Callable[[db.LedgerConnection, str], int | None],
                 targets: tuple[float, float] | None = None, today: date | None = None) -> dict:
     """Append the user's chosen line named `slug`; the same choice as an open line under that name is a replay, as
     a closed one LINE_ENDED. Another choice under a name already taken is LINE_CONFLICT: the Agent names the direction more precisely.
@@ -295,12 +295,10 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     `market(market_at)` returns {market_day, universe_rule, latest_complete_day, covered} (the market day, its
     universe rule and latest complete day, and `covered(conn, trial_id)`: run_covered on the market there); the
     development period follows from that day, `today` (default the ledger server's UTC date) and the coverage of
-    the start's latest passed precheck (its instruments and the data it required; LINE_HISTORY_SHORT when too
-    short). `reviews(conn, source_sha256)` is registration.start_reviews: the start revision needs a passed
-    source review of its own source hash (on a precheck that completed cleanly) and none
-    failed, its own or a same_code source's, read at the head this connection sees; a review that failed
-    only on activity (unresolved, or failed on a precheck that did not trade) is not counted once a later precheck
-    on its image traded and passed (`review_activity.resolved`).
+    the start's latest precheck that completed cleanly (its instruments and the data it required; LINE_HISTORY_SHORT
+    when too short). `precheck(conn, source_sha256)` is clean_precheck, that precheck's trial
+    ID or None (SOURCE_PRECHECK_REQUIRED). Its source review is the first registration's (require_precheck), not the
+    line's (ceremony audit B4).
     """
     if targets is not None:
         line_targets.check(*targets)
@@ -327,17 +325,10 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
                      missing=(str(market_at),))
     if today is None:
         (today,), = conn.rows("SELECT DATE(UTC_TIMESTAMP())")
-    reviewed = reviews(conn, candidate["source_sha256"])
-    verdicts = {record["verdict"] for record in reviewed if not review_activity.resolved(
-        conn, record, [other for other in reviewed if other["image_digest"] == record["image_digest"]])}
-    starts = [record for record in reviewed
-              if record["verdict"] == "passed" and record["source_sha256"] == candidate["source_sha256"]]
-    if "failed" in verdicts or not starts:
-        raise refuse("START_REVIEW_REQUIRED", f"{start} has " + ("a failed source review (its own or a same-code "
-                                              "source's)" if "failed" in verdicts else "no passed source review of its "
-                                              "own"), missing=(start,))
-    passed = max(starts, key=lambda record: record["review_id"])
-    covered = facts["covered"](conn, passed["trial_id"])
+    trial_id = precheck(conn, candidate["source_sha256"])
+    if trial_id is None:
+        raise refuse("SOURCE_PRECHECK_REQUIRED", f"{start} has no precheck that completed cleanly", missing=(start,))
+    covered = facts["covered"](conn, trial_id)
     window_start, window_end = development_period(today, latest_day, covered)
     assert covered is not None  # development_period refuses a start the market never covered
     choice = {"name": slug, "start_source_sha256": candidate["source_sha256"], "market_day": facts["market_day"],
@@ -345,6 +336,8 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
               "dev_end": window_end.isoformat()}
 
     def insert(c, operation):
+        if precheck(c, candidate["source_sha256"]) != trial_id:  # sealed since the read: the window came from another
+            raise refuse("CONCURRENT_WRITE", f"a precheck of {start} was sealed while the line was being chosen")
         if c.rows("SELECT 1 FROM research_line WHERE name = %s", (slug,)):
             raise refuse("LINE_CONFLICT", f"a line named {slug} already exists with another choice; name this "
                                           "direction with another slug", missing=(slug,))
@@ -363,9 +356,9 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
 
     written = db.write(conn, "select_line", choice, "research_line", insert, replay)
     line = read_line(conn, written["record"]["line_id"])
-    # a replay states the years the line opened with: the review read then, not a later one (line_covered)
-    trial_id = opening_precheck(conn, line) if written["replayed"] else None
-    opened = (facts["covered"](conn, trial_id) if trial_id is not None else None) or covered
+    # a replay states the years the line opened with: the precheck read then, not a later one (line_covered)
+    opening = opening_precheck(conn, line) if written["replayed"] else None
+    opened = (facts["covered"](conn, opening) if opening is not None else None) or covered
     return {"line": line["name"], "line_id": line["line_id"], "market_day": line["market_day"],
             "universe_rule": line["universe_rule"], "op_id": written["op_id"], "created": not written["replayed"],
             "targets": line_targets.targets_for(conn, line["line_id"]), "veto_years": veto_years(
@@ -474,6 +467,23 @@ def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
                       "ORDER BY t.trial_id", (line_id,))
 
 
+def clean_precheck(conn: db.LedgerConnection, source_sha256: str, sealed_by: str | None = None) -> int | None:
+    """The trial ID of the source's latest precheck that completed cleanly (execution.completed_cleanly), of those
+    whose capture was sealed by commit `sealed_by` when given; None without one. select_line's `precheck`."""
+    sealed = ("" if sealed_by is None else " AND trial_id IN (SELECT to_trial_id FROM dolt_diff_trial_capture WHERE "
+              "diff_type = 'added' AND to_commit IN (SELECT commit_hash FROM dolt_log(%s)))")
+    ids = [trial_id for (trial_id,) in conn.rows("SELECT trial_id FROM trial WHERE source_sha256 = %s AND purpose = "
+                                                 f"'precheck'{sealed}", (source_sha256, *([sealed_by] if sealed else [])))]
+    captures = execution.read_captures(conn, ids, listing=True)
+    for trial_id in sorted(ids, reverse=True):
+        capture = captures[trial_id]
+        if isinstance(capture, Refusal) and capture.code != "EXECUTION_IDENTITY":
+            raise capture
+        if not isinstance(capture, Refusal) and execution.completed_cleanly(capture):
+            return trial_id
+    return None
+
+
 def image_fixed(name: str, image: str, moved: str | None) -> Refusal:
     return refuse("HISTORY_IMAGE_FIXED", f"the closing history test of {name} already moved to {moved}",
                   missing=(image,), expected=moved)
@@ -496,11 +506,11 @@ def closing_image(conn: db.LedgerConnection, line_id: int) -> str | None:
 
 
 def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
-    """The precheck `line select` read the line's coverage from: that of its start's latest passed source review
-    written by the line's opening, so a later review does not move it; None without one."""
-    found = conn.one("SELECT trial_id FROM source_review WHERE source_sha256 = %s AND verdict = 'passed' AND "
-                     "created_at <= %s ORDER BY review_id DESC LIMIT 1", (record["start_sha256"], record["created_at"]))
-    return None if found is None else found["trial_id"]
+    """The precheck `line select` read the line's coverage from: its start's latest clean precheck sealed by the
+    commit that added the line, so a later precheck does not move it (clean_precheck); None without one."""
+    added = conn.rows("SELECT to_commit FROM dolt_diff_research_line WHERE to_line_id = %s AND diff_type = 'added' "
+                      "LIMIT 1", (record["line_id"],))
+    return clean_precheck(conn, record["start_sha256"], added[0][0] if added else None)
 
 
 def line_covered(conn: db.LedgerConnection, record: Mapping, market: Mapping) -> date | None:

@@ -96,9 +96,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_EXISTS": ("Use the existing candidate named in the message, or change the source.",),
     # Research lines
     "START_NOT_FOUND": ("Publish the start with `candidate publish`, then select the line again.",),
-    "START_REVIEW_REQUIRED": ("Run `replay precheck` on the start revision and record its `source review`, then "
-                              "select the line again; after a failed review, fix the source, publish it and start "
-                              "from the new revision.",),
     "WINDOW_INVALID": ("Pass a window whose start precedes its end (and, for a replay, a whole-minute warm-up "
                        "start no later than the trading start).",),
     "WINDOW_OUTSIDE_DEVELOPMENT": ("Trade inside that period; the holdout, the history before the period and the "
@@ -137,7 +134,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LINEAGE_MISMATCH": ("Register only candidates published from the parent with one and the same "
                          "--difference.",),
     "EXECUTION_MISMATCH": ("Replay with the registered execution identity, or register again.",),
-    "SOURCE_PRECHECK_REQUIRED": ("Run `replay precheck` and record `source review` for the source.",),
+    "SOURCE_PRECHECK_REQUIRED": ("Run `replay precheck` and record `source review` for the source.",
+                                 "For `line select`, a precheck of the start that completed cleanly is enough.",),
     "SOURCE_PRECHECK_FAILED": ("Fix a defect of the source, publish it and precheck it again.",
                                "When the review failed only on activity and its completed precheck sealed no fill and "
                                "no position, precheck the same source where its order paths run and cite that "

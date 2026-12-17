@@ -345,7 +345,7 @@ class ResearchGraphTests(unittest.TestCase):
         with pinned(date(2026, 2, 1), date(2026, 3, 1)):
             bundle = lines.select_line(self.world.conn, MARKET_DAY, first, slug="other-window",
                                        market=line_market(latest_complete_day=date(2026, 3, 31)),
-                                       reviews=precheck.review_records)["line"]
+                                       precheck=lines.clean_precheck)["line"]
         found = graph.research_graph(self.world.profile, bundle)
         self.assertEqual(contract.check_graph(found), [])
         self.assertEqual([t for c in found["candidates"] for t in c["trials"] if t["purpose"] == "research"], [],

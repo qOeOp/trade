@@ -8,7 +8,7 @@ import unittest
 from ledger import db, lines, strategies, targets, trials
 from shared.refusals import refuse
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, Service, binder, context, coverage, grid_point,
-                               market, pinned, reviewed, sha, source, window)
+                               market, pinned, prechecked, sha, source, window)
 from tests.helpers import refused
 
 
@@ -28,7 +28,7 @@ class ResearchLineTests(unittest.TestCase):
 
     def select(self, **overrides):
         arguments = {"market_at": "head", "today": date(2026, 4, 15), "start": "start@1", "slug": "ema-trend", "market": market(),
-                     "reviews": reviewed(source("start")), **overrides}
+                     "precheck": prechecked(source("start")), **overrides}
         return lines.select_line(self.conn, **arguments)
 
     def code(self, **overrides) -> str:
@@ -214,7 +214,10 @@ class ResearchLineTests(unittest.TestCase):
 
         self.assertEqual(self.code(market=unresolved), "MARKET_DAY_UNRESOLVED")
         self.assertEqual(self.code(market=market(universe_rule=None)), "MARKET_DAY_UNRESOLVED")
-        self.assertEqual(self.code(reviews=reviewed()), "START_REVIEW_REQUIRED")
+        self.assertEqual(self.code(precheck=prechecked()), "SOURCE_PRECHECK_REQUIRED")
+        # a precheck sealed between the read and the write is not the one the period came from: rerun
+        reads = iter((0, 1))
+        self.assertEqual(self.code(precheck=lambda conn, source_sha256: next(reads)), "CONCURRENT_WRITE")
         self.assertEqual(self.code(market=market(first_day=date(2024, 1, 1))), "LINE_HISTORY_SHORT")
         for slug in ("", "EMA", "ema_trend", "ema--trend", "-ema", "ema-", "趋势", "a" * 49, None):
             with self.subTest(slug=slug):
@@ -305,7 +308,7 @@ class ResearchLineTests(unittest.TestCase):
         def chosen(slug: str, window_end: date, line_targets=None) -> int:
             with pinned(date(2026, 1, 2), window_end):
                 return lines.select_line(self.conn, "head", "start@1", slug=slug, market=market(),
-                                         reviews=reviewed(source("start")), targets=line_targets)["line_id"]
+                                         precheck=prechecked(source("start")), targets=line_targets)["line_id"]
 
         def commits() -> int:
             return self.service.sql(self.profile, "SELECT COUNT(*) FROM dolt_log")[0][0]

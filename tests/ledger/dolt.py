@@ -179,14 +179,9 @@ def market(market_day: str = MARKET_DAY, latest_complete_day=None, universe_rule
     return facts
 
 
-def reviewed(*sources: bytes):
-    """A stand-in for registration.precheck.review_records: one passed product review of each source."""
-    def records(conn, source_sha256: str | None = None) -> list[dict]:
-        item = {"status": "passed", "note": "fixture"}
-        return [{"review_id": 0, "trial_id": 0, "source_sha256": sha(data), "verdict": "passed", "reviewer": "fixture",
-                 "created_at": None, "image_digest": IMAGE_DIGEST, "api": item, "causal": item, "activity": item,
-                 "readiness": item} for data in sources if source_sha256 in (None, sha(data))]
-    return records
+def prechecked(*sources: bytes):
+    """A stand-in for ledger.lines.clean_precheck: trial 0 is a clean precheck of each source."""
+    return lambda conn, source_sha256: 0 if source_sha256 in {sha(data) for data in sources} else None
 
 
 def pinned(start=None, end=None):
@@ -214,7 +209,7 @@ def select_line(conn, start: str = "rsi@1", slug: str = "rsi-root", start_source
     from ledger import lines
     with january():
         return lines.select_line(conn, MARKET_DAY, start, slug=slug, market=market(),
-                                 reviews=reviewed(start_source or source("root")))
+                                 precheck=prechecked(start_source or source("root")))
 
 
 def grid_point(conn, line_id: int, data: bytes, receipt: bytes | None = None, runtime: dict | None = None) -> int:
