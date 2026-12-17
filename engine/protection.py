@@ -60,25 +60,28 @@ def of_position(cache, position) -> list[Order]:
             if order.instrument_id == position.instrument_id]
 
 
-def closing_stops(held: Decimal, orders: Iterable[Order], statuses: Iterable[str]) -> list[Order]:
+def _closing(held: Decimal, orders: Iterable[Order]) -> list[Order]:
+    """The reduce-only stops among `orders` that close a signed quantity `held`, whatever their status."""
     closing = "SELL" if held > 0 else "BUY"
     return [order for order in orders if held and order.reduce_only and order.order_type in STOP_TYPES
-            and order.side == closing and order.status in statuses and order.leaves > 0]
+            and order.side == closing]
 
 
 def stop_quantity(held: Decimal, orders: Iterable[Order]) -> Decimal:
     """The unfilled quantity of the resting stops that close a signed quantity `held`; `orders` are the orders that
     may close it (one position's, or in the audit one side's)."""
-    return sum((order.leaves for order in closing_stops(held, orders, ("ACCEPTED",))), Decimal(0))
+    return sum((order.leaves for order in _closing(held, orders) if order.status == "ACCEPTED" and order.leaves > 0),
+               Decimal(0))
 
 
-def filling(held: Decimal, orders: Iterable[Order]) -> Decimal | None:
-    """What the triggered stops closing `held` have filled so far, when their unfilled quantity with the resting
-    stops' still holds all of it; else None. Gaps starts a gap again when it grows."""
-    orders = list(orders)
-    triggered = closing_stops(held, orders, TRIGGERED)
-    left = sum((order.leaves for order in triggered), stop_quantity(held, orders))
-    return sum((order.filled for order in triggered), Decimal(0)) if triggered and left >= abs(held) else None
+def filling(held: Decimal, orders: Iterable[Order]) -> tuple[Decimal, bool]:
+    """(what the stops of one position `held` have filled so far, finished ones included; whether a triggered one is
+    closing it, so that the unfilled quantity of the resting and triggered ones still holds all of it). Gaps starts a
+    gap again when the first grows while the second holds."""
+    stops = _closing(held, orders)
+    triggered = sum((order.leaves for order in stops if order.status in TRIGGERED), Decimal(0))
+    return (sum((order.filled for order in stops), Decimal(0)),
+            triggered > 0 and triggered + stop_quantity(held, stops) >= abs(held))
 
 
 def covered(held: Decimal, orders: Iterable[Order]) -> bool:
@@ -86,24 +89,24 @@ def covered(held: Decimal, orders: Iterable[Order]) -> bool:
 
 
 class Gaps:
-    """When each uncovered position's gap began, or its stop last filled, by event time; `update` takes the uncovered
-    positions with what their triggered stops have filled (filling) and returns the keys whose gap just outlasted the
-    allowance, once per gap. `bar_delay_ns` is added while a stop fills, for a clock that runs on before the next
-    bar arrives."""
+    """When each uncovered position's gap began, or its stops last filled, by event time; `update` takes the uncovered
+    positions with their filling and returns the keys whose gap just outlasted the allowance, once per gap.
+    `bar_delay_ns` is added while a stop is closing the position, for a clock that runs on before the next bar, and
+    its fill, arrives."""
 
     def __init__(self, allowance_ns: int = ALLOWANCE_NS, bar_delay_ns: int = 0):
         self.allowance_ns, self.bar_delay_ns = allowance_ns, bar_delay_ns
         self.since: dict = {}
-        self.filled: dict = {}  # key -> what its triggered stops had filled; none yet for a gap restored from disk
+        self.filled: dict = {}  # key -> what its stops had filled; none yet for a gap restored from disk
         self.reported: set = set()
 
-    def update(self, now_ns: int, uncovered: Mapping[str, Decimal | None]) -> list:
-        again = {key for key, filled in uncovered.items() if filled and filled > self.filled.get(key, filled)}
+    def update(self, now_ns: int, uncovered: Mapping[str, tuple[Decimal, bool]]) -> list:
+        again = {key for key, (filled, closing) in uncovered.items()
+                 if closing and filled > self.filled.get(key, filled)}
         self.since = {key: now_ns if key in again else self.since.get(key, now_ns) for key in uncovered}
-        self.filled = {key: self.filled.get(key, Decimal(0)) if filled is None else filled
-                       for key, filled in uncovered.items()}
+        self.filled = {key: filled for key, (filled, _) in uncovered.items()}
         self.reported &= uncovered.keys() - again
         late = sorted(key for key, since in self.since.items() if key not in self.reported
-                      and now_ns - since > self.allowance_ns + (self.bar_delay_ns if uncovered[key] else 0))
+                      and now_ns - since > self.allowance_ns + (self.bar_delay_ns if uncovered[key][1] else 0))
         self.reported.update(late)
         return late

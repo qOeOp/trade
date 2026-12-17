@@ -809,6 +809,26 @@ class UncoveredIntervalTests(unittest.TestCase):
         interval, = uncovered_intervals(closing(1, 2, 3, quantity="3"), 9 * BAR_NS)
         self.assertEqual((interval["start_ns"], interval["stop_quantity"]), (0, "3"), "a stop smaller than the position")
 
+    def test_two_stops_of_one_position_protect_by_either_fill(self):
+        events = [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),
+                  *placed("a", 0, "SELL", "STOP_LIMIT", "1", True), *placed("b", 0, "SELL", "STOP_LIMIT", "3", True),
+                  event("OrderTriggered", "a", BAR_NS), event("OrderTriggered", "b", BAR_NS),
+                  filled("a", 2 * BAR_NS, "SELL", "1"), filled("b", 3 * BAR_NS, "SELL", "3")]
+        self.assertEqual(uncovered_intervals(events, 9 * BAR_NS), [], "the first stop's last fill counts")
+
+    def test_a_filling_stop_never_hides_another_position(self):
+        """A resting stop names no position, so with two positions on a side no fill starts the interval again."""
+        for name, second in (("no stop", []), ("its own stop does not fill", [
+                *placed("y-stop", 0, "SELL", "STOP_LIMIT", "2", True), event("OrderTriggered", "y-stop", BAR_NS)])):
+            with self.subTest(name=name):
+                events = [*placed("x", 0, "BUY", "MARKET", "4", False), filled("x", 0, "BUY", "4", "X"),
+                          *placed("x-stop", 0, "SELL", "STOP_LIMIT", "9", True), event("OrderTriggered", "x-stop", BAR_NS),
+                          *placed("y", BAR_NS, "BUY", "MARKET", "2", False), filled("y", BAR_NS, "BUY", "2", "Y"), *second,
+                          *(filled("x-stop", minute * BAR_NS, "SELL", "1", "X") for minute in (1, 2, 3))]
+                events.sort(key=lambda found: found["ts_event"])
+                interval, = uncovered_intervals(events, 3 * BAR_NS)
+                self.assertEqual((interval["start_ns"], interval["open_at_end"]), (BAR_NS, True))
+
     def test_growth_beyond_the_stop_and_a_shrunk_stop_are_uncovered(self):
         base = [*placed("entry", 0, "BUY", "LIMIT", "2", False), filled("entry", 0, "BUY", "1"),
                 *placed("stop", 0, "SELL", "STOP_MARKET", "1", True)]

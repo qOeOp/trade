@@ -365,16 +365,15 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
     one position's stops within its quantity, so a covered side covers each of its positions (engine.protection).
     Events are applied one timestamp at a time and the state is read after each, so nothing depends on the order of
     different orders' events within one nanosecond. Each order's native status is rebuilt from its events and coverage is
-    engine.protection's: a stop covers its unfilled quantity while ACCEPTED, and one closing the side once triggered
-    starts the interval again with each fill. Indexes keep a timestamp to its own sides' live state.
+    engine.protection's: a stop covers its unfilled quantity while ACCEPTED, and once one is triggered each stop
+    fill of a side's only position (a resting stop names none) starts the interval again (filling). Indexes keep a timestamp to its own sides' live state.
     """
     Side = tuple[str, str, str]  # strategy, contract, LONG or SHORT
     held_by: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> its open quantity
     side_of: dict[str, Side] = {}  # position ID -> its side, from its first fill
     opened_by: defaultdict[str, list[str]] = defaultdict(list)  # position ID -> the orders filled into it
     open_on: defaultdict[Side, set[str]] = defaultdict(set)  # side -> its positions with an open quantity
-    # contract -> its reduce-only stops, working or triggered, with an unfilled quantity, by initialization
-    resting: defaultdict[tuple[str, str], dict[str, int]] = defaultdict(dict)
+    resting: defaultdict[tuple[str, str], dict[str, int]] = defaultdict(dict)  # contract -> its stops that may yet fill
     previous_stops: defaultdict[Side, set[str]] = defaultdict(set)
     uncovered: dict[Side, dict] = {}
     orders: dict[str, dict] = {}
@@ -384,14 +383,13 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
         value = uncovered.pop(scope)
         if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS:
             intervals.append({**value, "end_ns": end, "open_at_end": open_at_end})
-        return value
 
     timeline = defaultdict(list)
     for event in events:
         timeline[int(event["ts_event"])].append(event)
     for timestamp in sorted(timeline):
         touched: set[Side] = set()
-        filled_now: defaultdict[str, Decimal] = defaultdict(Decimal)
+        stopped: list[list[str]] = []  # the positions a stop filled into now, each as a side's only one (open_ids)
         for event in timeline[timestamp]:
             kind, identity = event["type"], event["client_order_id"]
             if kind == "OrderInitialized":
@@ -430,7 +428,9 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                 if identity not in opened_by[position_id]:
                     opened_by[position_id].append(identity)
                 quantity = _positive(event["last_qty"], f"a fill of {identity}")
-                order["filled"], filled_now[identity] = order["filled"] + quantity, filled_now[identity] + quantity
+                order["filled"] += quantity
+                if order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES:
+                    stopped.append([position_id])
                 order["status"] = "FILLED" if order["filled"] >= order["quantity"] else "PARTIALLY_FILLED"
                 opening = (side_of[position_id][2] == "LONG") == (event["order_side"] == "BUY")
                 held_by[position_id] += quantity if opening else -quantity
@@ -450,17 +450,16 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                 resting[order["scope"]][identity] = order["number"]
         for scope in sorted(touched):
             open_ids = sorted(open_on[scope])
-            quantity = sum((held_by[found] for found in open_ids), Decimal(0))
-            held = quantity if scope[2] == "LONG" else -quantity
+            held = sum((held_by[found] for found in open_ids), Decimal(0)) * (1 if scope[2] == "LONG" else -1)
             closing = {identity: stop_coverage.Order(order["side"], order["type"], order["reduce_only"], order["status"],
-                                                     order["quantity"] - order["filled"], filled_now[identity])
+                                                     order["quantity"] - order["filled"])
                        for identity in sorted(resting[scope[:2]], key=resting[scope[:2]].__getitem__) if (order := orders[identity])}
             stops = {found: covering for found, stop in closing.items() if (covering := stop_coverage.stop_quantity(held, [stop]))}
             covered = sum(stops.values(), Decimal(0))
             if held and covered < abs(held):
-                if scope in uncovered and stop_coverage.filling(held, closing.values()):
-                    uncovered[scope] = {**close(scope, timestamp), "start_ns": timestamp, "position_quantity": str(abs(held))}
-                elif scope not in uncovered:
+                if scope in uncovered and open_ids in stopped and stop_coverage.filling(held, closing.values())[1]:
+                    close(scope, timestamp)
+                if scope not in uncovered:
                     uncovered[scope] = {
                         "strategy_id": scope[0], "instrument_id": scope[1], "side": scope[2],
                         "position_id": ",".join(open_ids), "start_ns": timestamp,
@@ -469,7 +468,8 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                         "ended_stop_order_ids": sorted(previous_stops[scope] - set(stops))}
                 elif abs(held) > Decimal(uncovered[scope]["position_quantity"]):
                     uncovered[scope]["position_quantity"] = str(abs(held))
-            elif scope in uncovered:
+                continue
+            if scope in uncovered:
                 close(scope, timestamp)
             previous_stops[scope] = set(stops)
     for scope in sorted(uncovered):
@@ -775,7 +775,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
             "coverage_limits": ["No strategy signal or target geometry reconstruction",
                                 "Entry membership uses trusted input receipts and native reduce-only flags, not net-position inference",
                                 "Protection is the unfilled quantity of accepted reduce-only stop orders on the "
-                                "closing side; a stop's trigger is held only to the account balance",
+                                "closing side, or a triggered one's fill each bar; a trigger is held only to the account balance",
                                 "Events of one nanosecond are applied together; an uncovered interval of at most "
                                 "one one-minute execution bar is allowed",
                                 "Funding uses native reported adjustments; no rate-based settlement recalculation",

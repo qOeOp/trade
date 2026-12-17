@@ -25,6 +25,7 @@ from tests.engine.test_order_rules import Probe
 from tests.engine.test_live_venue import MARKET_DAY
 
 MINUTE_NS = 60_000_000_000
+NONE = (Decimal(0), False)  # engine.protection.filling of a position no stop is closing
 
 
 def stop(side="SELL", kind="STOP_MARKET", reduce_only=True, status="ACCEPTED", leaves="1", filled="0"):
@@ -78,48 +79,56 @@ class JudgmentTests(unittest.TestCase):
 
     def test_a_gap_is_reported_once_after_the_allowance(self):
         gaps = Gaps()
-        self.assertEqual(gaps.update(0, {"P": None}), [])
-        self.assertEqual(gaps.update(ALLOWANCE_NS, {"P": None}), [])
-        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, {"P": None}), ["P"])
-        self.assertEqual(gaps.update(2 * ALLOWANCE_NS, {"P": None}), [])
+        self.assertEqual(gaps.update(0, {"P": NONE}), [])
+        self.assertEqual(gaps.update(ALLOWANCE_NS, {"P": NONE}), [])
+        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, {"P": NONE}), ["P"])
+        self.assertEqual(gaps.update(2 * ALLOWANCE_NS, {"P": NONE}), [])
         self.assertEqual(gaps.update(3 * ALLOWANCE_NS, {}), [])  # covered: the next gap starts afresh
-        self.assertEqual(gaps.update(4 * ALLOWANCE_NS, {"P": None}), [])
-        self.assertEqual(gaps.update(5 * ALLOWANCE_NS + 1, {"P": None}), ["P"])
+        self.assertEqual(gaps.update(4 * ALLOWANCE_NS, {"P": NONE}), [])
+        self.assertEqual(gaps.update(5 * ALLOWANCE_NS + 1, {"P": NONE}), ["P"])
 
-    def test_what_a_triggered_stop_has_filled_counts_only_while_it_holds_the_whole_position(self):
-        closing = stop(kind="STOP_LIMIT", status="PARTIALLY_FILLED", leaves="3", filled="2")
-        self.assertEqual(filling(Decimal(3), [closing]), Decimal(2))
-        self.assertEqual(filling(Decimal(4), [closing, stop()]), Decimal(2), "with the resting stop")
-        self.assertEqual(filling(Decimal(3), [stop(status="TRIGGERED", leaves="3")]), Decimal(0))
-        for name, held, order in (("too small", 4, closing), ("other side", -3, closing), ("resting", 1, stop()),
-                                  ("pending cancel", 1, stop(status="PENDING_CANCEL", filled="1")),
-                                  ("target", 1, stop(kind="LIMIT", status="PARTIALLY_FILLED", filled="1"))):
+    def test_what_the_stops_have_filled_and_whether_they_are_closing_the_whole_position(self):
+        closing, done = (stop(kind="STOP_LIMIT", status="PARTIALLY_FILLED", leaves="3", filled="2"),
+                         stop(status="FILLED", leaves="0", filled="5"))
+        self.assertEqual(filling(Decimal(3), [closing]), (Decimal(2), True))
+        self.assertEqual(filling(Decimal(4), [closing, stop(), done]), (Decimal(7), True), "with a resting and a finished one")
+        self.assertEqual(filling(Decimal(3), [stop(status="TRIGGERED", leaves="3")]), (Decimal(0), True))
+        for name, held, order, filled in (
+                ("too small", 4, closing, 2), ("other side", -3, closing, 0), ("resting", 2, stop(), 0),
+                ("finished", 1, done, 5), ("pending cancel", 1, stop(status="PENDING_CANCEL", filled="1"), 1),
+                ("target", 1, stop(kind="LIMIT", status="PARTIALLY_FILLED", filled="1"), 0)):
             with self.subTest(name=name):
-                self.assertIsNone(filling(Decimal(held), [order]))
+                self.assertEqual(filling(Decimal(held), [order]), (Decimal(filled), False))
 
-    def test_each_fill_of_a_closing_stop_starts_the_gap_again(self):
+    def test_each_stop_fill_of_a_closing_position_starts_the_gap_again(self):
         """#5474: closing over several minutes is no gap; one minute without a fill is."""
         gaps, minute = Gaps(), ALLOWANCE_NS
-        for at, done in ((0, 0), (1, 1), (2, 2), (3, 3)):
-            self.assertEqual(gaps.update(at * minute, {"P": Decimal(done)}), [])
-        self.assertEqual(gaps.update(4 * minute, {"P": Decimal(3)}), [])
-        self.assertEqual(gaps.update(4 * minute + 1, {"P": Decimal(3)}), ["P"])
-        self.assertEqual(gaps.update(5 * minute, {"P": Decimal(4)}), [], "a new fill, a new gap")
-        self.assertEqual(gaps.update(6 * minute + 1, {"P": Decimal(4)}), ["P"])
+        for at in range(4):
+            self.assertEqual(gaps.update(at * minute, {"P": (Decimal(at), True)}), [])
+        self.assertEqual(gaps.update(4 * minute, {"P": (Decimal(3), True)}), [])
+        self.assertEqual(gaps.update(4 * minute + 1, {"P": (Decimal(3), True)}), ["P"])
+        self.assertEqual(gaps.update(5 * minute, {"P": (Decimal(4), True)}), [], "a new fill, a new gap")
+        self.assertEqual(gaps.update(6 * minute + 1, {"P": (Decimal(4), True)}), ["P"])
 
-    def test_a_restored_gap_is_not_started_again_by_an_earlier_fill(self):
-        gaps = Gaps()
-        gaps.since = {"P": 0}
-        self.assertEqual(gaps.update(ALLOWANCE_NS + 1, {"P": Decimal(2)}), ["P"])
+    def test_only_a_new_fill_starts_the_gap_again(self):
+        late = ALLOWANCE_NS + 1
+        for name, since, first in (("restored from disk", {"P": 0}, None), ("before the stops held it all", {}, False)):
+            with self.subTest(name=name):
+                gaps = Gaps()
+                gaps.since = since
+                if first is not None:
+                    self.assertEqual(gaps.update(0, {"P": (Decimal(2), first)}), [])
+                self.assertEqual(gaps.update(late, {"P": (Decimal(2), True)}), ["P"])
 
-    def test_only_a_filling_stop_waits_for_the_next_bar_to_arrive(self):
+    def test_only_a_closing_stop_waits_for_the_next_bar_to_arrive(self):
         late = ALLOWANCE_NS + LIVE_DETECTION_NS
-        for filled, reported in ((None, ALLOWANCE_NS + 1), (Decimal(0), ALLOWANCE_NS + 1), (Decimal(1), late + 1)):
-            with self.subTest(filled=filled):
+        for found, reported in ((NONE, ALLOWANCE_NS + 1), ((Decimal(1), False), ALLOWANCE_NS + 1),
+                                ((Decimal(0), True), late + 1), ((Decimal(1), True), late + 1)):
+            with self.subTest(found=found):
                 gaps = Gaps(bar_delay_ns=LIVE_DETECTION_NS)
-                self.assertEqual(gaps.update(0, {"P": filled}), [])
-                self.assertEqual(gaps.update(reported - 1, {"P": filled}), [])
-                self.assertEqual(gaps.update(reported, {"P": filled}), ["P"])
+                self.assertEqual(gaps.update(0, {"P": found}), [])
+                self.assertEqual(gaps.update(reported - 1, {"P": found}), [])
+                self.assertEqual(gaps.update(reported, {"P": found}), ["P"])
 
 
 class PaperProtectionTests(unittest.TestCase):

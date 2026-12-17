@@ -196,6 +196,7 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   target the source lacks.
 - The audit refuses a run in which a position is larger than its resting stops (reduce-only, closing
   side, accepted and neither triggered nor filled) for longer than one one-minute bar.
+  A triggered stop that still holds the whole of a side's only position counts while it fills every minute.
   Shortfalls lasting at most one minute are neither refused nor listed as uncovered intervals;
   a passing audit does not prove continuous protection. This tolerance applies only to stop
   coverage; the entry cutoff above has no such grace period.

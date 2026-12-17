@@ -309,11 +309,12 @@ the breach's code; Live refuses at once and takes the STOP path.
 - Stop coverage (`engine.protection`): a position is covered when its own reduce-only stops (submitted with its
   position ID) on the closing side that are ACCEPTED (neither triggered nor filled) hold its quantity in unfilled
   quantity. Native order events do not name a resting stop's position, so the replay audit sums positions and stops
-  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. A triggered stop
-  whose unfilled quantity, with the resting stops', still holds the whole position starts the gap again with each
-  fill: closing over several thin minutes is no gap, a minute without a fill is. A gap longer than one
+  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. While a triggered stop
+  closes the position (with the other stops its unfilled quantity still holds all of it), each stop fill starts the
+  gap again: closing over several thin minutes is no gap, a minute without a fill is. The audit applies this only to
+  a side with one open position, because it cannot tell whose a resting stop is. A gap longer than one
   minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap` (30 seconds later while a stop
-  fills, for the next bar to arrive), and stops Live after
+  closes it, for the next bar to arrive), and stops Live after
   30 more seconds for its open-order check.
 
 ## Streaming and memory
@@ -480,7 +481,7 @@ The auditor checks report identities, links, submission timing, entry membership
 account economics, the same way for every strategy. It first
 reconciles the order event history with the orders and fills reports, then applies each timestamp's
 events together and reads, per strategy and instrument, the position and its stop coverage
-(`engine.protection`, each order's native status rebuilt from its events: a triggered stop no longer covers). A
+(`engine.protection`, each order's native status rebuilt from its events: a triggered stop covers only by filling). A
 position larger than that for longer than one one-minute bar fails the run; `audit.json` lists each
 such interval in `uncovered_intervals` with its start, end, quantities, the orders filled into the
 position and the stops whose end uncovered it. A source declaring `USES_STOP_LOSS` other than `True` is
