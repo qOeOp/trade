@@ -10,12 +10,15 @@ tool returns its path, size and top-level keys, so a large answer does not fill 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import secrets
 import signal
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +43,7 @@ WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directo
                       "--reproduction-trial", "--lifecycle-bundle", "--workers"})
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
+RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
 TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); the long commands come as tasks later
 
 
@@ -130,16 +134,13 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path) -> tuple[Any, b
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
-    # Its own process group, so a timeout stops the command and every process it started.
-    process = subprocess.Popen(command(line), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               start_new_session=True)
     try:
-        stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        return refusal_json(refuse("TOOL_TIMEOUT", f"{tool.name} did not finish within {TIMEOUT_SECONDS} s")), True
-    done = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+        done = _run(command(line))
+    except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
+        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    except Refusal as refusal:
+        return refusal_json(refusal), True
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
             printed = json.loads(stream)
@@ -153,6 +154,34 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path) -> tuple[Any, b
                                               f"{done.stderr[-2000:]}")), True
 
 
+def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run one command line in its own process group, so a timeout or an oversized answer stops it and every
+    process it started. Its output goes to files, read only once it is known to be at most RESULT_BYTES."""
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        stopped = None
+        while process.poll() is None:
+            if time.monotonic() > deadline:
+                stopped = refuse("TOOL_TIMEOUT", f"did not finish within {TIMEOUT_SECONDS} s")
+            elif max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
+                stopped = refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
+            if stopped:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise stopped
+            time.sleep(0.05)
+        with contextlib.suppress(ProcessLookupError):  # whatever the command left running in its group
+            os.killpg(process.pid, signal.SIGKILL)
+        if max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
+            raise refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(errors="replace"),
+                                           stderr.read().decode(errors="replace"))
+
+
 def command(line: list[str]) -> list[str]:
     return [sys.executable, "-m", "cli.main", *line]
 
@@ -163,13 +192,21 @@ def _inline(name: str, printed: Any, workspace: Path) -> Any:
         return printed
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     outputs = workspace / "outputs"
-    if not outputs.is_symlink():
-        outputs.mkdir(exist_ok=True)
-    if outputs.is_symlink() or not outputs.resolve().is_relative_to(workspace.resolve()):
-        raise refuse("TOOL_FAILED", f"{outputs} is not a directory of the workspace; "
-                                    f"the {len(text.encode())}-byte result was not written")
     path = outputs / f"{name}-{stamp}-{secrets.token_hex(4)}.json"
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    try:
+        with contextlib.suppress(FileExistsError):
+            outputs.mkdir()
+        # The directory is opened without following a link, and the file made inside that open directory, so a
+        # link put in its place between the two cannot send the write elsewhere.
+        directory = os.open(outputs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            descriptor = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                                 dir_fd=directory)
+        finally:
+            os.close(directory)
+    except OSError as failed:
+        raise refuse("TOOL_FAILED", f"{outputs} is not a directory of the workspace ({failed.strerror}); "
+                                    f"the {len(text.encode())}-byte result was not written") from None
     with os.fdopen(descriptor, "w", encoding="utf-8") as file:
         file.write(text)
     keys = sorted(printed) if isinstance(printed, dict) else None

@@ -25,6 +25,7 @@ from shared.refusals import refuse
 from shared.version import product_version
 
 PORT = 13340
+CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent cannot start any number of commands
 INSTRUCTIONS = ("Research tools of trade-research: each tool is one product command, with its options as "
                 "arguments and its JSON result or refusal (code, message, expected, next_actions) as the answer. "
                 "A large result is written to the workspace and the answer names its file.")
@@ -32,6 +33,7 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
 
 def build(workspace: Path) -> Server:
     registry = tools.registry(COMMANDS, build_parser())
+    calls = anyio.CapacityLimiter(CALLS)
 
     async def list_tools(context, params) -> types.ListToolsResult:
         return types.ListToolsResult(tools=[
@@ -46,9 +48,11 @@ def build(workspace: Path) -> Server:
             answer: Any = refusal_json(refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(registry)))
             error = True
         else:
-            answer, error = await anyio.to_thread.run_sync(tools.call, tool, dict(params.arguments or {}), workspace)
+            answer, error = await anyio.to_thread.run_sync(tools.call, tool, dict(params.arguments or {}), workspace,
+                                                           limiter=calls)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
-                                    structured_content=answer, is_error=error)
+                                    structured_content=answer if isinstance(answer, dict) else {"result": answer},
+                                    is_error=error)
 
     return Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
                   on_list_tools=list_tools, on_call_tool=call_tool)

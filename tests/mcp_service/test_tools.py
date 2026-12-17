@@ -162,6 +162,30 @@ class CallTests(unittest.TestCase):
         self.assertTrue(error)
         self.assertEqual(answer["code"], "TOOL_FAILED")
 
+    def test_an_oversized_answer_is_stopped(self) -> None:
+        script = "import sys, time; sys.stdout.write('x' * 4096); sys.stdout.flush(); time.sleep(30)"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]), \
+                patch.object(tools, "RESULT_BYTES", 1024):
+            started = time.monotonic()
+            answer, error = tools.call(registry()["market_state"], {}, Path(self.home.name))
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "TOOL_FAILED")
+        self.assertLess(time.monotonic() - started, 10, "the command ran on past its limit")
+
+    def test_a_value_the_command_line_cannot_carry_is_a_usage_refusal(self) -> None:
+        answer, error = tools.call(registry()["research_status"], {"line": "a\x00b"}, Path(self.home.name))
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
+
+    def test_a_large_result_is_not_written_over_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace, patch.object(tools, "INLINE_BYTES", 10):
+            (Path(workspace) / "outputs").write_text("mine", encoding="utf-8")
+            with patch.object(tools, "command", lambda line: [sys.executable, "-c", "print('[1, 2, 3, 4, 5, 6]')"]):
+                answer, error = tools.call(registry()["market_state"], {}, Path(workspace))
+            self.assertEqual((Path(workspace) / "outputs").read_text(encoding="utf-8"), "mine")
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "TOOL_FAILED")
+
     def test_a_large_result_goes_to_the_workspace(self) -> None:
         result = {"rows": ["x" * 100] * 10}
         with tempfile.TemporaryDirectory() as workspace, patch.object(tools, "INLINE_BYTES", 200):
