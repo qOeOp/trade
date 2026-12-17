@@ -116,7 +116,7 @@ COMMANDS = [
         "the checkout's HEAD",
         "the trial naming its research registration, its start receipt and execution capture, one "
         "run row and, when passed, its reading, daily returns and cycles; a "
-        "working directory under /tmp, removed once stored unless it is the new --output directory, kept as the "
+        "working directory under the temporary directory (TMPDIR, else /tmp), removed once stored unless it is the new --output directory, kept as the "
         "run's native report cache (kept and named on stderr after a failure)",
         "purpose, strategy, trial_id, status, failure_reasons, image_ref, ledger_commit, path (with --output); "
         "exit 1 unless passed",

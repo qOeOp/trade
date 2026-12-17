@@ -42,6 +42,15 @@ def codes(reasons) -> list[str]:
 class StagingTests(unittest.TestCase):
     """What stage_trial and seal hand on before any container: no left-behind directory, the whole identity."""
 
+    def test_a_sealed_replay_works_in_the_temporary_directory(self):
+        """Without --output a sealed replay's work directory is made where tempfile makes one (TMPDIR, else /tmp),
+        beside its cached market exports, not always under /tmp."""
+        self.assertIsNone(entry.WORK_ROOT)
+        root = tempdir(self.addCleanup)
+        with patch.object(tempfile, "tempdir", str(root)):
+            made = Path(tempfile.mkdtemp(prefix="replay-run-", dir=entry.WORK_ROOT))
+        self.assertEqual(made.parent, root)
+
     def test_a_refused_trial_leaves_no_working_directory(self):
         """#4967: explore, precheck and reproduce stage into a new --output; a refusal of the trial's write removes it,
         so the same --output can be given again."""

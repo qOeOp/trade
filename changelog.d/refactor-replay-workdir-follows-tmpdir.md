@@ -1,0 +1,1 @@
+- Replay: a sealed replay without `--output` now works in a new directory under the temporary directory (`TMPDIR`, else `/tmp`), the one its market exports are cached in, instead of always under `/tmp`. On macOS that is the per-user `/var/folders` directory, which Docker Desktop shares by default as it does `/tmp`.
