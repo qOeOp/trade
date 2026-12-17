@@ -9,6 +9,7 @@ It is ordinary source text, loaded and checked by the product like any reviewed 
   6  submit command 2's entry and cancel it in the same callback
   7  enter long with a resting GTD limit buy 1% below the close, expiring on the first whole second at least 605
      seconds after the source's clock
+  8  command 2, its stop a STOP_LIMIT with the limit 1% below its trigger
 Every closed kline (with the cached instrument's price increment), order event and denial is printed to standard output as `probe <kind> <detail>` for the test to read.
 """
 
@@ -23,6 +24,7 @@ class Probe(Strategy):
         self.iid = instrument_id
         self.bar_type = bar_type
         self.findings = []
+        self.limited = False
 
     def on_start(self):
         self.subscribe_bars(self.bar_type)
@@ -32,7 +34,8 @@ class Probe(Strategy):
         close = bar.close.as_decimal()
         instrument = self.cache.instrument(self.iid)
         print(f"probe bar {bar.ts_event} {code} {close} {instrument.price_increment}", flush=True)
-        if code in (2, 4, 6, 7):
+        if code in (2, 4, 6, 7, 8):
+            self.limited = code == 8
             expire = {}
             if code == 4:
                 expire = dict(time_in_force=TimeInForce.GTD, expire_time=bar.ts_event + 900 * 10**9 + 500_000_000)
@@ -61,8 +64,13 @@ class Probe(Strategy):
     def on_position_opened(self, event):
         position = self.cache.position(event.position_id)
         trigger = (position.avg_px_open * 0.99) // 0.1 * 0.1
-        stop = self.order_factory.stop_market(self.iid, OrderSide.SELL, position.quantity,
-                                              Price.from_str(f"{trigger:.1f}"), reduce_only=True)
+        if self.limited:
+            stop = self.order_factory.stop_limit(self.iid, OrderSide.SELL, position.quantity,
+                                                 price=Price.from_str(f"{trigger * 0.99 // 0.1 * 0.1:.1f}"),
+                                                 trigger_price=Price.from_str(f"{trigger:.1f}"), reduce_only=True)
+        else:
+            stop = self.order_factory.stop_market(self.iid, OrderSide.SELL, position.quantity,
+                                                  Price.from_str(f"{trigger:.1f}"), reduce_only=True)
         self.submit_order(stop, position_id=position.id)
 
     def on_position_closed(self, event):

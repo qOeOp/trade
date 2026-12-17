@@ -47,7 +47,8 @@ class RestoredCacheTests(unittest.TestCase):
         stop_order = SimpleNamespace(client_order_id=ClientOrderId("stop"), instrument_id=iid, side=OrderSide.SELL,
                                      order_type=OrderType.STOP_MARKET, is_reduce_only=True,
                                      status=OrderStatus.ACCEPTED, leaves_qty=Quantity.from_str("1"),
-                                     filled_qty=Quantity.from_str("0"), is_closed=False)
+                                     filled_qty=Quantity.from_str("0"), is_closed=False, venue_order_id="1",
+                                     venue_order_ids=["1"])
         other = SimpleNamespace(client_order_id=ClientOrderId("other"))
         links = {"entry": position.id, "stop": position.id, "other": PositionId("P-2")}
         cache = Mock()
@@ -60,6 +61,17 @@ class RestoredCacheTests(unittest.TestCase):
     def test_an_unfilled_stop_linked_to_its_position_covers_it(self):
         cache, position = self.restored()
         self.assertEqual(stop_quantity(Decimal(1), of_position(cache, position)), Decimal(1))
+
+    def test_an_accepted_stop_whose_venue_order_was_replaced_has_triggered(self):
+        """#5482: all rc7's Binance adapter shows of a trigger is the matching order's ID after the conditional's."""
+        for name, ids, matching in (("replaced", ["1", "2"], ()), ("its acceptance never heard", ["2"], {"2"})):
+            with self.subTest(name=name):
+                cache, position = self.restored()
+                stop_order = cache.orders_open.return_value[0]
+                stop_order.venue_order_ids, stop_order.venue_order_id = ids, ids[-1]
+                orders = of_position(cache, position, matching)
+                self.assertEqual(stop_quantity(Decimal(1), orders), 0)
+                self.assertEqual(filling(Decimal(1), orders), (Decimal(0), True))
 
     def test_order_rule_3_counts_the_restored_stop(self):
         cache, position = self.restored()
