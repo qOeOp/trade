@@ -702,7 +702,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     By default interpretations and search exposures are those after the current recommendation, with the
     count of earlier ones in `earlier`, and both the read-time facts of their subjects (`facts` in each judgment)
     and `facts` (candidate list, research status) are left out; `full`
-    gives every current judgment and the facts. A subject carries no null key. `current_image` is the main image's digest reference, as given;
+    gives every current judgment, the facts and a closed line's summary. A subject carries no null key. `current_image` is the main image's digest reference, as given;
     `runs_behind_image` lists the line's passed runs that have not reached it (null without it)."""
     profile = db.profile(ledger)
     with db.read_as_of(profile, at) as pinned:
@@ -731,6 +731,8 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                     "facts": _facts(profile, commit) if full else None,
                     "next_actions": [step]}
         record = lines.read_line(pinned, line)  # LINE_UNKNOWN for a line that does not exist
+        if not full:  # a closing summary tells the holdout, which lines opened in the same quarter share
+            record["summary"] = None
         line_id = record["line_id"]
         on_line = lines.line_trials(pinned, line_id)
         in_force = line_targets.targets_for(pinned, line_id)

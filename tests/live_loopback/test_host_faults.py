@@ -17,7 +17,7 @@ class HostFaultTests(unittest.TestCase):
             self.assertIn("LIVE_JOURNAL_UNAVAILABLE", run.log())
             data = (run.output / "events.jsonl").read_bytes()
             self.assertEqual(len(data), 6000)
-            self.assertFalse(data.endswith(b"\n"))  # live.state.events refuses it: kept for reconciliation
+            self.assertFalse(data.endswith(b"\n"))  # the control says unresolved and a reconcile sets it aside (test_cut_journal)
             self.assertFalse(any(f'"event": "{end}"'.encode() in data for end in ("clean_stop", "unresolved")))
             self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (0, []))
 

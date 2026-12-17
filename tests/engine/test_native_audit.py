@@ -17,6 +17,7 @@ import pandas as pd
 
 from engine import audit_prices
 from engine.audit import audit, audit_main, event_report_findings, live_fill_changes, uncovered_intervals
+from engine.protection import LIVE_DETECTION_NS
 from engine.protection import ALLOWANCE_NS as BAR_NS
 from tests.engine.helpers import write_csv
 
@@ -791,6 +792,63 @@ class UncoveredIntervalTests(unittest.TestCase):
         covered = entry + placed("x", 0, "BUY", "TRAILING_STOP_MARKET", "1", True) + placed(
             "y", 0, "BUY", "STOP_LIMIT", "1", True)
         self.assertEqual(uncovered_intervals(covered, 2 * BAR_NS), [])
+
+    def test_a_triggered_stop_protects_while_it_fills_every_minute(self):
+        """#5474 (trial 1482): a STOP_LIMIT that closed the position over three thin minutes refused the whole run."""
+        def closing(*minutes, quantity="4", left=()):
+            return [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),
+                    *placed("stop", 0, "SELL", "STOP_LIMIT", quantity, True), event("OrderTriggered", "stop", BAR_NS),
+                    *(filled("stop", minute * BAR_NS, "SELL", "1") for minute in minutes), *left]
+        self.assertEqual(uncovered_intervals(closing(1, 2, 3, 4), 9 * BAR_NS), [], "closed, never a minute without a fill")
+        interval, = uncovered_intervals(closing(1, 2, 4, 5), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["end_ns"], interval["position_quantity"],
+                          interval["ended_stop_order_ids"]), (2 * BAR_NS, 4 * BAR_NS, "2", ["stop"]), "one minute without")
+        interval, = uncovered_intervals(closing(), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["open_at_end"]), (BAR_NS, True), "triggered, nothing filled")
+        interval, = uncovered_intervals(closing(1, 2, left=[event("OrderCanceled", "stop", 2 * BAR_NS + 1)]), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["position_quantity"]), (2 * BAR_NS, "2"), "canceled while closing")
+        interval, = uncovered_intervals(closing(1, 2, 3, quantity="3"), 9 * BAR_NS)
+        self.assertEqual((interval["start_ns"], interval["stop_quantity"]), (0, "3"), "a stop smaller than the position")
+
+    def test_a_live_clock_waits_for_the_next_bar_only_while_a_stop_closes(self):
+        """Paper's seal: fills are stamped as their bars arrive, a little over a minute apart."""
+        late = BAR_NS + 150_000_000
+        def closing(*left):
+            return [*placed("entry", 0, "BUY", "MARKET", "3", False), filled("entry", 0, "BUY", "3"),
+                    *placed("stop", 0, "SELL", "STOP_LIMIT", "3", True), event("OrderTriggered", "stop", BAR_NS),
+                    filled("stop", BAR_NS, "SELL", "1"), *left]
+        for margin, found in ((0, 2), (LIVE_DETECTION_NS, 0)):
+            events = closing(filled("stop", BAR_NS + late, "SELL", "1"), filled("stop", BAR_NS + 2 * late, "SELL", "1"))
+            self.assertEqual(len(uncovered_intervals(events, 9 * BAR_NS, margin)), found)
+        for name, events in (("no more fill", closing()), ("canceled", closing(event("OrderCanceled", "stop", BAR_NS + 1)))):
+            with self.subTest(name=name):
+                self.assertEqual(len(uncovered_intervals(events, 3 * BAR_NS, LIVE_DETECTION_NS)), 1)
+        self.assertEqual(len(uncovered_intervals(closing(event("OrderCanceled", "stop", BAR_NS + 1)), BAR_NS + late,
+                                                 LIVE_DETECTION_NS)), 1, "no stop is closing: no margin")
+        naked = [*placed("entry", 0, "BUY", "MARKET", "1", False), filled("entry", 0, "BUY", "1"),
+                 *placed("stop", BAR_NS + 1, "SELL", "STOP_LIMIT", "1", True), event("OrderTriggered", "stop", BAR_NS + 1),
+                 filled("stop", BAR_NS + 2, "SELL", "1")]
+        self.assertEqual(len(uncovered_intervals(naked, 9 * BAR_NS, LIVE_DETECTION_NS)), 1, "late before any stop closed")
+
+    def test_two_stops_of_one_position_protect_by_either_fill(self):
+        events = [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),
+                  *placed("a", 0, "SELL", "STOP_LIMIT", "1", True), *placed("b", 0, "SELL", "STOP_LIMIT", "3", True),
+                  event("OrderTriggered", "a", BAR_NS), event("OrderTriggered", "b", BAR_NS),
+                  filled("a", 2 * BAR_NS, "SELL", "1"), filled("b", 3 * BAR_NS, "SELL", "3")]
+        self.assertEqual(uncovered_intervals(events, 9 * BAR_NS), [], "the first stop's last fill counts")
+
+    def test_a_filling_stop_never_hides_another_position(self):
+        """A resting stop names no position, so with two positions on a side no fill starts the interval again."""
+        for name, second in (("no stop", []), ("its own stop does not fill", [
+                *placed("y-stop", 0, "SELL", "STOP_LIMIT", "2", True), event("OrderTriggered", "y-stop", BAR_NS)])):
+            with self.subTest(name=name):
+                events = [*placed("x", 0, "BUY", "MARKET", "4", False), filled("x", 0, "BUY", "4", "X"),
+                          *placed("x-stop", 0, "SELL", "STOP_LIMIT", "9", True), event("OrderTriggered", "x-stop", BAR_NS),
+                          *placed("y", BAR_NS, "BUY", "MARKET", "2", False), filled("y", BAR_NS, "BUY", "2", "Y"), *second,
+                          *(filled("x-stop", minute * BAR_NS, "SELL", "1", "X") for minute in (1, 2, 3))]
+                events.sort(key=lambda found: found["ts_event"])
+                interval, = uncovered_intervals(events, 3 * BAR_NS)
+                self.assertEqual((interval["start_ns"], interval["open_at_end"]), (BAR_NS, True))
 
     def test_growth_beyond_the_stop_and_a_shrunk_stop_are_uncovered(self):
         base = [*placed("entry", 0, "BUY", "LIMIT", "2", False), filled("entry", 0, "BUY", "1"),

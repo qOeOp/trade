@@ -77,7 +77,7 @@ FINDINGS: dict[str, str] = {
     "EVENT_ORDER_STATE_MISMATCH": "The event history's status, quantity, filled quantity, side or type differs from "
                                   "the orders report.",
     "EVENT_FILL_MISMATCH": "The event history's fills differ from the fills report.",
-    "UNPROTECTED_POSITION": "A position exceeded its working reduce-only stops for longer than one execution bar.",
+    "UNPROTECTED_POSITION": "A position exceeded its working stops for longer than one execution bar without a closing stop's fill.",
     "LIFECYCLE_NATIVE_COUNT_INVALID": "A native lifecycle count is not a nonnegative integer, or an instance repeats.",
     "LIFECYCLE_BUNDLE_MISSING": "Native lifecycle events exist but the inputs name no lifecycle bundle.",
     "LIFECYCLE_COVERAGE_MISMATCH": "The coverage receipt's format, window or market day differs from the summary.",
@@ -342,9 +342,8 @@ def event_report_findings(events: list[dict], orders: list[dict], fills: list[di
 
 
 class EventPayloadInvalid(ValueError):
-    """EVENT_PAYLOAD_INVALID: the order event history cannot be replayed (an unknown event type, a
-    non-positive quantity, an invalid side or an order without its initialization); engine.protection
-    records it as REPORT_PAYLOAD_INVALID."""
+    """EVENT_PAYLOAD_INVALID: the order event history cannot be replayed (an unknown event type, a non-positive quantity,
+    an invalid side or an order without its initialization); engine.protection records it as REPORT_PAYLOAD_INVALID."""
 
     def __init__(self, detail: str):
         super().__init__(f"EVENT_PAYLOAD_INVALID: {detail}")
@@ -357,27 +356,24 @@ def _positive(value: str, what: str) -> Decimal:
     return quantity
 
 
-def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
-    """engine.uncovered_intervals: intervals longer than one bar in which a strategy's positions on one side of a
-    contract exceed the working reduce-only stops that close that side.
+def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) -> list[dict]:
+    """engine.uncovered_intervals: intervals longer than one bar (and `bar_delay_ns` while a stop closes the side, as Gaps)
+    in which a strategy's positions on one side of a contract exceed the working reduce-only stops that close that side.
 
-    Positions are HEDGING, several to a contract (engine.order_rules). Native order events name a fill's position
-    but not a resting stop's, so positions and stops are summed per (strategy, contract, side); order rule 3 keeps
-    one position's stops within its quantity, so a covered side covers each of its positions (engine.protection).
-    Events are applied one timestamp at a time and the state is read after each timestamp, so nothing depends on
-    the order of different orders' events within one nanosecond. Each order's native status is rebuilt from its
-    events and coverage is engine.protection's: a stop covers its unfilled quantity while ACCEPTED, from its
-    acceptance until it is triggered, filled or ends. The open positions of each side and the orders of each
-    contract that may cover a stop are kept as indexes, so a timestamp reads only its own sides' live state.
+    Positions are HEDGING, several to a contract (engine.order_rules). Native order events name a fill's position but not
+    a resting stop's, so positions and stops are summed per (strategy, contract, side); order rule 3 keeps one position's
+    stops within its quantity, so a covered side covers each of its positions (engine.protection). Events are applied one
+    timestamp at a time and the state is read after each, so nothing depends on the order of different orders' events
+    within one nanosecond. Each order's native status is rebuilt from its events and coverage is engine.protection's: a
+    stop covers its unfilled quantity while ACCEPTED, and once one is triggered each stop fill of a side's only position
+    starts the interval again (filling). Indexes keep a timestamp to its own sides' live state.
     """
     Side = tuple[str, str, str]  # strategy, contract, LONG or SHORT
     held_by: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> its open quantity
     side_of: dict[str, Side] = {}  # position ID -> its side, from its first fill
     opened_by: defaultdict[str, list[str]] = defaultdict(list)  # position ID -> the orders filled into it
     open_on: defaultdict[Side, set[str]] = defaultdict(set)  # side -> its positions with an open quantity
-    # contract -> the orders that may cover a stop (a working reduce-only stop with an unfilled quantity), by
-    # initialization; the side each covers is chosen against the held quantity
-    resting: defaultdict[tuple[str, str], dict[str, int]] = defaultdict(dict)
+    resting: defaultdict[tuple[str, str], dict[str, int]] = defaultdict(dict)  # contract -> its stops that may yet fill
     previous_stops: defaultdict[Side, set[str]] = defaultdict(set)
     uncovered: dict[Side, dict] = {}
     orders: dict[str, dict] = {}
@@ -385,7 +381,7 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
 
     def close(scope, end, open_at_end=False):
         value = uncovered.pop(scope)
-        if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS:
+        if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS + (bar_delay_ns if value.pop("closing") else 0):
             intervals.append({**value, "end_ns": end, "open_at_end": open_at_end})
 
     timeline = defaultdict(list)
@@ -393,6 +389,7 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
         timeline[int(event["ts_event"])].append(event)
     for timestamp in sorted(timeline):
         touched: set[Side] = set()
+        stopped: list[list[str]] = []  # the positions a stop filled into now, each as a side's only one (open_ids)
         for event in timeline[timestamp]:
             kind, identity = event["type"], event["client_order_id"]
             if kind == "OrderInitialized":
@@ -432,6 +429,8 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                     opened_by[position_id].append(identity)
                 quantity = _positive(event["last_qty"], f"a fill of {identity}")
                 order["filled"] += quantity
+                if order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES:
+                    stopped.append([position_id])
                 order["status"] = "FILLED" if order["filled"] >= order["quantity"] else "PARTIALLY_FILLED"
                 opening = (side_of[position_id][2] == "LONG") == (event["order_side"] == "BUY")
                 held_by[position_id] += quantity if opening else -quantity
@@ -445,21 +444,22 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                 order["status"] = ENDING_EVENTS[kind]
             elif kind not in PASSIVE_EVENTS | {"OrderInitialized"}:
                 raise EventPayloadInvalid(f"unknown native order event type {kind}")
-            if (order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES and order["status"] == "ACCEPTED"
-                    and order["quantity"] - order["filled"] > 0):
+            resting[order["scope"]].pop(identity, None)
+            if (order["reduce_only"] and order["type"] in stop_coverage.STOP_TYPES
+                    and order["status"] in ("ACCEPTED", *stop_coverage.TRIGGERED) and order["quantity"] - order["filled"] > 0):
                 resting[order["scope"]][identity] = order["number"]
-            else:
-                resting[order["scope"]].pop(identity, None)
         for scope in sorted(touched):
             open_ids = sorted(open_on[scope])
-            quantity = sum((held_by[found] for found in open_ids), Decimal(0))
-            held = quantity if scope[2] == "LONG" else -quantity
-            stops = {identity: covering for identity in sorted(resting[scope[:2]], key=resting[scope[:2]].__getitem__)
-                     if (order := orders[identity]) and (covering := stop_coverage.stop_quantity(held, [
-                         stop_coverage.Order(order["side"], order["type"], order["reduce_only"], order["status"],
-                                             order["quantity"] - order["filled"])]))}
+            held = sum((held_by[found] for found in open_ids), Decimal(0)) * (1 if scope[2] == "LONG" else -1)
+            closing = {identity: stop_coverage.Order(order["side"], order["type"], order["reduce_only"], order["status"],
+                                                     order["quantity"] - order["filled"])
+                       for identity in sorted(resting[scope[:2]], key=resting[scope[:2]].__getitem__) if (order := orders[identity])}
+            stops = {found: covering for found, stop in closing.items() if (covering := stop_coverage.stop_quantity(held, [stop]))}
             covered = sum(stops.values(), Decimal(0))
             if held and covered < abs(held):
+                single = len(open_ids) == 1 and stop_coverage.filling(held, closing.values())[1]
+                if scope in uncovered and single and open_ids in stopped:
+                    close(scope, timestamp)
                 if scope not in uncovered:
                     uncovered[scope] = {
                         "strategy_id": scope[0], "instrument_id": scope[1], "side": scope[2],
@@ -467,15 +467,16 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                         "position_quantity": str(abs(held)), "stop_quantity": str(covered),
                         "position_order_ids": [order_id for found in open_ids for order_id in opened_by[found]],
                         "ended_stop_order_ids": sorted(previous_stops[scope] - set(stops))}
-                elif abs(held) > Decimal(uncovered[scope]["position_quantity"]):
-                    uncovered[scope]["position_quantity"] = str(abs(held))
-            elif scope in uncovered:
+                gap = uncovered[scope]
+                gap["position_quantity"] = str(max(Decimal(gap["position_quantity"]), abs(held)))
+                gap["closing"] = single and (gap.get("closing") or timestamp - gap["start_ns"] <= stop_coverage.ALLOWANCE_NS)
+                continue
+            if scope in uncovered:
                 close(scope, timestamp)
             previous_stops[scope] = set(stops)
     for scope in sorted(uncovered):
         close(scope, end_ns, open_at_end=True)
-    return sorted(intervals, key=lambda value: (value["instrument_id"], value["strategy_id"], value["side"],
-                                                value["start_ns"]))
+    return sorted(intervals, key=lambda value: [value[key] for key in ("instrument_id", "strategy_id", "side", "start_ns")])
 
 
 def protection(events: list[dict], orders: list[dict], fills: list[dict], summary: dict) -> tuple[list[str], dict]:
@@ -483,12 +484,11 @@ def protection(events: list[dict], orders: list[dict], fills: list[dict], summar
     venue_cancels: list[int] | None = [] if summary.get("clock") == "live" else None
     findings = event_report_findings(events, orders, fills, venue_cancels)
     try:
-        intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value)
+        intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value,
+                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS)
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-        # REPORT_PAYLOAD_INVALID, as generic_audit records it, but here: the reconciliation findings above
-        # and the audit's remaining checks stay.
-        findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: "
-                                                          f"{type(exc).__name__}: {exc}"))
+        # Recorded here, not by generic_audit: the reconciliation findings above and the remaining checks stay.
+        findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: {type(exc).__name__}: {exc}"))
         intervals = []
     for value in intervals:
         findings.append(finding(
@@ -775,7 +775,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
             "coverage_limits": ["No strategy signal or target geometry reconstruction",
                                 "Entry membership uses trusted input receipts and native reduce-only flags, not net-position inference",
                                 "Protection is the unfilled quantity of accepted reduce-only stop orders on the "
-                                "closing side; a stop's trigger is held only to the account balance",
+                                "closing side, or a triggered one's fill each bar; a trigger is held only to the account balance",
                                 "Events of one nanosecond are applied together; an uncovered interval of at most "
                                 "one one-minute execution bar is allowed",
                                 "Funding uses native reported adjustments; no rate-based settlement recalculation",

@@ -233,7 +233,7 @@ class HubTests(unittest.TestCase):
         self.product.listed = [{"name": "current", "closed": False}]
         self.hub.join(serve.Client("asked", None, None))
         self.hub.refresh(wait=True)
-        until(lambda: len(self.product.drawn) == 2)
+        until(lambda: len(self.hub.views) == 2)
         self.assertEqual([key.line for key in self.hub.views], ["asked", "current"])
 
     def test_a_line_a_page_asks_for_after_the_head_moves_is_drawn_before_the_open_lines(self):
@@ -846,6 +846,13 @@ class HttpTests(unittest.TestCase):
             self.assertEqual((response.status, json.loads(response.read())["contracts"][0]["symbol"]), (200, "BTCUSDT"))
         yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
         self.assertEqual(self.hub.product.read_local, [yesterday])
+
+    def test_the_history_page_is_the_users_view_so_it_reads_the_holdout(self):
+        product = serve.Product.__new__(serve.Product)
+        product.ledger, product.market = "research", None
+        with mock.patch.object(serve.Product, "run", return_value={}) as run:
+            product.history("a" * 32, b"")
+        self.assertEqual(run.call_args.args[:3], ("research", "history", "--holdout"))
 
     def test_the_market_directory_contracts_are_market_coverage_data_bounds_of_the_day_s_members(self):
         product = serve.Product.__new__(serve.Product)

@@ -527,6 +527,7 @@ def tick(host: DockerHost, notices: Notices) -> bool:
     finally:
         notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,
                       lambda: new_line(github, revision(host.disk_route())))
+        notices.space(host.config.data, host.state)
         notices.drifted(lambda: drift(host, github, release.followed.present if release else None))
         notices.send()
 

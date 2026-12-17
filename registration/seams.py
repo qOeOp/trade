@@ -39,6 +39,12 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) ->
     return image.inspect_runtime({key: identity[key] for key in IDENTITY_FIELDS}, argv, mounts)
 
 
+def _probe_runtime(identity: dict, argv: list[str]) -> dict:
+    """The probe report for container arguments that mount nothing (no --universe or --lifecycle-bundle)."""
+    from runtime import image
+    return image.inspect_runtime({key: identity[key] for key in IDENTITY_FIELDS}, argv)
+
+
 def _declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
     from runtime import image
     return image.declared_warmup({key: identity[key] for key in IDENTITY_FIELDS}, source, entry_class)
@@ -165,6 +171,7 @@ def coverage(market, market_day: str) -> dict:
 class Seams:
     resolve_runtime: Callable[[str | None], dict]
     inspect_runtime: Callable[[dict, list[str], Mapping], dict]
+    probe_runtime: Callable[[dict, list[str]], dict]
     declared_warmup: Callable[[dict, bytes, str], dict[str, int]]
     require_ci_build: Callable[[dict, dict], str]
     require_main_build: Callable[[dict, dict], str]
@@ -176,8 +183,8 @@ class Seams:
     qualification_assess: Callable[..., dict] | None
 
 
-DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, declared_warmup=_declared_warmup,
-                require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
+DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, probe_runtime=_probe_runtime,
+                declared_warmup=_declared_warmup, require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
                 market=Market, qualification_require=None, qualification_assess=None)
 current = DEFAULT
 

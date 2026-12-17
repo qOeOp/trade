@@ -1796,6 +1796,7 @@ class SettledHost:
     def __init__(self, state: Path):
         image, service = TARGET["image"], TARGET["service"]
         self.state = state
+        self.config = release.Config(state=state, data=state / "unread")  # no disk of this machine is judged
         self.containers = {WEB + A: [True, A, image], PAPER + A: [True, A, service],
                            LIVE + A: [True, A, service], WEB + D: [False, D, image], LIVE + D: [False, D, service]}
         self.services = {}

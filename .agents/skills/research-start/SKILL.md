@@ -65,7 +65,7 @@ select`); its development period follows from the date and the start's contracts
   stopped line stays open. First run its closing history
   test (`line history`, rerun to resume): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
-  LINE` and `research state --line LINE --full`, write the summary as `line close --help`
+  LINE --holdout` and `research state --line LINE --full`, write the summary as `line close --help`
   describes, and run `line close`. When the user then picks a candidate, never offer one the
   closing history test falsified.
 

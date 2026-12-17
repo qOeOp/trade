@@ -258,6 +258,37 @@ class Attribution(unittest.TestCase):
         group = result["groups"][0]
         self.assertEqual((group["cause"], group["evidence"]["unknown_bars"]), ("late_bar", 1))
 
+    def test_a_fast_host_clock_hides_no_look_ahead_suspect(self):
+        """#5460: read as late bars, a clock 2.1 s ahead explained an entry only the replay had. The side connection's
+        rows tell the clock's lead from a source whose bars come late, which stays a cause."""
+        second = 10**9
+
+        def judged(lead, delay, count=40, written=True):
+            """The suspect and the late bars when the clock is `lead`(bar) ahead and the source's bars come `delay` late."""
+            rows = [{"kind": "bar", **bar(at), "ts_init": close_of(at) + 10**6 + lead(at) + delay} for at in range(count)]
+            rows += [{"kind": "kline_events", "wall_ns": close_of(at) + 10**6 + lead(at) + second if written else None,
+                      **kline_events.lines([(BTC, close_of(at), sent(at, 0)["event_ns"])])[0]} for at in range(count)]
+            run = comparison.run_record(rows)
+            item = comparison.bars(run["bars"], {"BTCUSDT": archived(count)}, START, START + count * MINUTE,
+                                   run["kline_events"], clock=run["clock"])["BTCUSDT"]
+            entry = {"instrument": BTC, "class": "replay_only", "stage": "decision", "at_ns": close_of(0),
+                     "orders": [{"run": None, "replay": {"init_ns": close_of(0), "fill": None}}]}
+            (group,) = comparison.attribute([entry], {"BTCUSDT": item | {"late_aggregate": []}}, {}, {}, START,
+                                            START + count * MINUTE)
+            return group["cause"], group["look_ahead_suspect"], len(item["late"])
+
+        transit = 50 * 10**6
+        for lead in (21 * second // 10, 5 * second, 3600 * second):
+            for count in (3, 10, 40):
+                with self.subTest(lead=lead, count=count):
+                    self.assertEqual(judged(lambda at, lead=lead: lead, transit, count), ("unexplained", True, 0))
+        self.assertEqual(judged(lambda at: 0, 5 * second), ("late_bar", False, 40), "a slow source, its clock right")
+        self.assertEqual(judged(lambda at: 0, 2 * second + 1), ("late_bar", False, 40), "a right clock moves no threshold")
+        self.assertEqual(judged(lambda at: 5 * second, 5 * second), ("late_bar", False, 40), "both")
+        self.assertEqual(judged(lambda at: 0, 5 * second, written=False), ("late_bar", False, 40))
+        self.assertEqual(judged(lambda at: 3 * second if at < 60 else 0, transit, 120)[2], 30,
+                         "a clock set right: only the half hour before it is still read as late")
+
     def test_a_kline_the_source_received_late_explains_a_difference(self):
         """Re-judge C-142 (doctor 20261114-30): a kline longer than a minute can reach the source late while the
         one-minute bars arrive on time. The run records a late_aggregate row (engine.realtime); the comparison derives

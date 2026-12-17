@@ -125,6 +125,10 @@ class Sending(Base):
         super().setUp()
         notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(42)]))
         self.facts = []
+        notify._TROUBLES.clear()
+        self.unwatched = patch.object(notify, "watch")  # the runs of most tests write no minutes for hours
+        self.unwatched.start()
+        self.addCleanup(patch.stopall)
         collect = patch.object(notify, "collect", side_effect=lambda config, skip: [
             fact for fact in self.facts if fact["run_id"] not in skip])
         collect.start()
@@ -217,6 +221,29 @@ class Sending(Base):
                       self.logged[-1])
         self.assertFalse(any('"' in line or "run-a:" in line for line in self.logged), self.logged)
         self.assertNotIn(TOKEN, "".join(self.logged))
+
+    def test_a_control_that_cannot_save_what_it_sent_sends_each_message_once(self):
+        """#5458: with the disk full, the first message was sent again every pass and the later ones never."""
+        self.tick(DAY + HOUR)
+        self.facts = [run("run-a", "unresolved"), run("run-b", "unresolved")]
+        texts = []
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            for second in range(10, 60, 10):
+                texts += self.tick(DAY + HOUR + second * 10**9).texts()
+        texts += self.tick(DAY + HOUR + 60 * 10**9).texts()
+        self.assertEqual([text[:14] for text in texts], ["Live run run-a", "Live run run-b"])
+        self.assertEqual(len([key for key in self.record()["done"] if ":unresolved:" in key]), 2, "saved once it can be")
+
+    def test_what_a_removed_chat_was_sent_unsaved_gives_a_new_chat_no_history(self):
+        self.tick(DAY + HOUR)
+        self.facts = [run(daily_fills={"2026-11-09": 1})]
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            for second in range(3):
+                self.tick(DAY + 25 * HOUR + second * 10**10)  # the start, then the daily summary
+        self.assertTrue(any(key.startswith(notify.DAILY) for key in notify._UNSAVED))
+        notify.execute(self.config, "notify_remove", {})
+        notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(43)]))
+        self.assertEqual(self.tick(DAY + 26 * HOUR).texts(), [])
 
     def test_daily_summary_comes_once_at_the_first_tick_of_the_utc_day_with_the_previous_days_fills(self):
         self.facts = [run(account={"usdt_wallet": "100.5", "observed_ns": str(DAY - HOUR)},
@@ -371,6 +398,50 @@ class Sending(Base):
         self.assertIn("no longer started again automatically", texts[4])
         self.assertIn("closes its positions and is then over", texts[5])
 
+    def test_a_run_left_without_its_strategy_is_told_once_when_that_lasts(self):
+        """#5455, #5456: damaged records, a restart refused every pass and a stuck runner each left a position with
+        nothing managing it and sent nothing."""
+        self.unwatched.stop()
+        minute = 60 * 10**9
+        damaged = [{"source": "native", "state": "invalid"}, {"source": "custody", "state": "complete"}]
+        held, quiet = {"archived": False, "released": False}, [[str(DAY), "1"]]
+        cases = (("unreadable", run(state_=None, evidence=damaged, custody=held), "out/events.jsonl is damaged"),
+                 ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
+                 ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
+                  "could not be looked up in Docker"),
+                 ("quiet", run(minute_results=quiet), "no minute result"), ("quiet", run(), "no minute result"))
+        for kind, fact, said in cases:
+            with self.subTest(kind=kind, fact=fact["host"]):
+                notify._TROUBLES.clear()
+                (self.root / "notify" / "state.json").unlink(missing_ok=True)
+                self.facts = []
+                self.tick(DAY)
+                self.facts = [fact]
+                start, sent = DAY + HOUR, []
+                for at in (0, 1, 2, 9, 10, 11, 60):
+                    call = Telegram()
+                    notify.tick(self.config, call=call, now=start + at * minute, refusal=lambda _: "LIVE_KEY_UNVERIFIED")
+                    sent += [(at, text) for text in call.texts() if "started." not in text]
+                self.assertEqual([at for at, _ in sent], [1 if kind == "unreadable" else 10])
+                self.assertIn(said, sent[0][1])
+
+    def test_a_passing_trouble_and_a_run_the_control_or_user_already_ended_are_not_told(self):
+        self.unwatched.stop()
+        minute = 60 * 10**9
+        self.tick(DAY)
+        limited = [{"event": "restart_limited", "observed_ns": "5"}]
+        damaged = [{"source": "native", "state": "invalid"}]
+        for at in range(40):
+            now = DAY + HOUR + at * minute
+            self.facts = [run("a", "interrupted" if at % 10 else "running", minute_results=[[str(now), "1"]]),
+                          run("b", "interrupted", restarts=limited), run("c", minute_results=[[str(now - 2 * minute), None]]),
+                          run("d", None, evidence=damaged, custody={"released": True, "archived": True}),
+                          run("e", "running", "reconcile"),
+                          run("f", restarts=[{"event": "resuming", "held": True, "observed_ns": "7"},
+                                             {"event": "held_covered", "observed_ns": "8"}])]
+            texts = self.tick(now).texts()
+            self.assertEqual([text for text in texts if " over ten minutes" in text or "damaged" in text], [])
+
     def test_a_held_start_says_what_its_reads_show_of_the_stops_at_binance(self):
         """20261114-24: a passed and a failed check are different messages, and a position with no stop says so."""
         bare = {"symbol": "BTCUSDT", "side": "LONG", "position": "0.002", "stops": "0"}
@@ -418,7 +489,7 @@ class Sending(Base):
     def test_the_daily_comparison_reports_unexplained_decisions_the_week_and_repeated_failures(self):
         done = {"day": "2026-11-08", "state": "done", "unexplained_count": 2, "unexplained_week": 3,
                 "unexplained": [{"at": "2026-11-08T03:00:00Z", "at_ns": 1, "class": "run_only"}],
-                "measures": {"groups": 9, "entries_unfilled": 1, "partial_fills": 0, "adverse_slippage_bps": 2.25,
+                "measures": {"groups": 9, "entries_unfilled": 1, "partial_fills": 0, "fills_paired": 7, "adverse_slippage_bps": 2.25,
                              "fees": {"difference": "0.01"}, "equity_change": {"difference": "-0.4"},
                              "holds": {"held": 2, "held_ns_median": 4 * 10**9, "held_ns_p90": 31 * 10**9}}}
         sent = [(key, text) for key, text in notify.messages(run(compare=done)) if ":compare" in key]
@@ -426,8 +497,12 @@ class Sending(Base):
         self.assertIn("2 of its decisions differ from the replay's with no known cause (the first at "
                       "2026-11-08T03:00:00Z)", sent[0][1])
         self.assertIn("9 decisions, 3 unexplained; entries the replay filled and Live did not: 1; partial fills: 0; "
-                      "mean adverse slippage: 2.2 bps; fees Live less replay: 0.01 USDT; equity change Live less "
+                      "mean adverse slippage: 2.2 bps over 7 fills sent alike; fees Live less replay: 0.01 USDT; equity change Live less "
                       "replay: -0.4 USDT; held entries: 2 (median 4 s, p90 31 s)", sent[1][1])
+        for slippage, told in ((2.25, "2.2 bps over 7 fills sent alike"), (None, "none sent alike")):
+            apart = {**done, "measures": {**done["measures"], "fills_apart": 2, "adverse_slippage_bps": slippage}}
+            self.assertIn(f"mean adverse slippage: {told} (2 left out: sent at another time or as another type); fees",
+                          [text for key, text in notify.messages(run(compare=apart)) if "compare-week" in key][0])
         weekday = {**done, "day": "2026-11-09", "unexplained_count": 0}
         self.assertEqual([key for key, _ in notify.messages(run(compare=weekday)) if ":compare" in key], [])
         for failures, expected in ((1, []), (2, ["run-a:compare-failed:2026-11-09"])):

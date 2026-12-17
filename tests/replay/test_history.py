@@ -22,15 +22,15 @@ from unittest.mock import patch
 from cli import research_commands
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
-from registration import precheck
+from registration import precheck, seams as registration_seams
 from replay import entry, history, seams as replay_seams
 from report import graph, history as report_history, measures, runs, single, status
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
 from tests.registration.test_register import second_line
-from tests.ledger.dolt import market as line_market, source
-from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
+from tests.ledger.dolt import market as line_market, pinned, source
+from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared.errors import Refusal
@@ -465,6 +465,16 @@ class HistoryRunTests(unittest.TestCase):
                          (None, None, ["holdout", "targets"]),
                          "no whole veto year and the part year passed, so it is read in no summary; "
                          "no countable holdout to judge by, and the fixture line has no targets")
+        with patch.object(report_history, "research_history", lambda *_: {"lines": [read]}), \
+             patch.object(research_commands, "research_profile", lambda _: world.profile):
+            shown, whole = (research_commands.research_history(SimpleNamespace(
+                market=None, at=None, line=line, holdout=holdout))["lines"][0] for holdout in (False, True))
+        self.assertEqual(whole, read)
+        self.assertEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
+                         "another line of the quarter holds the rest out")
+        self.assertEqual(shown["rows"][0]["summary"], {"veto": row["summary"]["veto"], "holdout": None,
+                                                       "meets_targets": None, "judged_on": None, "missing": None})
+        self.assertEqual((shown["discount"], shown["withheld"]), (None, ["holdout"]))
         self.assertEqual(undecided(), [f"{line}: {item}" for item in row["summary"]["missing"]],
                          "a candidate is refused while the verdict lacks a reading")
 
@@ -488,6 +498,8 @@ class HistoryRunTests(unittest.TestCase):
         with patch.object(report_history, "market_days", return_value=days):
             closed = research_commands.line_close(profile, line, b"summary", {})
         self.assertFalse(closed["replayed"])
+        self.assertEqual([status.research_state(world.profile, line, full=full)["line"]["summary"] for full in (False, True)],
+                         [None, "summary"], "a closing summary tells the holdout: read only when asked for")
         self.assertEqual(closed["backup"]["ledger_commit"], closed["ledger_commit"], "U2: closing syncs the backup")
         self.assertEqual(admin.backup_head(admin.backup_path(profile)), closed["ledger_commit"])
         self.assertEqual(refused(history.run_history, world.profile, world.market, MARKET_DAY, line).code, "LINE_ENDED")
@@ -497,6 +509,14 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual([item["trial_id"] for item in status.research_runs(world.profile, line=line)["runs"]],
                          [passed["trial_id"]])
         self.assertEqual(status.research_status(world.profile, line=line)["research_attempts"], 1)
+
+        with pinned(date(2026, 1, 1), date(2026, 2, 1)):
+            started = lines.select_line(world.conn, MARKET_DAY, ref, slug="started-from-it", reviews=precheck.review_records,
+                                        market=line_market(latest_complete_day=date(2026, 3, 31)))["line"]
+        shown = {name: {t["purpose"] for c in graph.research_graph(world.profile, name, comparisons=False, counts=False)
+                        ["candidates"] for t in c["trials"]} for name in (line, started)}
+        self.assertEqual(("history" in shown[line], "history" in shown[started]), (True, False),
+                         "the closing test stays on its own line's graph")
 
     def test_a_corrupt_captured_file_no_reading_uses_refuses_the_test(self):
         """The reading, and with it the Live gate (require_unfalsified), checks every captured byte of
@@ -1193,7 +1213,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
               patch.object(research_commands.profiles, "market", lambda _: world.market),
               patch.object(history, "engine_memory", self.memory(1))):
             again, code = research_commands.line_history(SimpleNamespace(market=None, market_day=MARKET_DAY,
-                                                                         line=line, limit=None))
+                                                                         line=line, limit=None, runtime=None))
         self.assertEqual((code, len(again["refused"])), (1, 3), "line history exits 1 while one refuses")
 
     def test_a_segment_every_source_fails_on_its_inputs_seals_each_run_and_the_line_closes(self):
@@ -1254,6 +1274,144 @@ class ConcurrentHistoryTests(unittest.TestCase):
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)
+
+    def images(self, **accounts) -> dict[str, str]:
+        """Runtime images by name, `own` the one runs are on by default, each giving its `accounts` keys in place of
+        the stand-in's; returns their references."""
+        own = dict(replay_world.IDENTITY)
+        found = {name: own if name == "own" else {
+            **own, "image_digest": f"sha256:{index:064x}",
+            "image_ref": own["image_ref"].rsplit("@", 1)[0] + f"@sha256:{index:064x}"}
+            for index, name in enumerate(accounts)}
+        by_ref = {identity["image_ref"]: name for name, identity in found.items()}
+
+        def inspect(identity, argv, inputs):
+            shown = replay_world.windowed_stand_in(identity, argv, inputs)
+            effective = shown["effective_config"]
+            return {**shown, "effective_config": {**effective, "account": {
+                **effective["account"], **accounts[by_ref[identity["image_ref"]]]}}}
+        self.enterContext(registration_seams.use(
+            resolve_runtime=lambda ref: {**found[by_ref.get(ref, ref or "own")],
+                                         "build_revision": replay_world.BUILD_REVISION},
+            probe_runtime=lambda identity, argv: inspect(identity, argv, {
+                "symbols": argv[argv.index("--symbols") + 1:][:1], "root": "/inputs/market"}),
+            require_main_build=lambda identity, inspection: replay_world.BUILD_REVISION))
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", inspect))
+        return {name: identity["image_ref"] for name, identity in found.items()}
+
+    def moved_world(self, name, own="DefaultFillModel", struck=True):
+        """(world, line, image references, run): a line whose candidates ran on `own`, the first segment of its test
+        invalid for the defect when `struck`."""
+        self.enterContext(patch.dict(ACCOUNT, {"bar_execution": True, "fill_model": own}))
+        world = ReplayWorld(name)
+        self.addCleanup(world.close)
+        refs = self.images(own={}, fixed={"fill_model": "MinuteFillModel"},
+                           later={"fill_model": "MinuteFillModel"}, defective={},
+                           other={"fill_model": "MinuteFillModel", "queue_position": "changed"})
+        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        registration, grid = registered_grid(world, ["first", "second"])
+        for daily in ([0.002, -0.001], [0.003, -0.001]):
+            world.scenario = {"returns": daily}
+            entry.run(world.profile, world.market, MARKET_DAY, grid.pop(0), None, RUNNER_ARGV, registration=registration)
+        line = world.line["line"]
+
+        def run(runtime=None, limit=None):
+            return history.run_history(world.profile, world.market, MARKET_DAY, line, limit, self.memory(1), runtime)
+        if struck:
+            world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
+                              "findings": ["FILL_ABOVE_BAR_VOLUME: order O-1 filled 2, bar volume 1"]}
+            self.assertEqual([item["status"] for item in run(limit=1)["ran"]], ["invalid"])
+        world.scenario = {"returns": [0.002, -0.001]}
+        return world, line, refs, run
+
+    def read(self, world, line):
+        return report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
+
+    def test_a_line_moves_whole_to_a_corrected_image(self):
+        """#5317 (owner 2026-12-17: 「按方案做」): every segment of every candidate, passed ones too, is replayed on the
+        corrected image, the earlier runs are superseded, and the line closes on the new ones alone."""
+        world, line, refs, run = self.moved_world("history-moved")
+        self.assertEqual(len(run()["ran"]), 5)
+        self.assertEqual([item["skipped"]["reason"] for item in run()["skipped"]], ["RERUN_UNCHANGED"],
+                         "the same image repeats the defect")
+        self.assertIsNone(self.read(world, line)["image"])
+        first = run("fixed", limit=1)["ran"]
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
+                         "HISTORY_INCOMPLETE")
+        part = self.read(world, line)
+        self.assertEqual(sorted(len(row["cells"]) for row in part["rows"]), [0, 1], "no reading of the earlier image")
+        rest = run()["ran"]  # without --runtime it resumes on the image it moved to
+        self.assertEqual(len(first + rest), 6, "the passed segments too; each run's own control is kept")
+        images = world.conn.rows_in("SELECT DISTINCT image_ref FROM trial WHERE trial_id IN ()",
+                                    [item["history_trial_id"] for item in first + rest])
+        self.assertEqual([ref for ref, in images], [refs["fixed"]])
+        whole = self.read(world, line)
+        self.assertEqual(whole["image"], refs["fixed"])
+        for row in whole["rows"]:
+            self.assertEqual([len(cell["superseded"]) for cell in row["cells"]], [1, 1, 1])
+            self.assertIs(row["control_reproduces"], True, "read from the control on the run's own image")
+            self.assertNotIn("control", row["summary"]["missing"])
+        self.assertEqual(run()["ran"], [])
+        self.assertEqual(lines.close_line(world.profile, line, b"summary", lambda _: days)["line"], line)
+
+    def test_a_moved_test_needs_both_controls(self):
+        world, line, _, run = self.moved_world("history-moved-controls")
+        done = run("fixed")["ran"]  # moved before any control ran: each run's own image still replays the period
+        self.assertEqual(sorted(item["segment"] for item in done).count("development on the run's own image"), 2)
+        self.assertEqual(len(done), 8)
+        (latest,) = world.conn.rows("SELECT MAX(trial_id) FROM trial WHERE purpose = 'history' AND image_ref = %s AND "
+                                    "trade_start = '2026-01-01'", (self.read(world, line)["image"],))[0]
+        trials = lines.history_trials
+
+        def failed(conn, line_id):
+            return [{**row, "status": "invalid"} if row["trial_id"] == latest else row for row in trials(conn, line_id)]
+        with patch.object(lines, "history_trials", failed):
+            rows = self.read(world, line)["rows"]
+        self.assertEqual(sorted("control" in row["summary"]["missing"] for row in rows), [False, True])
+
+    def test_a_move_is_refused_whole_before_any_trial(self):
+        """An image that cannot carry every candidate would leave the line half moved, with no way back: no trial."""
+        world, _, _, run = self.moved_world("history-move-refused")
+        self.assertEqual(refused(run, "other").code, "REPRODUCTION_CONFIG_DIFFERS", "another difference")
+        self.assertEqual(refused(run, "defective").code, "REPRODUCTION_CONFIG_DIFFERS", "the same defect")
+        with registration_seams.use(require_main_build=registration_seams.DEFAULT.require_main_build):
+            self.assertEqual(refused(run, "fixed").code, "RUNTIME_NOT_MAIN", "no image of this repository")
+        with patch.object(report_history, "candidates", lambda *_: ([], [])):
+            self.assertEqual(refused(run, "other").code, "REPRODUCTION_CONFIG_DIFFERS",
+                             "a participant left out today may return: every one is checked")
+        self.assertEqual(len(lines.history_trials(world.conn, world.line["line_id"])), 1, "the run before the move")
+
+    def test_a_line_moves_once(self):
+        world, line, refs, run = self.moved_world("history-moved-once")
+        planned = lines.history_plan
+
+        def behind(*args, **kwargs):
+            """Another `line history --runtime` moves the line once this one has checked and planned its own."""
+            found = planned(*args, **kwargs)
+            with patch.object(lines, "history_plan", planned):
+                run("fixed", limit=1)
+            return found
+        with patch.object(lines, "history_plan", behind):
+            late = run("later")
+        self.assertEqual({item["code"] for item in late["refused"]}, {"HISTORY_IMAGE_FIXED"}, "checked in the write")
+        self.assertEqual({row["image_ref"] for row in lines.history_trials(world.conn, world.line["line_id"])},
+                         {refs["fixed"], refs["own"]}, "the third image has no trial")
+        self.assertEqual(self.read(world, line)["image"], refs["fixed"])
+        self.assertEqual(refused(run, "later").code, "HISTORY_IMAGE_FIXED")
+        self.assertEqual(refused(run, "own").code, "HISTORY_IMAGE_FIXED")
+        self.assertEqual(len(run("fixed", limit=1)["ran"]), 1)
+
+    def test_a_line_without_the_defect_does_not_move(self):
+        _, _, _, run = self.moved_world("history-not-moved", own="MinuteFillModel")
+        self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED")
+
+    def test_a_test_that_read_whole_is_not_read_again(self):
+        """A move after a complete test with nothing the defect struck would be a second draw of a known verdict."""
+        _, _, _, run = self.moved_world("history-move-unstruck", struck=False)
+        self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED", "before any history run")
+        self.assertEqual({item["status"] for item in run()["ran"]}, {"passed"})
+        self.assertEqual(refused(run, "fixed").code, "HISTORY_IMAGE_UNNEEDED")
 
     def test_a_rerun_sealed_after_the_line_closed_is_refused(self):
         """#5299: `line close` lands while a rerun of an invalid segment is between its container and its seal; the
@@ -1321,7 +1479,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual((again["skipped"], [item["status"] for item in again["ran"]]), ([], ["passed"] * 6))
 
     def test_a_rerun_runs_when_anything_differs_or_the_run_did_not_settle(self):
-        run = {"trial": {"image_ref": "ghcr.io/x/y@sha256:" + "a" * 64}, "capture": {}}
+        run = "ghcr.io/x/y@sha256:" + "a" * 64
         replaced = {"export_sha256": "e" * 64, "image_digest": "sha256:" + "a" * 64,
                     "comparable_config_sha256": history.trials.comparable_config_sha256(config()),
                     "failure_reasons": [{"code": "AUDIT_FINDINGS", "message": "", "locator": "x"}]}
@@ -1329,7 +1487,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(history._unchanged(item, run, replaced, "e" * 64, config())["reason"], "RERUN_UNCHANGED")
         self.assertIsNone(history._unchanged(item, run, None, "e" * 64, config()), "no invalid run")
         self.assertIsNone(history._unchanged(item, run, replaced, "f" * 64, config()), "another export")
-        other = {**run, "trial": {"image_ref": "ghcr.io/x/y@sha256:" + "b" * 64}}
+        other = "ghcr.io/x/y@sha256:" + "b" * 64
         self.assertIsNone(history._unchanged(item, other, replaced, "e" * 64, config()), "another image")
         self.assertIsNone(history._unchanged(item, run, replaced, "e" * 64, {**config(), "execution_bar_minutes": 60}),
                           "another configuration")

@@ -215,7 +215,7 @@ requests may sign with it while signed reads here carry the venue's time: at mos
 How to write a candidate that runs in Live: `.agents/skills/research-round/references/strategy-authoring.md`, section
 Live. On every one-second observation of a `run`, each open position needs stop coverage (`engine.protection`, the
 audit's rule), read from the native cache because Binance Hedge orders carry no `reduceOnly` on the wire. Once a gap
-outlasts 90 seconds from when it opened (fills do not extend it), or when the check itself cannot run, the run is
+outlasts 90 seconds from when it opened (or from the last fill of a triggered stop that is closing the whole position), or when the check itself cannot run, the run is
 marked failed and takes the STOP path. A stop the native cache holds but the venue lost is found only by native
 reconciliation. A failed flat run keeps the account slot until `reconcile`. Before its first close the STOP path reads
 Binance once: a position Binance holds less of (its leg closed by hand, a liquidation or ADL outside the run) is
@@ -452,6 +452,12 @@ the paired control sends a message within about ten seconds of seeing the run un
 retained records and with no delivery guarantee: someone must still watch `status` for the whole of a real run and
 act at once. `stop_reason` and `live logs` say what happened.
 
+Four states leave a run without its strategy though it is not `unresolved`; each is told once by Telegram
+(`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
+they are). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
+pass (the message names the refusal, such as `LIVE_KEY_UNVERIFIED` after the host's address changed); or it is up and
+trading but has written no minute result. Check the position and its stop at Binance first.
+
 1. If `status` says `running`, stop it (Stop on the Live page, or `live stop`) and wait until it no longer does.
 2. At Binance, on the same account, close the position and cancel every open and conditional order, including the
    run's stops. Release needs the whole account flat: any other position or order keeps the slot.
@@ -461,6 +467,11 @@ act at once. `stop_reason` and `live logs` say what happened.
    `unresolved`: act at Binance and reconcile again.
 
 A run that is flat but failed (exit code 1) takes step 3 alone.
+
+A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved`
+too, and takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first
+moves that line to `out/events.jsonl.cut-<observed_ns of the start that left it>`, kept as evidence, and only a flat account releases the slot. A
+damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`).
 
 Use one fixed private root for the configured account. The local lock cannot exclude manual trading or
 another host. Keep its inputs, native cache, logs and lifecycle originals together; a dead container is

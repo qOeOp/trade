@@ -3,7 +3,7 @@
 The rule `RULE`: a trade whose buyer is the maker was a sell hitting the best bid, so its price is the
 best bid at that moment; a trade whose buyer is the taker lifted the best ask. Each side is carried
 forward until that side trades again. When the carried side has gone stale and crosses the fresh one,
-the stale side is pushed one price increment off the fresh side (counted, never silent); the increment is the
+the stale side is pushed one price increment off the fresh side; the increment is the
 day's own (`increment`), since a contract's increment changes over its history and its terms are observed only
 at import. Every state change is kept: thinning to per-second extremes was measured to move a liquidation to the
 second's adverse extreme up to a second late.
@@ -74,17 +74,16 @@ class State(aggtrades.State):
 
 
 def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: str,
-           readings: dict, *, raw: bool = False) -> Iterator[pa.RecordBatch]:
+           *, raw: bool = False) -> Iterator[pa.RecordBatch]:
     """The best bid/ask states of one day's aggTrades (agg_trade rows, batch by batch): (agg_trade_id, ts, bid, ask)
-    rows at every change, a batch of them per batch read, continuing `state` (updated in place once the day is read);
-    `readings` gets the day's. Refuses a sequence gap, a time reversal, a non-positive price, or, where a stale side
+    rows at every change, a batch of them per batch read, continuing `state` (updated in place once the day is read).
+    Refuses a sequence gap, a time reversal, a non-positive price, or, where a stale side
     is pushed, a price increment finer than the stored scale or one that would push the bid to zero or below (never
     clamped): once the day is read, the first of these in that order
     (a day held whole once took more than the import's memory, so it is read batch by batch and the refusal waits).
     Rows `merged` gives (a `fill` column) check the sequence of their aggregates only, a break accepted where fill rows
     lie between its two aggregates; a fill row's agg_trade_id is its trade id negated. `raw` rows (raw trades, as
-    market.gapfill compares them) have no aggregate sequence to check, leave the state's sequence as it was and read no
-    trade gaps (the day's gaps are the one thing a day holds whole)."""
+    market.gapfill compares them) have no aggregate sequence to check, and leave the state's sequence as it was."""
     if not isinstance(tick, Decimal) or tick <= 0:
         raise refuse("SOURCE_SHAPE", f"{label}: price increment {tick} is not positive", missing=(label,))
     units = tick.scaleb(files.TRADE_SCALE)
@@ -93,18 +92,14 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     before: tuple[int, int, int, int] | None = None  # the day's previous aggregate: id, time, first, last trade id
     previous: int | None = None  # the time of the day's previous row
     pending = 0  # fill rows after `before`
-    trades = minutes = adjustments = changes = 0
-    gaps: list[np.ndarray] = []
     bid, ask = state.bid, state.ask
     starts = (0, True)  # the day's first agg_trade_id and whether it follows the day before
     for batch in day:
         if not batch.num_rows:
             continue
-        first = previous is None
         ids, times = batch.column("agg_trade_id").to_numpy(), batch.column("transact_time").to_numpy()
         firsts, lasts = batch.column("first_trade_id").to_numpy(), batch.column("last_trade_id").to_numpy()
         prices = batch.column("price").to_numpy()
-        trades += len(ids)
         at_times = times if previous is None else np.concatenate(([previous], times))
         moves = np.diff(at_times)
         if not raw:
@@ -143,9 +138,6 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
         if np.any(prices <= 0):
             faults.setdefault(2, refuse("SOURCE_SHAPE", f"{label}: a trade price is not positive", missing=(label,)))
         previous = int(times[-1])
-        if not raw:
-            gaps.append(moves)
-        minutes += int(np.count_nonzero(np.diff(at_times // 60_000))) + first
         if faults:
             continue  # the rest of the day is read for a refusal that comes first
         ids = batch.column("agg_trade_id").to_numpy()
@@ -175,7 +167,6 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
                                            f"{label}: a stale bid would be pushed to {ask - step}, one price "
                                            f"increment {tick} below the ask {ask}", missing=(label,))
                         break
-                    adjustments += 1
                     if maker:
                         ask = bid + step
                     else:
@@ -190,12 +181,11 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
         if faults:
             continue
         kept = np.frombuffer(changed, np.int64)
-        changes += len(kept)
         yield pa.RecordBatch.from_arrays(
             [pa.array(ids[kept], files.INT), pa.array(times[kept], files.INT),
              pa.array(np.frombuffer(bids, np.int64), files.INT), pa.array(np.frombuffer(asks, np.int64), files.INT)],
             names=["agg_trade_id", "ts", "bid", "ask"])
-    if not trades:
+    if previous is None:
         raise refuse("SOURCE_SHAPE", f"{label}: no trades", missing=(label,))
     if not raw and before is None:
         faults.setdefault(0, refuse("SEQUENCE_GAP", f"{label}: fill rows without an aggregate", missing=(label,)))
@@ -208,14 +198,6 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     state.bid, state.ask = bid, ask
     if before is not None:
         state.last_id, state.last_time, state.last_trade = before[0], before[1], before[3]
-    readings.update({"trades": trades, "quote_changes": changes, "stale_side_adjustments": adjustments,
-                     "minutes_with_trades": minutes})
-    if not raw:
-        spread = np.concatenate(gaps)  # the day's gaps are the one thing held whole: 8 bytes a trade
-        del gaps
-        readings.update({"trade_gap_max_ms": int(spread.max()) if len(spread) else 0,
-                         "trade_gap_p99_ms": int(np.percentile(spread, 99, overwrite_input=True)) if len(spread)
-                         else 0})
 
 
 def merged(day: Iterable[pa.RecordBatch], fill: dict[str, np.ndarray], label: str) -> Iterator[pa.RecordBatch]:
@@ -331,11 +313,11 @@ def states(market: files.Market, market_day: str, symbol: str, tick: Decimal, lo
         start, state = entry.start_ms, State()
         if any(earlier.start_ms < start and earlier.end_ms > start - DAY for earlier in held):
             eve = f"{symbol} {clock.ms_day(start - DAY).isoformat()}"
-            for _ in derive(day(start - DAY, eve), increment(trades(start - DAY, PRICE_COLUMNS), tick), state, eve, {}):
+            for _ in derive(day(start - DAY, eve), increment(trades(start - DAY, PRICE_COLUMNS), tick), state, eve):
                 pass
         for low in range(start, min(entry.end_ms, end), DAY):
             label = f"{symbol} {clock.ms_day(low).isoformat()}"
-            for found in derive(day(low, label), increment(trades(low, PRICE_COLUMNS), tick), state, label, {}):
+            for found in derive(day(low, label), increment(trades(low, PRICE_COLUMNS), tick), state, label):
                 ts = found["ts"].to_numpy()
                 kept = (ts >= low_ms) & (ts < stop_ms)
                 if np.any(kept):

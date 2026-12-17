@@ -1005,8 +1005,8 @@ class HeldTests(unittest.TestCase):
                 recorder = SimpleNamespace(gaps=protection.Gaps(), cadence={})
                 self.session(cls, saved={**saved, "sources": sources}).restore_recorder(recorder)
                 self.assertEqual(recorder.gaps.since, {"P-1": 0})
-                self.assertEqual(recorder.gaps.update(T, ["P-1"]), again)
-                self.assertEqual(recorder.gaps.update(T + 1, ["P-1"]), [], "once per gap")
+                self.assertEqual(recorder.gaps.update(T, {"P-1": (0, False)}), again)
+                self.assertEqual(recorder.gaps.update(T + 1, {"P-1": (0, False)}), [], "once per gap")
 
 
 class InterruptionTests(unittest.TestCase):

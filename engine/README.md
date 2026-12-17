@@ -17,7 +17,7 @@ with `docker run` or `python -m engine.run` directly.
 | `protection.py` | Stop-loss coverage, one judgment for the research audit, Paper and Live |
 | `recovery.py` | The recovery check (`engine.run --recovery-check`): whether a source's Paper recovery reproduces its decisions |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
-| `fill.py` | The existing native fill-model factory shared by Replay and Sandbox |
+| `fill.py` | What a minute offers a limit in Replay's bars execution, and the native fill model of Paper and quote execution |
 | `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
 | `report.py` | Native reports, `order_events.jsonl.gz`, `fill_volumes.csv`, the `exposures.csv.gz` writer and `summary.json` with its statistics |
 | `audit.py` | Independent audit of every run's native reports, submission timing, entry membership, stop protection and lifecycle terminations; its finding codes |
@@ -65,7 +65,12 @@ The runner takes the strategy reference, the inputs, the window and the account,
   leverage), one-minute bar execution (`execution_bar_minutes = 1`),
   the venue's maker and taker rates from the export receipts' assumed fees (maker 0.0002, taker 0.0005;
   a native `MakerTakerFeeModel`) and the stored funding. Fills
-  use the native `DefaultFillModel` with both probabilities 0, so it draws no random numbers: a
+  use `engine.fill.MinuteFillModel`, the native default model with both probabilities 0, so it draws no random numbers,
+  except in a minute that renews no level in the book, where rc7 would fill a limit from what an earlier minute left
+  (#5317). One flat at the previous close offers a limit sent at its stamp its own close leg, once per side; one under
+  four size steps of volume offers nothing. Any other limit there rests until the next bar that renews the level, or is
+  cancelled if IOC or FOK. A market order
+  still takes the old level. Paper has rc7's own behaviour there, as its Sandbox takes built-in models only. A
   resting limit fills at its price only when a bar trades through it (a touch alone never fills),
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
   close and the rest one tick worse). Each bar visits the extreme nearer its open first
@@ -304,8 +309,12 @@ the breach's code; Live refuses at once and takes the STOP path.
 - Stop coverage (`engine.protection`): a position is covered when its own reduce-only stops (submitted with its
   position ID) on the closing side that are ACCEPTED (neither triggered nor filled) hold its quantity in unfilled
   quantity. Native order events do not name a resting stop's position, so the replay audit sums positions and stops
-  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. A gap longer than one
-  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap`, and stops Live after
+  per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. While a triggered stop
+  closes the position (with the other stops its unfilled quantity still holds all of it), each stop fill starts the
+  gap again: closing over several thin minutes is no gap, a minute without a fill is. The audit applies this only to
+  a side with one open position, because it cannot tell whose a resting stop is. A gap longer than one
+  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap` (there and in the
+  audit of its seal 30 seconds later while a stop closes it, for the next bar to arrive), and stops Live after
   30 more seconds for its open-order check.
 
 ## Streaming and memory
@@ -472,7 +481,7 @@ The auditor checks report identities, links, submission timing, entry membership
 account economics, the same way for every strategy. It first
 reconciles the order event history with the orders and fills reports, then applies each timestamp's
 events together and reads, per strategy and instrument, the position and its stop coverage
-(`engine.protection`, each order's native status rebuilt from its events: a triggered stop no longer covers). A
+(`engine.protection`, each order's native status rebuilt from its events: a triggered stop covers only by filling). A
 position larger than that for longer than one one-minute bar fails the run; `audit.json` lists each
 such interval in `uncovered_intervals` with its start, end, quantities, the orders filled into the
 position and the stops whose end uncovered it. A source declaring `USES_STOP_LOSS` other than `True` is

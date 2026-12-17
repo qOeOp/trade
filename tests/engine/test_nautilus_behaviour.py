@@ -23,18 +23,21 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
 from decimal import Decimal
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.model import (
-    Bar, ExecAlgorithmId, OrderSide, Price, Quantity, StrategyId, TimeInForce, TraderId,
+    Bar, BarType, CryptoPerpetual, DataType, ExecAlgorithmId, InstrumentId, OrderSide, Price, Quantity, StrategyId, TimeInForce, TraderId,
 )
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
-from engine import unsent
+from engine import strategy, unsent
+from engine.fill import minute_levels
 from engine.live_records import strategy_ids
 from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
@@ -46,8 +49,10 @@ GATE = ExecAlgorithmId("TEST-GATE")
 class Script(Strategy):
     """Calls `act(self, n)` on the n-th one-minute bar; keeps the denials."""
 
+    identity = "P-1"
+
     def __init__(self, act):
-        super().__init__(StrategyConfig(strategy_id=StrategyId("P-1")))
+        super().__init__(StrategyConfig(strategy_id=StrategyId(self.identity)))
         self.act, self.count, self.denied = act, 0, []
 
     def on_start(self):
@@ -85,9 +90,9 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
         source = script(act)
         engine.add_strategy(source)
         volumes = [volume] * bars if isinstance(volume, str) else volume
-        engine.add_data([Bar(BAR_TYPE, *(Price.from_str(value) for value in (prices or {}).get(index, FLAT)),
-                             Quantity.from_str(volumes[index - 1]), START + index * BAR_NS,
-                             START + index * BAR_NS) for index in range(1, bars + 1)])
+        data = [Bar(BAR_TYPE, *(Price.from_str(value) for value in (prices or {}).get(index, FLAT)),
+                    Quantity.from_str(volumes[index - 1]), START + index * BAR_NS, START + index * BAR_NS) for index in range(1, bars + 1)]
+        engine.add_data(list(minute_levels(data, [{"instrument_id": INSTRUMENT_ID, "instrument": instrument}], [0])))
         engine.run()
         fills = [(str(row["order_side"]).rsplit(".", 1)[-1], row["last_qty"], row["last_px"])
                  for row in engine.generate_fills_report().reset_index().to_dict("records")]
@@ -130,6 +135,146 @@ class BarExecutionTests(unittest.TestCase):
         self.assertEqual((fills, orders), ([], [("LIMIT", "ACCEPTED", "0.002")]))
         fills, _, _ = replay(on_second_bar(limit), volume=["0.004", "0.004", "0.004", "0.008", "0.004", "0.004"])
         self.assertEqual(fills, [("BUY", "0.001", "99.50"), ("BUY", "0.001", "99.50")])
+
+
+MOVED, STILL, RANGED, NEXT = ("100.40",) * 4, ("100.00",) * 4, ("100.40", "100.60", "100.20", "100.40"), ("100.50",) * 4
+
+
+class ThinMinuteTests(unittest.TestCase):
+    """engine.fill (#5317): bar 1 leaves 100.000 at 100.00, and orders sent at bar 2's close meet what bar 2 traded."""
+
+    def fills(self, *bars, orders=((OrderSide.SELL, "500.000", "99.00", {}),)):
+        """The fills and statuses of `orders` (a price or None for a market order) with `bars` (prices, volume) after bar 1."""
+        def act(source, count):
+            if count == 2:
+                for side, quantity, price, options in orders:
+                    arguments = (INSTRUMENT_ID, side, Quantity.from_str(quantity))
+                    source.submit_order(source.order_factory.market(*arguments) if price is None else
+                                        source.order_factory.limit(*arguments, Price.from_str(price), **options))
+        fills, found, self.source = replay(act, volume=["400.000", *(volume for _, volume in bars)], bars=len(bars) + 1,
+                                           prices={1: FLAT, **{index: bar for index, (bar, _) in enumerate(bars, 2)}})
+        return fills, [status for _, status, _ in found]
+
+    def test_a_limit_meets_only_what_its_own_minute_traded(self):
+        for name, bar, volume, quantity, price in (
+                ("flat, no volume", MOVED, "0.000", None, None), ("range, no volume", RANGED, "0.000", None, None),
+                ("three steps", RANGED, "0.003", None, None), ("flat, uneven quarters", STILL, "0.007", "0.004", "100.00"),
+                ("flat at the previous close", STILL, "40.000", "10.000", "100.00"),
+                ("flat at a new price", MOVED, "40.000", "10.000", "100.40"), ("range", RANGED, "40.000", "10.000", "100.40"),
+                ("range closing at the previous close", ("100.00", "100.20", "99.90", "100.00"), "40.000", "10.000", "100.00")):
+            with self.subTest(name):
+                self.assertEqual(self.fills((bar, volume)), ([("SELL", quantity, price)] if quantity else [],
+                                                             ["PARTIALLY_FILLED" if quantity else "ACCEPTED"]))
+
+    def test_the_rest_waits_for_a_minute_that_trades(self):
+        for name, bars, expected in (
+                ("thin minutes", [(MOVED, "0.000")] * 3 + [(NEXT, "44.000")], [("SELL", "11.000", "99.00")]),
+                ("flat, thin, traded", [(STILL, "40.000"), (STILL, "0.000"), (NEXT, "48.000")],
+                 [("SELL", "10.000", "100.00"), ("SELL", "12.000", "99.00")])):
+            with self.subTest(name):
+                self.assertEqual(self.fills(*bars)[0], expected)
+
+    def test_limits_of_one_side_share_a_flat_minute_and_a_cancelled_fok_takes_none_of_it(self):
+        sell = lambda quantity, price="99.00", **options: (OrderSide.SELL, quantity, price, options)  # noqa: E731
+        fills, statuses = self.fills((STILL, "40.000"), orders=(
+            sell("15.000", time_in_force=TimeInForce.FOK), sell("10.000", "100.01"), sell("7.000"), sell("7.000"),
+            (OrderSide.BUY, "7.000", "101.00", {})))
+        self.assertEqual(fills, [("SELL", "7.000", "100.00"), ("SELL", "3.000", "100.00"), ("BUY", "7.000", "100.00")])
+        self.assertEqual(statuses, ["CANCELED", "ACCEPTED", "FILLED", "PARTIALLY_FILLED", "FILLED"])
+
+    def test_a_source_can_neither_read_nor_publish_a_level(self):
+        """A level comes ahead of its bar, so reading it would be look-ahead."""
+        source = SimpleNamespace(strategy_id="S-1", breaches=[])
+        source._runner_breach = lambda *found: source.breaches.append(found)
+        strategy.Subscriptions.subscribe_data(source, DataType(strategy.MINUTE_LEVEL))
+        strategy.Subscriptions.publish_data(source, DataType(strategy.MINUTE_LEVEL), None)
+        self.assertEqual([code for code, _ in source.breaches], [strategy.OUTSIDE] * 2)
+
+    def test_a_flat_minute_fills_only_what_was_sent_at_its_close(self):
+        """A remainder does not fill there because some command made the venue match again (#5209)."""
+        def act(source, count):
+            if count == 2:
+                source.submit_order(source.order_factory.limit(INSTRUMENT_ID, OrderSide.SELL, Quantity.from_str("500.000"),
+                                                               Price.from_str("99.00")))
+            elif count == 3:
+                source.submit_order(source.order_factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000"),
+                                                               Price.from_str("50.00")))
+        fills, _, _ = replay(act, volume=["400.000", "40.000", "40.000"], bars=3, prices={1: FLAT, 2: MOVED, 3: MOVED})
+        self.assertEqual(fills, [("SELL", "10.000", "100.40")])
+
+    def test_a_market_order_takes_from_what_a_limit_is_offered(self):
+        fills, statuses = self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "7.000", None, {}),
+                                                                (OrderSide.SELL, "7.000", "99.00", {})))
+        self.assertEqual((fills, statuses), ([("SELL", "7.000", "100.00"), ("SELL", "3.000", "100.00")],
+                                             ["FILLED", "PARTIALLY_FILLED"]))
+
+    def test_a_market_order_and_an_immediate_limit_there(self):
+        self.assertEqual(self.fills((MOVED, "0.000"), orders=((OrderSide.SELL, "10.000", None, {}),
+                                                              (OrderSide.SELL, "10.000", None, {}))), (
+            [("SELL", "10.000", "100.00")] * 2, ["FILLED"] * 2))  # the engine's own: bar 1's level
+        self.assertEqual(self.fills((MOVED, "0.000"), orders=((OrderSide.SELL, "10.000", "99.00", {
+            "time_in_force": TimeInForce.IOC}),)), ([], ["CANCELED"]))
+
+    def test_a_stop_triggers_and_expiry_falls_where_they_did(self):
+        """The levels reach neither the venue nor the cache, so only a limit's fill in such a minute differs."""
+        def act(source, count):
+            if count == 2:
+                source.submit_order(source.order_factory.stop_market(INSTRUMENT_ID, OrderSide.SELL,
+                                                                     Quantity.from_str("5.000"), Price.from_str("99.50")))
+                source.submit_order(source.order_factory.limit(
+                    INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("5.000"), Price.from_str("99.50"),
+                    time_in_force=TimeInForce.GTD, expire_time=START + 2 * BAR_NS + BAR_NS // 2))
+            self.assertIsNone(source.cache.quote(INSTRUMENT_ID))
+        bars = {1: FLAT, 2: STILL, 3: ("100.00", "100.00", "99.00", "99.00"), 4: STILL}
+        fills, orders, _ = replay(act, volume=["400.000", "40.000", "44.000", "48.000"], bars=4, prices=bars)
+        self.assertEqual((fills, [status for _, status, _ in orders]), (
+            [("SELL", "5.000", "99.50"), ("BUY", "5.000", "99.50")], ["FILLED", "FILLED"]))
+
+    def other_contract(self, sees_own: bool, sent: int, *bars):
+        """Another contract's (status, filled) after `bars`: its limit is sent on bar `sent` of its own or of BAR_TYPE,
+        whose bar of each minute comes first and has a command: the venue then matches every contract."""
+        other = InstrumentId.from_str("BBBUSDT-PERP.BINANCE")
+        terms = INSTRUMENT.to_dict() | {"id": str(other), "raw_symbol": "BBBUSDT"}
+        kind = BarType.from_str(f"{other}-1-MINUTE-LAST-EXTERNAL")
+
+        class Other(Script):
+            identity = "P-2"
+
+            def on_start(self):
+                self.subscribe_bars(kind if sees_own else BAR_TYPE)
+
+        def resting(source, count):
+            if count == sent:
+                source.submit_order(source.order_factory.limit(other, OrderSide.SELL, Quantity.from_str("500.000"),
+                                                               Price.from_str("99.00")))
+        engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+        self.addCleanup(engine.dispose)
+        add_venue(engine, fees())
+        engine.add_instrument(INSTRUMENT)
+        engine.add_instrument(CryptoPerpetual.from_dict(terms))
+        engine.add_strategy(Script(lambda source, count: source.submit_order(source.order_factory.market(
+            INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000")))))
+        engine.add_strategy(second := Other(resting))
+        data = [Bar(bar, *map(Price.from_str, prices), Quantity.from_str(volume), START + index * BAR_NS, START + index * BAR_NS)
+                for index, own in enumerate(bars, 1)
+                for bar, prices, volume in ((BAR_TYPE, RANGED if index % 2 else FLAT, "40.000"), (kind, *own))]
+        rows = [{"instrument_id": iid, "instrument": INSTRUMENT} for iid in (INSTRUMENT_ID, other)]
+        engine.add_data(list(minute_levels(data, rows, [0])))
+        engine.run()
+        (order,) = second.cache.orders(instrument_id=other)
+        return order.status.name, str(order.filled_qty)
+
+    def test_another_contracts_command_fills_nothing_on_an_old_level(self):
+        traded, flat, thin = (FLAT, "400.000"), (STILL, "40.000"), (MOVED, "0.000")
+        self.assertEqual(self.other_contract(True, 2, traded, thin, thin, thin), ("ACCEPTED", "0.000"))
+        with self.subTest("sent before its own flat bar, matched a minute later"):
+            self.assertEqual(self.other_contract(False, 3, traded, flat, flat, thin), ("ACCEPTED", "0.000"))
+
+    def test_an_error_in_the_model_fails_the_run(self):
+        self.addCleanup(strategy.clear_failures)
+        with mock.patch.object(strategy, "write_failures"), mock.patch("engine.fill.OrderBook", side_effect=ValueError("x")):
+            self.fills((MOVED, "0.000"))
+        self.assertEqual({(row["stage"], row["exception_type"]) for row in strategy.FAILURES}, {("fill_model", "ValueError")})
 
 
 class ReduceOnlyTests(unittest.TestCase):

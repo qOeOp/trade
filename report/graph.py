@@ -457,12 +457,13 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         source_checks: dict[int, dict] = {}  # a research run's availability source_check, by trial
         owner = {sha: key for key, sha in source_of.items()}
         drawn = []
-        for row in conn.dicts("SELECT t.trial_id, t.purpose, t.source_sha256, t.created_at, r.status, c.outcome_kind, "
+        for row in conn.dicts("SELECT t.trial_id, t.purpose, t.line_id, t.source_sha256, t.created_at, r.status, c.outcome_kind, "
                               "c.outcome_detail FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
                               "LEFT JOIN trial_capture c ON c.trial_id = t.trial_id ORDER BY t.trial_id"):
             key = owner.get(row["source_sha256"])
-            if key is None or (row["purpose"] == "research" and row["trial_id"] not in on_line):
-                continue  # a research run on another window or market day belongs to another line
+            if key is None or (row["purpose"] == "research" and row["trial_id"] not in on_line) or (
+                    row["purpose"] == "history" and row["line_id"] != record["line_id"]):
+                continue  # another line's run, or its closing history test, which tells the holdout this line may share
             drawn.append((key, row))
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
         readings = {}  # availability and the measures, one batch's series held at a time
