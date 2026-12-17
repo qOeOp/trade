@@ -777,12 +777,14 @@ class SealedReplayTests(unittest.TestCase):
                          ("invalid", ["RUNNER_INTEGRITY_FAILED", "RUNTIME_FAILURE_RECORDED"]))
 
     def test_a_capture_refused_for_size_spends_the_point_as_an_invalid_run(self):
+        """Ceremony audit C2: a capture still over its limit once bounded is an invalid run with no evidence of it."""
         self.world.scenario = {"audit_passed": False, "findings": ["lookahead"]}
         sealing = trials.ingest_capture_refusal
 
         def then_another_write(*args, **kwargs):
-            sealing(*args, **kwargs)
+            found = sealing(*args, **kwargs)
             self.world.publish("after-the-refusal", parent=None)  # a later commit does not become the run's (#4968)
+            return found
 
         with self.keeps_directory("replay directory kept for diagnosis (capture refused for size): "), \
                 patch.object(execution, "CAPTURE_LIMIT", 64), \
@@ -795,19 +797,15 @@ class SealedReplayTests(unittest.TestCase):
             self.assertEqual(conn.rows("SELECT status FROM run WHERE trial_id = %s", (stored["trial_id"],)),
                              [("invalid",)])
         trial_id = stored["trial_id"]
-        capture = execution.read_capture(self.world.conn, trial_id)
-        self.assertEqual(capture["status"], "missing")
-        recovery = self.rows("SELECT path FROM evidence WHERE bundle = %s ORDER BY path",
-                             (f"trial-{trial_id}-recovery",))
-        self.assertEqual(recovery, [("host-error.json",), ("recovery.json",)])
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM evidence WHERE bundle LIKE %s", (f"trial-{trial_id}-%",)),
+                         self.rows("SELECT COUNT(*) FROM evidence WHERE bundle = %s", (f"trial-{trial_id}-start",)))
         workdir = self.workdir(trial_id)
-        (workdir / "native.stdout.txt").unlink()
-        (workdir / "audit" / "audit.json").write_text(json.dumps({"passed": True, "findings": []}))
         recorded = json.loads((workdir / execution.PROCESS).read_text())
         with db.connect(self.world.profile, "writer") as conn:
             self.assertEqual(refused(lambda: execution.seal_capture(
                 conn, trial_id, workdir, recorded["stages"], {"kind": "completed", "detail": None})).code,
-                "BUNDLE_EXISTS")
+                "RUN_ALREADY_INGESTED")
         self.assertEqual(refused(lambda: self.ingest(trial_id)).code, "RUN_ALREADY_INGESTED")
         self.assertEqual(refused(lambda: self.run_ref(self.refs[7])).code, "GRID_ALREADY_ATTEMPTED")
         shutil.rmtree(workdir)
@@ -828,7 +826,8 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
         self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
-        self.assertEqual(self.rows("SELECT status FROM run WHERE trial_id = %s", (trial_id,)), [("invalid",)])
+        (status, reasons), = self.rows("SELECT status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
+        self.assertEqual((status, codes(db.json_column(reasons))), ("invalid", ["EXECUTION_CAPTURE_LIMIT"]))
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),
