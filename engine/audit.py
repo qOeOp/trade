@@ -356,17 +356,17 @@ def _positive(value: str, what: str) -> Decimal:
     return quantity
 
 
-def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
-    """engine.uncovered_intervals: intervals longer than one bar in which a strategy's positions on one side of a
-    contract exceed the working reduce-only stops that close that side.
+def uncovered_intervals(events: list[dict], end_ns: int, bar_delay_ns: int = 0) -> list[dict]:
+    """engine.uncovered_intervals: intervals longer than one bar (and `bar_delay_ns` while a stop closes the side, as Gaps)
+    in which a strategy's positions on one side of a contract exceed the working reduce-only stops that close that side.
 
-    Positions are HEDGING, several to a contract (engine.order_rules). Native order events name a fill's position
-    but not a resting stop's, so positions and stops are summed per (strategy, contract, side); order rule 3 keeps
-    one position's stops within its quantity, so a covered side covers each of its positions (engine.protection).
-    Events are applied one timestamp at a time and the state is read after each, so nothing depends on the order of
-    different orders' events within one nanosecond. Each order's native status is rebuilt from its events and coverage is
-    engine.protection's: a stop covers its unfilled quantity while ACCEPTED, and once one is triggered each stop
-    fill of a side's only position (a resting stop names none) starts the interval again (filling). Indexes keep a timestamp to its own sides' live state.
+    Positions are HEDGING, several to a contract (engine.order_rules). Native order events name a fill's position but not
+    a resting stop's, so positions and stops are summed per (strategy, contract, side); order rule 3 keeps one position's
+    stops within its quantity, so a covered side covers each of its positions (engine.protection). Events are applied one
+    timestamp at a time and the state is read after each, so nothing depends on the order of different orders' events
+    within one nanosecond. Each order's native status is rebuilt from its events and coverage is engine.protection's: a
+    stop covers its unfilled quantity while ACCEPTED, and once one is triggered each stop fill of a side's only position
+    starts the interval again (filling). Indexes keep a timestamp to its own sides' live state.
     """
     Side = tuple[str, str, str]  # strategy, contract, LONG or SHORT
     held_by: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> its open quantity
@@ -381,7 +381,7 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
 
     def close(scope, end, open_at_end=False):
         value = uncovered.pop(scope)
-        if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS:
+        if end - value["start_ns"] > stop_coverage.ALLOWANCE_NS + (bar_delay_ns if value.pop("closing") else 0):
             intervals.append({**value, "end_ns": end, "open_at_end": open_at_end})
 
     timeline = defaultdict(list)
@@ -457,7 +457,8 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
             stops = {found: covering for found, stop in closing.items() if (covering := stop_coverage.stop_quantity(held, [stop]))}
             covered = sum(stops.values(), Decimal(0))
             if held and covered < abs(held):
-                if scope in uncovered and open_ids in stopped and stop_coverage.filling(held, closing.values())[1]:
+                single = len(open_ids) == 1 and stop_coverage.filling(held, closing.values())[1]
+                if scope in uncovered and single and open_ids in stopped:
                     close(scope, timestamp)
                 if scope not in uncovered:
                     uncovered[scope] = {
@@ -468,14 +469,14 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                         "ended_stop_order_ids": sorted(previous_stops[scope] - set(stops))}
                 elif abs(held) > Decimal(uncovered[scope]["position_quantity"]):
                     uncovered[scope]["position_quantity"] = str(abs(held))
+                uncovered[scope]["closing"] = single
                 continue
             if scope in uncovered:
                 close(scope, timestamp)
             previous_stops[scope] = set(stops)
     for scope in sorted(uncovered):
         close(scope, end_ns, open_at_end=True)
-    return sorted(intervals, key=lambda value: (value["instrument_id"], value["strategy_id"], value["side"],
-                                                value["start_ns"]))
+    return sorted(intervals, key=lambda value: [value[key] for key in ("instrument_id", "strategy_id", "side", "start_ns")])
 
 
 def protection(events: list[dict], orders: list[dict], fills: list[dict], summary: dict) -> tuple[list[str], dict]:
@@ -483,12 +484,11 @@ def protection(events: list[dict], orders: list[dict], fills: list[dict], summar
     venue_cancels: list[int] | None = [] if summary.get("clock") == "live" else None
     findings = event_report_findings(events, orders, fills, venue_cancels)
     try:
-        intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value)
+        intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value,
+                                        0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS)
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-        # REPORT_PAYLOAD_INVALID, as generic_audit records it, but here: the reconciliation findings above
-        # and the audit's remaining checks stay.
-        findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: "
-                                                          f"{type(exc).__name__}: {exc}"))
+        # Recorded here, not by generic_audit: the reconciliation findings above and the remaining checks stay.
+        findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: {type(exc).__name__}: {exc}"))
         intervals = []
     for value in intervals:
         findings.append(finding(

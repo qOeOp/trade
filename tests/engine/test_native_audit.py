@@ -17,6 +17,7 @@ import pandas as pd
 
 from engine import audit_prices
 from engine.audit import audit, audit_main, event_report_findings, live_fill_changes, uncovered_intervals
+from engine.protection import LIVE_DETECTION_NS
 from engine.protection import ALLOWANCE_NS as BAR_NS
 from tests.engine.helpers import write_csv
 
@@ -808,6 +809,22 @@ class UncoveredIntervalTests(unittest.TestCase):
         self.assertEqual((interval["start_ns"], interval["position_quantity"]), (2 * BAR_NS, "2"), "canceled while closing")
         interval, = uncovered_intervals(closing(1, 2, 3, quantity="3"), 9 * BAR_NS)
         self.assertEqual((interval["start_ns"], interval["stop_quantity"]), (0, "3"), "a stop smaller than the position")
+
+    def test_a_live_clock_waits_for_the_next_bar_only_while_a_stop_closes(self):
+        """Paper's seal: fills are stamped as their bars arrive, a little over a minute apart."""
+        late = BAR_NS + 150_000_000
+        def closing(*left):
+            return [*placed("entry", 0, "BUY", "MARKET", "3", False), filled("entry", 0, "BUY", "3"),
+                    *placed("stop", 0, "SELL", "STOP_LIMIT", "3", True), event("OrderTriggered", "stop", BAR_NS),
+                    filled("stop", BAR_NS, "SELL", "1"), *left]
+        for margin, found in ((0, 2), (LIVE_DETECTION_NS, 0)):
+            events = closing(filled("stop", BAR_NS + late, "SELL", "1"), filled("stop", BAR_NS + 2 * late, "SELL", "1"))
+            self.assertEqual(len(uncovered_intervals(events, 9 * BAR_NS, margin)), found)
+        for name, events in (("no more fill", closing()), ("canceled", closing(event("OrderCanceled", "stop", BAR_NS + 1)))):
+            with self.subTest(name=name):
+                self.assertEqual(len(uncovered_intervals(events, 3 * BAR_NS, LIVE_DETECTION_NS)), 1)
+        self.assertEqual(len(uncovered_intervals(closing(event("OrderCanceled", "stop", BAR_NS + 1)), BAR_NS + late,
+                                                 LIVE_DETECTION_NS)), 1, "no stop is closing: no margin")
 
     def test_two_stops_of_one_position_protect_by_either_fill(self):
         events = [*placed("entry", 0, "BUY", "MARKET", "4", False), filled("entry", 0, "BUY", "4"),

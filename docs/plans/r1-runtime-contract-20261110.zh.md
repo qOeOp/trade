@@ -167,7 +167,7 @@ Live 开始时要求账户为空、只跑一个策略，所以两种口径在 Li
 `engine/protection.py`（新）只有一个判定：
 - 同合约、同策略、平仓方向、reduce-only 的止损类订单；
 - 状态是 ACCEPTED，即已接受、未触发、未成交；
-- 按剩余数量求和，不小于持仓数量才算覆盖。 〔现状：已做，`engine/protection.py`（#2565）：Live 调用它（`engine/live_session.py:184`），Paper 调用它（`engine/paper.py:621`），研究审计调用它（`engine/audit.py:29`）〕
+- 按剩余数量求和，不小于持仓数量才算覆盖。 〔现状：已做，`engine/protection.py`（#2565）：Live 调用它（`engine/live_session.py:184`），Paper 调用它（`engine/paper.py:621`），研究审计调用它（`engine/audit.py:29`）。2026-12-17 起（#5474，用户「授权是合理的啊」）：已触发的止损仍不算覆盖，但正在平掉整个仓位时，每次成交重新开始缺口计时，见 `engine/README.md` "Stop coverage"〕
 
 | 位置 | 现在 | 改后 |
 | --- | --- | --- |

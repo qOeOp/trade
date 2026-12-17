@@ -313,8 +313,8 @@ the breach's code; Live refuses at once and takes the STOP path.
   closes the position (with the other stops its unfilled quantity still holds all of it), each stop fill starts the
   gap again: closing over several thin minutes is no gap, a minute without a fill is. The audit applies this only to
   a side with one open position, because it cannot tell whose a resting stop is. A gap longer than one
-  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap` (30 seconds later while a stop
-  closes it, for the next bar to arrive), and stops Live after
+  minute of event time fails a replay's audit, is journalled once as Paper's `protection_gap` (there and in the
+  audit of its seal 30 seconds later while a stop closes it, for the next bar to arrive), and stops Live after
   30 more seconds for its open-order check.
 
 ## Streaming and memory

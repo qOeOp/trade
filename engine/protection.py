@@ -3,10 +3,12 @@
 A position is covered when its own reduce-only stop orders (those submitted for its position ID) on its closing side,
 accepted and neither triggered nor filled (native status ACCEPTED), hold at least its quantity in their unfilled
 quantity. Positions are HEDGING, several to a contract (engine.order_rules); the research audit, which reads events
-without a stop's position, sums positions and stops per side instead, which order rule 3 makes the same judgment. A gap
+without a stop's position, sums positions and stops per side instead, which order rule 3 makes the same judgment of coverage. A gap
 counts once it lasts longer than ALLOWANCE_NS of event time, the one execution bar a source has to place its stop.
 A triggered stop that is closing the position starts that time again with each of its fills (filling; #5474, owner
-2026-12-17), so closing over several thin minutes is no gap and one minute without a fill is.
+2026-12-17), so closing over several thin minutes is no gap and one minute without a fill is. The audit does so only
+for a side with one open position. On a live clock (Paper, its seal's audit) a closing stop has LIVE_DETECTION_NS more,
+because the next minute's bar, and its fill, arrives late.
 Live adds LIVE_DETECTION_NS: a stop accepted over REST is confirmed by the WebSocket's order update when Binance sends
 one, and otherwise native code's open-order check confirms it a few seconds later; the allowance covers both.
 
