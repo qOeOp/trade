@@ -450,14 +450,19 @@ def require_not_closing(conn: db.LedgerConnection, line_id: int, why: str = "it 
 
 
 class HistoryBinder:
-    """The binder ledger.open_trial calls for a history trial: the line must still be open (LINE_ENDED)."""
+    """The binder ledger.open_trial calls for a history trial: the line must still be open (LINE_ENDED), and a trial
+    on another image than its research run's is on the one image the line's test moved to (HISTORY_IMAGE_FIXED), so
+    two `line history --runtime` at once cannot move it to two."""
 
     def __init__(self, line_id: int):
         self.line_id = line_id
         self.registration = {"history_line_id": line_id}
 
     def __call__(self, conn: db.LedgerConnection, row) -> dict:
-        open_line(conn, self.line_id)
+        record = open_line(conn, self.line_id)
+        own, moved = run_images(conn, self.line_id).get(row["source_sha256"]), closing_image(conn, self.line_id)
+        if own not in (None, row["image_ref"]) and moved not in (None, row["image_ref"]):
+            raise image_fixed(record["name"], row["image_ref"], moved)
         return {"line_id": self.line_id}
 
 
@@ -469,13 +474,25 @@ def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
                       "ORDER BY t.trial_id", (line_id,))
 
 
+def image_fixed(name: str, image: str, moved: str | None) -> Refusal:
+    return refuse("HISTORY_IMAGE_FIXED", f"the closing history test of {name} already moved to {moved}",
+                  missing=(image,), expected=moved)
+
+
+def run_images(conn: db.LedgerConnection, line_id: int) -> dict[str, str]:
+    """The image_ref of the research run each of the line's history_participants is replayed from, by source."""
+    runs = {item["trial_id"]: item["source_sha256"] for item in history_participants(conn, line_id)}
+    return {runs[trial_id]: image for trial_id, image in conn.rows_in(
+        "SELECT trial_id, image_ref FROM trial WHERE trial_id IN ()", sorted(runs))}
+
+
 def closing_image(conn: db.LedgerConnection, line_id: int) -> str | None:
     """The corrected image the line's closing history test moved to (`line history --runtime`, #5317): the one of its
-    latest history trial on another image than its participant's research run; None while each replays on its own."""
-    own = {item["source_sha256"]: item["trial_id"] for item in history_participants(conn, line_id)}
-    images = dict(conn.rows_in("SELECT trial_id, image_ref FROM trial WHERE trial_id IN ()", sorted(set(own.values()))))
-    return next((row["image_ref"] for row in reversed(history_trials(conn, line_id))
-                 if row["source_sha256"] in own and row["image_ref"] != images[own[row["source_sha256"]]]), None)
+    first history trial on another image than its participant's research run (HistoryBinder lets no second one in);
+    None while each replays on its own."""
+    own = run_images(conn, line_id)
+    return next((row["image_ref"] for row in history_trials(conn, line_id)
+                 if own.get(row["source_sha256"], row["image_ref"]) != row["image_ref"]), None)
 
 
 def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
@@ -499,7 +516,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     participant's `source_sha256`, its research run `trial_id`, `window` (input_start, trade_start, trade_end: the
     run's warm-up before a trade start no earlier than the segment's or than the run's coverage start plus that
     warm-up; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
-    covers it, or None), `status` (that run's) and `image` (the one it replays on). That is the research run's, unless
+    covers it, or None), `status` (that run's), `image` (the one it replays on) and `moved` (not its run's own). That is the research run's, unless
     the test moves (`image`) or has moved (closing_image) to a corrected one: then every segment of every participant
     is replayed there, a run on an earlier image covers none of them, and the period is also replayed on the research
     run's own image (labelled so), which alone can reproduce that run. The run's coverage start is the later of the market's
@@ -544,7 +561,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
             year = veto_year_start(segment["end"])
             uncovered = segment["kind"] == "veto" and line_from <= year < own_from
             plan.append({**segment, "source_sha256": participant["source_sha256"], "uncovered": uncovered, "image": on,
-                         "trial_id": participant["trial_id"], "window": window,
+                         "moved": on != trial["image_ref"], "trial_id": participant["trial_id"], "window": window,
                          "done": done["trial_id"] if done else None, "status": done["status"] if done else None})
     return plan
 

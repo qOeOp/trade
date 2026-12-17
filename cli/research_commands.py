@@ -287,7 +287,8 @@ COMMANDS = [
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
         "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no candidate ran on an "
-        "image with the fill defect); a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
+        "image with the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
+        "commit on main, or one giving a candidate another configuration), all before any trial; a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
         "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
         "any other failure of a segment stops the test (the segments already running still seal, and no other "
         "starts)"), LEDGER, MARKET,
@@ -473,7 +474,7 @@ COMMANDS = [
         "mark_max_drawdown, sharpe_365, cycles, plan_win_rate} (passed runs only), meets_targets (on the cells a verdict "
         "reads, a whole veto year that is not short and the countable holdout; null without targets or a reading), "
         "superseded (the segment's earlier "
-        "history trials: an invalid run `line history` replayed again)}], control_reproduces, summary "
+        "history trials: an invalid run `line history` replayed again, or any run before the test moved to `image`)}], control_reproduces, summary "
         "{veto {whole_years, profitable_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
         "years_meeting_targets, meets_targets, uncovered [YEAR] (whole years of the line this run's data does not cover "
         "whole, or untradable)}, holdout {annual_return, mark_max_drawdown, meets_targets, "

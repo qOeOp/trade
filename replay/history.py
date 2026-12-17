@@ -268,19 +268,43 @@ def _corrected(effective):
     return {**effective, "account": {**account, "fill_model": "MinuteFillModel"}}
 
 
+def _unmounted(argv: list[str]) -> list[str]:
+    """A research run's container arguments without the two that name an input file: what is left gives its comparable
+    configuration, which holds neither file."""
+    dropped = {at + offset for at, name in enumerate(argv) if name in ("--universe", "--lifecycle-bundle")
+               for offset in (0, 1)}
+    return [value for at, value in enumerate(argv) if at not in dropped]
+
+
 def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str, candidates: list[dict]) -> str:
-    """The image_ref `runtime` the line's test moves to, or is already on. HISTORY_IMAGE_FIXED when it moved to another
-    one, so no second image is tried on segments already read; HISTORY_IMAGE_UNNEEDED when no candidate's research run
-    has the defect _corrected names."""
-    image = registration_seams.current.resolve_runtime(runtime)["image_ref"]
-    moved = lines.closing_image(conn, record["line_id"])
-    if moved is not None and moved != image:
-        raise refuse("HISTORY_IMAGE_FIXED", f"the closing history test of {record['name']} already moved to {moved}",
-                     missing=(image,), expected=moved)
-    configs = [execution.recorded_coverage(conn, item["trial_id"]).get("effective_config") for item in candidates]
-    if all(_corrected(config) == config for config in configs):
+    """The image_ref `runtime` the line's test moves to, or is already on. Everything that could leave a move half
+    done is refused before any trial: another image than the one it moved to (HISTORY_IMAGE_FIXED), so no second one is
+    tried on segments already read; no candidate with the defect _corrected names (HISTORY_IMAGE_UNNEEDED); an image
+    that is no build of a commit on main; and one that gives any candidate another configuration than _corrected
+    (REPRODUCTION_CONFIG_DIFFERS)."""
+    identity = registration_seams.current.resolve_runtime(runtime)
+    image, moved = identity["image_ref"], lines.closing_image(conn, record["line_id"])
+    if moved is not None:
+        if moved != image:
+            raise lines.image_fixed(record["name"], image, moved)
+        return image
+    probes: dict[str, list[str]] = {}
+    needed = False
+    for item in candidates:
+        effective = execution.recorded_coverage(conn, item["trial_id"])["effective_config"]
+        corrected = _corrected(effective)
+        needed |= corrected != effective
+        (argv,), = conn.rows("SELECT runner_argv FROM trial WHERE trial_id = %s", (item["trial_id"],))
+        probes.setdefault(trials.comparable_config_sha256(corrected), _unmounted(db.json_column(argv)))
+    if not needed:
         raise refuse("HISTORY_IMAGE_UNNEEDED", f"no candidate of {record['name']} ran on an image with the fill defect "
                                                "a move corrects", missing=(image,))
+    for expected, argv in probes.items():
+        inspection = registration_seams.current.probe_runtime(identity, argv)
+        registration_seams.current.require_main_build(dict(identity), dict(inspection))
+        if trials.comparable_config_sha256(inspection["effective_config"]) != expected:
+            raise refuse("REPRODUCTION_CONFIG_DIFFERS", f"{image} differs from a candidate's run in more than the "
+                                                        "corrected fill model, or lacks it", missing=("effective_config",))
     return image
 
 
@@ -403,7 +427,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         order = {trial_id: _sharpe(conn, trial_id) for trial_id in {item["trial_id"] for item in plan}}
         todo = [item for item in plan if item["window"] is not None
                 and (item["done"] is None or item["status"] == "invalid")]
-        todo.sort(key=lambda item: (item["done"] is not None, order[item["trial_id"]] is None,
+        # The moved segments first: the first of them records the move, and the runs' own controls wait for it.
+        todo.sort(key=lambda item: (not item["moved"], item["done"] is not None, order[item["trial_id"]] is None,
                                     -(order[item["trial_id"]] or 0), item["trial_id"]))
         chosen = todo[:limit]
         coverages = _coverages(conn, chosen)

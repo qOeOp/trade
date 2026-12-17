@@ -41,6 +41,8 @@ export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
   targets: { max_drawdown: number | null; annual_return: number | null } | null;
   participants: number; research_trials: number;
+  /** The corrected runtime image the whole test moved to (`line history --runtime`); null while each run replays on its own. */
+  image?: string | null;
   discount?: { trials: number; trials_with_prior?: number | null; holdouts_with_returns: number; daily_sharpe_variance: number | null };
   /** The earlier searches of the holdout in this ledger (counted trials on the line's instruments overlapping it, the
    *  line's own history trials left out); null before the line's first research trial. */

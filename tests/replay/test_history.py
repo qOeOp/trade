@@ -1292,7 +1292,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 **effective["account"], **accounts[by_ref[identity["image_ref"]]]}}}
         self.enterContext(registration_seams.use(
             resolve_runtime=lambda ref: {**found[by_ref.get(ref, ref or "own")],
-                                         "build_revision": replay_world.BUILD_REVISION}))
+                                         "build_revision": replay_world.BUILD_REVISION},
+            probe_runtime=lambda identity, argv: inspect(identity, argv, {
+                "symbols": argv[argv.index("--symbols") + 1:][:1], "root": "/inputs/market"}),
+            require_main_build=lambda identity, inspection: replay_world.BUILD_REVISION))
         self.enterContext(patch.object(replay_world, "inspect_stand_in", inspect))
         return {name: identity["image_ref"] for name, identity in found.items()}
 
@@ -1302,7 +1305,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         world = ReplayWorld(name)
         self.addCleanup(world.close)
         refs = self.images(own={}, fixed={"fill_model": "MinuteFillModel"},
-                           later={"fill_model": "MinuteFillModel"},
+                           later={"fill_model": "MinuteFillModel"}, defective={},
                            other={"fill_model": "MinuteFillModel", "queue_position": "changed"})
         self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, grid = registered_grid(world, ["first", "second"])
@@ -1361,12 +1364,31 @@ class ConcurrentHistoryTests(unittest.TestCase):
             rows = self.read(world, line)["rows"]
         self.assertEqual(sorted("control" in row["summary"]["missing"] for row in rows), [False, True])
 
-    def test_a_move_is_once_and_only_for_the_corrected_defect(self):
-        _, _, refs, run = self.moved_world("history-moved-once")
-        other = run("other")
-        self.assertEqual({item["code"] for item in other["refused"] if "own image" not in item["segment"]},
-                         {"REPRODUCTION_CONFIG_DIFFERS"}, "another difference than the corrected fill model")
-        run("fixed", limit=1)
+    def test_a_move_is_refused_whole_before_any_trial(self):
+        """An image that cannot carry every candidate would leave the line half moved, with no way back: no trial."""
+        world, _, _, run = self.moved_world("history-move-refused")
+        self.assertEqual(refused(run, "other").code, "REPRODUCTION_CONFIG_DIFFERS", "another difference")
+        self.assertEqual(refused(run, "defective").code, "REPRODUCTION_CONFIG_DIFFERS", "the same defect")
+        with registration_seams.use(require_main_build=registration_seams.DEFAULT.require_main_build):
+            self.assertEqual(refused(run, "fixed").code, "RUNTIME_NOT_MAIN", "no image of this repository")
+        self.assertEqual(lines.history_trials(world.conn, world.line["line_id"]), [])
+
+    def test_a_line_moves_once(self):
+        world, line, refs, run = self.moved_world("history-moved-once")
+        planned = lines.history_plan
+
+        def behind(*args, **kwargs):
+            """Another `line history --runtime` moves the line once this one has checked and planned its own."""
+            found = planned(*args, **kwargs)
+            with patch.object(lines, "history_plan", planned):
+                run("fixed", limit=1)
+            return found
+        with patch.object(lines, "history_plan", behind):
+            late = run("later")
+        self.assertEqual({item["code"] for item in late["refused"]}, {"HISTORY_IMAGE_FIXED"}, "checked in the write")
+        self.assertEqual({row["image_ref"] for row in lines.history_trials(world.conn, world.line["line_id"])},
+                         {refs["fixed"], refs["own"]}, "the third image has no trial")
+        self.assertEqual(self.read(world, line)["image"], refs["fixed"])
         self.assertEqual(refused(run, "later").code, "HISTORY_IMAGE_FIXED")
         self.assertEqual(refused(run, "own").code, "HISTORY_IMAGE_FIXED")
         self.assertEqual(len(run("fixed", limit=1)["ran"]), 1)
