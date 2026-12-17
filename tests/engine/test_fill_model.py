@@ -192,7 +192,7 @@ class PassedStop(Strategy):
             self.send_limit(OrderSide.SELL, Quantity.from_str("3.000"), 99.0)
             return
         stop = self.cache.order(self.stop)
-        self.due |= self.close and stop.is_open and stop.is_triggered
+        self.due |= self.close and stop.is_open and bar.close > stop.price
         for position in self.cache.positions_open() if self.due else ():
             self.send_limit(OrderSide.BUY, position.quantity, self.price * 1.005, position_id=position.id)
 
@@ -205,7 +205,7 @@ class PassedStop(Strategy):
         for position in self.cache.positions_open():
             if event.client_order_id == self.stop:
                 self.send_stop(position.id, position.quantity, self.price * 1.05)
-            elif stop.is_open and stop.is_triggered:
+            elif stop.is_open and self.price > float(str(stop.price)):
                 self.cancel_order(self.stop)
 
 
