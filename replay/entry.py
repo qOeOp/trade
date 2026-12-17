@@ -319,7 +319,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False,
             memory: int | None = None) -> tuple:
     """Run the runner, then (with every report present) the auditor and the fingerprint, each in its
-    own named container of one image; seal whatever happened, on a connection of its own: no ledger
+    own named container of one image; seal what its process record holds, on a connection of its own: no ledger
     connection spans the containers, so a ledger restart while they run does not stop the seal.
 
     An interrupt (SIGINT, or SIGTERM from a host restart or `kill`) stops the running container and is sealed as
@@ -378,9 +378,13 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
             raise
         finally:
-            try:
-                with db.connect(ledger, "writer") as conn:
-                    execution.seal_capture(conn, trial_id, workdir, stages, outcome, table_hashes=table_hashes)
+            try:  # sealed from the process record, as replay.watchdog seals: an interrupt can stop this process
+                # before its first record (no container started, nothing to seal) or while it writes one (the
+                # record keeps the stage as started), so the record, not `stages`, is what ran
+                if (workdir / execution.PROCESS).exists():
+                    recorded = json.loads((workdir / execution.PROCESS).read_text(encoding="utf-8"))["stages"]
+                    with db.connect(ledger, "writer") as conn:
+                        execution.seal_capture(conn, trial_id, workdir, recorded, outcome, table_hashes=table_hashes)
             except Refusal as refusal:
                 if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
                     with db.connect(ledger, "writer") as conn:

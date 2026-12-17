@@ -465,20 +465,19 @@ def recorded_inputs(coverage: Mapping) -> dict:
 
 
 def _require_process(workdir: Path, trial_id: int, argv: list, facts: Mapping) -> None:
-    """The stages must be the ones the entry's process record holds, its runner command the trial's argv."""
+    """The stages are the ones the entry's process record holds, its runner command the trial's argv: the product
+    wrote both, so a difference is a defect, asserted (ceremony audit C4)."""
     process = _json(read_regular(workdir / PROCESS) or b"")
     commands = process.get("commands") if isinstance(process, dict) else None
     recorded = process.get("stages") if isinstance(process, dict) else None
     argv = argv if isinstance(argv, list) else []
     ran = {name for name, stage in facts.items() if _ran(stage)}
-    if (not isinstance(recorded, Mapping) or not _stages_valid(recorded) or _stage_facts(recorded) != dict(facts)
-            or process.get("trial_id") != trial_id or not isinstance(commands, Mapping) or set(commands) != ran
-            or any(not isinstance(command, list) or any(not isinstance(item, str) for item in command)
-                   for command in commands.values())
-            or not argv or list(commands.get("native", []))[-len(argv):] != argv):
-        raise refuse("EXECUTION_IDENTITY", f"the stages or commands of trial {trial_id} differ from the process record "
-                                           f"{workdir / PROCESS} or the trial's runner argv",
-                     missing=(PROCESS,), expected="the stages the replay entry recorded and the trial's runner argv")
+    assert (isinstance(recorded, Mapping) and _stages_valid(recorded) and _stage_facts(recorded) == dict(facts)
+            and process.get("trial_id") == trial_id and isinstance(commands, Mapping) and set(commands) == ran
+            and all(isinstance(command, list) and all(isinstance(item, str) for item in command)
+                    for command in commands.values())
+            and argv and list(commands.get("native", []))[-len(argv):] == argv), \
+        f"the stages or commands of trial {trial_id} differ from the process record {workdir / PROCESS}"
 
 
 def _require_coverage(workdir: Path, trial_id: int, coverage: bytes) -> None:
@@ -512,10 +511,9 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
     the capture otherwise holds only the fingerprint file's hash, which cannot agree across images.
     """
     trial, coverage = _start_of(conn, trial_id)
-    if not _stages_valid(stages) or not isinstance(outcome, Mapping) or outcome.get("kind") not in OUTCOMES:
-        raise refuse("EXECUTION_IDENTITY", "the stages or outcome of the capture are malformed",
-                     expected="stages {native, audit, fingerprint} of {state: started|exited, exit_code}; outcome "
-                              "kind " + "|".join(OUTCOMES))
+    # The stages and outcome are the replay entry's own (its process record): asserted, not refused (C4).
+    assert _stages_valid(stages) and isinstance(outcome, Mapping) and outcome.get("kind") in OUTCOMES, \
+        "the stages or outcome of the capture are malformed"
     bundle = f"trial-{trial_id}-capture"
     if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):  # a capture refused for size is spent as a run
         raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run; its capture stays missing",

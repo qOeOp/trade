@@ -221,6 +221,31 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertEqual((self.world.stopped[-1], self.world.commands[-1]["name"]), (name, name),
                          "the interrupted container is stopped by its name")
 
+    def test_an_interrupt_before_the_first_process_record_seals_nothing_and_is_reraised(self):
+        """No container started: nothing to seal, as replay.watchdog says; the interrupt itself reaches the caller."""
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+        with seams.use(container_command=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.explore("unstarted")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+
+    def test_an_interrupt_while_a_stage_exit_is_recorded_seals_what_the_record_holds(self):
+        """The record keeps the stage as started (its write is whole or not at all), and the seal follows it."""
+        write = entry._write_json
+
+        def interrupted(path, value):
+            if path.name == execution.PROCESS and (value["stages"]["native"] or {}).get("state") == "exited":
+                raise KeyboardInterrupt
+            write(path, value)
+        with patch.object(entry, "_write_json", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.explore("half-recorded")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        capture = execution.read_capture(self.world.conn, trial_id)
+        self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]), ("interrupted",
+                                                                                     {"state": "started", "exit_code": None}))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+
     def test_a_terminated_replay_is_stopped_and_sealed_as_interrupted(self):
         """#4219: SIGTERM (a host restart, `kill`) stops the container and seals as SIGINT does, so retry_of resolves."""
         escaped = []

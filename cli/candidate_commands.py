@@ -233,7 +233,7 @@ COMMANDS = [
         "it; no ledger write",
         "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)",
         "NOT_TEMPORARY_PATH; PATH_EXISTS (the source, AGENTS.md or strategy-header.md exists); "
-        "UNKNOWN_CANDIDATE, BAD_REF; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (the file does not reread to the source hash)"), LEDGER,
+        "UNKNOWN_CANDIDATE, BAD_REF; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (the stored source does not match its hash)"), LEDGER,
          CANDIDATE,
          option("--output", required=True,
                 help="new source file under the temporary root, in a fresh candidate working directory; "
