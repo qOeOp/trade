@@ -30,6 +30,8 @@ A 组逐条同意，之后原话：「同意 后面的A全部同意 不用一个
 
 D1 实施时（2026-12-16），远程 Web 仍是在远程启动、停止 Paper 与 Live 的唯一入口：分发设计稿第 11 节第 5 步的 SSH 通道还没有做，撤掉 Web 要等它。所有者选择「就地重启发布」：远程 Web 保留，发布时停掉旧的、启动新的，不再蓝绿并行、发布后观察和探测登录。D3 与它同一个 PR。
 
+D4 实施时（2026-12-17），前提写成钉住的 Dolt 上的测试（`tests/ledger/test_sql.py` 的只读账户边界、`ledger sql` 命令测试），在 CI 上跑，通过才合并：只读账户调用 `DOLT_GC`、`DOLT_PUSH`、`DOLT_BACKUP` 等改分支、标签、远程、备份或存储的过程（测试列出 18 个），都因权限或版本只读被拒；`SET GLOBAL`、`SET PERSIST` 连同写在 `/*!` 注释里的也被拒（Dolt 2.4.2 时任何账户都能改，2.7.2 要 SUPER 权限）；`;` 后的第二条语句不执行；读写不了服务器文件。`ledger sql` 不再拒绝第二条语句、语句中间的 `/*!` 与 `/*+` 注释、`INTO OUTFILE`、`INTO DUMPFILE`、`LOAD_FILE`（取代 2026-10-30 在 `ide-reads-ledger-service.zh.md` 定的命令层那一半，服务器配置那一半不变），也不再拒绝 #5380 补上的 `WITH … DELETE`、`EXPLAIN ANALYZE`、`FOR UPDATE`。保留两样：首词白名单；`GET_LOCK`，因为 `ledger publish` 和 `ledger sync` 等这把锁，现在正文任何地方出现都拒（含字符串和注释）。
+
 ### A 身份与镜像
 
 | 项 | 改动 | 依据 |

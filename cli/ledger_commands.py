@@ -180,8 +180,7 @@ COMMANDS = [
         "the ledger at --at (default: the research branch head) with the reader account",
         "nothing",
         "at, ledger_commit, columns, rows (binary values as {bytes: N})",
-        "WRITE_VIA_SQL (not exactly one statement starting with a read keyword, a /*! or /*+ comment, "
-        "INTO OUTFILE, INTO DUMPFILE, LOAD_FILE or GET_LOCK); "
+        "WRITE_VIA_SQL (the first word is not a read keyword, or the statement names GET_LOCK); "
         "INVALID_REF, UNKNOWN_REF (--at); SQL_STATEMENT_FAILED (the server's error)"), LEDGER,
          option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement"), AT),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
