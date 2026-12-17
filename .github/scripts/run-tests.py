@@ -42,8 +42,8 @@ FIRST = (
 # skip there fails the run, so a missing tool or image on the runner cannot pass as green (#4944).
 # A pull request selects that workflow when it changes a repository module one of these imports (ci-paths.py).
 SKIPPED_ELSEWHERE = {
-    "tests.deploy.test_release_proxy": "remote-paper-auth.yml (Caddy and OAuth2 Proxy)",
-    "tests.deploy.test_remote_auth": "remote-paper-auth.yml (Caddy and OAuth2 Proxy)",
+    "tests.deploy.test_release_proxy": "release-plane.yml (Caddy and OAuth2 Proxy)",
+    "tests.deploy.test_remote_auth": "release-plane.yml (Caddy and OAuth2 Proxy)",
     "tests.engine.test_paper_cache_faults": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_begun_stop": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_contracts": "runtime-image.yml (the execution image's Redis)",
