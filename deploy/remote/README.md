@@ -723,12 +723,16 @@ one is open, is recovered by the next tick as usual.
    import fcntl
    from deploy.paper_host import PAPER, PaperHost
    from deploy.paper_release import PaperRelease
-   from deploy.release_host import Config, DockerHost, revision, sync_directory
+   from deploy.release_host import Config, DockerHost, read_journal, revision, sync_directory
    config = Config.installed()
    web, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # as deploy.release main: never beside a tick
+       pair = read_journal(config.state / "paper-transaction.json", frozenset({"candidate", "previous"}))
+       paper.known({pair["candidate"], pair["previous"]})  # both Paper routes name a controller of the journal
        controller = PAPER + revision(web.disk_route())
+       if controller not in pair.values():
+           raise SystemExit(f"the Web's revision has no controller in the journal: {pair}")
        paper.start(controller)
        paper.warm_controller(controller, paper.protected())
        PaperRelease(paper, None).switch(controller)  # under the lifecycle barrier, when another one serves
@@ -739,9 +743,9 @@ one is open, is recovered by the next tick as usual.
    EOF
    ```
 
-   It stops with a traceback, changing nothing more, when no controller of that revision exists or either Paper route
-   names a controller outside the journal's pair; read the routes in `/var/lib/trade-release/paper-router/` and ask
-   before going on.
+   It stops before changing anything when either Paper route names a controller outside the journal's pair, or the
+   Web's revision is neither of them; read the routes in `/var/lib/trade-release/paper-router/` and ask before going
+   on.
 3. Start the timer: `sudo systemctl start trade-release.timer`.
 
 ### When the running control fails before it hands over

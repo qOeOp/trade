@@ -34,6 +34,7 @@ class PaperRelease:
         """The Paper side's refusals before any journal of the release, so a transient one marks nothing failed.
         None when the controller already serves this revision. Release.apply pulled the service image."""
         sha = target["revision"]
+        self.host.normalize()  # also ends a held-starts route an earlier version's control left (ceremony audit D3)
         # The release's one memory wait: its Paper and Live control candidates start beside the routed ones
         # (RELEASE_MEMORY_MIB), the Live control one also when Paper already serves this revision. The Web is replaced in
         # place.
@@ -41,11 +42,8 @@ class PaperRelease:
             raise HostCondition("insufficient memory for the release's candidates",
                                 f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
         candidate, previous = PAPER + sha, self.host.disk_route()
-        self.host.normalize()  # also ends a held-starts route an earlier version's control left (ceremony audit D3)
         if previous == candidate:
             return None
-        if self.host.live_route() != previous:
-            raise RuntimeError("Paper disk/live routes disagree")
         # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3);
         # the host still holds the runtime to a build commit on main, as it does the other images.
         if not self.source.ancestor(self.host.pull(target["runtime"], RUNTIME_REF), sha):
