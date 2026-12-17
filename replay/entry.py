@@ -49,7 +49,7 @@ AUDIT_COVERAGE_MOUNT = "/native/" + COVERAGE  # the auditor reads the receipt be
 INSPECTION = "runtime-inspection.json"
 EXECUTION_BINDING = "execution.json"  # in source/, mounted read-only at STRATEGY_DIR
 # Sealed replays work in a new directory here. None: the temporary directory (TMPDIR, else /tmp), where market
-# exports are cached too; the containers mount both by their host paths.
+# exports are cached too; Docker must be able to mount both from the host.
 WORK_ROOT: str | None = None
 PRECHECK_SCOPE = "engineering evidence only; interface, causality, activity and readiness are an independent Agent's review"
 # A stage log keeps its first LOG_HEAD and last LOG_TAIL bytes (whole lines): the engine logs every swallowed
