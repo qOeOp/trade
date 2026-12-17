@@ -112,6 +112,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LINE_AMBIGUOUS": ("Name the line with --line (one of `research state` open_lines).",),
     "HISTORY_MARKET_DAY_EARLY": ("Run `line history` at the line's own market day or later; without --market-day "
                                  "it runs at the line's own.",),
+    "HISTORY_IMAGE_FIXED": ("Run `line history` without --runtime: it resumes on the image the test moved to.",),
+    "HISTORY_IMAGE_UNNEEDED": ("Run `line history` without --runtime: each candidate replays on its own image.",),
     "HISTORY_INCOMPLETE": ("Run `line history` for the line (it resumes where it stopped), then close again.",),
     "LINE_CLOSED": ("Read its summary (`research state --line LINE --full`, or line_close with `ledger sql`); leave it as it is.",),
     "LINE_SUMMARY_INVALID": ("Shorten the summary to the line's directions, results, failures and lessons, then "

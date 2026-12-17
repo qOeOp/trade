@@ -15,6 +15,11 @@ image and configuration all equal those of an invalid run that ran to its end an
 reported (`skipped`, _unchanged); it still runs once any of them differs or the invalid run did not settle or never
 judged (interrupted, a host failure, a stage that did not start).
 
+A defect of the engine's fills can make such a failure (#5317). The user may then move the line's test to an image that
+corrects it (`line history --runtime`, owner 2026-12-17): once, whole and for good. Every segment of every candidate,
+passed ones included, is replayed there (ledger.lines.history_plan), whose configuration may differ from the research
+run's in the correction alone (_corrected).
+
 Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
 `reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
@@ -254,16 +259,69 @@ JUDGED = frozenset({"AUDIT_FINDINGS", "RUNTIME_FAILURE_RECORDED", "RUNNER_REFUSE
 UNSETTLED = frozenset({"EXECUTION_NOT_COMPLETED", "EXECUTION_CAPTURE_LIMIT", "NATIVE_NOT_EXITED", "INPUTS_CHANGED"})
 
 
-def _unchanged(item: dict, stored: dict, replaced: dict | None, export: str, effective) -> dict | None:
+def _corrected(effective):
+    """The effective configuration `effective` of a research run as an image with the corrected fill model gives it
+    (#5317, owner 2026-12-17): a bars account's DefaultFillModel became MinuteFillModel. Nothing else may differ."""
+    account = effective.get("account") if isinstance(effective, dict) else None
+    if not isinstance(account, dict) or not account.get("bar_execution") or account.get("fill_model") != "DefaultFillModel":
+        return effective
+    return {**effective, "account": {**account, "fill_model": "MinuteFillModel"}}
+
+
+def _unmounted(argv: list[str]) -> list[str]:
+    """A research run's container arguments without the two that name an input file: what is left gives its comparable
+    configuration, which holds neither file."""
+    dropped = {at + offset for at, name in enumerate(argv) if name in ("--universe", "--lifecycle-bundle")
+               for offset in (0, 1)}
+    return [value for at, value in enumerate(argv) if at not in dropped]
+
+
+def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str) -> str:
+    """The image_ref `runtime` the line's test moves to, or is already on. Everything that could leave a move half
+    done is refused before any trial: another image than the one it moved to (HISTORY_IMAGE_FIXED), so no second one is
+    tried on segments already read; no replay of the test the defect _corrected names made invalid, so a test that read
+    whole is not read again (HISTORY_IMAGE_UNNEEDED); an image that is no build of a commit on main; and one that gives
+    any participant, left out for want of economic evidence or not, another configuration than _corrected
+    (REPRODUCTION_CONFIG_DIFFERS)."""
+    identity = registration_seams.current.resolve_runtime(runtime)
+    image, moved = identity["image_ref"], lines.closing_image(conn, record["line_id"])
+    if moved is not None:
+        if moved != image:
+            raise lines.image_fixed(record["name"], image, moved)
+        return image
+    probes: dict[str, list[str]] = {}
+    struck = {row["source_sha256"] for row in lines.history_trials(conn, record["line_id"])
+              if row["status"] == "invalid" and any(str(reason.get("locator")).startswith("FILL_ABOVE_BAR_VOLUME:")
+                                                    for reason in db.json_column(row["failure_reasons"]) or ())}
+    needed = False
+    for item in lines.history_participants(conn, record["line_id"]):
+        effective = execution.recorded_coverage(conn, item["trial_id"])["effective_config"]
+        corrected = _corrected(effective)
+        needed |= corrected != effective and item["source_sha256"] in struck
+        (argv,), = conn.rows("SELECT runner_argv FROM trial WHERE trial_id = %s", (item["trial_id"],))
+        probes.setdefault(trials.comparable_config_sha256(corrected), _unmounted(db.json_column(argv)))
+    if not needed:
+        raise refuse("HISTORY_IMAGE_UNNEEDED", f"no history run of {record['name']} is invalid for the fill defect a "
+                                               "move corrects (FILL_ABOVE_BAR_VOLUME)", missing=(image,))
+    for expected, argv in probes.items():
+        inspection = registration_seams.current.probe_runtime(identity, argv)
+        registration_seams.current.require_main_build(dict(identity), dict(inspection))
+        if trials.comparable_config_sha256(inspection["effective_config"]) != expected:
+            raise refuse("REPRODUCTION_CONFIG_DIFFERS", f"{image} differs from a candidate's run in more than the "
+                                                        "corrected fill model, or lacks it", missing=("effective_config",))
+    return image
+
+
+def _unchanged(item: dict, image: str, replaced: dict | None, export: str, effective) -> dict | None:
     """Why rerunning `item`'s invalid run `replaced` (its export_sha256, image_digest, comparable_config_sha256 and
     failure_reasons) would only repeat it, None when the rerun may differ (#4552, 「都授权」 2026-12-05, narrowing
     20261120-03): that replay ran to its end and judged the strategy (JUDGED) on the export_sha256, image digest and
-    comparable configuration the rerun of `stored` (the research run) would have. Replays are deterministic, so only a
+    comparable configuration (`effective`) the rerun on `image` would have. Replays are deterministic, so only a
     change in one of them, or a run that did not settle (UNSETTLED) or never judged, can make it end otherwise."""
     if replaced is None:
         return None
     reasons = db.json_column(replaced["failure_reasons"]) or []
-    found = {"export_sha256": export, "image_digest": str(stored["trial"]["image_ref"]).rsplit("@", 1)[-1],
+    found = {"export_sha256": export, "image_digest": image.rsplit("@", 1)[-1],
              "comparable_config_sha256": trials.comparable_config_sha256(effective)}
     codes = {reason.get("code") for reason in reasons}
     if codes & UNSETTLED or not codes & JUDGED or any(replaced[key] != value for key, value in found.items()):
@@ -288,8 +346,11 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         bundle = _lifecycle(conn, recorded.get("lifecycle_bundle"), market_day)
     if bundle is not None and bundle != recorded.get("lifecycle_bundle"):
         runner_argv[runner_argv.index("--lifecycle-bundle") + 1] = bundle
-    # The segment changes only the window: the image must give the run's configuration otherwise unchanged.
+    # The segment changes only the window: its image must give the run's configuration otherwise unchanged, or with the
+    # one correction a moved test is for.
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
+    if item["image"] != stored["trial"]["image_ref"]:
+        effective = _corrected(effective)
     selection = dict(recorded["selection"])
     key = _export_key(window, selection, bundle, flags)
     exported, own = None, False
@@ -299,11 +360,11 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
-        unchanged = _unchanged(item, stored, replaced, export, effective)
+        unchanged = _unchanged(item, item["image"], replaced, export, effective)
         if unchanged is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "skipped": unchanged}
-        sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None,
+        sealed = entry.seal(ledger, revision, item["image"], exported, runner_argv, None,
                             history=line_id,
                             comparable_config=trials.comparable_config_sha256(effective), memory=memory)
     finally:
@@ -334,10 +395,11 @@ def _raised(future: Future) -> bool:
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
-                memory: Callable[[], tuple[int, int]] | None = None) -> dict:
+                memory: Callable[[], tuple[int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
-    `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the invalid ones not
+    `engine_memory`) has room for their reservations. `runtime` moves the test to that image, or names the one it is
+    on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. A segment refused before its run sealed (a Refusal: the
@@ -364,11 +426,13 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                          expected=f"{record['market_day']} or later")
         candidates, without = report_history.candidates(conn, record["line_id"])
         covered = registration_seams.coverage(source, market_day)
-        plan = lines.history_plan(conn, record["line_id"], first_day, after_last, covered, candidates)
+        image = None if runtime is None else _moved_image(conn, record, runtime)
+        plan = lines.history_plan(conn, record["line_id"], first_day, after_last, covered, candidates, image)
         order = {trial_id: _sharpe(conn, trial_id) for trial_id in {item["trial_id"] for item in plan}}
         todo = [item for item in plan if item["window"] is not None
                 and (item["done"] is None or item["status"] == "invalid")]
-        todo.sort(key=lambda item: (item["done"] is not None, order[item["trial_id"]] is None,
+        # The moved segments first: the first of them records the move, and the runs' own controls wait for it.
+        todo.sort(key=lambda item: (not item["moved"], item["done"] is not None, order[item["trial_id"]] is None,
                                     -(order[item["trial_id"]] or 0), item["trial_id"]))
         chosen = todo[:limit]
         coverages = _coverages(conn, chosen)

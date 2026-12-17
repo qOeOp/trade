@@ -52,7 +52,8 @@ export function LineHeader({ line, colSpan, hidden }: { line: HistoryLine; colSp
     <tr className="bg-island-alt">
       <th colSpan={colSpan} className="sticky left-0 px-0 py-1.5 text-left font-normal">
         <div className="sticky left-0 flex max-w-[100cqw] flex-wrap gap-x-6 gap-y-1.5 px-2">
-          <Field label={line.closed ? "Closed" : "Closing"} width="w-full md:w-auto md:min-w-44"><span className="font-mono font-semibold">{line.line}</span></Field>
+          <Field label={line.closed ? "Closed" : "Closing"} width="w-full md:w-auto md:min-w-44"
+            tip={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : undefined}><span className="font-mono font-semibold">{line.line}</span></Field>
           <Field label="Participants" width="w-[calc(50%-0.75rem)] md:w-24">{line.participants}</Field>
           <Field label="Research trials" width="w-[calc(50%-0.75rem)] md:w-24">{line.research_trials}</Field>
           <Field label="Holdout searches" width="w-[calc(50%-0.75rem)] md:w-40" tip={<PriorTip line={line} />}>

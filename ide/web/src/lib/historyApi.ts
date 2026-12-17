@@ -15,7 +15,7 @@ export type HistoryCell = {
   /** Whether the segment meets both of the line's targets on its own, set by report/history.py on the cells a verdict
    *  reads (a whole veto year of its full length, the countable holdout); null or absent on every other cell. */
   meets_targets?: boolean | null;
-  /** The segment's other history trials (a run `line history` replayed again after an invalid one), kept in the
+  /** The segment's other history trials (one replayed again after an invalid run, or run before the test moved to `image`), kept in the
    *  ledger; absent on the development cell. */
   superseded?: number[];
 };
@@ -29,7 +29,7 @@ export type HistorySummary = {
              deflated_sharpe_with_prior_trials?: number | null };
   meets_targets: boolean | null; judged_on: "veto and holdout" | "veto" | "holdout" | null;
   /** What the combined verdict lacks (it is then null unless a part read falls short: #3895): `veto YEAR` for a whole veto
-   *  year without both readings, `control` without a control run, `holdout` without a countable reading, `targets`
+   *  year without both readings, `control` without a control run (on a corrected image, a passed one), `holdout` without a countable reading, `targets`
    *  for a line without any. Absent from a server before 20261114-12. */
   missing?: string[];
 };
@@ -41,6 +41,8 @@ export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
   targets: { max_drawdown: number | null; annual_return: number | null } | null;
   participants: number; research_trials: number;
+  /** The corrected runtime image the whole test moved to (`line history --runtime`); null while each run replays on its own. */
+  image?: string | null;
   discount?: { trials: number; trials_with_prior?: number | null; holdouts_with_returns: number; daily_sharpe_variance: number | null };
   /** The earlier searches of the holdout in this ledger (counted trials on the line's instruments overlapping it, the
    *  line's own history trials left out); null before the line's first research trial. */

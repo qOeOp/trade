@@ -81,7 +81,7 @@ def line_targets(args):
 def line_history(args):
     from replay import history
     done = history.run_history(research_profile(args), profiles.market(args.market), args.market_day, args.line,
-                               args.limit)
+                               args.limit, runtime=args.runtime)
     return done, 1 if done["refused"] else 0
 
 
@@ -286,12 +286,16 @@ COMMANDS = [
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
+        "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no history run "
+        "is invalid for the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
+        "commit on main, or one giving a candidate another configuration), all before any trial; a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
         "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
         "any other failure of a segment stops the test (the segments already running still seal, and no other "
         "starts)"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"), market_day(default="the line's own market day"),
          option("--limit", type=_count, help="run at most this many segments"),
+         option("--runtime", help=RUNTIME_HELP + ": move the whole test to this corrected image, for good, only at the "
+                                                 "user's word (default: the one it moved to, else each run's own)"),
          epilog="Every candidate, a source with a passed research run on the line whose latest such run carries "
                 "economic evidence (the judgment `research status` reads), replays that run over each year before the "
                 "development period, counted back from its start (veto), the period again (a control that must "
@@ -299,7 +303,9 @@ COMMANDS = [
                 "holdout: same source, image and configuration, another window. The sources that can take part are "
                 "fixed by the line's first history trial; one without economic evidence is left out and named. Rerun "
                 "to resume; a segment whose latest run is invalid replays once more per call unless that would repeat "
-                "it; `line close` needs every segment to have a run."),
+                "it; `line close` needs every segment to have a run. With --runtime every segment of every candidate, passed "
+                "ones included, replays on that image, whose configuration may differ only in the corrected fill model; "
+                "earlier runs stay as superseded, and the control also runs on the run's own image."),
     command(_line_close, "line", "close", "end a line with its summary", (
         "--summary (a regular UTF-8 file, at most 32 KB); the line, its passed research runs with their economic "
         "evidence, its history trials and its closing at the head "
@@ -461,14 +467,14 @@ COMMANDS = [
         "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
         "withheld (the kinds of cell left out). With --holdout: "
-        "ledger_commit, short_days, lines [{line, closed, dev_start, dev_end, targets, participants, research_trials, "
+        "ledger_commit, short_days, lines [{line, closed, image (the corrected one the test moved to, or null), dev_start, dev_end, targets, participants, research_trials, "
         "rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
         "left to trade after the warm-up), untradable (a veto run refused because no contract held the declared WARMUP), measures {annual_return, "
         "mark_max_drawdown, sharpe_365, cycles, plan_win_rate} (passed runs only), meets_targets (on the cells a verdict "
         "reads, a whole veto year that is not short and the countable holdout; null without targets or a reading), "
         "superseded (the segment's earlier "
-        "history trials: an invalid run `line history` replayed again)}], control_reproduces, summary "
+        "history trials: an invalid run `line history` replayed again, or any run before the test moved to `image`)}], control_reproduces, summary "
         "{veto {whole_years, profitable_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
         "years_meeting_targets, meets_targets, uncovered [YEAR] (whole years of the line this run's data does not cover "
         "whole, or untradable)}, holdout {annual_return, mark_max_drawdown, meets_targets, "
@@ -491,7 +497,7 @@ COMMANDS = [
         "alone when the test has no whole veto year. whole_years counts every whole veto year replayed. The verdict "
         "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
         "market; an untradable one is no reading) without a history run yet, a whole veto year whose run is invalid or missing or lacks a reading, "
-        "a part veto year without a passed run (a passed one is read in no summary), a control without a run, a holdout without a countable reading and a line without targets are named in "
+        "a part veto year without a passed run (a passed one is read in no summary), a control without a run (or, on `image`, without a passed one), a holdout without a countable reading and a line without targets are named in "
         "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
