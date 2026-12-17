@@ -19,12 +19,12 @@ from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
     Bar, BarType, CryptoPerpetual, QuoteTick, Currency, InstrumentId, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId,
-    Symbol, TraderId, Venue,
+    Symbol, TimeInForce, TraderId, Venue,
 )
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from engine.audit import audit
+from engine.audit import audit, uncovered_intervals
 from engine.config import parse_window, utc_text
 from engine.report import Replay, write_fill_volumes, write_native_reports
 from engine.run import ACCOUNT_CONTRACT, add_venue
@@ -165,7 +165,85 @@ def audited_replay(output: Path, count: int = 12) -> dict:
     return audit(output)
 
 
+class PassedStop(Strategy):
+    """A short whose STOP_LIMIT one minute runs past; with `close`, it closes as strategy-authoring.md says."""
+
+    def __init__(self, close: bool):
+        super().__init__(StrategyConfig(strategy_id=StrategyId("R1-AAA")))
+        self.close, self.due, self.stop, self.price = close, False, None, 100.0
+
+    def on_start(self):
+        self.subscribe_bars(BAR_TYPE)
+
+    def send_stop(self, position_id, quantity, trigger: float):
+        order = self.order_factory.stop_limit(
+            INSTRUMENT_ID, OrderSide.BUY, quantity, price=Price.from_str(f"{trigger * 1.05:.2f}"),
+            trigger_price=Price.from_str(f"{trigger:.2f}"), reduce_only=True)
+        self.stop = order.client_order_id
+        self.submit_order(order, position_id=position_id)
+
+    def send_limit(self, side, quantity, price: float, **closing):
+        self.submit_order(self.order_factory.limit(INSTRUMENT_ID, side, quantity, Price.from_str(f"{price:.2f}"),
+                                                   time_in_force=TimeInForce.IOC, reduce_only=bool(closing)), **closing)
+
+    def on_bar(self, bar):
+        self.price = float(bar.close)
+        if self.stop is None:
+            self.send_limit(OrderSide.SELL, Quantity.from_str("3.000"), 99.0)
+            return
+        stop = self.cache.order(self.stop)
+        self.due |= self.close and stop.is_open and stop.is_triggered
+        for position in self.cache.positions_open() if self.due else ():
+            self.send_limit(OrderSide.BUY, position.quantity, self.price * 1.005, position_id=position.id)
+
+    def on_order_filled(self, event):
+        if not self.cache.order(event.client_order_id).is_reduce_only:
+            self.send_stop(event.position_id, event.last_qty, 105.0)
+
+    def on_order_canceled(self, event):
+        stop = self.cache.order(self.stop)
+        for position in self.cache.positions_open():
+            if event.client_order_id == self.stop:
+                self.send_stop(position.id, position.quantity, self.price * 1.05)
+            elif stop.is_open and stop.is_triggered:
+                self.cancel_order(self.stop)
+
+
+def passed_stop(close: bool, thin: int) -> tuple[list[dict], list[dict], int]:
+    """(uncovered intervals, order events, open positions at the end) when the fourth minute runs from 100 to 150 past
+    the stop's trigger and limit, and it and the minutes after it, `thin` in all, trade 2.000."""
+    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
+                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+    try:
+        add_venue(engine, fees())
+        engine.add_instrument(INSTRUMENT)
+        engine.add_strategy(PassedStop(close))
+        data = []
+        for index in range(12):
+            ts = START + (index + 1) * BAR_NS - 1_000_000
+            last = 100 if index < 3 else 147 + index
+            prices = [Price.from_str(f"{value}.00") for value in ((100, 150, 100, 150) if index == 3 else (last,) * 4)]
+            volume = Quantity.from_str("2.000" if 3 <= index < 3 + thin else "400.000")
+            data += [MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts), Bar(BAR_TYPE, *prices, volume, ts, ts)]
+        engine.add_data(data)
+        engine.run()
+        events = [event.to_dict() for order in engine.cache.orders() for event in order.events()]
+        return uncovered_intervals(events, ts), events, len(engine.cache.positions_open())
+    finally:
+        engine.dispose()
+
+
 class FillModelTests(unittest.TestCase):
+    def test_a_source_that_closes_past_its_stops_limit_is_never_unprotected(self):
+        """#5475: one minute runs past a stop's limit; left alone the position stays open with no stop."""
+        uncovered, _, still_open = passed_stop(close=False, thin=0)
+        self.assertEqual((len(uncovered), still_open), (1, 1))
+        for thin in (0, 2, 6):
+            with self.subTest(thin_minutes=thin):
+                uncovered, events, still_open = passed_stop(close=True, thin=thin)
+                self.assertEqual((uncovered, still_open), ([], 0))
+                self.assertFalse({"OrderDenied", "OrderRejected"} & {event["type"] for event in events})
+
     def test_a_touched_only_limit_does_not_fill_and_a_traded_through_one_fills_at_its_limit(self):
         self.assertEqual(replay("touch"), [])
         self.assertEqual([fill["px"] for fill in replay("through")], [Decimal("99.50")])

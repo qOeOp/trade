@@ -1,0 +1,1 @@
+- Research (skill): a source closes a position whose triggered stop the price ran past, instead of taking the unfilled stop for protection (#5475).
