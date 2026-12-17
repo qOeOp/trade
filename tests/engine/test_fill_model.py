@@ -5,6 +5,7 @@ nearer its open first."""
 import contextlib
 import csv
 import importlib.metadata
+import importlib.util
 import io
 import json
 import tempfile
@@ -12,7 +13,7 @@ import unittest
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
@@ -39,6 +40,17 @@ INSTRUMENT = CryptoPerpetual(
     False, 2, 3, Price.from_str("0.01"), Quantity.from_str("0.001"), 0, 0, margin_init=Decimal(0),
     margin_maint=Decimal(0))
 BAR_TYPE = BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-LAST-EXTERNAL")
+
+
+TEMPLATES = Path(__file__).resolve().parents[2] / ".agents/skills/research-round/templates"
+
+
+def load_file(path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def fees() -> MakerTakerFeeModel:
@@ -165,64 +177,64 @@ def audited_replay(output: Path, count: int = 12) -> dict:
     return audit(output)
 
 
-class PassedStop(Strategy):
-    """A short whose STOP_LIMIT one minute runs past; with `close`, it closes as strategy-authoring.md says."""
+class PassedStop(load_file(TEMPLATES / "passed_stop.py").PassedStop, Strategy):
+    """One position whose STOP_LIMIT one minute runs past; with `close`, research-round's template closes it."""
 
-    def __init__(self, close: bool):
+    def __new__(cls, *_):
+        return super().__new__(cls)
+
+    def __init__(self, close: bool, side: OrderSide):
         super().__init__(StrategyConfig(strategy_id=StrategyId("R1-AAA")))
-        self.close, self.due, self.stop, self.price = close, False, None, 100.0
+        self.instrument_id, self.close, self.side, self.entered = INSTRUMENT_ID, close, side, False
 
     def on_start(self):
         self.subscribe_bars(BAR_TYPE)
 
-    def send_stop(self, position_id, quantity, trigger: float):
-        order = self.order_factory.stop_limit(
-            INSTRUMENT_ID, OrderSide.BUY, quantity, price=Price.from_str(f"{trigger * 1.05:.2f}"),
-            trigger_price=Price.from_str(f"{trigger:.2f}"), reduce_only=True)
-        self.stop = order.client_order_id
-        self.submit_order(order, position_id=position_id)
-
-    def send_limit(self, side, quantity, price: float, **closing):
-        self.submit_order(self.order_factory.limit(INSTRUMENT_ID, side, quantity, Price.from_str(f"{price:.2f}"),
-                                                   time_in_force=TimeInForce.IOC, reduce_only=bool(closing)), **closing)
-
     def on_bar(self, bar):
-        self.price = float(bar.close)
-        if self.stop is None:
-            self.send_limit(OrderSide.SELL, Quantity.from_str("3.000"), 99.0)
-            return
-        stop = self.cache.order(self.stop)
-        self.due |= self.close and stop.is_open and bar.close > stop.price
-        for position in self.cache.positions_open() if self.due else ():
-            self.send_limit(OrderSide.BUY, position.quantity, self.price * 1.005, position_id=position.id)
+        if self.close:
+            self.close_passed_stops(bar)
+        if not self.entered:
+            self.entered = True
+            self.submit_order(self.order_factory.limit(
+                INSTRUMENT_ID, self.side, Quantity.from_str("3.000"), self.price_past(Decimal(100), self.side, Decimal("0.01")),
+                time_in_force=TimeInForce.IOC, tags=["plan:1"]))
 
     def on_order_filled(self, event):
-        if not self.cache.order(event.client_order_id).is_reduce_only:
-            self.send_stop(event.position_id, event.last_qty, 105.0)
+        order = self.cache.order(event.client_order_id)
+        if not order.is_reduce_only:
+            closing = order.opposite_side(order.side)
+            trigger = self.price_past(Decimal(100), closing, Decimal("0.05"))
+            self.submit_order(self.order_factory.stop_limit(
+                INSTRUMENT_ID, closing, event.last_qty, price=self.price_past(trigger.as_decimal(), closing, Decimal("0.05")),
+                trigger_price=trigger, reduce_only=True, tags=["plan:1", "exit:stop"]), position_id=event.position_id)
 
     def on_order_canceled(self, event):
-        stop = self.cache.order(self.stop)
-        for position in self.cache.positions_open():
-            if event.client_order_id == self.stop:
-                self.send_stop(position.id, position.quantity, self.price * 1.05)
-            elif stop.is_open and self.price > float(str(stop.price)):
-                self.cancel_order(self.stop)
+        if self.close:
+            self.passed_stop_ended(event)
+
+    def on_position_closed(self, event):
+        for order in self.position_orders(event.position_id):
+            if order.is_open:
+                self.cancel_order(order.client_order_id)
 
 
-def passed_stop(close: bool, thin: int) -> tuple[list[dict], list[dict], int]:
-    """(uncovered intervals, order events, open positions at the end) when the fourth minute runs from 100 to 150 past
-    the stop's trigger and limit, and it and the minutes after it, `thin` in all, trade 2.000."""
+def passed_stop(close: bool, thin: int, side: OrderSide) -> tuple[list[dict], list[dict], int]:
+    """(uncovered intervals, order events, open positions at the end) when the fourth minute runs from 100 by 50 against
+    a position of `side`, past its stop's trigger and limit, and it and the minutes after it, `thin` in all, trade
+    2.000."""
+    away = -1 if side == OrderSide.BUY else 1
     engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
                                                  logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
     try:
         add_venue(engine, fees())
         engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(PassedStop(close))
+        engine.add_strategy(PassedStop(close, side))
         data = []
         for index in range(12):
             ts = START + (index + 1) * BAR_NS - 1_000_000
-            last = 100 if index < 3 else 147 + index
-            prices = [Price.from_str(f"{value}.00") for value in ((100, 150, 100, 150) if index == 3 else (last,) * 4)]
+            last, run = 100 if index < 3 else 100 + away * (47 + index), 100 + away * 50
+            path = (100, max(100, run), min(100, run), run) if index == 3 else (last,) * 4
+            prices = [Price.from_str(f"{value}.00") for value in path]
             volume = Quantity.from_str("2.000" if 3 <= index < 3 + thin else "400.000")
             data += [MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts), Bar(BAR_TYPE, *prices, volume, ts, ts)]
         engine.add_data(data)
@@ -234,15 +246,16 @@ def passed_stop(close: bool, thin: int) -> tuple[list[dict], list[dict], int]:
 
 
 class FillModelTests(unittest.TestCase):
-    def test_a_source_that_closes_past_its_stops_limit_is_never_unprotected(self):
+    def test_the_passed_stop_template_never_leaves_a_position_unprotected(self):
         """#5475: one minute runs past a stop's limit; left alone the position stays open with no stop."""
-        uncovered, _, still_open = passed_stop(close=False, thin=0)
-        self.assertEqual((len(uncovered), still_open), (1, 1))
-        for thin in (0, 2, 6):
-            with self.subTest(thin_minutes=thin):
-                uncovered, events, still_open = passed_stop(close=True, thin=thin)
-                self.assertEqual((uncovered, still_open), ([], 0))
-                self.assertFalse({"OrderDenied", "OrderRejected"} & {event["type"] for event in events})
+        for side in (OrderSide.SELL, OrderSide.BUY):
+            uncovered, _, still_open = passed_stop(close=False, thin=0, side=side)
+            self.assertEqual((len(uncovered), still_open), (1, 1), side)
+            for thin in (0, 2, 6):
+                with self.subTest(side=side, thin_minutes=thin):
+                    uncovered, events, still_open = passed_stop(close=True, thin=thin, side=side)
+                    self.assertEqual((uncovered, still_open), ([], 0))
+                    self.assertFalse({"OrderDenied", "OrderRejected"} & {event["type"] for event in events})
 
     def test_a_touched_only_limit_does_not_fill_and_a_traded_through_one_fills_at_its_limit(self):
         self.assertEqual(replay("touch"), [])
