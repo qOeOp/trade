@@ -185,7 +185,7 @@ COMMANDS = [
         "summary {run_orders, run_fills, replay_orders, replay_fills, groups, same, "
         "differs, run_only, replay_only, consequences, look_ahead_suspects, missing_bars, late_bars, unknown_bars, side_down_bars, published_late_bars, early_bars, "
         "differing_bars, warmup_differs, terms_differ, equity_max_difference, equity_unexplained_minutes}, measures {from, to (--from, --to), groups, "
-        "entries_unfilled, partial_fills, fills_paired, adverse_slippage_bps, fees, equity_change, holds}, "
+        "entries_unfilled, partial_fills, fills_paired, fills_apart, adverse_slippage_bps, fees, equity_change, holds}, "
         "replay {status, problems, path}",
         "LIVE_RECORD_UNAVAILABLE; LIVE_IDENTITY_CHANGED; LIVE_COMPARE_EMPTY (no warm-up, no such trading start, no "
         "start observation or whole minute); COMPARE_UNCOVERED (the market lacks the run's minutes); "
