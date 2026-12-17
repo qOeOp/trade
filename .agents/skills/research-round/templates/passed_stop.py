@@ -5,7 +5,8 @@ Call it on each closed one-minute bar of the contract, and leave the positions i
     closing = self.close_passed_stops(bar)
 In on_order_canceled and on_order_expired, return when `self.passed_stop_ended(event)` is true, before code of the source's
 own that replaces a cancelled stop. on_position_closed still cancels a closed position's remaining stop.
-It keeps no state of its own: it reads the native orders, so on_save needs nothing for it."""
+Keep one stop per position. The state is the native orders' tags, the new stop's included (Paper's recovery forgets a
+closing order that filled nothing), so on_save needs nothing for it."""
 
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
@@ -24,14 +25,13 @@ class PassedStop:
         for position in self.cache.positions_open(instrument_id=self.instrument_id, strategy_id=self.strategy_id):
             orders = self.position_orders(position.id)
             stops = [order for order in orders if self.is_passed_stop(order, bar.close.as_decimal())]
-            closes = [order for order in orders if self.CLOSING_TAG in (order.tags or ())
-                      and order.time_in_force == TimeInForce.IOC]
-            if not stops and not closes:
+            begun = [order for order in orders if self.CLOSING_TAG in (order.tags or ())]
+            if not stops and not begun:
                 continue
             closing.add(position.id)
-            if any(not order.is_closed for order in closes):
+            if any(order.time_in_force == TimeInForce.IOC and not order.is_closed for order in begun):
                 continue  # Live: the last one is still on its way
-            stop = (stops or closes)[-1]
+            stop = (stops or begun)[-1]
             self.submit_order(self.order_factory.limit(
                 self.instrument_id, stop.side, position.quantity,
                 self.price_past(bar.close.as_decimal(), stop.side, self.CLOSE_SLIP),
@@ -54,8 +54,8 @@ class PassedStop:
                 if self.is_passed_stop(stop, close) and not stop.is_pending_cancel:
                     self.cancel_order(stop.client_order_id)
             return True
-        if not any(self.CLOSING_TAG in (other.tags or ()) and other.time_in_force == TimeInForce.IOC for other in orders):
-            return tagged
+        if not tagged and not any(self.CLOSING_TAG in (other.tags or ()) for other in orders):
+            return False
         if order.order_type != OrderType.STOP_LIMIT or not order.is_reduce_only:
             return tagged
         trigger = self.price_past(close, order.side, self.NEW_STOP_GAP)

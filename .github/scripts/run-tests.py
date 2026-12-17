@@ -26,6 +26,7 @@ FIRST = (
     "tests.live_loopback.test_external",
     "tests.live_loopback.test_ban",
     "tests.live_loopback.test_gtd",
+    "tests.live_loopback.test_passed_stop",
     "tests.live_loopback.test_streams",
     "tests.live_loopback.test_delisting",
     "tests.live_loopback.test_unsent_cancel",

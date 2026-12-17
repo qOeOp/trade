@@ -183,8 +183,9 @@ class PassedStop(load_file(TEMPLATES / "passed_stop.py").PassedStop, Strategy):
     def __new__(cls, *_):
         return super().__new__(cls)
 
-    def __init__(self, close: bool, side: OrderSide):
+    def __init__(self, close: bool, side: OrderSide, recovered: bool):
         super().__init__(StrategyConfig(strategy_id=StrategyId("R1-AAA")))
+        self.recovered = recovered
         self.instrument_id, self.close, self.side, self.entered = INSTRUMENT_ID, close, side, False
 
     def on_start(self):
@@ -212,13 +213,19 @@ class PassedStop(load_file(TEMPLATES / "passed_stop.py").PassedStop, Strategy):
         if self.close:
             self.passed_stop_ended(event)
 
+    def position_orders(self, position_id):
+        """With `recovered`, as after Paper's recovery from the fourth minute's close on: ended orders are forgotten."""
+        orders = super().position_orders(position_id)
+        begun = self.clock.timestamp_ns() > START + 4 * BAR_NS
+        return [order for order in orders if not order.is_closed] if self.recovered and begun else orders
+
     def on_position_closed(self, event):
         for order in self.position_orders(event.position_id):
             if order.is_open:
                 self.cancel_order(order.client_order_id)
 
 
-def passed_stop(close: bool, thin: int, side: OrderSide) -> tuple[list[dict], list[dict], int]:
+def passed_stop(close: bool, thin: int, side: OrderSide, recovered: bool = False) -> tuple[list[dict], list[dict], int]:
     """(uncovered intervals, order events, open positions at the end) when the fourth minute runs from 100 by 50 against
     a position of `side`, past its stop's trigger and limit, and it and the minutes after it, `thin` in all, trade
     2.000."""
@@ -228,7 +235,7 @@ def passed_stop(close: bool, thin: int, side: OrderSide) -> tuple[list[dict], li
     try:
         add_venue(engine, fees())
         engine.add_instrument(INSTRUMENT)
-        engine.add_strategy(PassedStop(close, side))
+        engine.add_strategy(PassedStop(close, side, recovered))
         data = []
         for index in range(12):
             ts = START + (index + 1) * BAR_NS - 1_000_000
@@ -251,9 +258,9 @@ class FillModelTests(unittest.TestCase):
         for side in (OrderSide.SELL, OrderSide.BUY):
             uncovered, _, still_open = passed_stop(close=False, thin=0, side=side)
             self.assertEqual((len(uncovered), still_open), (1, 1), side)
-            for thin in (0, 2, 6):
-                with self.subTest(side=side, thin_minutes=thin):
-                    uncovered, events, still_open = passed_stop(close=True, thin=thin, side=side)
+            for thin, recovered in ((0, False), (2, False), (6, False), (6, True)):
+                with self.subTest(side=side, thin_minutes=thin, recovered=recovered):
+                    uncovered, events, still_open = passed_stop(close=True, thin=thin, side=side, recovered=recovered)
                     self.assertEqual((uncovered, still_open), ([], 0))
                     self.assertFalse({"OrderDenied", "OrderRejected"} & {event["type"] for event in events})
 
