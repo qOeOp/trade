@@ -25,6 +25,9 @@ from cli.main import COMMANDS, build_parser
 from mcp_service import server, tools
 
 
+WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
+
+
 def registry() -> dict[str, tools.Tool]:
     return tools.registry(COMMANDS, build_parser())
 
@@ -60,6 +63,45 @@ class ArgvTests(unittest.TestCase):
         line = tools.argv(tool, {option.dest: 3})
         self.assertEqual(line, [tool.noun, tool.verb, f"{option.option_strings[-1]}=3"])
 
+    def test_a_list_value_cannot_become_an_option(self) -> None:
+        tool = registry()["market_coverage"]
+        with self.assertRaises(tools.jsonschema.ValidationError):
+            tools.argv(tool, {"symbols": ["BTCUSDT", "--market=/etc/passwd"], **WINDOW})
+        self.assertEqual(tools.argv(tool, {"symbols": ["BTCUSDT", "ETHUSDT"], **WINDOW}),
+                         ["market", "coverage", "--symbols", "BTCUSDT", "ETHUSDT", "--start=2026-01-01",
+                          "--end=2026-01-02"])
+
+    def test_a_positional_value_cannot_become_an_option(self) -> None:
+        tool = registry()["ledger_sql"]
+        for query in ("--help", "--", "--ledger=x.json"):
+            with self.assertRaises(tools.jsonschema.ValidationError, msg=query):
+                tools.argv(tool, {"query": query})
+        self.assertEqual(tools.argv(tool, {"query": "SELECT 1"}), ["ledger", "sql", "SELECT 1"])
+
+    def test_an_option_value_stays_one_word(self) -> None:
+        tool = registry()["research_status"]
+        self.assertEqual(tools.argv(tool, {"line": "-x"}), ["research", "status", "--line=-x"])
+
+    def test_a_flag_is_given_only_when_true(self) -> None:
+        tool = registry()["line_list"]
+        self.assertEqual(tools.argv(tool, {"all": True, "full": False}), ["line", "list", "--all"])
+
+    def test_a_count_is_a_whole_number_of_at_least_one(self) -> None:
+        tool = registry()["market_bars"]
+        self.assertEqual(tool.schema["properties"]["limit"]["type"], "integer")
+        with self.assertRaises(tools.jsonschema.ValidationError):
+            tools.argv(tool, {"symbol": "BTCUSDT", "limit": 0, **self.required(tool, "symbol", "limit")})
+
+    @staticmethod
+    def required(tool: tools.Tool, *given: str) -> dict[str, str]:
+        return {name: "x" for name in tool.schema["required"] if name not in given}
+
+    def test_no_tool_takes_a_service_path(self) -> None:
+        for name in ("replay_report", "market_coverage", "research_graph"):
+            properties = registry()[name].schema["properties"]
+            for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "ledger", "market"):
+                self.assertNotIn(withheld, properties, name)
+
     def test_an_argument_outside_the_schema_is_a_usage_refusal(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             answer, error = tools.call(registry()["candidate_list"], {"not_an_option": 1}, Path(workspace))
@@ -82,6 +124,43 @@ class CallTests(unittest.TestCase):
         answer, error = tools.call(registry()["candidate_list"], {}, Path(self.home.name))
         self.assertTrue(error)
         self.assertEqual(answer, json.loads(printed.stdout or printed.stderr))
+
+    def test_a_result_is_answered_and_a_refusal_wins_over_exit_zero_stderr(self) -> None:
+        tool = registry()["market_state"]
+        cases = (("print('{\"ok\": 1}')", ({"ok": 1}, False)),
+                 ("import sys; print('{\"code\": \"X\"}', file=sys.stderr); sys.exit(1)", ({"code": "X"}, True)),
+                 ("import sys; print('{\"code\": \"X\"}'); sys.exit(1)", ({"code": "X"}, True)))
+        for script, expected in cases:
+            with patch.object(tools, "command", lambda line, script=script: [sys.executable, "-c", script]):
+                self.assertEqual(tools.call(tool, {}, Path(self.home.name)), expected, script)
+
+    def test_a_result_without_json_fails(self) -> None:
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", "print('hello')"]):
+            answer, error = tools.call(registry()["market_state"], {}, Path(self.home.name))
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "TOOL_FAILED")
+
+    def test_a_timeout_stops_the_command_and_what_it_started(self) -> None:
+        marker = Path(self.home.name) / "child-alive"
+        script = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', "
+                  f"'import time, pathlib; time.sleep(3); pathlib.Path({json.dumps(str(marker))}).touch()']); time.sleep(30)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]), \
+                patch.object(tools, "TIMEOUT_SECONDS", 1):
+            answer, error = tools.call(registry()["market_state"], {}, Path(self.home.name))
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "TOOL_TIMEOUT")
+        time.sleep(4)
+        self.assertFalse(marker.exists(), "the command's own child outlived the timeout")
+
+    def test_a_large_result_is_not_written_through_a_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as elsewhere, \
+                patch.object(tools, "INLINE_BYTES", 10):
+            (Path(workspace) / "outputs").symlink_to(elsewhere)
+            with patch.object(tools, "command", lambda line: [sys.executable, "-c", "print('[1, 2, 3, 4, 5, 6]')"]):
+                answer, error = tools.call(registry()["market_state"], {}, Path(workspace))
+            self.assertEqual(list(Path(elsewhere).iterdir()), [])
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "TOOL_FAILED")
 
     def test_a_large_result_goes_to_the_workspace(self) -> None:
         result = {"rows": ["x" * 100] * 10}

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -21,7 +23,8 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import Command, refusal_json
+from cli.common import Command, _count, refusal_json
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 # Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
@@ -30,9 +33,12 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
              ("market", "bars"), ("replay", "report"))
-# Options no tool takes: the service reads its own ledger and market profiles, and a path option would name a file
-# or directory of the service, not of the Agent's workspace.
-WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory"})
+# Options no tool takes: the service reads its own ledger and market profiles, a path option would name a file or
+# directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
+# needs --ledger), and --workers would let one call start any number of processes.
+WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory", "--reproduction",
+                      "--reproduction-trial", "--lifecycle-bundle", "--workers"})
+ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); the long commands come as tasks later
 
@@ -79,13 +85,18 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
         if isinstance(action, argparse._StoreTrueAction):
             value: dict[str, Any] = {"type": "boolean"}
         else:
-            value = {"type": "integer"} if action.type is int else {"type": "string"}
+            value = ({"type": "integer"} if action.type is int else {"type": "integer", "minimum": 1}
+                     if action.type is _count else {"type": "string", "pattern": "^[^-]"}
+                     if not action.option_strings or action.nargs in ("+", "*") else {"type": "string"})
             if action.choices:
                 value["enum"] = list(action.choices)
             if action.nargs in ("+", "*"):
                 value = {"type": "array", "items": value, **({"minItems": 1} if action.nargs == "+" else {})}
         if action.help:
             value["description"] = action.help
+        if value.get("pattern") or value.get("items", {}).get("pattern"):
+            # A positional or list value that starts with - would be read as an option (one that is withheld, too).
+            value["description"] = value.get("description", "") + " (must not start with -)"
         properties[action.dest] = value
     return {"type": "object", "properties": properties, "additionalProperties": False,
             "required": [action.dest for action in actions if action.required]}
@@ -99,6 +110,8 @@ def argv(tool: Tool, arguments: dict[str, Any]) -> list[str]:
         if action.dest not in arguments:
             continue
         value = arguments[action.dest]
+        if isinstance(value, float):  # jsonschema takes 3.0 as an integer, the command's parser does not
+            value = int(value)
         if not action.option_strings:
             line.append(str(value))
         elif isinstance(action, argparse._StoreTrueAction):
@@ -117,19 +130,31 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path) -> tuple[Any, b
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    # Its own process group, so a timeout stops the command and every process it started.
+    process = subprocess.Popen(command(line), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True)
     try:
-        done = subprocess.run([sys.executable, "-m", "cli.main", *line], capture_output=True, text=True,
-                              timeout=TIMEOUT_SECONDS, check=False)
+        stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
         return refusal_json(refuse("TOOL_TIMEOUT", f"{tool.name} did not finish within {TIMEOUT_SECONDS} s")), True
+    done = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
             printed = json.loads(stream)
         except ValueError:
             continue
-        return _inline(tool.name, printed, workspace), error
+        try:
+            return _inline(tool.name, printed, workspace), error
+        except Refusal as refusal:
+            return refusal_json(refusal), True
     return refusal_json(refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
                                               f"{done.stderr[-2000:]}")), True
+
+
+def command(line: list[str]) -> list[str]:
+    return [sys.executable, "-m", "cli.main", *line]
 
 
 def _inline(name: str, printed: Any, workspace: Path) -> Any:
@@ -137,9 +162,16 @@ def _inline(name: str, printed: Any, workspace: Path) -> Any:
     if len(text.encode()) <= INLINE_BYTES:
         return printed
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = workspace / "outputs" / f"{name}-{stamp}-{secrets.token_hex(4)}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    outputs = workspace / "outputs"
+    if not outputs.is_symlink():
+        outputs.mkdir(exist_ok=True)
+    if outputs.is_symlink() or not outputs.resolve().is_relative_to(workspace.resolve()):
+        raise refuse("TOOL_FAILED", f"{outputs} is not a directory of the workspace; "
+                                    f"the {len(text.encode())}-byte result was not written")
+    path = outputs / f"{name}-{stamp}-{secrets.token_hex(4)}.json"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
     keys = sorted(printed) if isinstance(printed, dict) else None
     return {"output_file": str(path.relative_to(workspace)), "bytes": len(text.encode()), "keys": keys,
             "items": len(printed) if isinstance(printed, list) else None}
