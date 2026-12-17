@@ -305,8 +305,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual(refused(db.connect, paper, "reader").code, "LEDGER_UNKNOWN", "nor Paper's accounts")
         for administrator in (server.admin, lambda profile: admin.sync_backup(profile, self.root / "backup", "")):
             self.assertEqual(refused(administrator, research).code, "LEDGER_UNKNOWN", "nor the service administrator")
-        server.stop(process)
-        self.assertEqual(refused(self.start, researchers=self.service_root).code, "USAGE_ERROR")
 
     def test_the_release_host_check_passes_only_once_paper_answers_with_the_controller_s_accounts(self):
         """#3861: a new data generation reads both databases with the controller's accounts as soon as the ledger
@@ -719,6 +717,31 @@ class ResearchWriterFileTests(unittest.TestCase):
         self.assertEqual(json.loads((researchers / "service.json").read_text(encoding="utf-8")),
                          {"port": 13330, "databases": {"research": accounts}})
         self.assertEqual((researchers / "service.json").stat().st_mode & 0o777, 0o600)
+
+    def test_no_two_service_files_share_a_directory_nor_the_service_s(self):
+        """One directory for two would leave the research writer, or Paper's accounts, in a reader's file."""
+        root = tempdir(self.addCleanup)
+        shared = root / "shared"
+        for given in ({"readers": shared, "researchers": shared}, {"controllers": shared, "researchers": shared},
+                      {"readers": shared, "controllers": shared}, {"researchers": root / "service"}):
+            with self.subTest(given=sorted(given)):
+                failure = refused(service.start, root / "service", root / "data", root / "backups", None, None,
+                                  **given)
+                self.assertEqual(failure.code, "USAGE_ERROR")
+                self.assertFalse(shared.exists())
+
+    def test_a_first_start_the_ide_finishes_writes_it_too(self):
+        root = tempdir(self.addCleanup)
+        starts = []
+
+        def finish(setup, origin, credentials, binary, listen, check, start):
+            start("origin", print)
+
+        with patch.object(service.first_run, "serve", finish), patch.object(server, "binary", lambda given: "dolt"), \
+                patch.object(service, "start", lambda *args, **kwargs: starts.append(kwargs) or (None, {})):
+            service._first_start(root / "service", root / "data", root / "backups", root / "key", None, 1,
+                                 None, "127.0.0.1:1", researchers=root / "researchers")
+        self.assertEqual(starts[0]["researchers"], root / "researchers")
 
     def test_a_mirror_writes_none(self):
         root = tempdir(self.addCleanup)

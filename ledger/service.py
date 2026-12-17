@@ -346,9 +346,16 @@ def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Pa
     research writer's (write_researchers)."""
     service_root, data_dir = Path(service_root).absolute(), Path(data_dir).absolute()
     backup_root = Path(backup_root).absolute()
+    named: dict[Path, str] = {}
     for option, directory in (("--readers", readers), ("--controllers", controllers), ("--researchers", researchers)):
-        if directory is not None and Path(directory).absolute().resolve() == service_root.resolve():
+        if directory is None:
+            continue
+        resolved = Path(directory).absolute().resolve()
+        if resolved == service_root.resolve():
             raise refuse("USAGE_ERROR", f"{option} names the service directory: its service.json is not replaced")
+        if resolved in named:  # one file would hold the accounts of both, e.g. the research writer for a reader
+            raise refuse("USAGE_ERROR", f"{named[resolved]} and {option} name the same directory")
+        named[resolved] = option
     if controllers is not None and kind is None:
         raise refuse("USAGE_ERROR", "--controllers needs a writable service, which holds the Paper database")
     if researchers is not None and kind is None:
