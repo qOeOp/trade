@@ -511,7 +511,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(status.research_status(world.profile, line=line)["research_attempts"], 1)
 
         with pinned(date(2026, 1, 1), date(2026, 2, 1)):
-            started = lines.select_line(world.conn, MARKET_DAY, ref, slug="started-from-it", reviews=precheck.review_records,
+            started = lines.select_line(world.conn, MARKET_DAY, ref, slug="started-from-it", precheck=lines.clean_precheck,
                                         market=line_market(latest_complete_day=date(2026, 3, 31)))["line"]
         shown = {name: {t["purpose"] for c in graph.research_graph(world.profile, name, comparisons=False, counts=False)
                         ["candidates"] for t in c["trials"]} for name in (line, started)}
