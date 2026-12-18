@@ -269,7 +269,7 @@ test("the closest order groups by verdict first, so a row with an invalid holdou
   assert.equal(hl.closest({ ...l, rows: [voided] }), null);
 });
 
-test("rows group by verdict (meets, misses, undecided), keeping their order; each group says why", () => {
+test("rows order by verdict (meets, misses, undecided), keeping their order within each", () => {
   const miss = row(1, []), meets = row(2, [], {}, {}, { meets_targets: true });
   const waits = row(3, [], {}, {}, { meets_targets: null, missing: ["control", "holdout"] }), waits2 = row(4, [], {}, {}, { meets_targets: null, missing: ["control"] });
   const waits3 = row(5, [], {}, {}, { meets_targets: null, missing: ["veto 2019-10", "control", "holdout"] }), voided = { ...row(6, []), summary: null };
@@ -334,7 +334,7 @@ test("closest: a meeting row, then an undecided one with nothing short, then the
   assert.deepEqual(hl.groups(h.ordered(l.rows, "closest", targets)).map((g) => g.verdict), [false, null], "the table keeps Misses before Undecided");
 });
 
-test("a row with no whole veto year: not judged for that, and its group says it was judged on the holdout alone", () => {
+test("a row with no whole veto year: not judged for that, and judged on the holdout alone", () => {
   const part = cell("veto", "2021-01", 0.1, 0.1, { whole_year: false });
   const r = row(1, [part], { whole_years: 0, median_annual_return: null, worst_mark_max_drawdown: null, meets_targets: null }, {}, { judged_on: "holdout", missing: [] });
   assert.equal(hl.unjudged(r, "veto").word, "no whole veto year");
