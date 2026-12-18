@@ -39,12 +39,12 @@ export function SegmentLine({ values, target, width = 160, height = 24 }: { valu
   );
 }
 
-/** A line's planned segments as one 4px bar with rounded ends: those replayed and valid, a 1px gap, those invalid, then
- *  the rest not run yet. */
-export function ReplayBar({ valid, invalid, total, width = 64, slot }: { valid: number; invalid: number; total: number; width?: number; slot?: string }) {
-  const part = (n: number) => ({ flex: `0 0 ${(n / Math.max(1, total)) * width}px` });
+/** A line's planned segments as one 4px bar with rounded ends, as wide as its box: those replayed and valid, a 1px gap,
+ *  those invalid, then the rest not run yet; `label` says the counts. */
+export function ReplayBar({ valid, invalid, total, label, slot }: { valid: number; invalid: number; total: number; label: string; slot?: string }) {
+  const part = (n: number) => ({ flex: `0 0 ${(n / Math.max(1, total)) * 100}%` });
   return (
-    <span data-part={slot} className="flex h-1 shrink-0 gap-px overflow-hidden rounded-full" style={{ width }} aria-hidden>
+    <span data-part={slot} role="img" aria-label={label} className="flex h-1 w-full gap-px overflow-hidden rounded-full">
       {valid > 0 && <span className="bg-fg-muted" style={part(valid)} />}
       {invalid > 0 && <span className="bg-fail" style={part(invalid)} />}
       <span className="flex-1 bg-grid" />

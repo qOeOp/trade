@@ -15,10 +15,10 @@ import { useNarrow } from "./narrow";
 
 /** The line list's columns, shared by its head and every line's head row (each a subgrid of it): the line, its answer,
  *  the closest participant, that one's veto and holdout return and drawdown, the line of its returns over the segments
- *  (its chart's width; dropped in a narrow pane) and the replays (their content's). The answer, the closest one and the
+ *  (its chart's width; dropped in a narrow pane) and the replays (a bar as wide as its column). The answer, the closest one and the
  *  readings take their content's width and share the rest, so nothing is cut and no column is left empty. */
 export const listColumns = (narrow: boolean): string =>
-  ["max-content", "minmax(max-content,1fr)", "minmax(max-content,1fr)", "repeat(4,minmax(max-content,0.8fr))", ...(narrow ? [] : ["176px"]), "max-content"].join(" ");
+  ["max-content", "minmax(max-content,1fr)", "minmax(max-content,1fr)", "repeat(4,minmax(max-content,0.8fr))", ...(narrow ? [] : ["288px"]), "96px"].join(" ");
 
 /** A head row's cell, the first on the row's inset; RULE opens a group of them (the closest one, its line). */
 const CELL = "flex min-w-0 items-center px-2 whitespace-nowrap first:pl-0";
@@ -102,12 +102,12 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           <span data-part="closest-verdict" className={tone}>{w}</span></div>
         <PartCells row={near} line={line} part="veto" />
         <PartCells row={near} line={line} part="holdout" />
-        {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} width={152} /></div>}
+        {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} width={264} /></div>}
       </> : <div className={`${CELL} ${RULE} ${narrow ? "col-span-5" : "col-span-6"}`}><span className="truncate text-fg-faint">{noClosest(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end gap-2`}>
-        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} width={48} slot="replayed-bar" />
-          <Tip content={`${p.with_run} of ${p.segments} planned segments replayed`}><span data-part="replayed-count" className="w-14 shrink-0 text-right tabular-nums">{p.with_run}<span className="text-fg-faint">/{p.segments}</span></span></Tip>
-          <span data-part="replayed-invalid" className="flex w-[72px] shrink-0 justify-end">{p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-ghost">–</span>}</span></> : <span className="text-fg-ghost">–</span>}
+        {p ? (() => { const said = `${p.with_run} of ${p.segments} replayed · ${p.invalid} invalid`;
+          return <Tip content={said}><span className="flex h-full w-full items-center"><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} label={said} slot="replayed-bar" /></span></Tip>; })()
+          : <span className="text-fg-ghost">–</span>}
       </div>
     </div>
   );
