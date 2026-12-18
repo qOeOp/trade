@@ -64,9 +64,9 @@ test("a refusal keeps the steps the product names, and the History page shows th
     "state/history": { useHistory: () => ({ history: null, reading: false, error: refusal.message, next: steps }) },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
     "widgets/history/LinePanels": { LineSummary: () => null, PickedBar: () => null, usePicked: () => ({}) },
-    "widgets/history/LineHeader": empty("LineHeader", "PriorTip"), "state/shell": { showToolWindow() {} }, "state/stage": { openTrial() {} },
-    "ui/Dropdown": empty("DropdownChoice"), "ui/HistoryTile": empty("HistoryTile"), "ui/InfoTip": empty("InfoTip"),
-    "ui/SortHead": empty("SortHead"), "ui/Tip": empty("Tip"),
+    "widgets/history/LineHeader": empty("LineHeader"), "widgets/history/LineTable": empty("LineTable"),
+    "widgets/history/Overview": { ...empty("Overview"), sectionId: (l) => l },
+    "ui/Dropdown": empty("DropdownChoice"), "ui/InfoTip": empty("InfoTip"), "ui/Tip": empty("Tip"),
   } }).namespace("widgets/history/HistoryPage.tsx");
   const page = renderToStaticMarkup(createElement(HistoryPage)).split(/<[^>]*>/).join("");
   assert.ok(page.includes("Can't read the history tests") || page.includes("Can&#x27;t read the history tests"), page);

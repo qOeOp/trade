@@ -20,19 +20,15 @@ export function usePicked(lines: readonly HistoryLine[]): Picked {
   return participant ? { version, trial: trial?.trial_id ?? null } : { version: null, trial: null };
 }
 
-/** A closed line's closing summary (`line list --all --full`), folded under its header: the strip's width, sticking left as it does,
- *  its paragraphs and lists as written, scrolling within a bounded height. */
-export function LineSummary({ text, colSpan }: { text: string; colSpan: number }) {
+/** A closed line's closing summary (`line list --all --full`), folded under its table: the visible width, sticking
+ *  left, its paragraphs and lists as written, scrolling within a bounded height. */
+export function LineSummary({ text }: { text: string }) {
   return (
-    <tr className="bg-island-alt">
-      <td colSpan={colSpan} className="sticky left-0 px-0 pb-1.5">
-        <div className="sticky left-0 max-w-[min(100cqw,72rem)] px-2">
-          <Section title="Closing summary" open={false}>
-            <div className="max-h-96 overflow-auto pr-2 text-dense"><ProseBlocks text={text} /></div>
-          </Section>
-        </div>
-      </td>
-    </tr>
+    <div className="sticky left-0 mt-2 max-w-[min(100cqw,72rem)] px-2">
+      <Section title="Closing summary" open={false}>
+        <div className="max-h-96 overflow-auto pr-2 text-dense"><ProseBlocks text={text} /></div>
+      </Section>
+    </div>
   );
 }
 

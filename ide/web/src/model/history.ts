@@ -1,35 +1,14 @@
 // The History page's heatmap (docs/plans/line-close-history-test-20261110.zh.md 4) from `research history` as it is:
-// rows are each closed line's participants, grouped by line; columns the calendar years every line's veto
-// segments fall in (shared, so lines compare), then the development period, the holdout and the forward part.
-// Everything shown is read from the command; nothing is derived here but layout, order, colour and the display-only
-// cause class (cause).
+// each closed or closing line's participants, the tiles' colour steps, the rows hidden or shown and their order.
+// Everything shown is read from the command; nothing is derived here but order, colour and the display-only cause
+// class (cause). A line's own columns and readings are model/historyLine.ts.
 import type { HistoryCell, HistoryLine, HistoryRow, HistorySummary } from "../lib/historyApi";
 import { rangesOf, stepOf, type Step } from "./heat";
-import { gap } from "./historyReading";
+import { gap, verdictOf } from "./historyReading";
 
 export type Metric = "annual_return" | "mark_max_drawdown" | "sharpe_365";
 export type Order = "closest" | "development" | "median" | "meeting" | "holdout_return" | "holdout_sharpe" | "holdout_drawdown";
 export type Cause = "sign_flip" | "positive_outside" | "other";
-export type Column = { id: string; label: string; kind: "year" | "development" | "holdout" | "holdout_year" | "forward"; index?: number };
-
-/** The shared columns: every veto year of every line, oldest first, then the three segments after them. */
-export function columns(lines: readonly HistoryLine[]): Column[] {
-  const years = [...new Set(lines.flatMap((l) => l.rows.flatMap((r) => r.cells.filter((c) => c.kind === "veto").map((c) => c.label))))].sort();
-  return [...years.map((y): Column => ({ id: y, label: y, kind: "year" })),
-          { id: "development", label: "Development", kind: "development" }, { id: "holdout", label: "Holdout", kind: "holdout" },
-          ...[0, 1].filter((i) => lines.some((l) => l.rows.some((r) => r.cells.some((c) => c.kind === "holdout" && c.years?.[i]))))
-            .map((i): Column => ({ id: `holdout-${i + 1}`, label: `Holdout yr ${i + 1}`, kind: "holdout_year", index: i })),
-          { id: "forward", label: "Forward", kind: "forward" }];
-}
-
-/** A row's cell in a column: its veto run of that year, its research run (development), its holdout or forward run. */
-export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
-  if (column.kind === "development") return row.development;
-  if (column.kind === "holdout_year") return null;
-  if (column.kind === "year") return row.cells.find((c) => c.kind === "veto" && c.label === column.id) ?? null;
-  return row.cells.find((c) => c.kind === column.kind) ?? null;
-}
-
 /** Whether a cell is counted: not under `short_days`, and not a holdout the market's end cut before the planned
  *  holdout's end (`cut`); for a holdout this is report/history.py's _countable. */
 export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
@@ -107,14 +86,6 @@ export function colourWords(metric: Metric): string {
   return `max drawdown (grey under ${a}, deeper red to ${c} and beyond)`;
 }
 
-/** The order a column's header sorts the rows by, if any: the development period by its Sharpe (the command's order),
- *  the holdout by the measure shown, the median whole-year return and the years meeting targets. */
-export function headerOrder(column: string, metric: Metric): Order | null {
-  if (column === "development") return "development";
-  if (column === "holdout") return metric === "annual_return" ? "holdout_return" : metric === "sharpe_365" ? "holdout_sharpe" : "holdout_drawdown";
-  return column === "Median" ? "median" : column === "Meeting" ? "meeting" : null;
-}
-
 /** A row with no edge, hidden unless asked for (3.7, P3): the combined verdict rejects it (a missing reading included: #3895) and
  *  neither part outside the development period made money: its whole veto years' median annual return (when the test
  *  has whole years) and its holdout's annual return are each at most 0. A row the verdict meets, leaves undecided or
@@ -147,11 +118,10 @@ export const CAUSES_SAID: Record<Cause, readonly [string, string]> = {
   other: ["Other", "Other: neither a sign flip nor positive outside development"],
 };
 
-/** The sort key of a row and whether higher is better: the holdout's drawdown and the gap to the targets sort lowest
- *  first, the rest highest first. */
-function key(r: HistoryRow, by: Exclude<Order, "development">, targets: HistoryLine["targets"]): number | null {
+/** The sort key of a row and whether higher is better: the holdout's drawdown sorts lowest first, the rest highest
+ *  first. */
+function key(r: HistoryRow, by: Exclude<Order, "development" | "closest">): number | null {
   const s = r.summary;
-  if (by === "closest") { const g = gap(r, targets); return g === null ? null : -g; }
   if (by === "median") return s?.veto.median_annual_return ?? null;
   if (by === "meeting") return s?.veto.years_meeting_targets ?? null;
   if (by === "holdout_return") return s?.holdout.annual_return ?? null;
@@ -159,15 +129,31 @@ function key(r: HistoryRow, by: Exclude<Order, "development">, targets: HistoryL
   return r.cells.find((c) => c.kind === "holdout" && counted(c) && c.measures)?.measures?.sharpe_365 ?? null;
 }
 
-/** The rows in the order chosen: closest to both of the line's `targets` first (historyReading's gap), as the command gives them (development-period Sharpe), by the median whole-year return,
- *  the years meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
- *  unknowns last, ties keep the command's order. */
+/** How many of the two parts (the veto years, the holdout) a row has a reading of: within a verdict and an equal gap,
+ *  a row read on more parts comes first. */
+export const partsRead = (r: HistoryRow) => { const s = r.summary;
+  return s ? Number(s.veto.median_annual_return != null && s.veto.worst_mark_max_drawdown != null) + Number(s.holdout.annual_return != null && s.holdout.mark_max_drawdown != null) : 0; };
+
+/** A verdict's place in the closest order: meeting rows, then missing, then undecided ones (no summary included). */
+const GROUP_RANK = (r: HistoryRow) => { const v = verdictOf(r); return v === true ? 0 : v === false ? 1 : 2; };
+
+/** The rows in the order chosen. Closest to the line's `targets`: by verdict (meeting, missing, undecided), then by
+ *  historyReading's gap within each, ties broken by the parts read (both before one). The others: as the command gives them (development-period Sharpe), by the median whole-year return, the years
+ *  meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first).
+ *  Unknowns last, ties keep the command's order. */
 export function ordered(rows: readonly HistoryRow[], by: Order, targets: HistoryLine["targets"] = null): HistoryRow[] {
   if (by === "development") return [...rows];
-  return rows.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => {
-    const x = key(a, by, targets), y = key(b, by, targets);
-    return x === null && y === null ? i - j : x === null ? 1 : y === null ? -1 : y - x || i - j;
-  }).map(([r]) => r);
+  const cmp = (a: HistoryRow, b: HistoryRow): number => {
+    if (by === "closest") {
+      const g = GROUP_RANK(a) - GROUP_RANK(b);
+      if (g) return g;
+      const x = gap(a, targets), y = gap(b, targets);
+      return (x === null && y === null ? 0 : x === null ? 1 : y === null ? -1 : x - y) || partsRead(b) - partsRead(a);
+    }
+    const x = key(a, by), y = key(b, by);
+    return x === null && y === null ? 0 : x === null ? 1 : y === null ? -1 : y - x;
+  };
+  return rows.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => cmp(a, b) || i - j).map(([r]) => r);
 }
 
 /** The picked replay's version when Details shows one of its trials and the version is a participant on the page; null
