@@ -280,3 +280,10 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.equal(hl.partReading(r, targets, "holdout").why, "not replayed yet");
   assert.equal(hl.partReading(row(8, [], { meets_targets: true }), targets, "veto").holds, true);
 });
+
+test("within one verdict, a row read on both parts comes before one whose holdout has no reading, whatever their gaps", () => {
+  const targets = { max_drawdown: 0.15, annual_return: 0.2 };
+  const vetoOnly = row(1, [], { meets_targets: false, median_annual_return: 0.19, worst_mark_max_drawdown: 0.1 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null }, { meets_targets: false });
+  const both = row(2, [], { meets_targets: false, median_annual_return: 0.1, worst_mark_max_drawdown: 0.1 }, { annual_return: 0.1, mark_max_drawdown: 0.2, meets_targets: false }, { meets_targets: false });
+  assert.deepEqual(h.ordered([vetoOnly, both], "closest", targets).map((r) => r.run), [2, 1]);
+});

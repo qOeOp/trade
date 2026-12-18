@@ -129,19 +129,24 @@ function key(r: HistoryRow, by: Exclude<Order, "development" | "closest">): numb
   return r.cells.find((c) => c.kind === "holdout" && counted(c) && c.measures)?.measures?.sharpe_365 ?? null;
 }
 
+/** How many of the two parts (the veto years, the holdout) a row has a reading of: within a verdict, a row read on
+ *  more parts comes first, so a gap summed over fewer never passes one summed over both. */
+const partsRead = (r: HistoryRow) => { const s = r.summary;
+  return s ? Number(s.veto.median_annual_return != null && s.veto.worst_mark_max_drawdown != null) + Number(s.holdout.annual_return != null && s.holdout.mark_max_drawdown != null) : 0; };
+
 /** A verdict's place in the closest order: meeting rows, then missing, then undecided ones (no summary included). */
 const GROUP_RANK = (r: HistoryRow) => { const v = verdictOf(r); return v === true ? 0 : v === false ? 1 : 2; };
 
 /** The rows in the order chosen. Closest to the line's `targets`: by verdict (meeting, missing, undecided), then by
- *  historyReading's gap within each, so a row whose gap sums fewer parts (an invalid holdout) never passes one judged on
- *  both. The others: as the command gives them (development-period Sharpe), by the median whole-year return, the years
+ *  the rows read on both parts first, then historyReading's gap, so a row whose gap sums fewer parts (an invalid
+ *  holdout) never passes one judged on both. The others: as the command gives them (development-period Sharpe), by the median whole-year return, the years
  *  meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first).
  *  Unknowns last, ties keep the command's order. */
 export function ordered(rows: readonly HistoryRow[], by: Order, targets: HistoryLine["targets"] = null): HistoryRow[] {
   if (by === "development") return [...rows];
   const cmp = (a: HistoryRow, b: HistoryRow): number => {
     if (by === "closest") {
-      const g = GROUP_RANK(a) - GROUP_RANK(b);
+      const g = GROUP_RANK(a) - GROUP_RANK(b) || partsRead(b) - partsRead(a);
       if (g) return g;
       const x = gap(a, targets), y = gap(b, targets);
       return x === null && y === null ? 0 : x === null ? 1 : y === null ? -1 : x - y;
