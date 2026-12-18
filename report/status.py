@@ -339,9 +339,9 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
     window, across market days and lines (`research_trials`; `all_purpose_trials` adds precheck,
     explore and history trials; `trials_with_sweeps` adds the variants their lines' search_exposure
     judgments declare, `sweeps`). From the trade-window daily returns of the overlapping research
-    runs with economic evidence (`available`) whose returns vary (`runs_with_returns`): the mean
-    pairwise correlation over common days (`mean_correlation`), the independent trials it leaves of
-    research_trials (`effective_trials`) and the sample variance of their daily Sharpe ratios
+    runs with economic evidence (`available`) whose returns vary (`runs_with_returns`): the mean squared
+    pairwise correlation over common days (`mean_squared_correlation`), the effective rank of a correlation
+    matrix of research_trials trials with that mean (`effective_trials`, beside the raw research_trials) and the sample variance of their daily Sharpe ratios
     (`daily_sharpe_variance`), so the counts and the variance come from one population.
 
     Every stored series is UTC daily, so each run's Sharpe is the report's sharpe_365 over its own
@@ -366,11 +366,11 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
         sharpe = measures.sharpe_365([days[day] for day in sorted(days)])
         if sharpe is not None:
             daily[trial_id] = sharpe / math.sqrt(365)
-    mean = correlation.mean_correlation([series[trial_id] for trial_id in daily])
+    squared = correlation.mean_squared_correlation([series[trial_id] for trial_id in daily])
     return {"line": record["name"], "dev_start": record["dev_start"], "dev_end": record["dev_end"],
             "instruments": sorted(instruments), **_counts(conn, record, found),
-            "runs_with_returns": len(daily), "mean_correlation": mean,
-            "effective_trials": correlation.effective_trials(mean, len(research)),
+            "runs_with_returns": len(daily), "mean_squared_correlation": squared,
+            "effective_trials": correlation.effective_trials(squared, len(research)),
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
 
 
