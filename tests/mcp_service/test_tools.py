@@ -280,6 +280,32 @@ class WorkspacePathTests(unittest.TestCase):
         with self.assertRaises(tools.Refusal):
             self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
 
+    def test_a_bad_path_value_or_a_deep_tree_is_a_refusal(self) -> None:
+        for summary in ("a\x00b", "a\udc80b"):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": summary}, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), summary)
+        deep = self.workspace / "deep"
+        deep.joinpath(*["d"] * (tools.CALL_DEPTH + 1)).mkdir(parents=True)
+        answer, error = tools.call(registry()["evidence_add"], {"bundle": "x", "files": ["deep"]}, self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+
+    def test_an_output_over_the_call_limit_copies_nothing(self) -> None:
+        with patch.object(tools, "CALL_BYTES", 8):
+            answer, error = self.export("over.py")  # source (6 bytes) and notes (5 bytes)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+        self.assertEqual(sorted(path.name for path in self.workspace.iterdir()), [])
+
+    def test_a_message_naming_a_staged_path_names_the_workspace_path(self) -> None:
+        script = ("import json, os, sys; out = next(a for a in sys.argv[1:] if a.startswith('--output='))[9:]; "
+                  "print(json.dumps({'code': 'X', 'message': f'{out} is refused', "
+                  "'real': os.path.realpath(out)})); sys.exit(1)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["candidate_new"], {"output": "c1", "strategy_id": "s"},
+                                       self.workspace)
+        self.assertTrue(error)
+        self.assertEqual(answer["message"], f"{self.workspace / 'c1'} is refused")
+        self.assertEqual(answer["real"], str(self.workspace / "c1"))
+
     def test_a_call_copies_a_bounded_number_of_files(self) -> None:
         (self.workspace / "run").mkdir()
         for index in range(3):
@@ -295,7 +321,6 @@ class WorkspacePathTests(unittest.TestCase):
 
     def test_an_input_that_is_no_regular_file_is_refused_without_waiting(self) -> None:
         os.mkfifo(self.workspace / "pipe")
-        (self.workspace / "dir").mkdir()
         for value in ("pipe", "missing.md"):
             with self.assertRaises(tools.Refusal, msg=value):
                 self.stage(value)
@@ -307,13 +332,15 @@ class WorkspacePathTests(unittest.TestCase):
 
     def test_a_call_removes_its_copies(self) -> None:
         (self.workspace / "s.md").write_text("summary")
-        script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
+        script = ("import json, os, sys; read = next(a for a in sys.argv[1:] if a.startswith('--summary='))[10:]; "
+                  "print(json.dumps({'argv': sys.argv[1:], 'tmp': os.environ['TMPDIR'], "
+                  "'outside': not read.startswith(os.environ['TMPDIR'] + '/') or open(read).read()}))")
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
             answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "s.md"}, self.workspace)
         self.assertFalse(error, answer)
-        staged = Path(next(item for item in answer["argv"] if item.startswith("--summary=")).removeprefix("--summary="))
-        self.assertFalse(staged.is_relative_to(self.workspace), staged)
-        self.assertFalse(staged.exists(), "the copy outlived the call")
+        self.assertEqual(answer["outside"], "summary", "the command read the private copy")
+        self.assertIn(f"--summary={self.workspace / 's.md'}", answer["argv"], "the answer names the workspace path")
+        self.assertFalse(Path(answer["tmp"]).exists(), "the copy outlived the call")
 
 
 class CallTests(unittest.TestCase):

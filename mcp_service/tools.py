@@ -57,6 +57,7 @@ PATHS = INPUTS | {"--output"}
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 CALL_FILES = 10_000
+CALL_DEPTH = 64  # directory levels below a directory input or output
 # Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
 # directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
 # needs --ledger), and --workers would let one call start any number of processes.
@@ -129,8 +130,10 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
         if action.help:
             value["description"] = action.help
         if PATHS.intersection(action.option_strings):
-            value["description"] = (value.get("description", "") + " (a path in the workspace; a relative path is "
-                                    "taken from the workspace)")
+            made = "" if INPUTS.intersection(action.option_strings) else (
+                "; the service makes it in a directory of its own, then copies it to this path")
+            value["description"] = (value.get("description", "") + f" (a path in the workspace{made}; a relative path "
+                                    "is taken from the workspace)")
         if value.get("pattern") or value.get("items", {}).get("pattern"):
             # A positional or list value that starts with - would be read as an option (one that is withheld, too).
             value["description"] = value.get("description", "") + " (must not start with -)"
@@ -217,7 +220,8 @@ class Staging:
                 if parent is None:
                     raise refuse("USAGE_ERROR", f"{option} {path} is not in the workspace", missing=(option,))
                 self._copy_in(parent, parts[-1], staged, option, path)
-        self.renames.append((str(home), str(Path(path).parent)))
+        for spelling in {str(home), os.path.realpath(home)}:  # temporary_path names the resolved path
+            self.renames.append((spelling, str(Path(path).parent)))
         return str(staged)
 
     def _count(self, size: int, option: str) -> None:
@@ -227,7 +231,7 @@ class Staging:
             raise refuse("USAGE_ERROR", f"{option}: one call copies at most {CALL_FILES} files and {CALL_BYTES} bytes",
                          missing=(option,))
 
-    def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str) -> None:
+    def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str, depth: int = 0) -> None:
         try:  # O_NONBLOCK: a FIFO in its place is refused below rather than waited on
             source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         except OSError as exc:
@@ -236,10 +240,13 @@ class Staging:
         try:
             mode = os.fstat(source).st_mode
             if stat.S_ISDIR(mode):
+                if depth >= CALL_DEPTH:
+                    raise refuse("USAGE_ERROR", f"{option} {shown} is more than {CALL_DEPTH} directories deep",
+                                 missing=(option,))
                 target.mkdir()
                 self._count(0, option)
                 for entry in sorted(os.listdir(source)):
-                    self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}")
+                    self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}", depth + 1)
                 return
             if not stat.S_ISREG(mode):
                 raise refuse("USAGE_ERROR", f"{option} {shown} is no regular file or directory", missing=(option,))
@@ -262,9 +269,11 @@ class Staging:
             made = sorted(os.listdir(staged.parent))
             if not made:
                 continue
+            self._measure(staged.parent, 0)
             parts = wanted.relative_to(root).parts
             with _walk(root, parts[:-1], "--output", create=True) as parent:
-                assert parent is not None
+                if parent is None:  # the Agent removed a directory just made
+                    raise refuse("TOOL_FAILED", f"{wanted.parent} went away while the output was copied in")
                 taken = [name for name in made if _exists(parent, name)]
                 if taken:
                     raise refuse("PATH_EXISTS", f"{', '.join(taken)} already in {wanted.parent}; nothing was "
@@ -273,11 +282,22 @@ class Staging:
                 for name in made:
                     self._copy_out(staged.parent / name, parent, name)
 
+    def _measure(self, made: Path, depth: int) -> None:
+        """Count what a command made against the call's limits before any of it is copied, so a copy that would pass
+        them is refused before it starts rather than half done."""
+        for entry in os.scandir(made):
+            if entry.is_dir(follow_symlinks=False):
+                if depth >= CALL_DEPTH:
+                    raise refuse("TOOL_FAILED", f"the command made more than {CALL_DEPTH} directory levels")
+                self._count(0, "--output")
+                self._measure(Path(entry.path), depth + 1)
+            else:
+                self._count(entry.stat(follow_symlinks=False).st_size, "--output")
+
     def _copy_out(self, source: Path, parent: int, name: str) -> None:
         info = source.lstat()
         if stat.S_ISDIR(info.st_mode):
             os.mkdir(name, 0o755, dir_fd=parent)
-            self._count(0, "--output")
             directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             try:
                 for entry in sorted(os.listdir(source)):
@@ -285,7 +305,6 @@ class Staging:
             finally:
                 os.close(directory)
         elif stat.S_ISREG(info.st_mode):
-            self._count(info.st_size, "--output")
             descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
             with os.fdopen(descriptor, "wb") as writer, open(source, "rb") as reader:
                 while chunk := reader.read(1 << 20):
@@ -295,10 +314,9 @@ class Staging:
 
     def rename(self, printed: Any) -> Any:
         """`printed` with every staged path it names replaced by the workspace path it stands for."""
-        if isinstance(printed, str):
+        if isinstance(printed, str):  # a path, or a message that names one
             for staged, shown in self.renames:
-                if printed == staged or printed.startswith(staged + "/"):
-                    return shown + printed[len(staged):]
+                printed = printed.replace(staged, shown)
             return printed
         if isinstance(printed, list):
             return [self.rename(item) for item in printed]
@@ -353,6 +371,9 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
           staging: Staging) -> tuple[Any, bool]:
     try:
         line = argv(tool, arguments, service, workspace, staging)
+    except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
+        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
@@ -382,9 +403,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
 
 def _run(argv: list[str], temporary: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run one command line in its own process group, with `temporary` (a write's private directory) as its TMPDIR, so
-    a timeout or an
-    oversized answer stops it and every process it started. Its output goes to files, read only once it is known to
-    be at most RESULT_BYTES."""
+    a timeout or an oversized answer stops it and every process it started. Its output goes to files, read only once it
+    is known to be at most RESULT_BYTES."""
     environment = {**os.environ, **({"TMPDIR": str(temporary)} if temporary is not None else {})}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
