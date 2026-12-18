@@ -63,7 +63,7 @@ test("a refusal keeps the steps the product names, and the History page shows th
   const { HistoryPage } = await loader({ stubs: {
     "state/history": { useHistory: () => ({ history: null, reading: false, error: refusal.message, next: steps }) },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
-    "widgets/history/LinePanels": { LineSummary: () => null, PickedBar: () => null, usePicked: () => ({}) },
+    "widgets/history/LinePanels": { LineSummary: () => null, MoreRows: () => null, PickedBar: () => null, usePicked: () => ({}) },
     "widgets/history/LineHeader": empty("LineHeader", "PriorTip"), "state/shell": { showToolWindow() {} }, "state/stage": { openTrial() {} },
     "ui/Dropdown": empty("DropdownChoice"), "ui/HistoryTile": empty("HistoryTile"), "ui/InfoTip": empty("InfoTip"),
     "ui/SortHead": empty("SortHead"), "ui/Tip": empty("Tip"),

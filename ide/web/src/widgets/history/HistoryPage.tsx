@@ -13,6 +13,8 @@ import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { SortHead } from "../../ui/SortHead";
 import { LineHeader, PriorTip } from "./LineHeader";
+import { MoreRows } from "./LinePanels";
+import { Verdict } from "./Verdict";
 import { causeSentences, causeWord, shortfalls, shortOf } from "../../model/historyReading";
 import { YearCell } from "./YearCell";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
@@ -20,10 +22,14 @@ import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 
 const SUMMARY_COLS = ["Whole yrs", "Profitable", "Meeting", "Median", "Worst", "Worst DD", "Veto", "Holdout", "Verdict", "DSR"] as const;
+/** The columns the page opens with: what answers "does any participant meet the targets, and where does the nearest
+ *  fall short"; the veto years' statistics and the deflated Sharpe show with All columns. */
+const KEY_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
+const ROWS_SHOWN = 5;
+const LEFT_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
 /** The Verdict and DSR columns stick to the right edge while the table scrolls sideways: DSR at the edge in a fixed
  *  width, Verdict just left of it behind a gutter and a shadow over the columns passing under. The Participant column
  *  sticks to the left edge the same way. */
-const LEFT_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
 const STUCK: Partial<Record<(typeof SUMMARY_COLS)[number], string>> = {
   Verdict: "sticky right-24 border-l border-line bg-island pl-4 shadow-pinned-right", DSR: "sticky right-0 w-24 min-w-24 bg-island" };
 const PINNED_LEFT = "sticky left-0 border-r border-line bg-island pl-2 pr-4 shadow-pinned-left";
@@ -90,40 +96,32 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
   );
 }
 
-/** A verdict on one line, left-aligned: the word, then for a part two fixed slots naming the target it falls short of
- *  (return, DD), each blank when it holds, so rows read down as columns; the numbers are in the tip. */
-const Verdict = ({ ok, tip: why, short }: { ok: boolean | null | undefined; tip?: ReactNode; short?: { ret: boolean; dd: boolean } }) => {
-  const body = <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
-    <span className={`w-14 ${ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}`}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}</span>
-    {short && <><span className="w-12 font-normal text-misses-fg">{short.ret ? "return" : ""}</span>
-      <span className="w-6 font-normal text-misses-fg">{short.dd ? "DD" : ""}</span></>}</span>;
-  return why ? <Tip content={why}>{body}</Tip> : body;
-};
 
 /** A row's summary as the command gives it: the veto years' counts and readings, the two verdicts and the combined one,
  *  and, on every row with a reading, its holdout's Sharpe deflated at the line's participant count and, after a slash,
  *  at that count plus the line's earlier searches of the holdout. */
-function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
+function Summary({ row, line, detail }: { row: HistoryRow; line: HistoryLine; detail: boolean }) {
   const s = row.summary, td = "px-2 text-right tabular-nums whitespace-nowrap", tdl = "px-2 text-left tabular-nums whitespace-nowrap";
-  if (!s) return <td colSpan={10} className="px-2 text-misses-fg">Control replay differs from the research run: no verdict</td>;
+  if (!s) return <td colSpan={detail ? 10 : KEY_COLS.size} className="px-2 text-misses-fg">Control replay differs from the research run: no verdict</td>;
   const veto = s.veto, dsr = s.holdout.deflated_sharpe, prior = s.holdout.deflated_sharpe_with_prior_trials, withPrior = line.discount?.trials_with_prior;
   return (
     <>
+      {detail && <>
       <td className={td}>{veto.whole_years}</td>
       <td className={td}>{veto.profitable_years}</td>
       <td className={td}>{veto.years_meeting_targets ?? MISSING}</td>
       <td className={td}>{pct(veto.median_annual_return)}</td>
       <td className={td}>{pct(veto.worst_annual_return)}</td>
-      <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td>
+      <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td></>}
       <td className={tdl}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} short={shortOf(row, line.targets, "Veto")} /></td>
       <td className={tdl}><Verdict ok={s.holdout.meets_targets} short={shortOf(row, line.targets, "Holdout")} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
       <td className={`${tdl} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets}
-        tip={<div className="space-y-0.5">{combinedTip(s)}{shortfalls(row, line.targets).map((f) => <p key={f}>{f}</p>)}</div>} /></td>
-      <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
+        tip={shortfalls(row, line.targets).length ? <div className="space-y-0.5">{shortfalls(row, line.targets).map((f) => <p key={f}>{f}</p>)}</div> : combinedTip(s)} /></td>
+      {detail && <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
         {dsr == null ? <span className="text-fg-faint">{MISSING}</span>
           : <Tip content={<PriorTip line={line} lead={`The holdout's deflated Sharpe with ${line.participants} participants as the trials: the probability its Sharpe beats the best of that many by luck${prior == null || withPrior == null ? "" : `; ${prior.toFixed(2)} with the ${withPrior} trials that include the earlier searches below`}`} />}>
             <span>{dsr.toFixed(2)}{prior != null && <span className="text-fg-faint"> / {prior.toFixed(2)}</span>}</span></Tip>}
-      </td>
+      </td>}
     </>
   );
 }
@@ -133,7 +131,7 @@ function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
  *  sticky `<thead>`, which stays at the top while scrolling, and again, not sticky, under each line's header strip so
  *  that line's rows read under their own labels. A sticky table cell is bounded by the whole table, not its `<tbody>`,
  *  so only the `<thead>` row may stick or every line's copy would pile up at the top. */
-function ColumnHeads({ cols, pinned, metric, order, onOrder }: { cols: readonly Column[]; pinned: boolean; metric: Metric; order: Order; onOrder: (o: Order) => void }) {
+function ColumnHeads({ cols, pinned, metric, order, onOrder, detail }: { cols: readonly Column[]; pinned: boolean; metric: Metric; order: Order; onOrder: (o: Order) => void; detail: boolean }) {
   const th = "bg-island px-2 py-1 font-normal text-fg-faint whitespace-nowrap", z = pinned ? "z-30" : "z-10";
   const label = (id: string, text: string, align?: "right") => {
     const by = headerOrder(id, metric);
@@ -143,8 +141,8 @@ function ColumnHeads({ cols, pinned, metric, order, onOrder }: { cols: readonly 
     <tr>
       <th scope="col" className={`${th} ${PINNED_LEFT} ${z} text-left`}>Participant</th>
       {cols.map((c) => <th scope="col" key={c.id} className={`${th} text-center ${c.kind === "development" ? "border-l border-line" : ""}`}>{label(c.id, c.label)}</th>)}
-      {SUMMARY_COLS.map((h) =>
-        <th scope="col" key={h} className={`${th} ${LEFT_COLS.has(h) ? "text-left" : "text-right"} ${h === "Whole yrs" ? "border-l border-line" : ""} ${STUCK[h] ? `${STUCK[h]} ${z}` : ""}`}>{label(h, h, LEFT_COLS.has(h) ? undefined : "right")}</th>)}
+      {SUMMARY_COLS.filter((h) => detail || KEY_COLS.has(h)).map((h) =>
+        <th scope="col" key={h} className={`${th} ${LEFT_COLS.has(h) ? "text-left" : "text-right"} ${h === (detail ? "Whole yrs" : "Veto") ? "border-l border-line" : ""} ${STUCK[h] ? `${STUCK[h]} ${z}` : ""}`}>{label(h, h, LEFT_COLS.has(h) ? undefined : "right")}</th>)}
     </tr>
   );
 }
@@ -152,18 +150,21 @@ function ColumnHeads({ cols, pinned, metric, order, onOrder }: { cols: readonly 
 /** A line's rows under its header: the line, whether it is closed, how many candidates took part and how many research
  *  trials they came from, the earlier searches of its holdout, its targets and its development period, then the column
  *  labels over the line's participant rows (the first line reads under the sticky table header). */
-function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortDays, summary, picked }: {
+function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortDays, summary, picked, detail }: {
   line: HistoryLine; first: boolean; cols: Column[]; metric: Metric; order: Order; onOrder: (o: Order) => void; all: boolean; only: Causes; shortDays: number;
-  summary: string | null | undefined; picked: Picked;
+  summary: string | null | undefined; picked: Picked; detail: boolean;
 }) {
+  const [open, setOpen] = useState(false), span = cols.length + 1 + (detail ? SUMMARY_COLS.length : KEY_COLS.size);
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
   const rows = ordered(line.rows, order, line.targets), edgeless = (r: HistoryRow) => !all && only === "all" && noEdge(r), other = (r: HistoryRow) => only !== "all" && cause(r) !== only;
-  const shown = rows.filter((r) => !edgeless(r) && !other(r)), hidden = { edge: rows.filter(edgeless).length, cause: rows.filter(other).length };
+  const listed = rows.filter((r) => !edgeless(r) && !other(r)), hidden = { edge: rows.filter(edgeless).length, cause: rows.filter(other).length };
+  const shown = open ? listed : listed.slice(0, ROWS_SHOWN), near = listed.find((r) => r.summary);
+  const closest = near ? { run: near.run, name: near.candidate ?? near.source_sha256.slice(0, 12), why: shortfalls(near, line.targets), meets: near.summary?.meets_targets ?? null } : null;
   return (
     <tbody className="border-t border-line">
-      <LineHeader line={line} colSpan={cols.length + 11} hidden={hidden} first={first} />
-      {summary && <LineSummary text={summary} colSpan={cols.length + 11} />}
-      {!first && <ColumnHeads cols={cols} pinned={false} metric={metric} order={order} onOrder={onOrder} />}
+      <LineHeader line={line} colSpan={span} hidden={hidden} first={first} closest={order === "closest" ? closest : null} detail={detail} />
+      {summary && detail && <LineSummary text={summary} colSpan={span} />}
+      {!first && <ColumnHeads cols={cols} pinned={false} metric={metric} order={order} onOrder={onOrder} detail={detail} />}
       {shown.map((row) => (
         <tr key={row.run} className="hover:bg-row-hover">
           <th className={`${PINNED_LEFT} z-10 max-w-56 truncate text-left font-mono font-normal`}>
@@ -171,9 +172,10 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
               <span>{row.candidate ?? row.source_sha256.slice(0, 12)}</span></Tip>
           </th>
           {cols.map((c) => <Cell key={c.id} cell={cellAt(row, c)} row={row} column={c} line={line} metric={metric} shortDays={shortDays} picked={picked} />)}
-          <Summary row={row} line={line} />
+          <Summary row={row} line={line} detail={detail} />
         </tr>
       ))}
+      {listed.length > ROWS_SHOWN && <MoreRows colSpan={span} open={open} shown={ROWS_SHOWN} total={listed.length} onToggle={() => setOpen(!open)} />}
     </tbody>
   );
 }
@@ -185,8 +187,9 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
 export function HistoryPage() {
   const { history, reading, error, next } = useHistory();
   const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("closest"), [all, setAll] = useState(false);
-  const [only, setOnly] = useState<Causes>("all");
-  const lines = history?.lines ?? [], cols = useMemo(() => columns(lines), [lines]);
+  const [only, setOnly] = useState<Causes>("all"), [detail, setDetail] = useState(false);
+  const lines = history?.lines ?? [], every = useMemo(() => columns(lines), [lines]);
+  const cols = detail ? every : every.filter((c) => c.kind !== "forward");
   const summaries = useResearchLines().lines, picked = usePicked(lines);
   if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
@@ -202,6 +205,8 @@ export function HistoryPage() {
             <label className={`flex items-center gap-1.5 whitespace-nowrap ${only === "all" ? "text-fg-muted" : "text-fg-ghost"}`}>
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Show" label="Show" options={METRICS} value={metric} onChange={setMetric} />
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-fg-muted">
+            <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} />All columns</label>
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
           <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
             + "The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
@@ -209,15 +214,15 @@ export function HistoryPage() {
       </div>
       <div className="@container min-h-0 flex-1 overflow-auto">
         <table className="border-separate border-spacing-0 text-dense">
-          <thead className="sticky top-0 z-20 bg-island"><ColumnHeads cols={cols} pinned metric={metric} order={order} onOrder={setOrder} /></thead>
+          <thead className="sticky top-0 z-20 bg-island"><ColumnHeads cols={cols} pinned metric={metric} order={order} onOrder={setOrder} detail={detail} /></thead>
           {history ? lines.map((l, i) => <LineRows key={l.line} line={l} first={i === 0} cols={cols} metric={metric} order={order} onOrder={setOrder} all={all} only={only}
-                                                          shortDays={history.short_days} summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} />) : (
+                                                          shortDays={history.short_days} summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} detail={detail} />) : (
             <tbody className="border-t border-line">
               {[0, 1, 2, 3, 4].map((r) => (
                 <tr key={r}>
                   <th className={`${PINNED_LEFT} z-10 py-1 text-left font-normal`}><Skeleton className="w-32" /></th>
                   {cols.map((c) => <td key={c.id} className="p-0.5"><div className="skeleton h-10 min-w-[4.75rem] rounded-badge opacity-45" /></td>)}
-                  {SUMMARY_COLS.map((h) => <td key={h} className={`px-2 text-right ${STUCK[h] ?? ""}`}><Skeleton className="w-8" /></td>)}
+                  {SUMMARY_COLS.filter((h) => detail || KEY_COLS.has(h)).map((h) => <td key={h} className={`px-2 text-right ${STUCK[h] ?? ""}`}><Skeleton className="w-8" /></td>)}
                 </tr>
               ))}
             </tbody>

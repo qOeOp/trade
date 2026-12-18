@@ -51,3 +51,11 @@ export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; pi
     </span>
   );
 }
+
+/** The row under a line's first participants that shows the rest, or folds them back. */
+export function MoreRows({ colSpan, open, shown, total, onToggle }: { colSpan: number; open: boolean; shown: number; total: number; onToggle: () => void }) {
+  return (
+    <tr><td colSpan={colSpan} className="sticky left-0 px-2 py-1">
+      <TextButton className="sticky left-2 text-small" onClick={onToggle}>{open ? `Show the closest ${shown}` : `Show all ${total}`}</TextButton></td></tr>
+  );
+}

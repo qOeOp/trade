@@ -8,8 +8,8 @@ const CAUSE_WORDS: Record<string, readonly [string, string]> = {
   UNPROTECTED_POSITION: ["No stop", "a position was held without its reduce-only stop"],
   FILL_ABOVE_BAR_VOLUME: ["Fill > volume", "a fill exceeded its minute's traded volume (the fill model the corrected image fixes)"],
   WARMUP_INSUFFICIENT: ["No warm-up", "no contract held the declared warm-up"],
-  INTEGRITY_REPORTED_FAILED: ["Order rejected", "the engine denied or rejected an order the strategy sent"],
-  RUNNER_INTEGRITY_FAILED: ["Order rejected", "the runner's integrity check found denied or rejected orders"],
+  INTEGRITY_REPORTED_FAILED: ["Integrity", "the run's integrity check failed (a denied or rejected order, the strategy's own check, ...)"],
+  RUNNER_INTEGRITY_FAILED: ["Integrity", "the run's integrity check failed (a denied or rejected order, the strategy's own check, ...)"],
 };
 export function causeWord(causes: readonly string[] | undefined): string {
   const [word, ...rest] = [...new Set((causes ?? []).map((c) => CAUSE_WORDS[c]?.[0] ?? c))];
