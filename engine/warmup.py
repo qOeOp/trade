@@ -92,18 +92,7 @@ def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
     """How many klines of the declared `periods` the exports hold with ts_init in [start, end): the replay streams them
     beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
     are warm-up histories only."""
-    import numpy as np
-    import pyarrow.parquet as parquet
-    from pathlib import Path
-    from urllib.parse import unquote
-    names = {str(bar_type(row["instrument_id"], period)): row for row in rows for period in periods}
-    total = 0
-    for row in rows:
-        for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
-            if names.get(unquote(path.parent.name)) is row:
-                stamps = parquet.read_table(path, columns=["ts_init"])["ts_init"].to_numpy().astype(np.int64)
-                total += int(np.count_nonzero((stamps >= start) & (stamps < end)))
-    return total
+    return sum(len(bar_stamps(row, period, start, end - 1)) for row in rows for period in periods)
 
 
 def bucket_start(at_ns: int, period: str) -> int:
