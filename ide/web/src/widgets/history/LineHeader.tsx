@@ -1,17 +1,16 @@
 import type { ReactNode } from "react";
-import { MISSING, pct, plural } from "../../lib/format";
-import type { HistoryLine } from "../../lib/historyApi";
+import { MISSING, plural } from "../../lib/format";
+import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
-import { verdictCounts } from "../../model/historyReading";
+import { invalidAt, needWords, partReading, pctTo, points, widths, type Column } from "../../model/historyLine";
+import { tileWord, verdictCounts, type Part } from "../../model/historyReading";
+import { NearMark } from "../../ui/HistoryTile";
 import { Tip } from "../../ui/Tip";
-import { LineMap } from "../ScatterLineMap";
+import { Counts, ProgressBar } from "./Meter";
 
-/** What a line's `holdout_prior_trials` says in words: the holdout's earlier searches in this ledger, which the holdout
- *  verdict and the deflated Sharpe are to be read with. The deflated Sharpe counts only this line's participants. */
-const priorWords = (line: HistoryLine) => {
-  const n = priorTrials(line);
-  return n == null ? "unknown" : n === 0 ? "none in this ledger" : plural(n, "earlier trial");
-};
+/** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
+ *  with, counted by line and purpose and by instrument (never listed). The deflated Sharpe counts only this line's
+ *  participants. */
 export function PriorTip({ line, lead }: { line: HistoryLine; lead?: string }) {
   const n = priorTrials(line), groups = priorGroups(line), p = line.holdout_prior_trials;
   return (
@@ -38,51 +37,67 @@ function LeftOut({ left }: { left: NonNullable<HistoryLine["without_economic_evi
   );
 }
 
-/** One secondary fact of a line's header, inline: its label muted before its value. */
-function Fact({ label, tip, children }: { label: string; tip?: ReactNode; children: ReactNode }) {
-  const body = <span className="whitespace-nowrap"><span className="text-fg-faint">{label} </span>{children}</span>;
-  return tip ? <Tip content={tip}>{body}</Tip> : body;
+const ROW = "flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap";
+/** One cell of the header's grid, at a column and row, spanning columns; its text never wraps. */
+const At = ({ col, row, span = 1, className = "px-2", children }: { col: number; row: number; span?: number; className?: string; children?: ReactNode }) =>
+  <div className={`${ROW} ${className}`} style={{ gridColumn: `${col} / span ${span}`, gridRow: row }}>{children}</div>;
+
+/** One reading of a part of the closest participant: "veto DD 18.6% > 15% +3.6 pts", that it holds, or why not judged. */
+function partLines({ row, line, part }: { row: HistoryRow; line: HistoryLine; part: Part }) {
+  const r = partReading(row, line.targets, part);
+  if (r.short.length) return r.short.slice(0, 2).map((f) => (
+    <span key={f.measure} className="truncate"><span className="text-fg-faint">{part}</span> {f.measure} <span className="font-semibold text-misses-fg">{pctTo(f.value, 1)}</span>
+      <span className="text-fg-faint"> {f.measure === "return" ? "<" : ">"} {pctTo(f.target, 0)}</span> <span className="text-misses-fg">{points(f.gap)} pts</span></span>));
+  if (r.holds) return [<span key="ok" className="truncate"><span className="text-fg-faint">{part}</span> <span className="text-meets-fg">holds both targets</span></span>];
+  const said = r.why === "invalid" || r.why === "cut short" ? `${r.why}: not judged` : r.why ?? "misses";
+  return [<span key="why" className="truncate text-fg-faint">{part} {said}</span>];
 }
 
-/** A line's header, set apart from the line above by space and a rule: the line's name as the heading with whether it
- *  is closed, then what a reader looks for first (the verdict counts and how far the replays are), then the other facts
- *  on one muted line. The cell spans the whole table, so the strip is held to the visible width and sticks to the left:
- *  it wraps in view and stays there when the table scrolls sideways. The visible width is the scroll pane's (`100cqw`),
- *  not the window's, so a tool window beside it does not cut it. */
-export function LineHeader({ line, colSpan, hidden, first, closest, detail }: { line: HistoryLine; colSpan: number; hidden: { edge: number; cause: number }; first: boolean;
-  closest: { run: number; name: string; why: readonly string[]; meets: boolean | null } | null; detail: boolean }) {
-  const t = line.targets, left = line.without_economic_evidence ?? [], counts = verdictCounts(line), p = line.progress;
+/** A line's header on the table's own column grid, in three bands of four fixed rows: who took part (pinned with the
+ *  participant and verdict columns), the answer and the closest participant's readings over the target columns, and
+ *  the replays over the segment tiles, each column's invalid runs and their causes over that column. */
+export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string }) {
+  const c = verdictCounts(line), p = line.progress, left = line.without_economic_evidence ?? [], n = priorTrials(line);
+  const waits = near?.summary && near.summary.meets_targets === null ? needWords(near.summary.missing) : [];
+  const name = near ? (near.candidate ?? near.source_sha256.slice(0, 12)) : null, short = name && prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+  const veto = near ? partLines({ row: near, line, part: "veto" }) : [], held = near ? partLines({ row: near, line, part: "holdout" }) : [];
+  const forward = cols.some((x) => x.kind === "forward");
   return (
-    <tr className="bg-island-alt">
-      <th colSpan={colSpan} className={`sticky left-0 px-0 pb-2 text-left font-normal ${first ? "pt-2" : "border-t-4 border-island pt-6"}`}>
-        <div className="sticky left-0 flex max-w-[100cqw] flex-wrap items-start gap-x-6 gap-y-2 px-2"><div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-            <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
-              <span className="flex items-baseline gap-2"><span className="font-mono text-value font-semibold text-fg">{line.line}</span>
-                <span className={`rounded-xs px-1.5 text-badge ${line.closed ? "bg-row-hover text-fg-muted" : "bg-pressed text-fg"}`}>{line.closed ? "Closed" : "Closing"}</span></span></Tip>
-            <Tip content="Each participant's combined verdict on the veto years and the holdout">
-              <span className="text-ui"><span className="text-meets-fg">{counts.meets} meet</span> · <span className="text-misses-fg">{counts.misses} miss</span> · <span className="text-fg-muted">{counts.undecided} undecided</span></span></Tip>
-            {p && <Tip content="Planned segments with something to trade that have a run; a segment under way or interrupted has none yet">
-              <span className="text-ui text-fg-muted">{p.with_run} of {p.segments} segments replayed{p.invalid ? ` · ${plural(p.invalid, "invalid")}` : ""}</span></Tip>}
-            {hidden.edge + hidden.cause > 0 && <span className="text-ui text-fg-faint">
-              {[hidden.edge && `${hidden.edge} with no edge hidden`, hidden.cause && `${hidden.cause} hidden by cause`].filter(Boolean).join(" · ")}</span>}
-          </div>
-          {closest && <p className="text-ui">
-            <span className="text-fg-faint">Closest </span><span className="font-mono">{closest.name}</span>
-            {closest.why.length ? <span className="text-misses-fg"> · {closest.why.join(" · ")}</span>
-              : closest.meets ? <span className="text-meets-fg"> · meets both targets</span>
-              : <span className="text-fg-muted"> · nothing short yet, undecided until every part is read</span>}</p>}
-          {detail && <div className="flex flex-wrap gap-x-6 gap-y-1 text-small">
-            <Fact label="Targets">{t ? `drawdown ≤ ${pct(t.max_drawdown)} · return ≥ ${pct(t.annual_return)}` : MISSING}</Fact>
-            <Fact label="Development">{line.dev_start} to {line.dev_end}</Fact>
-            <Fact label="Participants">{line.participants}</Fact>
-            <Fact label="Research trials">{line.research_trials}</Fact>
-            <Fact label="Holdout searches" tip={<PriorTip line={line} />}><span className={priorTrials(line) ? "text-fg" : "text-fg-muted"}>{priorWords(line)}</span></Fact>
-            <Fact label="Sources left out" tip={left.length ? <LeftOut left={left} /> : undefined}>
-              {line.without_economic_evidence === undefined ? MISSING : left.length ? plural(left.length, "source") : <span className="text-fg-muted">none</span>}</Fact>
-          </div>}
-        </div><LineMap line={line} closest={closest?.run ?? null} /></div>
-      </th>
-    </tr>
+    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols).map((w) => `${w}px`).join(" "), gridTemplateRows: "32px 20px 20px 20px" }}>
+      <div className="sticky left-0 z-10 grid min-w-0 grid-rows-subgrid bg-island pl-2 text-dense" style={{ gridColumn: "1 / span 2", gridRow: "1 / span 4" }}>
+        <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
+          <h2 className="truncate pt-1 text-h1 font-bold">{line.line}</h2></Tip>
+        <div className={ROW}>
+          <span className="rounded-xs bg-pressed px-1.5 text-badge">{line.closed ? "Closed" : "Closing"}</span><Counts line={line} words /></div>
+        <div className={`${ROW} text-fg-muted`}>{plural(line.participants, "participant")}<span className="text-fg-faint">· {line.research_trials} research trials</span></div>
+        <div className={`${ROW} text-fg-faint`}>
+          <Tip content={<PriorTip line={line} />}><span>{n == null ? "holdout searches unknown" : `${n} holdout ${n === 1 ? "search" : "searches"}`}</span></Tip>·
+          <Tip content={left.length ? <LeftOut left={left} /> : null}><span>{line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip></div>
+      </div>
+      <At col={3} row={1} span={4} className="px-2 text-value font-semibold">
+        {!line.targets ? <span className="text-fg-faint">No targets set</span> : c.meets
+          ? <span className="text-meets-fg">{c.meets} of {line.rows.length} meet the targets</span> : <span className="text-misses-fg">No participant meets the targets</span>}</At>
+      <At col={3} row={2} span={4}>
+        {near && <><NearMark className="h-3 shrink-0" /><span className="text-fg-faint">Closest</span>
+          <Tip content={name}><span className="font-semibold">{short}</span></Tip>
+          {waits.length > 0 && <span className="truncate text-fg-faint">waits on {waits.join(", ")}</span>}</>}</At>
+      {[0, 1].map((i) => [
+        <At key={`v${i}`} col={3} row={3 + i} span={2}>{veto[i]}</At>,
+        <At key={`h${i}`} col={5} row={3 + i} span={2}>{held[i]}</At>])}
+      <At col={7} row={1} span={cols.length} className="border-l border-line-strong pr-2 pl-3">
+        {p ? <><span className="text-fg-faint">Segments replayed</span> {p.with_run} of {p.segments}<ProgressBar line={line} width={64} /></> : <span className="text-fg-faint">Segments replayed</span>}
+        {!forward && <span className="text-fg-faint">· no forward part</span>}</At>
+      {cols.map((col, i) => {
+        const x = col.kind === "holdout_year" ? null : invalidAt(line, col), edge = i === 0 ? "border-l border-line-strong" : "";
+        return [
+          <At key={`${col.id}n`} col={7 + i} row={2} className={`justify-center px-0.5 text-small ${edge}`}>
+            {x && (x.count ? <span className="font-semibold text-fail-fg">{x.count} invalid</span> : <span className="text-fg-ghost">0 invalid</span>)}</At>,
+          ...[0, 1].map((j) => {
+            const k = x?.causes[j];
+            return <At key={`${col.id}c${j}`} col={7 + i} row={3 + j} className={`justify-center px-0.5 text-small ${edge}`}>
+              {k && <><span className="truncate text-fail-fg">{tileWord(k[0])}</span>{x.causes.length > 1 && <span className="text-fg-faint">{k[1]}</span>}</>}</At>;
+          })];
+      })}
+    </div>
   );
 }

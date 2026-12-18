@@ -1,0 +1,79 @@
+import type { ReactNode } from "react";
+import { plural } from "../../lib/format";
+import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
+import type { Metric } from "../../model/history";
+import { groupNote, pctTo, shortName, widths, type Column, type Group } from "../../model/historyLine";
+import type { Picked } from "./LinePanels";
+import { DsrCell, HoldoutMeters, NameCell, PIN_NAME, PIN_VERDICT, VerdictCell, VetoMeters, YearsCell } from "./RowCells";
+import { SegmentCell } from "./SegmentCell";
+
+const TH = "bg-island px-2 text-left font-normal whitespace-nowrap";
+/** A column head of two lines, the second small and faint, clipped to the column or, for a tile (`wrap`), wrapped in it. */
+const Head = ({ label, sub, wrap = false, className = "" }: { label: ReactNode; sub: ReactNode; wrap?: boolean; className?: string }) => (
+  <th scope="col" className={`${TH} sticky top-7 z-20 overflow-hidden border-b border-line-strong pt-0.5 pb-1.5 align-top text-fg-muted ${className}`}>
+    <span className="block truncate">{label}</span><span className={`block text-small text-fg-faint ${wrap ? "whitespace-normal" : "truncate"}`}>{sub}</span>
+  </th>
+);
+
+const VERDICT = (v: boolean | null): readonly [string, string] => (v === true ? ["Meets", "text-meets-fg"] : v === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
+
+/** One line's participants against its own columns, `table-layout: fixed`: the participant and verdict pinned at the
+ *  left, the readings against the targets, then each segment replayed from flat; rows grouped by verdict, each group
+ *  with what it means and how many of its rows the page's filters hide. */
+export function LineTable({ line, cols, groups, prefix, near, metric, shortDays, picked, hidden }: {
+  line: HistoryLine; cols: readonly Column[]; groups: readonly Group[]; prefix: string; near: HistoryRow | null; metric: Metric; shortDays: number;
+  picked: Picked; hidden: (verdict: boolean | null) => number;
+}) {
+  const t = line.targets, w = widths(cols), span = w.length, d = line.discount;
+  return (
+    <table className="table-fixed border-separate border-spacing-0 text-dense tabular-nums" style={{ width: w.reduce((a, b) => a + b, 0) }}>
+      <colgroup>{w.map((x, i) => <col key={i} style={{ width: x }} />)}</colgroup>
+      <thead>
+        <tr className="h-7">
+          <th scope="col" rowSpan={2} className={`${TH} ${PIN_NAME} top-0 z-30 border-b border-line-strong pb-1.5 align-bottom`}>
+            <span className="block truncate font-semibold text-fg">{line.line}</span>
+            <span className="block truncate text-small text-fg-faint">{prefix ? `${prefix}…` : "participant"}</span></th>
+          <th scope="col" rowSpan={2} className={`${TH} ${PIN_VERDICT} top-0 z-30 border-b border-line-strong pb-1.5 align-bottom text-fg-muted`}>
+            <span className="block">Verdict</span><span className="block text-small text-fg-faint">both targets</span></th>
+          <th scope="colgroup" colSpan={4} className={`${TH} sticky top-0 z-20 truncate border-b border-line pt-1.5 font-semibold`}>
+            Against the targets <span className="ml-2 text-small font-normal text-fg-faint">
+              {t ? `return ≥ ${pctTo(t.annual_return, 0)} · DD ≤ ${pctTo(t.max_drawdown, 0)}, target at mid-track` : "no targets set"}</span></th>
+          <th scope="colgroup" colSpan={cols.length} className={`${TH} sticky top-0 z-20 truncate border-b border-l border-line border-l-line-strong pt-1.5 pl-3 font-semibold`}>
+            Each segment replayed from flat <span className="ml-2 text-small font-normal text-fg-faint">{metric === "sharpe_365" ? "Sharpe over return" : "return over DD"}</span></th>
+        </tr>
+        <tr>
+          <Head label="Veto years" sub="median · worst DD" />
+          <Head label="Years" sub="whole · profit · meet" />
+          <Head label="Holdout" sub="return · DD" />
+          <Head label="DSR" sub={d ? `${d.trials} / ${d.trials_with_prior ?? "–"} trials` : "trials"} />
+          {cols.map((c, i) => <Head key={c.id} label={c.label} sub={c.sub} wrap className={`text-center ${i === 0 ? "border-l border-l-line-strong" : ""}`} />)}
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map((g) => {
+          const [word, tone] = VERDICT(g.verdict), off = hidden(g.verdict);
+          return [
+            <tr key={`g${g.verdict}`}>
+              <td colSpan={span} className="border-b border-line px-2 pt-3 pb-1">
+                <span className="sticky left-2 inline-flex items-baseline gap-3 whitespace-nowrap">
+                  <span className={`font-semibold ${tone}`}>{word} · {g.rows.length}</span>
+                  <span className="text-small text-fg-faint">{groupNote(g)}{off ? ` · ${plural(off, "row")} hidden by the filters` : ""}</span></span>
+              </td>
+            </tr>,
+            ...g.rows.map((r) => (
+              <tr key={r.run} className="h-11 hover:bg-row-hover">
+                <NameCell row={r} name={shortName(r, prefix)} near={r === near} />
+                <VerdictCell row={r} line={line} />
+                <VetoMeters row={r} line={line} />
+                <YearsCell row={r} />
+                <HoldoutMeters row={r} line={line} />
+                <DsrCell row={r} line={line} />
+                {cols.map((c, i) => <SegmentCell key={c.id} row={r} column={c} line={line} metric={metric} shortDays={shortDays} picked={picked} first={i === 0} />)}
+              </tr>
+            )),
+          ];
+        })}
+      </tbody>
+    </table>
+  );
+}
