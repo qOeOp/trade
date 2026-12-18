@@ -22,28 +22,12 @@ export function TargetMeter({ value, target, kind, track = 32 }: { value: number
   );
 }
 
-/** A monotone cubic (Fritsch–Carlson) through the points, as an SVG path: it never overshoots between two readings. */
-function monotone(xs: readonly number[], ys: readonly number[]): string {
-  const n = xs.length, d = xs.slice(1).map((x, i) => (ys[i + 1]! - ys[i]!) / (x - xs[i]!));
-  const m = xs.map((_, i) => (i === 0 ? d[0]! : i === n - 1 ? d[n - 2]! : d[i - 1]! * d[i]! <= 0 ? 0 : (d[i - 1]! + d[i]!) / 2));
-  for (let i = 0; i < n - 1; i++) {
-    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-    const a = m[i]! / d[i]!, b = m[i + 1]! / d[i]!, h = Math.hypot(a, b);
-    if (h > 3) { m[i] = (3 * a / h) * d[i]!; m[i + 1] = (3 * b / h) * d[i]!; }
-  }
-  const f = (v: number) => v.toFixed(2);
-  let path = `M${f(xs[0]!)},${f(ys[0]!)}`;
-  for (let i = 0; i < n - 1; i++) {
-    const dx = (xs[i + 1]! - xs[i]!) / 3;
-    path += ` C${f(xs[i]! + dx)},${f(ys[i]! + m[i]! * dx)} ${f(xs[i + 1]! - dx)},${f(ys[i + 1]! - m[i + 1]! * dx)} ${f(xs[i + 1]!)},${f(ys[i + 1]!)}`;
-  }
-  return path;
-}
+/** Straight segments through the points, as an SVG path. */
+const polyline = (xs: readonly number[], ys: readonly number[]): string => xs.map((x, i) => `${i ? "L" : "M"}${x.toFixed(2)},${ys[i]!.toFixed(2)}`).join(" ");
 
-/** A participant's annual return over its segments, one x position per segment slot, oldest first: a thin curve with
- *  a point at each reading, broken where a slot has no reading (null), over a dot-matrix fill clipped to the area under
- *  it (1px dots on a 3px pitch), the return target as a faint dashed line, the last reading a larger dot in the text
- *  colour. Padded so nothing clips; no glow, which blurs at this height. */
+/** A participant's annual return over its segments, one x position per segment slot, oldest first: thin straight
+ *  segments in the link blue with a point at each reading, broken where a slot has no reading (null), over a dot-matrix fill clipped to the area under
+ *  it (1px dots on a 3px pitch), the return target as a faint dashed line, the last reading a larger dot. Padded so nothing clips; no glow, which blurs at this height. */
 export function SegmentLine({ values, target, width = 160, height = 24 }: { values: readonly (number | null)[]; target: number | null | undefined; width?: number; height?: number }) {
   const id = useId(), read = values.filter((v): v is number => v != null);
   if (read.length < 2) return <span className="text-fg-ghost">–</span>;
@@ -60,16 +44,16 @@ export function SegmentLine({ values, target, width = 160, height = 24 }: { valu
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="block shrink-0 overflow-visible">
       <defs>
-        <pattern id={`${id}d`} width={3} height={3} patternUnits="userSpaceOnUse"><rect width={1} height={1} className="fill-fg-muted" /></pattern>
+        <pattern id={`${id}d`} width={3} height={3} patternUnits="userSpaceOnUse"><rect width={1} height={1} className="fill-link" /></pattern>
         {runs.map((r, k) => r.xs.length > 1 && <clipPath key={k} id={`${id}c${k}`}>
-          <path d={`${monotone(r.xs, r.ys)} L${r.xs[r.xs.length - 1]!.toFixed(2)},${height} L${r.xs[0]!.toFixed(2)},${height} Z`} /></clipPath>)}
+          <path d={`${polyline(r.xs, r.ys)} L${r.xs[r.xs.length - 1]!.toFixed(2)},${height} L${r.xs[0]!.toFixed(2)},${height} Z`} /></clipPath>)}
       </defs>
       {runs.map((r, k) => r.xs.length > 1 && <rect key={k} x={r.xs[0]} y={0} width={r.xs[r.xs.length - 1]! - r.xs[0]!} height={height}
-                                                    fill={`url(#${id}d)`} opacity={0.45} clipPath={`url(#${id}c${k})`} />)}
+                                                    fill={`url(#${id}d)`} opacity={0.35} clipPath={`url(#${id}c${k})`} />)}
       {ty != null && <line x1={0} x2={width} y1={ty} y2={ty} className="stroke-meets" strokeWidth={1} strokeDasharray="2 3" opacity={0.45} shapeRendering="crispEdges" />}
-      {runs.map((r, k) => r.xs.length > 1 && <path key={k} d={monotone(r.xs, r.ys)} fill="none" className="stroke-fg-muted" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" />)}
-      {values.map((v, i) => v != null && i !== end && <circle key={i} cx={x(i)} cy={y(v)} r={1.5} className="fill-fg-muted stroke-island" strokeWidth={1} />)}
-      <circle cx={x(end)} cy={y(values[end]!)} r={2} className="fill-fg stroke-island" strokeWidth={1} />
+      {runs.map((r, k) => r.xs.length > 1 && <path key={k} d={polyline(r.xs, r.ys)} fill="none" className="stroke-link" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" />)}
+      {values.map((v, i) => v != null && i !== end && <circle key={i} cx={x(i)} cy={y(v)} r={1.5} className="fill-link stroke-island" strokeWidth={1} />)}
+      <circle cx={x(end)} cy={y(values[end]!)} r={2} className="fill-link stroke-island" strokeWidth={1} />
     </svg>
   );
 }
