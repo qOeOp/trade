@@ -67,12 +67,12 @@ select`); its development period follows from the date and the start's contracts
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
   LINE --holdout` and `research state --line LINE --full`, write the summary as `line close --help`
   describes, and run `line close`. When the user then picks a candidate, never offer one the
-  closing history test falsified.
-- A session that ran or read a closing `line history`, `research history` or a summary designs,
-  offers and researches no line whose holdout starts before they end. It tells the user once that
-  a fresh session started with `research-start` opens that line; if the user keeps the line here,
-  its `Earlier generations.` judgment ([earlier-generations.md](references/earlier-generations.md))
-  names the old lines and segments this session saw.
+  closing history test falsified. A session that ran or read a closing `line history`, `research
+  history` or a summary designs, offers and researches no line whose holdout starts before they
+  end. It tells the user once that a fresh session started with `research-start` opens that line;
+  if the user keeps the line here, its `Earlier generations.` judgment
+  ([earlier-generations.md](references/earlier-generations.md)) names the old lines and segments
+  this session saw.
 
 ## Offer lines and wait
 
