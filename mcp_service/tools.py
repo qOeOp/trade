@@ -1,0 +1,215 @@
+"""The tool registry: one MCP tool per product command (cli.main.COMMANDS), named `<noun>_<verb>`.
+
+A tool's input schema comes from its command's own options (argparse), so a tool takes what the command takes,
+under the option's name with - as _, and the command's parser refuses as it does on the command line. A call runs
+the command line in its own process and returns its JSON: the result on success, the refusal (code, message,
+missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
+tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+
+from cli.common import Command, _count, refusal_json
+from shared.errors import Refusal
+from shared.refusals import refuse
+
+# Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
+READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("hypothesis", "compare"),
+             ("research", "status"), ("research", "runs"), ("research", "history"), ("research", "unchanged"),
+             ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
+             ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
+             ("market", "bars"), ("replay", "report"))
+# Options no tool takes: the service reads its own ledger and market profiles, a path option would name a file or
+# directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
+# needs --ledger), and --workers would let one call start any number of processes.
+WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory", "--reproduction",
+                      "--reproduction-trial", "--lifecycle-bundle", "--workers"})
+ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
+INLINE_BYTES = 64 * 1024
+RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
+TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); the long commands come as tasks later
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    noun: str
+    verb: str
+    description: str
+    schema: dict[str, Any]
+    actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
+
+
+def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[str, Tool]:
+    """The tools of READ_ONLY, from `commands` and the product `parser` (cli.main.build_parser)."""
+    tools = {}
+    for command in commands:
+        if (command.noun, command.verb) not in READ_ONLY:
+            continue
+        actions = tuple(action for action in _verb_parser(parser, command.noun, command.verb)._actions
+                        if not isinstance(action, argparse._HelpAction)
+                        and not WITHHELD.intersection(action.option_strings))
+        name = f"{command.noun}_{command.verb}".replace("-", "_")
+        reads, writes, returns, refuses = command.contract
+        tools[name] = Tool(name, command.noun, command.verb,
+                           f"{command.help}.\nreads: {reads}\nreturns: {returns}\nrefuses: {refuses}",
+                           _schema(actions), actions)
+    missing = set(READ_ONLY) - {(tool.noun, tool.verb) for tool in tools.values()}
+    if missing:
+        raise RuntimeError(f"no product command for {sorted(missing)}")
+    return tools
+
+
+def _verb_parser(parser: argparse.ArgumentParser, noun: str, verb: str) -> argparse.ArgumentParser:
+    nouns = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    verbs = next(action for action in nouns.choices[noun]._actions if isinstance(action, argparse._SubParsersAction))
+    return verbs.choices[verb]
+
+
+def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
+    properties: dict[str, Any] = {}
+    for action in actions:
+        if isinstance(action, argparse._StoreTrueAction):
+            value: dict[str, Any] = {"type": "boolean"}
+        else:
+            value = ({"type": "integer"} if action.type is int else {"type": "integer", "minimum": 1}
+                     if action.type is _count else {"type": "string", "pattern": "^[^-]"}
+                     if not action.option_strings or action.nargs in ("+", "*") else {"type": "string"})
+            if action.choices:
+                value["enum"] = list(action.choices)
+            if action.nargs in ("+", "*"):
+                value = {"type": "array", "items": value, **({"minItems": 1} if action.nargs == "+" else {})}
+        if action.help:
+            value["description"] = action.help
+        if value.get("pattern") or value.get("items", {}).get("pattern"):
+            # A positional or list value that starts with - would be read as an option (one that is withheld, too).
+            value["description"] = value.get("description", "") + " (must not start with -)"
+        properties[action.dest] = value
+    return {"type": "object", "properties": properties, "additionalProperties": False,
+            "required": [action.dest for action in actions if action.required]}
+
+
+def argv(tool: Tool, arguments: dict[str, Any]) -> list[str]:
+    """The command line of one call; raises jsonschema.ValidationError when `arguments` do not fit the schema."""
+    jsonschema.validate(arguments, tool.schema)
+    line = [tool.noun, tool.verb]
+    for action in tool.actions:
+        if action.dest not in arguments:
+            continue
+        value = arguments[action.dest]
+        if isinstance(value, float):  # jsonschema takes 3.0 as an integer, the command's parser does not
+            value = int(value)
+        if not action.option_strings:
+            line.append(str(value))
+        elif isinstance(action, argparse._StoreTrueAction):
+            line.extend([action.option_strings[-1]] if value else [])
+        elif isinstance(value, list):
+            line.extend([action.option_strings[-1], *map(str, value)])
+        else:
+            line.append(f"{action.option_strings[-1]}={value}")  # one word, so a value starting with - stays a value
+    return line
+
+
+def call(tool: Tool, arguments: dict[str, Any], workspace: Path) -> tuple[Any, bool]:
+    """(the JSON the command printed, whether it is an error) for one call of `tool`."""
+    try:
+        line = argv(tool, arguments)
+    except jsonschema.ValidationError as invalid:
+        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
+                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    try:
+        done = _run(command(line))
+    except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
+        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    except Refusal as refusal:
+        return refusal_json(refusal), True
+    for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
+        try:
+            printed = json.loads(stream)
+        except ValueError:
+            continue
+        try:
+            return _inline(tool.name, printed, workspace), error
+        except Refusal as refusal:
+            return refusal_json(refusal), True
+    return refusal_json(refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
+                                              f"{done.stderr[-2000:]}")), True
+
+
+def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run one command line in its own process group, so a timeout or an oversized answer stops it and every
+    process it started. Its output goes to files, read only once it is known to be at most RESULT_BYTES."""
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        stopped = None
+        while process.poll() is None:
+            if time.monotonic() > deadline:
+                stopped = refuse("TOOL_TIMEOUT", f"did not finish within {TIMEOUT_SECONDS} s")
+            elif max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
+                stopped = refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
+            if stopped:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise stopped
+            time.sleep(0.05)
+        with contextlib.suppress(ProcessLookupError):  # whatever the command left running in its group
+            os.killpg(process.pid, signal.SIGKILL)
+        if max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
+            raise refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(errors="replace"),
+                                           stderr.read().decode(errors="replace"))
+
+
+def command(line: list[str]) -> list[str]:
+    return [sys.executable, "-m", "cli.main", *line]
+
+
+def _inline(name: str, printed: Any, workspace: Path) -> Any:
+    text = json.dumps(printed, ensure_ascii=False)
+    if len(text.encode()) <= INLINE_BYTES:
+        return printed
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    outputs = workspace / "outputs"
+    path = outputs / f"{name}-{stamp}-{secrets.token_hex(4)}.json"
+    try:
+        with contextlib.suppress(FileExistsError):
+            outputs.mkdir()
+        # The directory is opened without following a link, and the file made inside that open directory, so a
+        # link put in its place between the two cannot send the write elsewhere.
+        directory = os.open(outputs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            descriptor = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                                 dir_fd=directory)
+        finally:
+            os.close(directory)
+    except OSError as failed:
+        raise refuse("TOOL_FAILED", f"{outputs} is not a directory of the workspace ({failed.strerror}); "
+                                    f"the {len(text.encode())}-byte result was not written") from None
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
+    keys = sorted(printed) if isinstance(printed, dict) else None
+    return {"output_file": str(path.relative_to(workspace)), "bytes": len(text.encode()), "keys": keys,
+            "items": len(printed) if isinstance(printed, list) else None}
+

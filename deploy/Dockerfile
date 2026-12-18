@@ -81,6 +81,8 @@ ENV PATH="/opt/trade/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED
 # here) must be able to fill on first start.
 FROM product AS service
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+# The MCP service's own packages (pyproject.toml's mcp group): only this image carries them.
+RUN uv sync --frozen --no-dev --group mcp --no-cache --compile-bytecode
 RUN mkdir -p /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers \
     && chmod 1777 /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers
 EXPOSE 8767 13330

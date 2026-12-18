@@ -311,6 +311,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                             "ghcr.io/qoeop/trade-runtime:main`).",),
     "RUNTIME_DIGEST_AMBIGUOUS": ("Pass the image by digest (`<image>@sha256:<digest>`).",),
     "RUNTIME_MISMATCH": ("Pull the image by digest again; report the image if the probe still disagrees.",),
+    # The MCP service (mcp_service/)
+    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again; a long command is not a tool yet.",),
+    "TOOL_FAILED": ("Report it to the user with the message; nothing was written.",),
     # The command line (cli/)
     "USAGE_ERROR": ("Rerun with the declared options; for the command line, its usage and options are listed under "
                     "`expected`, and `python -m cli.main <noun> <verb> --help` adds its contract.",),

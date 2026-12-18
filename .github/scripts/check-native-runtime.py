@@ -292,7 +292,7 @@ def main() -> None:
     # silently exercise mounted sources instead of the image we are about to publish.
     packages = ("engine",) if args.kind in ("replay", "runtime") else (
         "cli", "crosscheck", "deploy", "engine", "ledger", "live", "market", "paper", "registration", "replay",
-        "report", "runtime", "shared")
+        "report", "runtime", "shared", *(("mcp_service.server",) if args.kind == "service" else ()))
     for package in packages:
         module = importlib.import_module(package)
         assert module.__file__ is not None
