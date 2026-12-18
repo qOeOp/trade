@@ -66,6 +66,7 @@ from shared.refusals import refuse
 
 
 SHORT_DAYS = 90  # about three months
+FOLLOW_ON = frozenset({"AUDIT_EXIT_NONZERO", "NATIVE_EXIT_NONZERO", "AUDIT_NOT_RUN", "AUDIT_RESULT_MISSING"})
 MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "cycles", "plan_win_rate")
 
 
@@ -147,12 +148,13 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
 def _years(returns: list[tuple[int, float]], start: datetime) -> list[dict]:
     """A holdout's years one by one from its trade start (the last one as far as it goes), from its daily returns:
     each year's `annual_return` (annualised over its days, as measures.annual_return) and `close_drawdown` (the
-    largest fall of the daily-close equity within the year; the mark drawdown is sealed for the whole run alone). They
-    describe the holdout and decide nothing: its verdict reads the whole two years."""
+    largest fall of the daily-close equity within the year; the mark drawdown is sealed for the whole run alone), `short`
+    under SHORT_DAYS as other segments. A year from 29 February ends on 28 February. They describe the holdout and
+    decide nothing: its verdict reads the whole two years."""
     found: list[dict] = []
     begin = start
     while returns and clock.moment_ns(begin) <= returns[-1][0]:
-        end = begin.replace(year=begin.year + 1)
+        end = begin.replace(year=begin.year + 1, day=min(begin.day, 28) if begin.month == 2 else begin.day)
         values = [value for ts, value in returns if clock.moment_ns(begin) <= ts < clock.moment_ns(end)]
         equity = peak = 1.0
         fall = 0.0
@@ -161,7 +163,7 @@ def _years(returns: list[tuple[int, float]], start: datetime) -> list[dict]:
             peak = max(peak, equity)
             fall = max(fall, 1 - equity / peak)
         if values:
-            found.append({"label": begin.strftime("%Y-%m"), "days": len(values),
+            found.append({"label": begin.strftime("%Y-%m"), "days": len(values), "short": len(values) < SHORT_DAYS,
                           "annual_return": measures.annual_return(equity, len(values)), "close_drawdown": fall})
         begin = end
     return found
@@ -169,17 +171,18 @@ def _years(returns: list[tuple[int, float]], start: datetime) -> list[dict]:
 
 def _causes(failure_reasons) -> list[str]:
     """What made a run invalid, one name per kind: an audit finding's (UNPROTECTED_POSITION, FILL_ABOVE_BAR_VOLUME,
-    ...), a refusal's code, or the runner's refusal reason (WARMUP_INSUFFICIENT); the audit's own exit is left out."""
+    ...), a refusal's code, or the runner's refusal reason (WARMUP_INSUFFICIENT); what only follows another failure (the
+    audit's exit, the native exit, an audit not run or without a result) is left out unless nothing else is named."""
     found: list[str] = []
     for reason in db.json_column(failure_reasons) or []:
         code, locator = reason.get("code"), str(reason.get("locator") or "")
-        if code == "AUDIT_EXIT_NONZERO":
+        if code in FOLLOW_ON:
             continue
-        name = locator.split(":", 1)[0] if code == "AUDIT_FINDINGS" else \
+        name = locator.split(":", 1)[0] if code == "AUDIT_FINDINGS" and ":" in locator else \
             locator.split(":", 1)[1] if code == "RUNNER_REFUSED" and ":" in locator else code
         if name and name not in found:
             found.append(name)
-    return found
+    return found or [str(reason.get("code")) for reason in db.json_column(failure_reasons) or []][:1]
 
 
 def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, str | None]:

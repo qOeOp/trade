@@ -23,7 +23,7 @@ export type HistoryCell = {
   /** The holdout's years from its start, each annualised with its daily-close drawdown: they decide nothing. */
   years?: HoldoutYear[];
 };
-export type HoldoutYear = { label: string; days: number; annual_return: number | null; close_drawdown: number | null };
+export type HoldoutYear = { label: string; days: number; short?: boolean; annual_return: number | null; close_drawdown: number | null };
 export type HistorySummary = {
   veto: { whole_years: number; profitable_years: number; median_annual_return: number | null; worst_annual_return: number | null;
           worst_mark_max_drawdown: number | null; years_meeting_targets: number | null; meets_targets: boolean | null;

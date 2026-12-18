@@ -187,6 +187,9 @@ test("an invalid cell names its cause; a decided miss says where it falls short;
   assert.deepEqual(hr.shortfalls(row(5, [], { meets_targets: true }, { meets_targets: null, annual_return: 0.1, mark_max_drawdown: 0.3 }), targets), [], "an unjudged part names nothing");
   const far = row(3, [], {}, { annual_return: -0.1, mark_max_drawdown: 0.4 }), none = { ...row(4, []), summary: null };
   assert.deepEqual(h.ordered([far, none, both, ddOnly], "closest", targets).map((r) => r.run), [1, 2, 3, 4], "nearest first, no reading last");
+  const badVeto = row(6, [], { median_annual_return: -0.3, worst_mark_max_drawdown: 0.4 }, { annual_return: 0.3, mark_max_drawdown: 0.1 });
+  const meetsBoth = row(7, [], { median_annual_return: 0.25, worst_mark_max_drawdown: 0.1 }, { annual_return: 0.25, mark_max_drawdown: 0.1 });
+  assert.deepEqual(h.ordered([badVeto, meetsBoth], "closest", targets).map((r) => r.run), [7, 6], "a holdout that meets does not hide the veto years");
 });
 
 test("the holdout's years get their own columns, the verdicts are counted, and the year tiles read the command's years", () => {

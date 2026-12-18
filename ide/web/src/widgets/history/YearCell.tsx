@@ -15,9 +15,10 @@ export function YearCell({ row, index, metric }: { row: HistoryRow; index: numbe
     <td className="p-0.5">
       <Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
         <p>{pct(y.annual_return)} a year · drawdown {pct(y.close_drawdown)} on daily closes (the mark drawdown is sealed for the whole holdout alone)</p>
+        {y.short && <p>Under 90 days: annualised from a short stub, greyed as other short segments</p>}
         <p>Read in no verdict: the holdout's verdict reads both years together</p></div>}>
-        <HistoryTile step={step} quiet={false} short={false} meets={false} partial={false}>
-          <span>{pct(y.annual_return)}</span><span className="text-small opacity-80">DD {pct(y.close_drawdown)}</span></HistoryTile>
+        <HistoryTile step={y.short ? null : step} quiet={false} short={y.short === true} meets={false} partial={false}>
+          <span>{pct(y.annual_return)}</span><span className="text-small opacity-80">close DD {pct(y.close_drawdown)}</span></HistoryTile>
       </Tip>
     </td>
   );

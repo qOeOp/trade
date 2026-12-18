@@ -33,14 +33,15 @@ export function shortfalls(row: HistoryRow, targets: Targets): string[] {
   return found;
 }
 
-/** How far a row is from both targets: the return it lacks plus the drawdown over the limit, on the holdout when it is
- *  read, else on the veto years; null without a reading or targets. Zero meets both. */
+/** How far a row is from both targets: the return it lacks plus the drawdown over the limit, summed over the veto
+ *  years and the holdout, each where it is read; null without any reading or targets. Zero meets both. */
 export function gap(row: HistoryRow, targets: Targets): number | null {
   const s = row.summary;
   if (!s || !targets || targets.annual_return == null || targets.max_drawdown == null) return null;
-  const [r, d] = s.holdout.annual_return != null ? [s.holdout.annual_return, s.holdout.mark_max_drawdown]
-    : [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown];
-  return r == null || d == null ? null : Math.max(0, targets.annual_return - r) + Math.max(0, d - targets.max_drawdown);
+  const { annual_return: ar, max_drawdown: md } = targets;
+  const parts = [[s.veto.median_annual_return, s.veto.worst_mark_max_drawdown], [s.holdout.annual_return, s.holdout.mark_max_drawdown]]
+    .filter((p): p is [number, number] => p[0] != null && p[1] != null);
+  return parts.length ? parts.reduce((sum, [r, d]) => sum + Math.max(0, ar - r) + Math.max(0, d - md), 0) : null;
 }
 
 /** The line's rows by their verdict: meeting, missing, undecided (no summary counts as undecided). */

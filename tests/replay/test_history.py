@@ -267,7 +267,12 @@ class ReadingTests(unittest.TestCase):
         self.assertAlmostEqual(first["close_drawdown"], 0.1)
         self.assertAlmostEqual(second["close_drawdown"], 1 - 0.99 ** 30)
         self.assertAlmostEqual(second["annual_return"], (0.99 ** 30) ** (365 / 30) - 1)
+        self.assertEqual((first["short"], second["short"]), (False, True))
         self.assertEqual(report_history._years([], start), [])
+        leap = datetime(2024, 2, 29)
+        on = [(report_history.clock.moment_ns(leap + timedelta(days=n)), 0.0) for n in range(400)]
+        self.assertEqual([(y["label"], y["days"]) for y in report_history._years(on, leap)], [("2024-02", 365), ("2025-02", 35)],
+                         "a year from 29 February ends on 28 February")
 
     def test_an_invalid_run_names_each_cause_once_without_the_audit_exit(self):
         reasons = [{"code": "AUDIT_EXIT_NONZERO", "locator": "audit"},
@@ -275,10 +280,14 @@ class ReadingTests(unittest.TestCase):
                    {"code": "AUDIT_FINDINGS", "locator": "UNPROTECTED_POSITION: ENAUSDT held"},
                    {"code": "AUDIT_FINDINGS", "locator": "FILL_ABOVE_BAR_VOLUME: order filled"},
                    {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT"},
+                   {"code": "NATIVE_EXIT_NONZERO", "locator": "native"},
                    {"code": "STAGE_MEMORY_LIMIT", "locator": "stage"}]
         self.assertEqual(report_history._causes(json.dumps(reasons)), ["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME",
                                                                        "WARMUP_INSUFFICIENT", "STAGE_MEMORY_LIMIT"])
         self.assertEqual(report_history._causes(None), [])
+        self.assertEqual(report_history._causes([{"code": "AUDIT_FINDINGS", "locator": "audit/audit.json"}]), ["AUDIT_FINDINGS"])
+        self.assertEqual(report_history._causes([{"code": "AUDIT_NOT_RUN", "locator": "audit"}]), ["AUDIT_NOT_RUN"],
+                         "a follow-on failure alone is named")
 
 
 class UnfalsifiedTests(unittest.TestCase):
