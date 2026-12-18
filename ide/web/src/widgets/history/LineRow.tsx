@@ -52,9 +52,9 @@ const PART = { veto: "Veto", holdout: "Holdout" } as const;
  *  colour ("−23.4 pts" amber, a tick and "holds" green) over the value, muted ("at −3.4%"); where the part has no such
  *  reading, what is missing over why. Two lines, like the answer and the closest one, so the column stays narrow. */
 function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: Part; kind: "return" | "DD"; first: boolean; why: string | null }) {
-  const slot = `${part}-${kind}`, cell = `${CELL} flex-col items-start justify-center leading-tight tabular-nums ${first ? RULE : ""}`, name = kind === "return" ? "return" : "DD";
-  if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {name}</span>{why && <span className="text-small text-fg-faint">{why}</span>}</div>;
-  const words = r.ok === null ? null : `${PART[part]} ${name} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
+  const slot = `${part}-${kind}`, cell = `${CELL} flex-col items-start justify-center leading-tight tabular-nums ${first ? RULE : ""}`;
+  if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {kind}</span>{why && <span className="text-small text-fg-faint">{why}</span>}</div>;
+  const words = r.ok === null ? null : `${PART[part]} ${kind} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
   return (
     <div className={cell}>
       {r.ok !== null && <span data-part={`${slot}-lead`} aria-hidden className={`flex items-center gap-1 font-semibold ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>
