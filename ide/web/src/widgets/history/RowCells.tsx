@@ -59,6 +59,7 @@ function ReadingCell({ k, value, target, kind, tip, opens, zone }: {
     <td className={td(ok === null ? zone : ok ? "bg-meets/12" : "bg-misses/16", opens, "", ok === null ? undefined : "border-island")}>
       <Tip content={<div className="space-y-0.5">{gap && <p className={ok ? "text-meets-fg" : "text-misses-fg"}>{gap}</p>}{tip}</div>}>
         <span className="block"><Kv k={k} slot={kind}><span className={ok === false ? "text-misses-fg" : "text-fg"}>{pctTo(value, 1)}</span></Kv></span></Tip>
+      {gap && <span className="sr-only">{gap}</span>}
     </td>
   );
 }
@@ -82,7 +83,6 @@ export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine })
   if (!s) return <><td colSpan={2} className={td(z, true, "text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
   const v = s.veto, tip = vetoTip(s), years = needWords((s.missing ?? []).filter((m) => m.startsWith("veto ")));
   const read = v.median_annual_return != null || v.worst_mark_max_drawdown != null;
-  const worstShort = t?.annual_return != null && v.worst_annual_return != null && v.worst_annual_return < t.annual_return;
   return <>
     {read ? <>
       <ReadingCell k="Median" value={v.median_annual_return} target={t?.annual_return} kind="return" tip={tip} opens zone={z} />
@@ -93,7 +93,7 @@ export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine })
         <span className="flex items-baseline"><span data-part="years-key" className="shrink-0 text-small text-fg-faint">Years</span>
           <span data-part="years-counts" className="w-10 shrink-0 text-right">{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}</span>
           <span data-part="worst-key" className="ml-auto shrink-0 pl-2 text-small text-fg-faint">worst</span>
-          <span data-part="worst-value" className={`w-12 shrink-0 text-right ${worstShort ? "text-misses-fg" : "text-fg"}`}>{pctTo(v.worst_annual_return, 1)}</span></span></Tip></td>
+          <span data-part="worst-value" className="w-12 shrink-0 text-right text-fg-muted">{pctTo(v.worst_annual_return, 1)}</span></span></Tip></td>
   </>;
 }
 

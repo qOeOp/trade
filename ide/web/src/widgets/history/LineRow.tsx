@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { binding, closest, meter, hiddenWords, lineAnswer, needWords, partReading, pctTarget, points, segmentReturns, shortName, widths, type Column, type Group } from "../../model/historyLine";
+import { binding, closest, meter, hiddenWords, lineAnswer, needWords, partReading, pctTarget, points, headTracks, segmentReturns, shortName, widths, type Column, type Group } from "../../model/historyLine";
 import { verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { Tip } from "../../ui/Tip";
@@ -13,16 +13,10 @@ import { LineTable } from "./LineTable";
 import { Badge, LeftOut, PriorTip } from "./LineTips";
 import { useNarrow, usePaneWidth } from "./narrow";
 
-/** The replayed column's width at the head rows' right end. */
-const REPLAYED = 216;
-/** The head rows' grid: the line, its answer, the closest participant, its lowest return and its deepest drawdown at
- *  widths of their own, the deepest drawdown ending where the table's first segment does, then over the other segments
- *  the line of the closest one's returns and the replays at the right end; a narrow pane drops the line of returns. */
-const HEAD = [248, 176, 176, 192] as const, HEAD_NARROW = [248, 176, 160, 176] as const;
+/** The head rows' grid on model/historyLine's headTracks. */
 function useGrid(cols: readonly Column[]): { template: string; narrow: boolean } {
-  const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), tiles = w.slice(9).reduce((a, b) => a + b, 0);
-  const head = narrow ? HEAD_NARROW : HEAD, lead = w.slice(0, 9).reduce((a, b) => a + b, 0) - head.reduce((a, b) => a + b, 0);
-  return { template: [...head, lead, ...(narrow ? [tiles] : [tiles - REPLAYED, REPLAYED])].map((x) => `${x}px`).join(" "), narrow };
+  const narrow = useNarrow();
+  return { template: headTracks(widths(cols, narrow, usePaneWidth()), narrow).map((x) => `${x}px`).join(" "), narrow };
 }
 
 /** A head row's cell, the first on the row's inset; RULE opens a group of them (the closest one's readings, its line). */

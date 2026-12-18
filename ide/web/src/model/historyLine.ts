@@ -31,6 +31,18 @@ export function widths(cols: readonly Column[], narrow = false, fill = 0): numbe
   return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
 }
 
+/** The head rows' tracks over a table of widths `w`: the line, its answer, the closest participant and its lowest return
+ *  at widths of their own, its deepest drawdown ending where the table's first segment slot does, then over the other
+ *  slots the line of the closest one's returns, never narrower than its chart, and the replays at the right end; a
+ *  narrow pane drops the line of returns. With few slots the tracks run past the table rather than below their floors. */
+const HEAD = [248, 176, 176, 192] as const, HEAD_NARROW = [248, 176, 160, 176] as const;
+export const REPLAYED = 216, SPARK = 180;
+export function headTracks(w: readonly number[], narrow: boolean): number[] {
+  const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0), head = narrow ? HEAD_NARROW : HEAD;
+  const lead = sum(w.slice(0, 9)) - sum(head), tiles = sum(w.slice(9));
+  return [...head, lead, ...(narrow ? [Math.max(REPLAYED, tiles)] : [Math.max(SPARK, tiles - REPLAYED), REPLAYED])];
+}
+
 /** The page's segment slots, which every line's table takes so that a segment sits at the same place on every line:
  *  as many veto slots as the line with the most veto years has, then the development period, and the holdout, its
  *  years and the forward part where any line has them. */

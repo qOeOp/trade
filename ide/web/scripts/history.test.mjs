@@ -37,6 +37,12 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.deepEqual(hl.widths(cols, false, 920 + 400).slice(8), [100, 100, 100, 100], "the slots share the width left over equally");
   assert.deepEqual(hl.widths(cols, false, 3000), [144, 120, 136, 148, 208, 136, 112, 108, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
   assert.deepEqual(hl.widths(cols, false, 900).slice(8), [76, 76, 76, 76], "a pane narrower than the columns: each slot at its least, the table scrolls");
+  for (const n of [1, 2, 3, 4]) {
+    const t = hl.headTracks(hl.widths(cols.slice(0, n), false, 3000), false), narrowT = hl.headTracks(hl.widths(cols.slice(0, n), true, 3000), true);
+    assert.ok([...t, ...narrowT].every((x) => x > 0), `${n} slots: no track at or below zero (${t})`);
+    assert.ok(t.at(-2) >= hl.SPARK && t.at(-1) === hl.REPLAYED, `${n} slots: the line of returns keeps its chart's width (${t})`);
+    assert.ok(narrowT.at(-1) >= hl.REPLAYED, `${n} slots, narrow: the replays keep their width (${narrowT})`);
+  }
   const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
   assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
     "a line without veto years keeps their slots empty, so its development period sits where the other line's does");
