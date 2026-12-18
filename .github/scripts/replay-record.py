@@ -1,13 +1,12 @@
-"""Record the replay image a main commit pairs with, for release-ready's channel record (release.json).
+"""Record the replay image a main commit pairs with when its push built none, for release-ready's channel record.
 
-The replay image `main` names a content, not a commit (publish-platform-image.sh): it keeps its digest and label
-across builds whose image equals it in all but the revision label, so research runs identified by that digest stay
-current, while `main-built` moves to every main build. A main commit's content is that of `main-built` when its replay
-inputs equal, in what the image reads (replay-changed.py differs), those of the revision `main-built` was built from,
-as the changes job selected; otherwise that of this run's own build (`sha-REV`), when it made one. The commit pairs
-with the digest `main` names when `main` holds that content, as research resolves it (runtime/image.py resolve),
-otherwise with the index of the build that does; with no such build, with none, and the record says so with null: a
-release without a pair runs no research from its service image.
+A main push whose replay inputs equal, in what the image reads, those of the revision `main-built` names builds no
+replay image (replay-changed.py); the changes job passes that revision on as BASE. The commit holds the content of
+that revision's build (`sha-BASE`), and pairs with the index `main` names when `main` holds that content, as research
+resolves it (runtime/image.py resolve): `main` keeps its digest across builds equal in all but the revision label
+(publish-platform-image.sh, #4582). When `main` holds another content, from a later build, the commit pairs with
+none and the record says so with null: a release without a pair runs no research from its service image. A push that
+builds the replay image has its pair written where the tags are decided (publish-platform-image.sh PAIR_RECORD).
 
 Reads the registry anonymously, as replay-changed.py does; any read failure fails the job, so a rerun records again.
 """
@@ -71,39 +70,26 @@ def index(image: str, tag: str) -> tuple[str, str, str]:
     return digest, revision, content
 
 
-def _known(revision: str) -> bool:
-    return not subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"], check=False,
-                              capture_output=True).returncode
-
-
-def paired(image: str, revision: str, built: bool) -> str | None:
-    """The replay image reference `revision` pairs with, or None."""
-    built_digest, source, built_content = index(image, "main-built")
-    if _known(source) and not selector.differs(source, selector.replay_paths()):
-        found = built_digest, built_content
-    elif built:
-        own, label, content = index(image, f"sha-{revision}")
-        if label != revision:
-            raise ValueError(f"{image}:sha-{revision} was built from {label}")
-        found = own, content
-    else:
-        return None
-    digest, _, content = index(image, "main")
-    return f"{image}@{digest if content == found[1] else found[0]}"
+def paired(image: str, base: str) -> str | None:
+    """The replay image reference HEAD pairs with, given the revision `base` it builds the same image as, or None."""
+    if not REVISION.fullmatch(base) or selector.differs(base, selector.replay_paths()):
+        raise ValueError(f"HEAD builds no image of its own only when its replay inputs equal {base!r}'s")
+    _, label, content = index(image, f"sha-{base}")
+    if label != base:
+        raise ValueError(f"{image}:sha-{base} was built from {label}")
+    digest, _, now = index(image, "main")
+    return f"{image}@{digest}" if now == content else None
 
 
 def main() -> None:
-    image, built = os.environ["IMAGE"], os.environ["BUILT"]
-    if built not in ("true", "false"):
-        raise SystemExit(f"BUILT must be true or false, not {built!r}")
+    image, base = os.environ["IMAGE"], os.environ["BASE"]
     revision = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    replay = paired(image, revision, built == "true")
+    replay = paired(image, base)
     if replay is None:
-        print(f"::warning::{revision} pairs with no replay image: its replay inputs differ from those of "
-              f"{image}:main-built and this run built none", file=sys.stderr)
+        print(f"::warning::{revision} pairs with no replay image: {image}:main holds another content than "
+              f"sha-{base}", file=sys.stderr)
     Path("release.json").write_text(json.dumps({"revision": revision, "replay": replay}) + "\n")
     print(f"{revision} pairs with replay image {replay}")
-
 
 if __name__ == "__main__":
     main()

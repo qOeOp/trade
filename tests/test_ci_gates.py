@@ -559,34 +559,38 @@ class ReplayRecordTests(ReplayHistory):
         self.tags = {}
         self.record.index = lambda image, tag: self.tags[tag]
 
-    def pair(self, built):
-        return self.record.paired(self.IMAGE, self.git("rev-parse", "HEAD"), built)
+    def pair(self, base):
+        return self.record.paired(self.IMAGE, base)
 
-    def test_a_commit_pairs_with_the_main_digest_while_main_holds_its_content(self):
-        main, built = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-        # A rebuild of the same content moved main-built to its commit and left main, digest and label, as it was.
+    def test_a_commit_that_builds_none_pairs_with_main_while_main_holds_its_content(self):
+        main = "sha256:" + "a" * 64
+        # main kept an older build's digest and label across a same-content rebuild of self.built (#4582).
+        self.tags[f"sha-{self.built}"] = ("sha256:" + "b" * 64, self.built, "same")
         self.tags["main"] = (main, self.base, "same")
-        self.tags["main-built"] = (built, self.built, "same")  # only engine/paper.py changed since that build
-        for own in (False, True):
-            self.assertEqual(self.pair(own), f"{self.IMAGE}@{main}", "research resolves main, which holds its content")
-        # main-built holds another content than main (a build main did not move to): it names the content itself.
-        self.tags["main-built"] = (built, self.built, "other")
-        self.assertEqual(self.pair(False), f"{self.IMAGE}@{built}")
+        self.assertEqual(self.pair(self.built), f"{self.IMAGE}@{main}")  # only engine/paper.py changed since
+        self.tags["main"] = (main, "c" * 40, "later")  # a later build of other inputs moved main since
+        self.assertIsNone(self.pair(self.built))
 
-    def test_a_commit_with_other_replay_inputs_pairs_with_its_own_build_or_with_none(self):
-        main, own = "sha256:" + "a" * 64, "sha256:" + "c" * 64
-        head = self.commit("engine/run.py")
-        self.tags["main"] = (main, self.base, "same")
-        for source in (self.built, "f" * 40):  # a different input, or a revision this history lacks
-            self.tags["main-built"] = ("sha256:" + "b" * 64, source, "same")
-            self.tags[f"sha-{head}"] = (own, head, "new")
-            self.assertEqual(self.pair(True), f"{self.IMAGE}@{own}")
-            self.tags[f"sha-{head}"] = (own, head, "same")
-            self.assertEqual(self.pair(True), f"{self.IMAGE}@{main}", "its own build equals main: main stands for it")
-            self.assertIsNone(self.pair(False), "no build of its own: no image stands for it")
-        self.tags[f"sha-{head}"] = (own, self.built, "new")
+    def test_the_revision_compared_must_build_this_content(self):
+        self.tags["main"] = ("sha256:" + "a" * 64, self.base, "same")
+        self.tags[f"sha-{self.built}"] = ("sha256:" + "b" * 64, self.base, "same")
         with self.assertRaisesRegex(ValueError, "was built from"):
-            self.pair(True)
+            self.pair(self.built)
+        self.commit("engine/run.py")
+        for base in (self.built, "", "f" * 40):
+            with self.subTest(base=base), self.assertRaises((ValueError, RuntimeError)):
+                self.pair(base)
+
+    def test_the_selector_passes_on_the_revision_it_compared_only_when_it_builds_none(self):
+        output = self.repo / "output"
+        for built, expected in ((self.built, f"changed=false\nbase={self.built}\n"), (None, "changed=true\nbase=\n")):
+            output.write_text("")
+            self.selector.built_from = lambda image, built=built: built
+            self.selector.replay_paths = lambda: ["engine/run.py"]
+            with unittest.mock.patch.dict(os.environ, {"CI_EVENT_NAME": "push", "CI_REPLAY_IMAGE": "r/n:main-built",
+                                                       "GITHUB_OUTPUT": str(output)}):
+                self.selector.main()
+            self.assertEqual(output.read_text(), expected)
 
     def test_an_index_reads_its_digest_label_and_content_without_the_label(self):
         spec = importlib.util.spec_from_file_location("replay_record_index", ROOT / ".github/scripts/replay-record.py")
@@ -630,21 +634,20 @@ class ReplayRecordTests(ReplayHistory):
 
     def test_main_writes_the_record_release_ready_reads(self):
         self.tags["main"] = ("sha256:" + "a" * 64, self.base, "same")
-        self.tags["main-built"] = ("sha256:" + "b" * 64, self.built, "same")
-        with unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "BUILT": "false"}), \
+        self.tags[f"sha-{self.built}"] = ("sha256:" + "b" * 64, self.built, "same")
+        with unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "BASE": self.built}), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.record.main()
         self.assertEqual(json.loads((self.repo / "release.json").read_text()),
                          {"revision": self.other, "replay": f"{self.IMAGE}@sha256:{'a' * 64}"})
-        with unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "BUILT": ""}), self.assertRaises(SystemExit):
-            self.record.main()
 
-    def test_the_workflow_records_main_pushes_under_the_name_release_ready_reads(self):
+    def test_the_workflow_records_each_main_push_under_the_name_release_ready_reads(self):
         workflow = (ROOT / ".github/workflows/runtime-image.yml").read_text()
-        job = section(workflow, "\n  replay-record:\n")
-        self.assertIn("name: replay-image-amd64-${{ github.run_attempt }}", job)
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", job)
-        self.assertIn("needs.changes.outputs.replay == 'false' || needs.replay-manifest.result == 'success'", job)
+        for job in ("changes", "replay-manifest"):
+            with self.subTest(job=job):
+                self.assertIn("name: replay-image-amd64-${{ github.run_attempt }}", section(workflow, f"\n  {job}:\n"))
+        self.assertIn("steps.replay.outputs.changed == 'false'", section(workflow, "\n  changes:\n"))
+        self.assertIn('export PAIR_RECORD="$PWD/release.json"', section(workflow, "\n  replay-manifest:\n"))
         self.assertIn("'replay-image'", (ROOT / ".github/scripts/release-ready.cjs").read_text())
 
 
@@ -761,3 +764,73 @@ class PublishPlatformImageTests(unittest.TestCase):
                     created = (bin_ / "created").read_text().split()
                     self.assertEqual(f"ghcr.io/o/{name}:main" in created, moves)
                     self.assertEqual(f"ghcr.io/o/{name}:main-built" in created, marks)
+
+    def test_a_main_replay_build_records_the_index_main_names_once_it_holds_this_content(self):
+        def config(revision, layer):
+            return {"architecture": "amd64", "os": "linux", "rootfs": {"diff_ids": [layer]},
+                    "config": {"Labels": {"org.opencontainers.image.revision": revision}}}
+        old = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": f"sha256:old-{a}"}
+                                        for a in ("arm64", "amd64")]})
+        new = old.replace("old-", "new-")
+        digest = {raw: "sha256:" + hashlib.sha256(raw.encode()).hexdigest() for raw in (old, new)}
+        # (layer built, the revision `main-built` names, main moves after the judgement, the expected pair)
+        cases = {
+            "same image: main keeps its index": ("l1", "old", False, digest[old]),
+            "different image: main moves to this build": ("l2", "old", False, digest[new]),
+            "an older build finishing last": ("l2", "later", False, None),
+            "same image, but a later build moved main meanwhile": ("l1", "old", True, None),
+        }
+        for case, (layer, last, moved, expected) in cases.items():
+            with tempfile.TemporaryDirectory() as directory:
+                bin_ = Path(directory)
+                (bin_ / "main.json").write_text(json.dumps({a: config("old", "l1") for a in ("linux/amd64", "linux/arm64")}))
+                (bin_ / "main-built.json").write_text(json.dumps({"linux/amd64": config(last, "l1")}))
+                (bin_ / "built.json").write_text(json.dumps(config("new", layer)))
+                (bin_ / "main.raw").write_text(old)
+                (bin_ / "reads").write_text("0")
+                (bin_ / "docker").write_text(textwrap.dedent(f"""\
+                    #!/usr/bin/env bash
+                    if [ "$3" = create ]; then
+                      printf '%s' '{new}' > "{bin_}/sha.raw"
+                      case " $* " in *" ghcr.io/o/trade-runtime:main "*) printf '%s' '{new}' > "{bin_}/main.raw";; esac
+                      exit 0
+                    fi
+                    ref="${{@: -1}}"
+                    if [ "$4" = --raw ]; then
+                      case "$ref" in
+                        *:main) reads=$(($(cat "{bin_}/reads") + 1)); echo "$reads" > "{bin_}/reads"
+                                if [ {str(moved).lower()} = true ] && [ "$reads" -gt 1 ]; then printf later; else cat "{bin_}/main.raw"; fi;;
+                        *:sha-new) [ -e "{bin_}/sha.raw" ] || {{ echo "ERROR: not found" >&2; exit 1; }}; cat "{bin_}/sha.raw";;
+                      esac
+                      exit 0
+                    fi
+                    case "$ref" in
+                      *:main) cat "{bin_}/main.json";;
+                      *:main-built) cat "{bin_}/main-built.json";;
+                      *-amd64|*-arm64) cat "{bin_}/built.json";;
+                    esac
+                    """))
+                (bin_ / "gh").write_text('#!/usr/bin/env bash\ncase "$2" in *later...new) echo behind;; '
+                                         '*) echo ahead;; esac\n')
+                for program in ("docker", "gh"):
+                    (bin_ / program).chmod(0o755)
+                record = bin_ / "release.json"
+                result = subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"),
+                                         "ghcr.io/o/trade-runtime", "new", "main"],
+                                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
+                                             "GITHUB_REPOSITORY": "o/r", "PAIR_RECORD": str(record)},
+                                        capture_output=True, text=True)
+                with self.subTest(case):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(record.read_text()), {
+                        "revision": "new", "replay": expected and f"ghcr.io/o/trade-runtime@{expected}"})
+
+    def test_a_pair_record_is_written_only_for_the_replay_images_main_build(self):
+        for argv in (["ghcr.io/o/trade-ide", "abc", "main"], ["ghcr.io/o/trade-runtime", "abc", "exec-main", "exec-"],
+                     ["ghcr.io/o/trade-runtime", "abc", "pr-1"]):
+            result = subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"), *argv],
+                                    env={**os.environ, "PAIR_RECORD": "/nonexistent/release.json"},
+                                    capture_output=True, text=True)
+            with self.subTest(argv=argv):
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("PAIR_RECORD is for the replay image's main build only", result.stderr)

@@ -1,12 +1,30 @@
 #!/usr/bin/env bash
 # Assemble only the two native builds of one revision; no image or historical digest is removed.
 # The optional fourth argument prefixes the revision tags (`exec-` for the execution image).
+# With PAIR_RECORD set (the replay image's main build), it also writes there the replay image this revision pairs with
+# in release-ready's channel record, decided where the tags are: see the end.
 set -euo pipefail
 image="$1"
 revision="$2"
 alias="$3"
 prefix="${4:-}"
 tags=(--tag "$image:${prefix}sha-$revision")
+# The digest of the index `$1` names: the bytes the registry serves, saved to a file so no newline is lost.
+digest_of() {
+  local file
+  file="$(mktemp)"
+  if ! docker buildx imagetools inspect --raw "$1" > "$file" || [ ! -s "$file" ]; then
+    rm -f "$file"
+    echo "cannot read the index $1 names" >&2
+    return 1
+  fi
+  echo "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+  rm -f "$file"
+}
+if [ -n "${PAIR_RECORD:-}" ] && { [ "${image##*/}" != trade-runtime ] || [ -n "$prefix" ] || [ "$alias" != main ]; }; then
+  echo "PAIR_RECORD is for the replay image's main build only" >&2
+  exit 1
+fi
 if [ "$alias" = "${prefix}main" ]; then
   # Main builds of different commits run at the same time, so an older one can finish last: move `main` (or
   # `exec-main`) only to a revision equal to or ahead of the one it names now (its org.opencontainers.image.revision).
@@ -15,6 +33,8 @@ if [ "$alias" = "${prefix}main" ]; then
   order() {  # $revision against revision $1: ahead, identical, behind or diverged (no revision: ahead)
     if [ -z "$1" ]; then echo ahead; else gh api "repos/$GITHUB_REPOSITORY/compare/$1...$revision" --jq .status; fi
   }
+  # Read before its content, so a `main` moved meanwhile reads as another digest, never as this content's.
+  [ -z "${PAIR_RECORD:-}" ] || kept="$(digest_of "$image:$alias" 2>/dev/null || true)"
   named="$(inspect "$image:$alias")"
   current="$(label <<< "$named")"
   status="$(order "$current")"
@@ -50,8 +70,9 @@ elif [ -n "$alias" ]; then
 fi
 # A rerun of a build a channel already admitted leaves its index alone: builds are not byte-reproducible, and a
 # workstation finds its own CPU's image of the admitted amd64 digest in this index (deploy/images.py native, #5029).
-admitted() {  # whether a deploy-ready or main-ready record names the amd64 image of the existing index
-  local raw child error
+# A record's replay runtime names the index itself (the pair above), so a record naming it holds the index too.
+admitted() {  # whether a deploy-ready or main-ready record names the amd64 image of the existing index, or the index
+  local raw child error index
   error="$(mktemp)"
   if ! raw="$(docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision" 2>"$error")"; then
     if grep -qi 'not found' "$error"; then return 1; fi  # a first build: no index yet
@@ -60,13 +81,15 @@ admitted() {  # whether a deploy-ready or main-ready record names the amd64 imag
   fi
   child="$(jq -r '.manifests[]? | select(.platform.architecture == "amd64") | .digest // empty' <<< "$raw" || true)"
   [ -n "$child" ] || return 1
+  index="$(digest_of "$image:${prefix}sha-$revision")" || exit 1
   git fetch --quiet --no-tags "https://github.com/$GITHUB_REPOSITORY.git" \
     +refs/heads/deploy-ready:refs/channels/deploy-ready +refs/heads/main-ready:refs/channels/main-ready \
     || { echo "cannot read the channels to tell whether $image@$child is admitted" >&2; exit 1; }
-  [ -n "$(git log -1 --format=%H -S "$image@$child" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ]
+  [ -n "$(git log -1 --format=%H -S "$image@$child" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ] \
+    || [ -n "$(git log -1 --format=%H -S "$image@$index" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ]
 }
 if admitted; then
-  echo "$image:${prefix}sha-$revision stays: a channel admits its amd64 image"
+  echo "$image:${prefix}sha-$revision stays: a channel admits it or its amd64 image"
 else
   docker buildx imagetools create "${tags[@]}" \
     "$image:${prefix}sha-$revision-arm64" "$image:${prefix}sha-$revision-amd64"
@@ -91,3 +114,17 @@ platforms={(x["platform"]["os"],x["platform"]["architecture"]) for x in manifest
 assert platforms=={("linux","arm64"),("linux","amd64")}, platforms
 print("Published native arm64 and amd64 manifest")
 '
+# The pair is the index `main` names once its content is this revision's, as research resolves it (runtime/image.py
+# resolve): this build's own index when `main` moved to it, or the index `main` kept when this build equals it in
+# all but the revision label (#4582); none when `main` holds another content, from a later build or since one.
+if [ -n "${PAIR_RECORD:-}" ]; then
+  now="$(digest_of "$image:main")"
+  own="$(digest_of "$image:sha-$revision")"
+  pair=""
+  if [ "$now" = "$own" ] || { [ "$status" = same ] && [ "$now" = "${kept:-}" ]; }; then
+    pair="$image@$now"
+  fi
+  jq -n --arg revision "$revision" --arg pair "$pair" \
+    '{revision: $revision, replay: (if $pair == "" then null else $pair end)}' > "$PAIR_RECORD"
+  echo "$revision pairs with replay image ${pair:-none}"
+fi

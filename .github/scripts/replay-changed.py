@@ -85,7 +85,7 @@ def changed(event: str, paths: list[str], base: str, image: str) -> bool:
         if not base:
             raise ValueError("a PR base is required")
     elif event == "push":
-        base = built_from(image) or ""
+        base = base or built_from(image) or ""  # the revision `image` was built from, unless the caller read it
         if not base or subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], check=False,
                                       capture_output=True).returncode:
             return True
@@ -135,11 +135,14 @@ def _same_replay(name: str, base: str) -> bool:
 
 
 def main() -> None:
-    value = changed(os.environ["CI_EVENT_NAME"], replay_paths(), os.environ.get("CI_BASE_SHA", ""),
-                    os.environ.get("CI_REPLAY_IMAGE", ""))
+    event, image = os.environ["CI_EVENT_NAME"], os.environ.get("CI_REPLAY_IMAGE", "")
+    # A push reads the revision `main-built` names once: that revision is the one replay-record.py pairs with (`base`).
+    base = (built_from(image) or "") if event == "push" else os.environ.get("CI_BASE_SHA", "")
+    value = changed(event, replay_paths(), base, image)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"changed={str(value).lower()}\n")
-
+        if event == "push":
+            output.write(f"base={base if not value else ''}\n")
 
 if __name__ == "__main__":
     main()
