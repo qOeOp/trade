@@ -5,7 +5,7 @@
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
 import { ordered, partsRead, type Order } from "./history";
-import { causeNames, gap, shortfalls, verdictOf, type Part, type Shortfall } from "./historyReading";
+import { causeNames, gap, shortfalls, verdictCounts, verdictOf, type Part, type Shortfall } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
 export const pctTo = (v: number | null | undefined, digits: number): string =>
@@ -15,19 +15,52 @@ export const pctTarget = (v: number | null | undefined): string => pctTo(v, v !=
 /** A gap in percentage points, signed: +3.6, −9.7; one that rounds to zero is 0.0. */
 export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(1)}`);
 
-export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number };
-/** The table's fixed column widths, shared with the line's header so its bands start on the table's edges: the
- *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
- *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
- *  participant, the meters, the years and the DSR narrow. Given the width to `fill`, the tiles share what is left
- *  equally, each at least its own width and at most TILE_MAX. */
-/** The widest a tile column grows: past it the table stops short of the pane, the slack at its right edge. */
-const TILE_MAX = 136;
-const FIXED = [192, 128, 152, 104, 152, 104] as const, NARROW = [152, 128, 128, 88, 128, 72] as const;
+/** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
+export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
+/** The table's fixed column widths, shared with the line's head row so its cells start on the table's edges: the
+ *  participant, the verdict, the veto years' return, drawdown and years, the holdout's return, drawdown and DSR, then
+ *  each segment slot; in a `narrow` pane the fixed ones narrow. Given the width to `fill`, the slots share what is left
+ *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
+ *  each, then the table stops short of the pane. */
+const SLOT_MIN = 76, SLOT_MAX = 168, READING_MORE = 32;
+const FIXED = [144, 120, 104, 116, 176, 104, 80, 76] as const, NARROW = [144, 112, 96, 108, 168, 96, 76, 72] as const;
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
-  const fixed = narrow ? NARROW : FIXED, tiles = cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84));
-  const used = [...fixed, ...tiles].reduce((a, b) => a + b, 0), extra = tiles.length ? Math.max(0, fill - used) / tiles.length : 0;
-  return [...fixed, ...tiles.map((t) => Math.floor(Math.max(t, Math.min(TILE_MAX, t + extra))))];
+  const fixed = narrow ? NARROW : FIXED, used = fixed.reduce((a, b) => a + b, 0), n = Math.max(1, cols.length);
+  const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));
+  const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 6)));
+  return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
+}
+
+/** The head rows' tracks over a table of widths `w`: the line, its answer, the closest participant and its lowest return
+ *  at widths of their own, its deepest drawdown ending where the table's first segment slot does, then over the other
+ *  slots the line of the closest one's returns, never narrower than its chart, and the replays at the right end; a
+ *  narrow pane drops the line of returns. With few slots the tracks run past the table rather than below their floors. */
+const HEAD = [248, 176, 176, 192] as const, HEAD_NARROW = [248, 176, 160, 176] as const;
+export const REPLAYED = 216, SPARK = 180;
+export function headTracks(w: readonly number[], narrow: boolean): number[] {
+  const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0), head = narrow ? HEAD_NARROW : HEAD;
+  const lead = sum(w.slice(0, 9)) - sum(head), tiles = sum(w.slice(9));
+  return [...head, lead, ...(narrow ? [Math.max(REPLAYED, tiles)] : [Math.max(SPARK, tiles - REPLAYED), REPLAYED])];
+}
+
+/** The page's segment slots, which every line's table takes so that a segment sits at the same place on every line:
+ *  as many veto slots as the line with the most veto years has, then the development period, and the holdout, its
+ *  years and the forward part where any line has them. */
+export type Slots = { veto: number; tail: readonly Column[] };
+export function pageSlots(lines: readonly HistoryLine[]): Slots {
+  const own = lines.map(lineColumns), tail: Column[] = [];
+  for (const id of ["development", "holdout", "holdout-1", "holdout-2", "forward"]) {
+    const c = own.flat().find((x) => x.id === id);
+    if (c) tail.push({ ...c, sub: "" });
+  }
+  return { veto: Math.max(0, ...own.map((cs) => cs.filter((c) => c.kind === "veto").length)), tail };
+}
+/** A line's columns in the page's slots: its veto years right-aligned against its development period (the latest
+ *  year next to it, empty slots before the earliest), then each later slot, empty where the line has no such segment. */
+export function slotted(line: HistoryLine, slots: Slots): Column[] {
+  const own = lineColumns(line), vetos = own.filter((c) => c.kind === "veto");
+  const pad = Array.from({ length: Math.max(0, slots.veto - vetos.length) }, (_, i): Column => ({ id: `veto-none-${i}`, kind: "veto", label: "", sub: "", none: true }));
+  return [...pad, ...vetos, ...slots.tail.map((t) => own.find((c) => c.id === t.id) ?? { ...t, none: true })];
 }
 
 const month = (iso: string) => iso.slice(0, 7);
@@ -44,13 +77,30 @@ export function lineColumns(line: HistoryLine): Column[] {
       const c = vetos.find((v) => v.label === y)!;
       return { id: `veto-${y}`, kind: "veto", label: y, sub: c.whole_year ? "whole year" : `from ${month(c.trade_start)}` };
     }),
-    { id: "development", kind: "development", label: "Development", sub: `${month(line.dev_start)} → ${month(line.dev_end)}` },
-    ...held ? [{ id: "holdout", kind: "holdout", label: "Holdout", sub: `${month(held.trade_start)} → ${month(held.trade_end)}` } as Column] : [],
+    { id: "development", kind: "development", label: "Development", sub: `to ${month(line.dev_end)}` },
+    ...held ? [{ id: "holdout", kind: "holdout", label: "Holdout", sub: `to ${month(held.trade_end)}` } as Column] : [],
     ...[0, 1].filter((i) => cells.some((c) => c.kind === "holdout" && c.years?.[i]))
       .map((i): Column => ({ id: `holdout-${i + 1}`, kind: "holdout_year", label: `Year ${i + 1}`, sub: "close DD", index: i })),
     ...cells.some((c) => c.kind === "forward") ? [{ id: "forward", kind: "forward", label: "Forward", sub: "to end" } as Column] : [],
   ];
 }
+
+/** A line's answer in words, whether any participant meets the targets, and its tone. */
+export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "misses" | "none" } {
+  const c = verdictCounts(line);
+  if (!line.targets) return { text: "No targets set", tone: "none" };
+  if (c.meets) return { text: `${c.meets} of ${line.rows.length} meet the targets`, tone: "meets" };
+  return { text: c.undecided ? "None meets yet" : "No participant meets the targets", tone: "misses" };
+}
+
+/** A row's annual return in each segment slot, oldest first (the holdout's years left out), for the head row's line of
+ *  the closest participant: one value per slot, so a point stays over its segment; null for an empty slot, a segment
+ *  without a reading and one too short to count (its annualised stub would flatten the rest). */
+export const segmentReturns = (row: HistoryRow, cols: readonly Column[]): (number | null)[] =>
+  cols.filter((c) => c.kind !== "holdout_year").map((c) => {
+    const cell = c.none ? null : cellAt(row, c);
+    return cell && !cell.short ? cell.measures?.annual_return ?? null : null;
+  });
 
 /** A row's run in a segment column (a holdout year has none of its own: historyReading's holdoutYear). */
 export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
@@ -89,6 +139,15 @@ export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.ro
   const listed = ordered(rows, "closest" satisfies Order, t).filter((r) => r.summary);
   const far = (r: HistoryRow) => gap(r, t) ?? Infinity;
   return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) || far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
+}
+
+/** The line to open first: the one whose closest participant (`near`, by line) is read on the most parts, then
+ *  meets, may still meet or misses, then has the least gap to its line's targets; the first line when none has one. */
+export function openingLine(lines: readonly HistoryLine[], near: (line: HistoryLine) => HistoryRow | null): HistoryLine | null {
+  const rank = (r: HistoryRow, l: HistoryLine) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, l.targets).length ? 1 : 2);
+  const found = lines.map((l) => [l, near(l)] as const).filter((x): x is readonly [HistoryLine, HistoryRow] => x[1] !== null && partsRead(x[1]) > 0);
+  found.sort(([la, a], [lb, b]) => partsRead(b) - partsRead(a) || rank(a, la) - rank(b, lb) || (gap(a, la.targets) ?? Infinity) - (gap(b, lb.targets) ?? Infinity));
+  return found[0]?.[0] ?? lines[0] ?? null;
 }
 
 /** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 misses · 1 undecided"), or "". */
@@ -137,12 +196,12 @@ export function groupNote(group: Group): string {
   return `waiting on ${[...need].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(" · ")}`;
 }
 
-/** A column's invalid runs over the line's rows (a run with no contract to trade is not invalid), with their causes'
- *  words, most common first. */
+/** A column's invalid runs over the line's rows, as the line's replay count counts them, with their causes' words,
+ *  most common first; a run with no contract to trade yet reads "No warm-up", as its tile does. */
 export function invalidAt(line: HistoryLine, column: Column): { count: number; causes: [string, number][] } {
-  const cells = line.rows.map((r) => cellAt(r, column)).filter((c): c is HistoryCell => !!c && c.status === "invalid" && !c.untradable);
+  const cells = line.rows.map((r) => cellAt(r, column)).filter((c): c is HistoryCell => !!c && c.status === "invalid");
   const by = new Map<string, number>();
-  for (const c of cells) for (const w of causeNames(c.causes)) by.set(w, (by.get(w) ?? 0) + 1);
+  for (const c of cells) for (const w of c.untradable ? ["No warm-up"] : causeNames(c.causes)) by.set(w, (by.get(w) ?? 0) + 1);
   return { count: cells.length, causes: [...by].sort((a, b) => b[1] - a[1]) };
 }
 

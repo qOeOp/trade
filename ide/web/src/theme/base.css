@@ -138,3 +138,10 @@ body {
   animation: scroll-fade linear both;
   animation-timeline: scroll(self inline);
 }
+
+/* A dense row's rule between its groups of columns (the History page's head rows), on the cell that opens a group: a
+   hairline that fades to nothing at both ends, so the groups read apart without boxing the row. */
+.col-rule {
+  background-image: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--line-strong) 70%, transparent) 50%, transparent);
+  background-size: 1px 70%; background-position: left center; background-repeat: no-repeat;
+}

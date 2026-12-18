@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
-import { closest, commonPrefix, groups, lineColumns } from "../../model/historyLine";
+import { closest, commonPrefix, groups, openingLine, pageSlots, slotted, type Slots } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
@@ -14,10 +14,9 @@ import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 import { useSize } from "../../ui/hooks/useSize";
 import { NARROW_AT, Pane } from "./narrow";
-import { LineHeader } from "./LineHeader";
-import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
-import { LineTable } from "./LineTable";
-import { Overview, sectionId } from "./Overview";
+import { PickedBar, usePicked, type Picked } from "./LinePanels";
+import { HeadColumns, LineRow } from "./LineRow";
+import { TextButton } from "../../ui/TextButton";
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
                  { value: "sharpe_365", label: "Sharpe" }] as const;
@@ -27,18 +26,29 @@ const ORDERS = [{ value: "closest", label: "Closest to targets" }, { value: "dev
 type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
 
-/** One line's section: its header on the table's column grid, then its table, then its closing summary folded. */
-function LineSection({ line, metric, order, off, shortDays, summary, picked }: {
-  line: HistoryLine; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; summary: string | null | undefined; picked: Picked;
+/** Every line as an accordion in one box, "Does any participant meet the targets?": the column heads, then a head row
+ *  per line, the first line open; a click on a head row opens or closes its line, and the box's bar opens or closes all. */
+function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
+  lines: readonly HistoryLine[]; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; picked: Picked;
 }) {
-  const rows = ordered(line.rows, order, line.targets), cols = lineColumns(line), prefix = commonPrefix(line.rows.map((r) => r.candidate));
-  const near = closest(line, line.rows.filter((r) => !off(r))), hidden = verdictCounts({ ...line, rows: line.rows.filter(off) });
+  const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
+  const first = openingLine(lines, (l) => closest(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
+  const toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
   return (
-    <section id={sectionId(line.line)} className="mt-6 scroll-mt-0 border-t border-line-strong pt-6 first:mt-0">
-      <LineHeader line={line} cols={cols} near={near} prefix={prefix} />
-      <LineTable line={line} cols={cols} groups={groups(rows.filter((r) => !off(r)))} prefix={prefix} near={near} metric={metric}
-                 shortDays={shortDays} picked={picked} hidden={hidden} />
-      {summary && <LineSummary text={summary} />}
+    <section className="w-max min-w-full rounded-card border border-card-border bg-island">
+      <div className="sticky left-0 flex h-12 w-[calc(100cqw-18px)] items-center gap-3 px-4">
+        <h3 className="text-ui font-semibold whitespace-nowrap">Does any participant meet the targets?</h3>
+        <span className="min-w-0 flex-1 truncate text-fg-faint">{plural(lines.length, "line")} · each segment replayed from flat</span>
+        <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
+        <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton>
+      </div>
+      <HeadColumns cols={slotted(lines[0]!, slots)} />
+      {lines.map((line) => {
+        const rows = ordered(line.rows, order, line.targets), shown = rows.filter((r) => !off(r));
+        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} near={closest(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
+                        groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
+                        summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
+      })}
     </section>
   );
 }
@@ -54,7 +64,7 @@ export function HistoryPage() {
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
   const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
   const [pane, size] = useSize();
-  const lines = history?.lines ?? [], summaries = useResearchLines().lines, picked = usePicked(lines);
+  const lines = history?.lines ?? [], slots = useMemo(() => pageSlots(lines), [lines]), picked = usePicked(lines);
   if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
   return (
@@ -71,16 +81,13 @@ export function HistoryPage() {
           <DropdownChoice<Metric> name="Tiles show" label="Tiles show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
           <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+            + "Meters: the target at mid-track, the fill green where it holds and amber where it is short. By segment: the closest participant's return in each segment, a point per segment, dashed the return target. Replayed: valid, invalid (red), not run yet. "
             + "Rows group by verdict; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
       <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">
-        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 24) }}><div className="w-max min-w-full pb-6">
-          <Overview lines={lines} shortDays={history.short_days} off={off} />
-          <div className="px-3">
-            {lines.map((l) => <LineSection key={l.line} line={l} metric={metric} order={order} off={off} shortDays={history.short_days}
-                                           summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} />)}
-          </div>
+        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 50) }}><div className="w-max min-w-full p-2 pb-6">
+          <Lines lines={lines} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days} picked={picked} />
         </div></Pane> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
       </div>
     </div>

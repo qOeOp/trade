@@ -25,18 +25,29 @@ test("each line has its own columns: its veto years, development, holdout, its h
   const a = line([row(1, [part, cell("veto", "2020-10"), cell("holdout", "holdout", 0.1, 0.1, { trade_start: "2024-10-01", trade_end: "2026-10-01" })])]);
   const cols = hl.lineColumns({ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" });
   assert.deepEqual(cols.map((c) => c.id), ["veto-2019-10", "veto-2020-10", "development", "holdout"], "no forward, no holdout years: not drawn");
-  assert.deepEqual(cols.map((c) => c.sub), ["from 2020-02", "whole year", "2021-10 → 2024-10", "2024-10 → 2026-10"]);
+  assert.deepEqual(cols.map((c) => c.sub), ["from 2020-02", "whole year", "to 2024-10", "to 2026-10"]);
   const [r] = a.rows;
   assert.equal(hl.cellAt(r, cols[1]).label, "2020-10");
   assert.equal(hl.cellAt(r, cols[2]).kind, "development");
   assert.equal(hl.cellAt(row(2, []), cols[0]), null, "a year the row has no run of");
   const b = line([row(1, [cell("forward", "forward")]), row(2, [cell("holdout", "holdout", 0.1, 0.1, { years: [{ label: "2024-10", days: 365, annual_return: 0.1, close_drawdown: 0.1 }] })])]);
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
-  assert.deepEqual(hl.widths(cols), [192, 128, 152, 104, 152, 104, 88, 84, 96, 84], "the first tile wider for its rule, development wider for its dates");
-  assert.deepEqual(hl.widths(cols, true).slice(0, 6), [152, 128, 128, 88, 128, 72], "a narrow pane narrows the answer columns, not the tiles");
-  assert.deepEqual(hl.widths(cols, false, 1184 + 100).slice(6), [113, 109, 121, 109], "the tiles share the width left over equally");
-  assert.deepEqual(hl.widths(cols, false, 3000).slice(6), [136, 136, 136, 136], "capped: the table stops short of a wide pane");
-  assert.deepEqual(hl.widths(cols, false, 900).slice(6), [88, 84, 96, 84], "a pane narrower than the columns: each at its own width, the table scrolls");
+  assert.deepEqual(hl.widths(cols), [144, 120, 104, 116, 176, 104, 80, 76, 76, 76, 76, 76], "every segment slot one width");
+  assert.deepEqual(hl.widths(cols, true).slice(0, 8), [144, 112, 96, 108, 168, 96, 76, 72], "a narrow pane narrows the reading columns and the verdict, not the names or the slots");
+  assert.deepEqual(hl.widths(cols, false, 920 + 400).slice(8), [100, 100, 100, 100], "the slots share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 3000), [144, 120, 136, 148, 208, 136, 112, 108, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
+  assert.deepEqual(hl.widths(cols, false, 900).slice(8), [76, 76, 76, 76], "a pane narrower than the columns: each slot at its least, the table scrolls");
+  for (const n of [1, 2, 3, 4]) {
+    const t = hl.headTracks(hl.widths(cols.slice(0, n), false, 3000), false), narrowT = hl.headTracks(hl.widths(cols.slice(0, n), true, 3000), true);
+    assert.ok([...t, ...narrowT].every((x) => x > 0), `${n} slots: no track at or below zero (${t})`);
+    assert.ok(t.at(-2) >= hl.SPARK && t.at(-1) === hl.REPLAYED, `${n} slots: the line of returns keeps its chart's width (${t})`);
+    assert.ok(narrowT.at(-1) >= hl.REPLAYED, `${n} slots, narrow: the replays keep their width (${narrowT})`);
+  }
+  const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
+  assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
+    "a line without veto years keeps their slots empty, so its development period sits where the other line's does");
+  assert.deepEqual(hl.slotted({ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, slots).map((c) => `${c.id}${c.none ? "?" : ""}`),
+    ["veto-2019-10", "veto-2020-10", "development", "holdout", "holdout-1?", "forward?"], "a segment the line lacks: an empty slot, not a shift");
 });
 
 test("the participants' common prefix stops at its last underscore and never strips a name to nothing", () => {
@@ -274,7 +285,7 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   const l = line([row(1, [bad(["UNPROTECTED_POSITION"])]), row(2, [bad(["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME"])]), row(3, [cell("holdout", "holdout")]),
                   row(4, [cell("holdout", "holdout", 0, 0, { status: "invalid", untradable: true, measures: undefined })])]);
   const [, holdout] = hl.lineColumns(l);
-  assert.deepEqual(hl.invalidAt(l, holdout), { count: 2, causes: [["No stop", 2], ["Fill > volume", 1]] }, "a run with nothing to trade is not invalid");
+  assert.deepEqual(hl.invalidAt(l, holdout), { count: 3, causes: [["No stop", 2], ["Fill > volume", 1], ["No warm-up", 1]] }, "a run with nothing to trade yet counts as the replay count does, by its tile's word");
   assert.deepEqual(hl.unjudged(l.rows[1], "holdout"), { word: "invalid", causes: ["No stop", "Fill > volume"] });
   assert.equal(hl.unjudged(row(5, [cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })]), "holdout").word, "not run yet");
   assert.equal(hl.unjudged(row(6, []), "holdout").word, "not replayed yet");
@@ -335,4 +346,30 @@ test("a row with no whole veto year: not judged for that, and its group says it 
   assert.equal(hl.pctTarget(0.125), "12.5%");
   assert.equal(hl.pctTarget(0.2), "20%");
   assert.equal(hl.points(-0.0004), "0.0");
+});
+
+test("the line opened first is the one whose closest participant is read on the most parts, else the first line", () => {
+  const unread = { ...line([{ ...row(1, []), summary: null }]), line: "unread" };
+  const vetoOnly = { ...line([row(2, [], {}, { annual_return: null, mark_max_drawdown: null })]), line: "veto only" };
+  const both = { ...line([row(3, [])]), line: "both" };
+  assert.equal(hl.openingLine([unread, vetoOnly, both], (l) => hl.closest(l)).line, "both");
+  assert.equal(hl.openingLine([unread], (l) => hl.closest(l)).line, "unread", "none read: the first line");
+  assert.equal(hl.openingLine([], (l) => hl.closest(l)), null);
+});
+
+test("the closest one's line of returns keeps one point per segment slot: a missing or short segment is a gap, never a shift", () => {
+  const cols = [{ id: "veto-none-0", kind: "veto", label: "", sub: "", none: true }, { id: "veto-2019-10", kind: "veto", label: "2019-10", sub: "" },
+    { id: "veto-2020-10", kind: "veto", label: "2020-10", sub: "" }, { id: "development", kind: "development", label: "Development", sub: "" },
+    { id: "holdout", kind: "holdout", label: "Holdout", sub: "" }, { id: "holdout-1", kind: "holdout_year", label: "Year 1", sub: "", index: 0 }];
+  const r = row(1, [cell("veto", "2020-10", 0.3), cell("holdout", "holdout", 9.5, 0.1, { short: true })]);
+  assert.deepEqual(hl.segmentReturns(r, cols), [null, null, 0.3, 0.1, null], "no run in 2019-10, a short holdout stub left out, the holdout's years not plotted");
+});
+
+test("a line's answer: meeting rows counted, else none yet while some wait, else none meets; no targets said", () => {
+  const meets = row(1, [], { meets_targets: true }, { meets_targets: true }, { meets_targets: true });
+  const waits = row(2, [], {}, {}, { meets_targets: null });
+  assert.deepEqual(hl.lineAnswer(line([meets, row(3, [])])), { text: "1 of 2 meet the targets", tone: "meets" });
+  assert.deepEqual(hl.lineAnswer(line([waits, row(3, [])])), { text: "None meets yet", tone: "misses" });
+  assert.deepEqual(hl.lineAnswer(line([row(3, [])])), { text: "No participant meets the targets", tone: "misses" });
+  assert.deepEqual(hl.lineAnswer({ ...line([row(3, [])]), targets: null }), { text: "No targets set", tone: "none" });
 });
