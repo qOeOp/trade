@@ -60,7 +60,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
     <div role="button" {...activates(toggle)} aria-expanded={open} className={`grid h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}
          style={{ gridTemplateColumns: template }}>
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-0 whitespace-nowrap">
-        <span className="-ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
+        <span className="-mr-1.5 -ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
         <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
           <span className="truncate text-ui font-semibold">{line.line}</span></Tip>
         <Badge>{line.closed ? "Closed" : "Closing"}</Badge>

@@ -8,11 +8,11 @@ import { meter, pctTo } from "../model/historyLine";
  *  middle is the target, a 1px hairline 8px tall, filled in the meets colour when the target holds and in the misses
  *  colour when it is short. A return must pass the middle; a drawdown must stop short of it. */
 export function TargetMeter({ value, target, kind, track = 32, slot }: { value: number; target: number | null | undefined; kind: "return" | "DD"; track?: number; slot?: string }) {
-  if (target == null) return <span data-part={slot && `${slot}-value`} className="w-11 shrink-0 text-right">{pctTo(value, 1)}</span>;
+  if (target == null) return <span data-part={slot && `${slot}-value`} className="w-11 shrink-0 text-left">{pctTo(value, 1)}</span>;
   const { fill, ok } = meter(value, target, kind), w = fill > 0 ? Math.max(4, Math.round(fill * track)) : 0, mid = Math.floor(track / 2);
   return (
     <span className="flex h-5 shrink-0 items-center gap-1">
-      <span data-part={slot && `${slot}-value`} className={`w-11 shrink-0 text-right tabular-nums ${ok ? "text-fg" : "text-misses-fg"}`}>{pctTo(value, 1)}</span>
+      <span data-part={slot && `${slot}-value`} className={`w-11 shrink-0 text-left tabular-nums ${ok ? "text-fg" : "text-misses-fg"}`}>{pctTo(value, 1)}</span>
       <svg data-part={slot && `${slot}-track`} width={track} height={8} viewBox={`0 0 ${track} 8`} aria-hidden className="block shrink-0">
         <rect x={0} y={2} width={track} height={4} rx={2} className="fill-grid" />
         {w > 0 && <rect x={0} y={2} width={w} height={4} rx={2} className={ok ? "fill-meets" : "fill-misses"} />}

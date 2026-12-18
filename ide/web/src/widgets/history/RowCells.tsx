@@ -17,7 +17,7 @@ const ONE = "block truncate";
 /** The participant's name without the line's prefix, the closest in bold; the full name in the tip. */
 export function NameCell({ row, name, near }: { row: HistoryRow; name: string; near: boolean }) {
   return (
-    <th scope="row" className={`pr-2 pl-0 text-left ${near ? "font-semibold text-fg" : "font-normal"}`}>
+    <th scope="row" className={`px-2 text-left ${near ? "font-semibold text-fg" : "font-normal"}`}>
       <Tip content={<div className="space-y-0.5"><p>{row.candidate ?? row.source_sha256}</p><p>Research run {row.run} · source {row.source_sha256.slice(0, 12)}</p>
         <p>{CAUSES_SAID[cause(row)][1]}</p>{near && <p>The closest participant: first by verdict, then by its gap to the targets</p>}</div>}>
         <span className={ONE}>{name}</span></Tip>
@@ -36,7 +36,7 @@ export function VerdictCell({ row, line }: { row: HistoryRow; line: HistoryLine 
   const note = s?.meets_targets === null ? "" : verdictNote(row);
   return (
     <td className="px-2">
-      <Tip content={why}><span className="flex min-w-0"><span data-part="verdict-word" className={`w-[72px] shrink-0 font-medium ${tone}`}>{word}</span>{note && <span className="min-w-0 truncate text-fg-faint">· {note}</span>}</span></Tip>
+      <Tip content={why}><span className="flex min-w-0 flex-col leading-tight"><span data-part="verdict-word" className={`font-medium ${tone}`}>{word}</span>{note && <span data-part="verdict-note" className="truncate text-small text-fg-faint">{note}</span>}</span></Tip>
     </td>
   );
 }
@@ -65,14 +65,14 @@ const td = (zone: string, opens: boolean, extra = "") => `px-2 ${zone} ${opens ?
  *  the whole, profitable and meeting years. */
 export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine }) {
   const s = row.summary, t = line.targets, z = ZONE.veto;
-  if (!s) return <><td colSpan={2} className={td(z, true, "text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
+  if (!s) return <><td colSpan={2} className={td(z, true, "text-right text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
   const v = s.veto, tip = vetoTip(s), years = needWords((s.missing ?? []).filter((m) => m.startsWith("veto ")));
   const read = v.median_annual_return != null || v.worst_mark_max_drawdown != null;
   return <>
     {read ? <>
       <td className={td(z, true, "text-right")}><Tip content={tip}><span className="block"><Reading value={v.median_annual_return} target={t?.annual_return} kind="return" /></span></Tip></td>
       <td className={td(z, false, "text-right")}><Tip content={tip}><span className="block"><Reading value={v.worst_mark_max_drawdown} target={t?.max_drawdown} kind="DD" /></span></Tip></td></>
-      : <td colSpan={2} className={td(z, true)}><Tip content={years.length ? `${tip} (${years.join(", ")})` : tip}><span className="block"><NotJudged row={row} part="veto" /></span></Tip></td>}
+      : <td colSpan={2} className={td(z, true, "text-right")}><Tip content={years.length ? `${tip} (${years.join(", ")})` : tip}><span className="block"><NotJudged row={row} part="veto" /></span></Tip></td>}
     <td className={td(z, false, "text-right tabular-nums")}>
       <Tip content={`Whole veto years ${v.whole_years} · profitable ${v.profitable_years} · meeting both targets ${v.years_meeting_targets ?? MISSING}; the worst whole year's annual return ${pctTo(v.worst_annual_return, 1)}`}>
         <span className="flex justify-end"><span data-part="years-counts" className="shrink-0">{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}</span>
@@ -84,13 +84,13 @@ export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine })
  *  deflated at the line's participant count (with the earlier searches of the holdout added as trials in the tip). */
 export function HoldoutCells({ row, line }: { row: HistoryRow; line: HistoryLine }) {
   const s = row.summary, t = line.targets, z = ZONE.holdout;
-  if (!s) return <><td colSpan={2} className={td(z, true, "text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
+  if (!s) return <><td colSpan={2} className={td(z, true, "text-right text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
   const h = s.holdout, tip = <PriorTip line={line} lead={`Holdout ${pct(h.annual_return)} a year, drawdown ${pct(h.mark_max_drawdown)}`} />;
   return <>
     {h.annual_return != null ? <>
       <td className={td(z, true, "text-right")}><Tip content={tip}><span className="block"><Reading value={h.annual_return} target={t?.annual_return} kind="return" /></span></Tip></td>
       <td className={td(z, false, "text-right")}><Tip content={tip}><span className="block"><Reading value={h.mark_max_drawdown} target={t?.max_drawdown} kind="DD" /></span></Tip></td></>
-      : <td colSpan={2} className={td(z, true)}><Tip content={tip}><span className="block"><NotJudged row={row} part="holdout" /></span></Tip></td>}
+      : <td colSpan={2} className={td(z, true, "text-right")}><Tip content={tip}><span className="block"><NotJudged row={row} part="holdout" /></span></Tip></td>}
     <td className={td(z, false, "text-right tabular-nums text-fg-muted")}><Dsr row={row} line={line} /></td>
   </>;
 }

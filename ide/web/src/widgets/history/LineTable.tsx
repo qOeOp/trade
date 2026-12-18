@@ -32,7 +32,7 @@ const slotLabel = (c: Column) => (c.kind === "development" ? "Dev" : c.label);
 function Spanning({ cols, children, className = "" }: { cols: number; children: ReactNode; className?: string }) {
   return (
     <tr className={className}>
-      <td colSpan={2} className="overflow-hidden pr-2 whitespace-nowrap">{children}</td>
+      <td colSpan={2} className="overflow-hidden px-2 whitespace-nowrap">{children}</td>
       <td colSpan={3} className={`${ZONE.veto} ${OPENS}`} /><td colSpan={3} className={`${ZONE.holdout} ${OPENS}`} />
       <td colSpan={cols} className={OPENS} />
     </tr>
