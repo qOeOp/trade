@@ -15,14 +15,14 @@ import { useNarrow, usePaneWidth } from "./narrow";
 
 /** The replayed column's width at the head rows' right end. */
 const REPLAYED = 216;
-/** The head rows' grid on the table's columns: the line over the participant, the answer over the verdict, the closest
- *  participant over the veto years' return and DD, the lowest return over the years and the holdout's return, the
- *  deepest drawdown over the holdout's DD, the DSR and the first segment, then over the other segments the line of the
- *  closest one's returns and the replays at the right end; a narrow pane drops the line of returns first. */
+/** The head rows' grid: the line, its answer, the closest participant, its lowest return and its deepest drawdown at
+ *  widths of their own, the deepest drawdown ending where the table's first segment does, then over the other segments
+ *  the line of the closest one's returns and the replays at the right end; a narrow pane drops the line of returns. */
+const HEAD = [248, 176, 176, 192] as const, HEAD_NARROW = [248, 176, 160, 176] as const;
 function useGrid(cols: readonly Column[]): { template: string; narrow: boolean } {
   const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), tiles = w.slice(9).reduce((a, b) => a + b, 0);
-  const fixed = [w[0]!, w[1]!, w[2]! + w[3]!, w[4]! + w[5]!, w[6]! + w[7]! + (w[8] ?? 0)];
-  return { template: [...fixed, ...(narrow ? [tiles] : [tiles - REPLAYED, REPLAYED])].map((x) => `${x}px`).join(" "), narrow };
+  const head = narrow ? HEAD_NARROW : HEAD, lead = w.slice(0, 9).reduce((a, b) => a + b, 0) - head.reduce((a, b) => a + b, 0);
+  return { template: [...head, lead, ...(narrow ? [tiles] : [tiles - REPLAYED, REPLAYED])].map((x) => `${x}px`).join(" "), narrow };
 }
 
 /** A head row's cell, the first on the row's inset; RULE opens a group of them (the closest one's readings, its line). */
