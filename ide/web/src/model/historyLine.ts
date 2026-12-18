@@ -185,17 +185,6 @@ export function verdictNote(row: HistoryRow): string {
   return [...new Set((s.missing ?? []).map((m) => m.startsWith("veto ") ? "veto" : m))].join(", ");
 }
 
-/** Why a group's rows are where they are, one line: for the undecided, what they wait on, counted. */
-export function groupNote(group: Group): string {
-  const alone = group.rows.filter((r) => r.summary?.judged_on === "holdout").length, all = alone === group.rows.length;
-  const aside = alone && !all ? ` · ${alone} on the holdout alone (no whole veto year)` : "";
-  if (group.verdict === true) return `meet both targets ${all ? "on the holdout alone (no whole veto year)" : "on the veto years and the holdout"}${aside}`;
-  if (group.verdict === false) return `short of a target on the parts named under the word, the value in amber${all ? " · on the holdout alone (no whole veto year)" : aside}`;
-  const need = new Map<string, number>();
-  for (const r of group.rows) { const k = r.summary ? needWords(r.summary.missing).join(", ") || "nothing named" : "control replay differs"; need.set(k, (need.get(k) ?? 0) + 1); }
-  return `waiting on ${[...need].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(" · ")}`;
-}
-
 /** A column's invalid runs over the line's rows, as the line's replay count counts them, with their causes' words,
  *  most common first; a run with no contract to trade yet reads "No warm-up", as its tile does. */
 export function invalidAt(line: HistoryLine, column: Column): { count: number; causes: [string, number][] } {
