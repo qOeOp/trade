@@ -28,7 +28,8 @@ PORT = 13340
 CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent cannot start any number of commands
 INSTRUCTIONS = ("Research tools of trade-research: each tool is one product command, with its options as "
                 "arguments and its JSON result or refusal (code, message, expected, next_actions) as the answer. "
-                "A large result is written to the workspace and the answer names its file.")
+                "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
+                "taken from the workspace); a large result is written to the workspace and the answer names its file.")
 
 
 def build(workspace: Path, service: dict[str, str] | None = None) -> Server:
@@ -38,7 +39,7 @@ def build(workspace: Path, service: dict[str, str] | None = None) -> Server:
     async def list_tools(context, params) -> types.ListToolsResult:
         return types.ListToolsResult(tools=[
             types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
-                       annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                       annotations=types.ToolAnnotations(read_only_hint=not tool.writes, destructive_hint=False,
                                                          open_world_hint=False))
             for tool in registry.values()])
 
@@ -62,7 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m mcp_service", description=__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=PORT, help=f"port to listen on (default: {PORT})")
-    parser.add_argument("--workspace", type=Path, required=True, help="the directory large results are written to")
+    parser.add_argument("--workspace", type=Path, required=True, help="the directory the Agent shares: the files tools read, the paths they make "
+                        "(each command's TMPDIR), large results")
     parser.add_argument("--ledger", metavar="PROFILE",
                         help="the research ledger profile (name or file) every command that takes --ledger uses; "
                              "unset, the active one")

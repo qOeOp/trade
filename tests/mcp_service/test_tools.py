@@ -1,6 +1,7 @@
-"""The MCP tools: each read-only product command is one tool whose schema is its own options, a call runs the
-command line and answers its JSON, and a refusal stays the product's refusal. If this fails, an Agent calling the
-service would get a tool that does not match the command, or an answer the command line would not give."""
+"""The MCP tools: each listed product command is one tool whose schema is its own options, a call runs the command
+line and answers its JSON, a refusal stays the product's refusal, and a path names a file in the workspace only. If
+this fails, an Agent calling the service would get a tool that does not match the command, an answer the command line
+would not give, or a tool that reads or makes a file outside the workspace."""
 
 from __future__ import annotations
 
@@ -33,9 +34,16 @@ def registry() -> dict[str, tools.Tool]:
 
 
 class RegistryTests(unittest.TestCase):
-    def test_every_read_only_command_is_one_tool(self) -> None:
+    def test_every_listed_command_is_one_tool(self) -> None:
         found = {(tool.noun, tool.verb) for tool in registry().values()}
-        self.assertEqual(found, set(tools.READ_ONLY))
+        self.assertEqual(found, {*tools.READ_ONLY, *tools.WRITES})
+        self.assertEqual({(tool.noun, tool.verb) for tool in registry().values() if tool.writes}, set(tools.WRITES))
+
+    def test_no_write_needs_docker_or_origin_main(self) -> None:
+        # registration and replay check the checkout against origin/main; source review resolves a runtime image
+        for later in (("registration", "add"), ("replay", "run"), ("replay", "precheck"), ("source", "review"),
+                      ("line", "history"), ("market", "import")):
+            self.assertNotIn(later, tools.WRITES)
 
     def test_a_tool_takes_no_withheld_option(self) -> None:
         for tool in registry().values():
@@ -118,6 +126,60 @@ class ArgvTests(unittest.TestCase):
         self.assertTrue(error)
         self.assertEqual(answer["code"], "USAGE_ERROR")
         self.assertIn("next_actions", answer)
+
+
+class WorkspacePathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(os.path.realpath(directory.name))
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+
+    def argv(self, name: str, arguments: dict) -> list[str]:
+        return tools.argv(registry()[name], arguments, None, self.workspace)
+
+    def test_a_relative_path_is_taken_from_the_workspace(self) -> None:
+        line = self.argv("judgment_add", {"kind": "x", "line": "a", "based_on": "b", "body": "notes/j.md"})
+        self.assertIn(f"--body={self.workspace / 'notes/j.md'}", line)
+        line = self.argv("candidate_new", {"output": str(self.workspace / "c1"), "strategy_id": "s"})
+        self.assertIn(f"--output={self.workspace / 'c1'}", line)
+
+    def test_a_path_outside_the_workspace_is_refused(self) -> None:
+        (self.root / "secret").write_text("x")
+        (self.workspace / "link").symlink_to(self.root / "secret")
+        (self.workspace / "out").symlink_to(self.root)
+        for body in (str(self.root / "secret"), "../secret", "link", "out/secret", "/etc/passwd", ".", "",
+                     str(self.workspace)):
+            with self.assertRaises(tools.Refusal, msg=body) as refused:
+                self.argv("judgment_add", {"kind": "x", "line": "a", "based_on": "b", "body": body})
+            self.assertEqual(refused.exception.code, "USAGE_ERROR")
+
+    def test_a_refused_path_is_an_error_result_and_runs_nothing(self) -> None:
+        with patch.object(tools, "_run", side_effect=AssertionError("ran")):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "/etc/passwd"},
+                                       self.workspace)
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
+
+    def test_a_repeated_option_is_given_once_per_item(self) -> None:
+        line = self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "b.txt"]})
+        self.assertEqual(line[-2:], [f"--file={self.workspace / 'a.txt'}", f"--file={self.workspace / 'b.txt'}"])
+        with self.assertRaises(tools.Refusal):
+            self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "../b.txt"]})
+
+    def test_every_path_option_is_held_to_the_workspace(self) -> None:
+        for tool in registry().values():
+            for action in tool.actions:
+                if tools.PATHS.intersection(action.option_strings):
+                    self.assertIn("in the workspace", tool.schema["properties"][action.dest]["description"])
+
+    def test_a_command_makes_its_temporary_paths_in_the_workspace(self) -> None:
+        script = "import json, tempfile; print(json.dumps({'tmp': tempfile.gettempdir()}))"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
+            answer, error = tools.call(registry()["candidate_list"], {}, self.workspace)
+        self.assertFalse(error)
+        self.assertEqual(Path(answer["tmp"]).resolve(), self.workspace)
 
 
 class CallTests(unittest.TestCase):
@@ -227,11 +289,11 @@ class ServerTests(unittest.TestCase):
                 return await body(client)
         return anyio.run(session)
 
-    def test_the_tools_are_listed_read_only(self) -> None:
+    def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
         self.assertEqual({tool.name for tool in listed.tools}, set(registry()))
         for tool in listed.tools:
-            self.assertTrue(tool.annotations.read_only_hint, tool.name)
+            self.assertEqual(tool.annotations.read_only_hint, not registry()[tool.name].writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 
     def test_a_refusal_is_an_error_result(self) -> None:

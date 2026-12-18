@@ -5,6 +5,11 @@ under the option's name with - as _, and the command's parser refuses as it does
 the command line in its own process and returns its JSON: the result on success, the refusal (code, message,
 missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
 tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context.
+
+The WRITES tools write the research ledger with the service's own profile. A file or directory they read or make is
+named by a PATHS option, which must lie in the workspace (a relative path is taken from it); every command runs with
+the workspace as its TMPDIR, so a new working copy a command makes "under the temporary root" is made there, where the
+Agent reads it.
 """
 
 from __future__ import annotations
@@ -36,10 +41,16 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
              ("market", "bars"), ("replay", "report"))
-# Options no tool takes: the service reads its own ledger and market profiles, a path option would name a file or
+# The writes that run within one call and need neither Docker nor the product checkout's origin/main: registration,
+# replay, source review (it resolves a runtime image) and line history come with the long tasks and code identity.
+WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
+          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"))
+# The options that name a file the command reads or a new path it makes: in the workspace, nowhere else.
+PATHS = frozenset({"--summary", "--items", "--file", "--body", "--output"})
+# Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
 # directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
 # needs --ledger), and --workers would let one call start any number of processes.
-WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory", "--reproduction",
+WITHHELD = frozenset({"--ledger", "--market", "--review", "--directory", "--reproduction",
                       "--reproduction-trial", "--lifecycle-bundle", "--workers"})
 # Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
 PROFILES = ("--ledger", "--market")
@@ -58,13 +69,14 @@ class Tool:
     schema: dict[str, Any]
     actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
     profiles: frozenset[str]  # the PROFILES options its command takes, which the service fills in
+    writes: bool  # one of WRITES
 
 
 def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[str, Tool]:
-    """The tools of READ_ONLY, from `commands` and the product `parser` (cli.main.build_parser)."""
+    """The tools of READ_ONLY and WRITES, from `commands` and the product `parser` (cli.main.build_parser)."""
     tools = {}
     for command in commands:
-        if (command.noun, command.verb) not in READ_ONLY:
+        if (command.noun, command.verb) not in (*READ_ONLY, *WRITES):
             continue
         every = _verb_parser(parser, command.noun, command.verb)._actions
         actions = tuple(action for action in every if not isinstance(action, argparse._HelpAction)
@@ -73,9 +85,9 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         reads, writes, returns, refuses = command.contract
         tools[name] = Tool(name, command.noun, command.verb,
-                           f"{command.help}.\nreads: {reads}\nreturns: {returns}\nrefuses: {refuses}",
-                           _schema(actions), actions, profiles)
-    missing = set(READ_ONLY) - {(tool.noun, tool.verb) for tool in tools.values()}
+                           f"{command.help}.\nreads: {reads}\nwrites: {writes}\nreturns: {returns}\nrefuses: {refuses}",
+                           _schema(actions), actions, profiles, (command.noun, command.verb) in WRITES)
+    missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
     return tools
@@ -92,6 +104,8 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
     for action in actions:
         if isinstance(action, argparse._StoreTrueAction):
             value: dict[str, Any] = {"type": "boolean"}
+        elif isinstance(action, argparse._AppendAction):  # the option once per item
+            value = {"type": "array", "items": {"type": "string"}, "minItems": 1}
         else:
             value = ({"type": "integer"} if action.type is int else {"type": "integer", "minimum": 1}
                      if action.type is _count else {"type": "string", "pattern": "^[^-]"}
@@ -102,6 +116,9 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
                 value = {"type": "array", "items": value, **({"minItems": 1} if action.nargs == "+" else {})}
         if action.help:
             value["description"] = action.help
+        if PATHS.intersection(action.option_strings):
+            value["description"] = (value.get("description", "") + " (a path in the workspace; a relative path is "
+                                    "taken from the workspace)")
         if value.get("pattern") or value.get("items", {}).get("pattern"):
             # A positional or list value that starts with - would be read as an option (one that is withheld, too).
             value["description"] = value.get("description", "") + " (must not start with -)"
@@ -110,9 +127,11 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
             "required": [action.dest for action in actions if action.required]}
 
 
-def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None) -> list[str]:
+def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None,
+         workspace: Path | None = None) -> list[str]:
     """The command line of one call, with the service's own `service` profiles ({option: profile}) on a command that
-    takes them; raises jsonschema.ValidationError when `arguments` do not fit the schema."""
+    takes them and each PATHS value as its absolute path in `workspace`; raises jsonschema.ValidationError when
+    `arguments` do not fit the schema and a Refusal (USAGE_ERROR) when a path lies outside the workspace."""
     jsonschema.validate(arguments, tool.schema)
     line = [tool.noun, tool.verb,
             *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
@@ -122,10 +141,15 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
         value = arguments[action.dest]
         if isinstance(value, float):  # jsonschema takes 3.0 as an integer, the command's parser does not
             value = int(value)
+        if PATHS.intersection(action.option_strings):
+            value = ([_in_workspace(item, workspace, action) for item in value] if isinstance(value, list)
+                     else _in_workspace(value, workspace, action))
         if not action.option_strings:
             line.append(str(value))
         elif isinstance(action, argparse._StoreTrueAction):
             line.extend([action.option_strings[-1]] if value else [])
+        elif isinstance(action, argparse._AppendAction):
+            line.extend(f"{action.option_strings[-1]}={item}" for item in value)
         elif isinstance(value, list):
             line.extend([action.option_strings[-1], *map(str, value)])
         else:
@@ -133,16 +157,31 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
     return line
 
 
+def _in_workspace(value: str, workspace: Path | None, action: argparse.Action) -> str:
+    """`value` as an absolute path, refused unless it resolves (links followed) to a path strictly in `workspace`."""
+    option = action.option_strings[-1]
+    if workspace is None:
+        raise refuse("USAGE_ERROR", f"{option} names a path, and this service has no workspace")
+    root = Path(os.path.realpath(workspace))
+    resolved = Path(os.path.realpath(root / value))  # an absolute value replaces the root
+    if resolved == root or not resolved.is_relative_to(root):
+        raise refuse("USAGE_ERROR", f"{option} {value} is not in the workspace", missing=(option,),
+                     expected=f"a path in {root}")
+    return str(resolved)
+
+
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
          service: dict[str, str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`."""
     try:
-        line = argv(tool, arguments, service)
+        line = argv(tool, arguments, service, workspace)
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    except Refusal as refusal:
+        return refusal_json(refusal), True
     try:
-        done = _run(command(line))
+        done = _run(command(line), workspace)
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
@@ -161,11 +200,14 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
                                               f"{done.stderr[-2000:]}")), True
 
 
-def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run one command line in its own process group, so a timeout or an oversized answer stops it and every
-    process it started. Its output goes to files, read only once it is known to be at most RESULT_BYTES."""
+def _run(argv: list[str], workspace: Path) -> subprocess.CompletedProcess[str]:
+    """Run one command line in its own process group with `workspace` as its TMPDIR, so a timeout or an oversized
+    answer stops it and every process it started. Its output goes to files, read only once it is known to be at
+    most RESULT_BYTES."""
+    environment = {**os.environ, "TMPDIR": str(workspace)}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True)
+        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
+                                   env=environment)
         deadline = time.monotonic() + TIMEOUT_SECONDS
         stopped = None
         while process.poll() is None:

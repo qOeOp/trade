@@ -18,8 +18,9 @@ Five services on one Docker engine:
   is empty, makes a new ledger and publishes it there (First start, below). Everything the ledger records, complete
   strategy source included, is public in that repository, and its history cannot be withdrawn. Every start
   also writes a reader-only `service.json` (the port and the reader accounts, no root password or
-  writer) into the `trade-ledger-readers` volume, for a container that only reads, and Paper's accounts into the
-  `trade-paper-controller` volume. Its memory is capped at
+  writer) into the `trade-ledger-readers` volume, for a container that only reads, Paper's accounts into the
+  `trade-paper-controller` volume and the research ledger's writer and reader, for mcp alone, into the
+  `trade-ledger-researchers` volume. Its memory is capped at
   `TRADE_LEDGER_MEMORY` (default `40g`).
 - **market-import**: the unattended import of Binance data (`market follow`; `market/README.md`,
   "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, open interest and long/short ratios daily
@@ -164,12 +165,17 @@ refuses it (`docker compose stop ledger`).
 
 ### The research tools over MCP
 
-The `mcp` service ([`mcp_service/`](../mcp_service/__init__.py)) serves the read-only research commands as MCP tools
-over Streamable HTTP, each with its command's own options and its JSON result or refusal. It is off unless its
-profile is named, and it has no authentication of its own: it listens only on the internal `mcp` network, which
-an Agent's entry container is to join (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger
-on `research`, which ide, paper and market-import do not join. A result over 64 KiB is written to
-`$TRADE_DATA/workspace/outputs/`, so that directory must exist and belong to `TRADE_UID`:
+The `mcp` service ([`mcp_service/`](../mcp_service/__init__.py)) serves research commands as MCP tools over
+Streamable HTTP, each with its command's own options and its JSON result or refusal: the read-only ones and the writes
+that need neither Docker nor a product checkout (line select, targets and close; candidate new, publish and export;
+evidence add and export; judgment add). It is off unless its profile is named, and it has no authentication of its own:
+it listens only on the internal `mcp` network, which an Agent's entry container is to join
+(docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger on `research`, which ide, paper and
+market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every
+start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp mounts; it never publishes, ledger does.
+`$TRADE_DATA/workspace` is the directory it shares with the Agent: every file a tool reads or path it makes must lie in
+it (a relative path is taken from it, each command runs with it as `TMPDIR`), and a result over 64 KiB is written to
+its `outputs/`. So the directory must exist and belong to `TRADE_UID`:
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace"
@@ -177,9 +183,10 @@ docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/curren
   up -d --no-deps mcp
 ```
 
-The command works once `current` names a version that has mcp. `deploy/update.sh` does not move it: it updates the
-services the default profile names, and a new data generation leaves mcp reading the new ledger on the old version.
-Run the same command after each update, so mcp runs the version the other services run.
+The command works once `current` names a version that has mcp, and its tools reach the ledger once ledger runs a
+version that writes mcp's service file (the update to that version recreates it). `deploy/update.sh` does not move
+mcp: it updates the services the default profile names, and a new data generation leaves mcp reading the new ledger
+on the old version. Run the same command after each update, so mcp runs the version the other services run.
 
 To try it from a host Agent before the entry container exists, run it on the host instead, with the host's profiles
 (`uv run --frozen python -m mcp_service --workspace DIR`, then point the Agent at `http://127.0.0.1:13340/mcp`).
