@@ -12,6 +12,8 @@ const runtime = `ghcr.io/qoeop/trade-runtime@sha256:${'f'.repeat(64)}`;
 const replay = `ghcr.io/qoeop/trade-runtime@sha256:${'9'.repeat(64)}`;
 const admitted = { revision: B, image: digest, service, runtime, replay };
 const withheld = { revision: B, image: null, service: null, runtime: null, replay: null };
+// deploy-ready carries the four fields the host reads (deploy/source.py), never the replay pair.
+const onHost = ({ replay: _, ...record }) => record;
 const run = (name, id, fields = {}) => ({ name, id, workflow_id: id, run_attempt: 2, event: 'push', head_branch: 'main',
   head_sha: B, head_repository: { full_name: 'qOeOp/trade' }, status: 'completed', conclusion: 'success', ...fields });
 const blobSha = (content) => createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex');
@@ -226,7 +228,7 @@ test('forks and non-push subjects cannot publish; scheduled reconciliation can a
   for (const fields of [{ event: 'schedule' }, { event: 'pull_request', head_branch: 'feature', head_repository: { full_name: 'other/trade' } }]) {
     const h = fixture(); h.tags = [tag('v0.2.0', B)]; h.previous = admitted;
     h.context.payload.workflow_run = run('CodeQL', 30, { head_sha: C, ...fields });
-    await h.go(); assert.deepEqual(h.records, []); assert.deepEqual(h.deployed, [admitted], fields.event);
+    await h.go(); assert.deepEqual(h.records, []); assert.deepEqual(h.deployed, [onHost(admitted)], fields.event);
   }
   const scheduled = fixture(); scheduled.context.payload = {}; await scheduled.go(); assert.deepEqual(scheduled.records, [admitted]);
 });
@@ -410,7 +412,7 @@ const DEPLOYED = 'admitted to deploy-ready; the host switches on its next releas
 
 test('the commit of the newest version is admitted to deploy-ready with one production deployment record', async () => {
   const f = fixture(); f.tags = [tag('v0.2.0', B)]; await f.go();
-  assert.deepEqual(f.records, [admitted]); assert.deepEqual(f.deployed, [admitted]);
+  assert.deepEqual(f.records, [admitted]); assert.deepEqual(f.deployed, [onHost(admitted)]);
   assert.deepEqual(f.parents, { 'main-ready': ['main-ready-tip'], 'deploy-ready': ['deploy-ready-tip'] });
   assert.equal(f.deployments.length, 1);
   const [deployment] = f.deployments;
@@ -418,16 +420,16 @@ test('the commit of the newest version is admitted to deploy-ready with one prod
   assert.equal(deployment.auto_merge, false); assert.deepEqual(deployment.required_contexts, []);
   assert.deepEqual(deployment.statuses, [{ state: 'success', environment: 'production', description: DEPLOYED }]);
   // The same decision again appends nothing and records no second deployment.
-  f.previous = admitted; f.production = admitted; await f.go();
-  assert.deepEqual(f.deployed, [admitted]); assert.equal(f.deployments.length, 1);
+  f.previous = admitted; f.production = onHost(admitted); await f.go();
+  assert.deepEqual(f.deployed, [onHost(admitted)]); assert.equal(f.deployments.length, 1);
   // A tag push, schedule or dispatch has no workflow_run and reaches the version too; a missing channel is created.
   const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.production = null; g.context.payload = {}; await g.go();
-  assert.deepEqual(g.deployed, [admitted]); assert.equal(g.deployments.length, 1);
+  assert.deepEqual(g.deployed, [onHost(admitted)]); assert.equal(g.deployments.length, 1);
 });
 
 test('a newer untagged main build moves only main-ready, also while it is still running', async () => {
   for (const running of [false, true]) {
-    const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.production = admitted;
+    const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.production = onHost(admitted);
     f.context.payload.workflow_run = run('quality', 21, { head_sha: C });
     if (running) f.history[C].push(run('ide-web', 24, { head_sha: C, status: 'in_progress', conclusion: null }));
     await f.go();
@@ -443,20 +445,20 @@ test('a newer main build\'s callback that replaced the release dispatch still ad
     f.context.payload.workflow_run = run('quality', 21, { head_sha: C });
     if (running) f.history[C].push(run('ide-web', 24, { head_sha: C, status: 'in_progress', conclusion: null }));
     await f.go();
-    assert.deepEqual(f.deployed, [admitted], `running ${running}`); assert.equal(f.deployments[0].ref, 'v0.2.0');
+    assert.deepEqual(f.deployed, [onHost(admitted)], `running ${running}`); assert.equal(f.deployments[0].ref, 'v0.2.0');
   }
   // The version still passes its own checks: a red one withholds it whichever commit woke the publisher.
   const red = fixture(); red.tags = [tag('v0.2.0', B)]; red.previous = admitted;
   red.context.payload.workflow_run = run('quality', 21, { head_sha: C });
   red.checks.push({ name: 'scanner', app: { slug: 'scanner' }, status: 'completed', conclusion: 'failure' });
-  await red.go(); assert.deepEqual(red.deployed, [withheld]); assert.deepEqual(red.deployments, []);
+  await red.go(); assert.deepEqual(red.deployed, [onHost(withheld)]); assert.deepEqual(red.deployments, []);
 });
 
 test('an admitted revision keeps its recorded digests after its artifacts expire; a first decision still needs them', async () => {
-  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.previous = admitted; f.production = admitted; f.context.payload = {};
+  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.previous = admitted; f.production = onHost(admitted); f.context.payload = {};
   f.artifact.expired = true; f.artifacts[12][0].expired = true;
   await f.go(); assert.deepEqual(f.records, []); assert.deepEqual(f.deployed, []); assert.deepEqual(f.deployments, []);
-  const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.production = withheld; g.context.payload = {}; g.artifact.expired = true;
+  const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.production = onHost(withheld); g.context.payload = {}; g.artifact.expired = true;
   await assert.rejects(g.go(), /no matching attempt artifact/); assert.deepEqual(g.deployed, []);
 });
 
@@ -470,11 +472,11 @@ test('a first version on a commit built before its artifacts expired takes the d
     return f;
   };
   const f = old(); await f.go();
-  assert.deepEqual(f.deployed, [admitted]); assert.equal(f.deployments.length, 1);
+  assert.deepEqual(f.deployed, [onHost(admitted)]); assert.equal(f.deployments.length, 1);
   assert.equal(f.calls.staged, 4, 'the scan stops at the first record past the version');
   // Its own web artifact still retained, only the runtime source's gone: the same recorded decision.
   const runtimeOnly = old(); runtimeOnly.artifact.expired = false; await runtimeOnly.go();
-  assert.deepEqual(runtimeOnly.deployed, [admitted]);
+  assert.deepEqual(runtimeOnly.deployed, [onHost(admitted)]);
   // Only the last decision main-ready made about the commit counts, and only an admitted one.
   for (const [change, expected] of [[(g) => { g.staged.splice(3, 0, withheld); }, /no matching attempt artifact/],
     [(g) => { g.staged = [{ ...admitted, revision: C }]; }, /no matching attempt artifact/],
@@ -483,14 +485,14 @@ test('a first version on a commit built before its artifacts expired takes the d
   }
   // The commit's checks are read again: a red check withholds it whatever main-ready recorded.
   const red = old(); red.checks.push({ name: 'scanner', app: { slug: 'scanner' }, status: 'completed', conclusion: 'failure' });
-  await red.go(); assert.deepEqual(red.deployed, [withheld]); assert.deepEqual(red.deployments, []);
+  await red.go(); assert.deepEqual(red.deployed, [onHost(withheld)]); assert.deepEqual(red.deployments, []);
 });
 
 test('a rerun of the version commit withholds it on both channels and records no deployment', async () => {
-  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.previous = admitted; f.production = admitted;
+  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.previous = admitted; f.production = onHost(admitted);
   f.runs.push(run('quality', 9, { workflow_id: 1, status: 'in_progress', conclusion: null }));
   await f.go();
-  assert.deepEqual(f.records, [withheld]); assert.deepEqual(f.deployed, [withheld]); assert.deepEqual(f.deployments, []);
+  assert.deepEqual(f.records, [withheld]); assert.deepEqual(f.deployed, [onHost(withheld)]); assert.deepEqual(f.deployments, []);
 });
 
 test('only vX.Y.Z versions on main count: other names and tags off main are ignored', async () => {
@@ -503,9 +505,9 @@ test('only vX.Y.Z versions on main count: other names and tags off main are igno
 
 test('the highest version wins by number, and a version behind deploy-ready is ignored without falling back', async () => {
   const f = fixture(); f.context.payload = {}; f.tags = [tag('v0.9.0', B), tag('v0.10.0', C)];
-  await f.go(); assert.deepEqual(f.deployed, [{ ...admitted, revision: C }]);
+  await f.go(); assert.deepEqual(f.deployed, [onHost({ ...admitted, revision: C })]);
   assert.equal(f.deployments[0].ref, 'v0.10.0');
-  const g = fixture(); g.context.payload = {}; g.production = { ...admitted, revision: C };
+  const g = fixture(); g.context.payload = {}; g.production = onHost({ ...admitted, revision: C });
   g.tags = [tag('v0.3.0', B), tag('v0.2.0', C)];
   await g.go(); assert.deepEqual(g.records, [admitted]); assert.deepEqual(g.deployed, []); assert.deepEqual(g.deployments, []);
 });
@@ -513,10 +515,10 @@ test('the highest version wins by number, and a version behind deploy-ready is i
 test('a version whose commit has a red check is withheld from deploy-ready and records no deployment', async () => {
   const f = fixture(); f.tags = [tag('v0.2.0', B)];
   f.checks.push({ name: 'scanner', app: { slug: 'scanner' }, status: 'completed', conclusion: 'failure' });
-  await f.go(); assert.deepEqual(f.deployed, [withheld]); assert.deepEqual(f.deployments, []);
+  await f.go(); assert.deepEqual(f.deployed, [onHost(withheld)]); assert.deepEqual(f.deployments, []);
   const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.production = null;
   g.runs.push(run('ide-web', 3, { conclusion: 'failure' }));
-  await g.go(); assert.deepEqual(g.deployed, [withheld]); assert.deepEqual(g.deployments, []);
+  await g.go(); assert.deepEqual(g.deployed, [onHost(withheld)]); assert.deepEqual(g.deployments, []);
 });
 
 test('a version on a commit that built no image fails the run and names the admitted commit to release instead', async () => {

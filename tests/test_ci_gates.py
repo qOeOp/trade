@@ -591,6 +591,14 @@ class ReplayRecordTests(ReplayHistory):
                                                        "GITHUB_OUTPUT": str(output)}):
                 self.selector.main()
             self.assertEqual(output.read_text(), expected)
+        # A label unreadable once rebuilds: a second read could compare with a revision the record never names.
+        reads = iter([None, self.built])
+        self.selector.built_from = lambda image: next(reads)
+        output.write_text("")
+        with unittest.mock.patch.dict(os.environ, {"CI_EVENT_NAME": "push", "CI_REPLAY_IMAGE": "r/n:main-built",
+                                                   "GITHUB_OUTPUT": str(output)}):
+            self.selector.main()
+        self.assertEqual(output.read_text(), "changed=true\nbase=\n")
 
     def test_an_index_reads_its_digest_label_and_content_without_the_label(self):
         spec = importlib.util.spec_from_file_location("replay_record_index", ROOT / ".github/scripts/replay-record.py")
@@ -773,14 +781,16 @@ class PublishPlatformImageTests(unittest.TestCase):
                                         for a in ("arm64", "amd64")]})
         new = old.replace("old-", "new-")
         digest = {raw: "sha256:" + hashlib.sha256(raw.encode()).hexdigest() for raw in (old, new)}
-        # (layer built, the revision `main-built` names, main moves after the judgement, the expected pair)
+        # (layer built, the revision `main-built` names, main moves after the judgement, ghcr serves the moved main
+        # late, the expected pair)
         cases = {
-            "same image: main keeps its index": ("l1", "old", False, digest[old]),
-            "different image: main moves to this build": ("l2", "old", False, digest[new]),
-            "an older build finishing last": ("l2", "later", False, None),
-            "same image, but a later build moved main meanwhile": ("l1", "old", True, None),
+            "same image: main keeps its index": ("l1", "old", False, False, digest[old]),
+            "different image: main moves to this build": ("l2", "old", False, False, digest[new]),
+            "different image, its main served late": ("l2", "old", False, True, digest[new]),
+            "an older build finishing last": ("l2", "later", False, False, None),
+            "same image, but a later build moved main meanwhile": ("l1", "old", True, False, None),
         }
-        for case, (layer, last, moved, expected) in cases.items():
+        for case, (layer, last, moved, late, expected) in cases.items():
             with tempfile.TemporaryDirectory() as directory:
                 bin_ = Path(directory)
                 (bin_ / "main.json").write_text(json.dumps({a: config("old", "l1") for a in ("linux/amd64", "linux/arm64")}))
@@ -792,14 +802,18 @@ class PublishPlatformImageTests(unittest.TestCase):
                     #!/usr/bin/env bash
                     if [ "$3" = create ]; then
                       printf '%s' '{new}' > "{bin_}/sha.raw"
-                      case " $* " in *" ghcr.io/o/trade-runtime:main "*) printf '%s' '{new}' > "{bin_}/main.raw";; esac
+                      case " $* " in *" ghcr.io/o/trade-runtime:main "*)
+                        printf '%s' '{new}' > "{bin_}/main.raw"; [ {str(late).lower()} = false ] || touch "{bin_}/late";;
+                      esac
                       exit 0
                     fi
                     ref="${{@: -1}}"
                     if [ "$4" = --raw ]; then
                       case "$ref" in
                         *:main) reads=$(($(cat "{bin_}/reads") + 1)); echo "$reads" > "{bin_}/reads"
-                                if [ {str(moved).lower()} = true ] && [ "$reads" -gt 1 ]; then printf later; else cat "{bin_}/main.raw"; fi;;
+                                if [ {str(moved).lower()} = true ] && [ "$reads" -gt 1 ]; then printf later
+                                elif [ -e "{bin_}/late" ]; then rm "{bin_}/late"; printf '%s' '{old}'
+                                else cat "{bin_}/main.raw"; fi;;
                         *:sha-new) [ -e "{bin_}/sha.raw" ] || {{ echo "ERROR: not found" >&2; exit 1; }}; cat "{bin_}/sha.raw";;
                       esac
                       exit 0
@@ -812,7 +826,8 @@ class PublishPlatformImageTests(unittest.TestCase):
                     """))
                 (bin_ / "gh").write_text('#!/usr/bin/env bash\ncase "$2" in *later...new) echo behind;; '
                                          '*) echo ahead;; esac\n')
-                for program in ("docker", "gh"):
+                (bin_ / "sleep").write_text("#!/usr/bin/env bash\n")
+                for program in ("docker", "gh", "sleep"):
                     (bin_ / program).chmod(0o755)
                 record = bin_ / "release.json"
                 result = subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"),

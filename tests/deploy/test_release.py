@@ -898,6 +898,18 @@ class SelectionTests(unittest.TestCase):
                 source.approved()
             source.git.assert_not_called()
 
+    def test_a_record_may_name_its_paired_replay_image_but_only_an_exact_one(self):
+        # A later publisher may add the release's replay image; a host on this version must still read the record.
+        replay = "ghcr.io/qoeop/trade-runtime@sha256:" + "9" * 64
+        with tempfile.TemporaryDirectory() as root:
+            for value in (replay, None):
+                self.assertEqual(self.source(root, {**TARGET, "replay": value}).approved(), {**TARGET, "replay": value})
+            for value in ("ghcr.io/qoeop/trade-runtime:main", 7):
+                with self.assertRaisesRegex(RuntimeError, "replay identity"):
+                    self.source(root, {**TARGET, "replay": value}).approved()
+            with self.assertRaisesRegex(RuntimeError, "unrecognized"):
+                self.source(root, {**TARGET, "replay": replay, "paper": None}).approved()
+
     def test_a_tick_fetches_the_channel_once_and_ensure_fetches_again(self):
         # #4270: handoff, choose, the compose services, the settled and drift checks each fetched it every 2 minutes.
         with tempfile.TemporaryDirectory() as root:

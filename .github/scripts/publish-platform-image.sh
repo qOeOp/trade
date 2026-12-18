@@ -34,7 +34,10 @@ if [ "$alias" = "${prefix}main" ]; then
     if [ -z "$1" ]; then echo ahead; else gh api "repos/$GITHUB_REPOSITORY/compare/$1...$revision" --jq .status; fi
   }
   # Read before its content, so a `main` moved meanwhile reads as another digest, never as this content's.
-  [ -z "${PAIR_RECORD:-}" ] || kept="$(digest_of "$image:$alias" 2>/dev/null || true)"
+  if [ -n "${PAIR_RECORD:-}" ] && ! kept="$(digest_of "$image:$alias" 2>/dev/null)"; then
+    kept=""  # A first build has no `main`; any other failure leaves an equal build unpaired, never wrongly paired.
+    echo "cannot read $image:$alias before publishing: an equal build pairs with no replay image" >&2
+  fi
   named="$(inspect "$image:$alias")"
   current="$(label <<< "$named")"
   status="$(order "$current")"
@@ -93,6 +96,7 @@ if admitted; then
 else
   docker buildx imagetools create "${tags[@]}" \
     "$image:${prefix}sha-$revision-arm64" "$image:${prefix}sha-$revision-amd64"
+  created=1
 fi
 # ghcr may not serve a tag the moment it is pushed: read it back a few times before failing.
 manifest=""
@@ -118,8 +122,16 @@ print("Published native arm64 and amd64 manifest")
 # resolve): this build's own index when `main` moved to it, or the index `main` kept when this build equals it in
 # all but the revision label (#4582); none when `main` holds another content, from a later build or since one.
 if [ -n "${PAIR_RECORD:-}" ]; then
-  now="$(digest_of "$image:main")"
   own="$(digest_of "$image:sha-$revision")"
+  now="$(digest_of "$image:main")"
+  # Like `sha-`, a `main` this build just moved may be served late: read it again before pairing with none.
+  if [ -n "${created:-}" ] && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+    for attempt in 2 3 4 5; do
+      [ "$now" != "$own" ] || break
+      sleep 3
+      now="$(digest_of "$image:main")"
+    done
+  fi
   pair=""
   if [ "$now" = "$own" ] || { [ "$status" = same ] && [ "$now" = "${kept:-}" ]; }; then
     pair="$image@$now"

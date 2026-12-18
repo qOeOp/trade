@@ -284,6 +284,10 @@ async function admittedBefore(github, repo, sha) {
 // deploy-ready: only the newest version's commit, decided on its own runs and checks whichever event woke the
 // publisher. The concurrency group keeps one pending run, so a newer main build's callbacks can replace the release
 // workflow's dispatch for the tag; each of them still admits the tag (#4900).
+// The host reads exactly these four fields (deploy/source.py), so deploy-ready leaves the replay pair out until every
+// host runs a version that accepts it; main-ready keeps it.
+const forHosts = ({ revision, image, service, runtime }) => ({ revision, image, service, runtime });
+
 async function production(job) {
   const { github, repo, core } = job;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -296,7 +300,8 @@ async function production(job) {
       core.info(`${tag.name} (${tag.sha}) is behind ${PRODUCTION} ${previousRecord.revision}; nothing changed`);
       return;
     }
-    const record = await assess(job, tag.sha, previousRecord, true);
+    const assessed = await assess(job, tag.sha, previousRecord, true);
+    const record = assessed && forHosts(assessed);
     if (!record) {
       // quality runs on every main push: without it the commit's push runs have not started yet.
       if (!(await pushRuns(github, repo, tag.sha)).some((run) => run.name === 'quality')) {

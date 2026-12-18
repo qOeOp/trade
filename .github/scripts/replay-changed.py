@@ -138,7 +138,8 @@ def main() -> None:
     event, image = os.environ["CI_EVENT_NAME"], os.environ.get("CI_REPLAY_IMAGE", "")
     # A push reads the revision `main-built` names once: that revision is the one replay-record.py pairs with (`base`).
     base = (built_from(image) or "") if event == "push" else os.environ.get("CI_BASE_SHA", "")
-    value = changed(event, replay_paths(), base, image)
+    # An unreadable label rebuilds here rather than in changed(), which would read it a second time.
+    value = True if event == "push" and not base else changed(event, replay_paths(), base, image)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"changed={str(value).lower()}\n")
         if event == "push":

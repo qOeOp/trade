@@ -106,8 +106,13 @@ class GitSource:
     def fetch(self) -> dict:
         self.refresh()
         value = json.loads(self.git("show", "refs/heads/deploy-ready:release.json"))
-        if set(value) != {"revision", "image", "service", "runtime"} or not isinstance(value["revision"], str):
+        # A later publisher may add the replay image paired with the release; it carries no decision here yet.
+        fields = set(value) - {"replay"}
+        if fields != {"revision", "image", "service", "runtime"} or not isinstance(value["revision"], str):
             raise RuntimeError("unrecognized CI eligibility record")
+        replay = value.get("replay")
+        if replay is not None and (not isinstance(replay, str) or not RUNTIME_REF.fullmatch(replay)):
+            raise RuntimeError("CI eligibility has no exact replay identity")
         sha = value["revision"]
         if not REVISION.fullmatch(sha) or not self.ancestor(sha, self.git("rev-parse", "refs/heads/main")):
             raise RuntimeError("CI eligibility subject is not on main")
