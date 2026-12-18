@@ -48,8 +48,8 @@ def mean_squared_correlation(series: Sequence[Mapping[int, float]]) -> float | N
             sxx[at] = (centred_a * centred_a).sum() if a.min() != a.max() else 0.0
             syy[at] = (centred_b * centred_b).sum() if b.min() != b.max() else 0.0
         kept = (sxx > 0) & (syy > 0)
-        squared = sxy[kept] ** 2 / (sxx[kept] * syy[kept])
-        correlations.append(squared - (1 - squared) / (count[kept] - 2))
+        r2 = sxy[kept] ** 2 / (sxx[kept] * syy[kept])
+        correlations.append(r2 - (1 - r2) / (count[kept] - 2))
     pairs = np.concatenate(correlations).tolist() if correlations else []
     return statistics.fmean(pairs) if pairs else None
 

@@ -276,6 +276,10 @@ class MultipleTestingTests(unittest.TestCase):
         found = correlation.effective_trials(
             correlation.mean_squared_correlation([dict(enumerate(row)) for row in noisy]), 30)
         self.assertAlmostEqual(found, ratio(np.corrcoef(noisy)), delta=0.5, msg="the series' own matrix")
+        many = np.random.default_rng(5393).normal(size=(2 * correlation.BLOCK + 5, 12))
+        r2 = np.corrcoef(many)[np.triu_indices(len(many), 1)] ** 2
+        self.assertAlmostEqual(correlation.mean_squared_correlation([dict(enumerate(row)) for row in many]),
+                               float((r2 - (1 - r2) / 10).mean()), msg="pairs across blocks of series")
         short = np.random.default_rng(5393).normal(size=(40, 20))
         self.assertGreater(correlation.effective_trials(correlation.mean_squared_correlation(
             [dict(enumerate(row)) for row in short]), 40), 32,
