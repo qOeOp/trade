@@ -9,8 +9,9 @@ const BUILT = '2026-09-01T00:00:00Z';
 const digest = `ghcr.io/qoeop/trade-ide@sha256:${'d'.repeat(64)}`;
 const service = `ghcr.io/qoeop/trade-service@sha256:${'e'.repeat(64)}`;
 const runtime = `ghcr.io/qoeop/trade-runtime@sha256:${'f'.repeat(64)}`;
-const admitted = { revision: B, image: digest, service, runtime };
-const withheld = { revision: B, image: null, service: null, runtime: null };
+const replay = `ghcr.io/qoeop/trade-runtime@sha256:${'9'.repeat(64)}`;
+const admitted = { revision: B, image: digest, service, runtime, replay };
+const withheld = { revision: B, image: null, service: null, runtime: null, replay: null };
 const run = (name, id, fields = {}) => ({ name, id, workflow_id: id, run_attempt: 2, event: 'push', head_branch: 'main',
   head_sha: B, head_repository: { full_name: 'qOeOp/trade' }, status: 'completed', conclusion: 'success', ...fields });
 const blobSha = (content) => createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex');
@@ -59,7 +60,9 @@ function fixture() {
     (sha === B ? f.runs : f.history[sha]).push(native);
     f.runtimeHistory.unshift(native);
     const artifact = { id: id + 100, name: 'runtime-image-amd64-2', expired: false, workflow_run: { head_sha: sha } };
-    f.artifacts[id] = [artifact]; f.downloads[artifact.id] = { revision: sha, runtime };
+    const paired = { id: id + 200, name: 'replay-image-amd64-2', expired: false, workflow_run: { head_sha: sha } };
+    f.artifacts[id] = [artifact, paired]; f.downloads[artifact.id] = { revision: sha, runtime };
+    f.downloads[paired.id] = { revision: sha, replay };
     return native;
   };
   f.addRuntime(A, 12);
@@ -153,6 +156,29 @@ test('admission uses trigger SHA, matching native inputs and tested attempt dige
   const f = fixture(); await f.go();
   assert.deepEqual(f.records, [admitted]); assert.deepEqual(f.parents, { 'main-ready': ['main-ready-tip'] });
   assert.equal(f.calls.runtimePages, 1);
+});
+
+test('the record keeps the replay image the matching runtime build recorded, or none it cannot stand for', async () => {
+  const pairs = [
+    ['recorded', () => {}, replay],
+    ['older workflow', (f) => { f.artifacts[12] = f.artifacts[12].filter((item) => !item.name.startsWith('replay-image-')); }, null],
+    ['no pair recorded', (f) => { f.downloads[212] = { revision: A, replay: null }; }, null],
+    // The replay image reads its own Dockerfile, which the execution runtime's input projection leaves out.
+    ['replay Dockerfile', (f) => { f.setInput(B, 'engine/runtime/replay.Dockerfile', 'FROM other\n'); }, null],
+    ['replay ignore file', (f) => { f.setInput(A, 'engine/runtime/replay.Dockerfile.dockerignore', '*\n'); }, null],
+    ['same replay files', (f) => { for (const sha of [A, B]) f.setInput(sha, 'engine/runtime/replay.Dockerfile', 'FROM same\n'); }, replay],
+  ];
+  for (const [name, change, expected] of pairs) {
+    const f = fixture(); change(f); await f.go();
+    assert.deepEqual(f.records, [{ ...admitted, replay: expected }], name);
+  }
+  for (const fault of [
+    (f) => { f.downloads[212] = { revision: A, replay: 'ghcr.io/qoeop/trade-runtime:main' }; },
+    (f) => { f.downloads[212] = { revision: C, replay }; },
+    (f) => { f.artifacts[12][1].workflow_run.head_sha = C; },
+  ]) {
+    const f = fixture(); fault(f); await assert.rejects(f.go()); assert.deepEqual(f.records, []);
+  }
 });
 
 test('missing quality, incomplete, failed or cancelled workflows, and external checks withhold', async () => {

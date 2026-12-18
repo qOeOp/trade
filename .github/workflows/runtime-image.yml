@@ -28,6 +28,7 @@ on:
       - .github/actions/ci-paths/**
       - .github/scripts/ci-paths.py
       - .github/scripts/replay-changed.py
+      - .github/scripts/replay-record.py
       - .github/scripts/publish-platform-image.sh
       - .github/scripts/check-native-runtime.py
       - deploy/runtime_inputs.py
@@ -213,6 +214,33 @@ jobs:
           if [ "$EVENT" = pull_request ]; then alias="pr-$PR_NUMBER";
           elif [ "$REF" = refs/heads/main ]; then alias=main; fi
           bash .github/scripts/publish-platform-image.sh "ghcr.io/${OWNER,,}/trade-runtime" "$REVISION" "$alias"
+
+  replay-record:
+    # A main push records the replay image its commit pairs with (replay-record.py), which release-ready keeps in the
+    # channel record beside the execution runtime: the service image of a release replays with that digest.
+    needs: [changes, replay-manifest]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.changes.result == 'success'
+      && (needs.changes.outputs.replay == 'false' || needs.replay-manifest.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Record the replay image this commit pairs with
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
+          BUILT: ${{ needs.changes.outputs.replay }}
+        run: IMAGE="${IMAGE,,}" python3 .github/scripts/replay-record.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: replay-image-amd64-${{ github.run_attempt }}
+          path: release.json
+          if-no-files-found: error
+          retention-days: 30
 
   image:
     needs: changes

@@ -17,6 +17,9 @@ const STAGING = 'main-ready', PRODUCTION = 'deploy-ready';
 // The host never reports back, so the record says only what CI did.
 const ADMITTED = 'admitted to deploy-ready; the host switches on its next release tick';
 const outside = new Set(['docs-pages']);
+// The replay image reads these besides what the execution image's runtime input projection covers (its closure,
+// pyproject.toml, uv.lock and runtime-image.yml): a runtime build of other files cannot stand for its replay image.
+const REPLAY_ONLY = ['engine/runtime/replay.Dockerfile', 'engine/runtime/replay.Dockerfile.dockerignore'];
 
 function archive(bytes) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'web-image-'));
@@ -80,16 +83,17 @@ function runtimeInputs(github, repo) {
         throw Error('Runtime input tree is incomplete or invalid');
       }
       const tree = found.data.tree.map(({ path, mode, type, sha }) => ({ path, mode, type, sha }));
+      const replayOnly = JSON.stringify(REPLAY_ONLY.map((name) => tree.find((entry) => entry.path === name) ?? null));
       const dockerfiles = tree.filter((entry) => entry.path === 'engine/runtime/Dockerfile');
       // An old commit built its runtime from another path (backtest/runtime/Dockerfile): it cannot match.
-      if (!dockerfiles.length) return { dockerfileSha: null, project() { throw Error('Runtime Dockerfile is missing'); } };
+      if (!dockerfiles.length) return { dockerfileSha: null, replayOnly, project() { throw Error('Runtime Dockerfile is missing'); } };
       const dockerfile = dockerfiles[0];
       if (dockerfiles.length !== 1 || dockerfile.type !== 'blob'
           || !['100644', '100755'].includes(dockerfile.mode) || !SHA.test(dockerfile.sha)) {
         throw Error('Runtime Dockerfile is missing or invalid');
       }
       let projection;
-      return { dockerfileSha: dockerfile.sha, project() {
+      return { dockerfileSha: dockerfile.sha, replayOnly, project() {
         if (!projection) projection = (async () => {
           const blob = await github.rest.git.getBlob({ ...repo, file_sha: dockerfile.sha });
           if (blob.data.sha !== dockerfile.sha || blob.data.encoding !== 'base64' || typeof blob.data.content !== 'string') {
@@ -114,6 +118,9 @@ function runtimeInputs(github, repo) {
   };
 }
 
+// The tested execution runtime of the newest main runtime build whose inputs equal the commit's, and the replay image
+// that build recorded for its commit (replay-record.py), or null when that build recorded none or the replay image
+// reads other files. Null when no build matches.
 async function matchingRuntime(github, repo, sha, readArchive, inputs, own) {
   const expected = await inputs(sha);
   if (!expected.dockerfileSha) throw Error('Runtime Dockerfile is missing or invalid');
@@ -138,7 +145,11 @@ async function matchingRuntime(github, repo, sha, readArchive, inputs, own) {
     const artifact = await testedArtifact(github, repo, latest, 'runtime-image', run.head_sha, readArchive, run.head_sha !== sha);
     if (!artifact) continue;
     if (!RUNTIME.test(artifact.runtime)) throw Error('Native runtime artifact identity is invalid');
-    return artifact.runtime;
+    // Older workflow versions recorded no replay image: the commit then pairs with none.
+    const paired = candidate.replayOnly === expected.replayOnly
+      && await testedArtifact(github, repo, latest, 'replay-image', run.head_sha, readArchive, true);
+    if (paired && paired.replay !== null && !RUNTIME.test(paired.replay)) throw Error('Replay runtime artifact identity is invalid');
+    return { runtime: artifact.runtime, replay: paired ? paired.replay : null };
   }
   return null;
 }
@@ -171,6 +182,7 @@ async function channel(github, repo, branch) {
   const previousRecord = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
   if (!SHA.test(previousRecord.revision)) throw Error(`Invalid previous ${branch} eligibility source`);
   if (previousRecord.runtime != null && !RUNTIME.test(previousRecord.runtime)) throw Error(`Invalid previously admitted ${branch} runtime`);
+  if (previousRecord.replay != null && !RUNTIME.test(previousRecord.replay)) throw Error(`Invalid previously admitted ${branch} replay runtime`);
   return { previous, previousRecord };
 }
 
@@ -188,10 +200,12 @@ async function staged(github, repo, sha, built) {
     else if (!await compare(github, repo, record.revision, sha)) break;
   }
   if (!last?.image) return null;
-  if (!IMAGE.test(last.image) || !SERVICE.test(last.service) || !RUNTIME.test(last.runtime)) {
+  const replay = last.replay ?? null; // A record from before replay pairing names none.
+  if (!IMAGE.test(last.image) || !SERVICE.test(last.service) || !RUNTIME.test(last.runtime)
+      || (replay !== null && !RUNTIME.test(replay))) {
     throw Error(`${STAGING} record of ${sha} is invalid`);
   }
-  return { revision: sha, image: last.image, service: last.service, runtime: last.runtime };
+  return { revision: sha, image: last.image, service: last.service, runtime: last.runtime, replay };
 }
 
 // The record of one main commit, or null when that commit built no product image.
@@ -199,7 +213,7 @@ async function assess({ github, repo, readArchive, inputs, own }, sha, previousR
   const values = await pushRuns(github, repo, sha);
   const built = values.find((run) => run.name === 'ide-image');
   if (!built) return null; // A documentation-only main commit has no new product image to release.
-  const record = { revision: sha, image: null, service: null, runtime: null };
+  const record = { revision: sha, image: null, service: null, runtime: null, replay: null };
   if (await green(github, repo, sha, values, own)) {
     // A channel record keeps the tested digests it admitted: artifacts expire after 30 days, the records do not.
     if (previousRecord?.revision === sha && previousRecord.image) return previousRecord;
@@ -208,9 +222,9 @@ async function assess({ github, repo, readArchive, inputs, own }, sha, previousR
     if (recorded) return recorded;
     const image = await testedArtifact(github, repo, built, 'web-image', sha, readArchive);
     if (!IMAGE.test(image.image) || !SERVICE.test(image.service)) throw Error('Native service/IDE artifact identity is invalid');
-    record.runtime = await matchingRuntime(github, repo, sha, readArchive, inputs, own);
-    if (record.runtime) {
-      record.image = image.image; record.service = image.service;
+    const pair = await matchingRuntime(github, repo, sha, readArchive, inputs, own);
+    if (pair) {
+      record.image = image.image; record.service = image.service; record.runtime = pair.runtime; record.replay = pair.replay;
     }
   }
   return record;

@@ -91,6 +91,11 @@ def changed(event: str, paths: list[str], base: str, image: str) -> bool:
             return True
     else:
         return True
+    return differs(base, paths)
+
+
+def differs(base: str, paths: list[str]) -> bool:
+    """Whether a replay input differs between `base` and HEAD in what the replay image reads."""
     result = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", *map(pathspec, paths)], check=False,
                             capture_output=True, text=True)
     if result.returncode != 0:

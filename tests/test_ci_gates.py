@@ -1,6 +1,9 @@
 """Exercise the actual path selector and gate commands at their failure boundaries."""
 
+import contextlib
+import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -12,6 +15,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -445,8 +449,8 @@ class CiGateTests(unittest.TestCase):
                 self.assertEqual(self.passes(command, needs), expected)
 
 
-class ReplaySelectorTests(unittest.TestCase):
-    """.github/scripts/replay-changed.py: a push compares with the revision the current replay image was built from."""
+class ReplayHistory(unittest.TestCase):
+    """A Git history of replay inputs, with .github/scripts/replay-changed.py loaded as `selector`."""
 
     def setUp(self):
         import importlib.util
@@ -474,6 +478,10 @@ class ReplaySelectorTests(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
         return self.git("rev-parse", "HEAD")
+
+
+class ReplaySelectorTests(ReplayHistory):
+    """.github/scripts/replay-changed.py: a push compares with the revision the current replay image was built from."""
 
     def select(self, event, base="", built=None):
         self.selector.built_from = lambda image: built
@@ -535,6 +543,109 @@ class ReplaySelectorTests(unittest.TestCase):
         self.assertTrue(self.select("workflow_dispatch"))
         with self.assertRaises(ValueError):
             self.select("pull_request")
+
+
+class ReplayRecordTests(ReplayHistory):
+    """.github/scripts/replay-record.py: the replay image a main commit pairs with in release-ready's record."""
+
+    IMAGE = "ghcr.io/qoeop/trade-runtime"
+
+    def setUp(self):
+        super().setUp()
+        spec = importlib.util.spec_from_file_location("replay_record", ROOT / ".github/scripts/replay-record.py")
+        self.record = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.record)
+        self.record.selector.replay_paths = lambda: ["engine/run.py"]
+        self.tags = {}
+        self.record.index = lambda image, tag: self.tags[tag]
+
+    def pair(self, built):
+        return self.record.paired(self.IMAGE, self.git("rev-parse", "HEAD"), built)
+
+    def test_a_commit_pairs_with_the_main_digest_while_main_holds_its_content(self):
+        main, built = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        # A rebuild of the same content moved main-built to its commit and left main, digest and label, as it was.
+        self.tags["main"] = (main, self.base, "same")
+        self.tags["main-built"] = (built, self.built, "same")  # only engine/paper.py changed since that build
+        for own in (False, True):
+            self.assertEqual(self.pair(own), f"{self.IMAGE}@{main}", "research resolves main, which holds its content")
+        # main-built holds another content than main (a build main did not move to): it names the content itself.
+        self.tags["main-built"] = (built, self.built, "other")
+        self.assertEqual(self.pair(False), f"{self.IMAGE}@{built}")
+
+    def test_a_commit_with_other_replay_inputs_pairs_with_its_own_build_or_with_none(self):
+        main, own = "sha256:" + "a" * 64, "sha256:" + "c" * 64
+        head = self.commit("engine/run.py")
+        self.tags["main"] = (main, self.base, "same")
+        for source in (self.built, "f" * 40):  # a different input, or a revision this history lacks
+            self.tags["main-built"] = ("sha256:" + "b" * 64, source, "same")
+            self.tags[f"sha-{head}"] = (own, head, "new")
+            self.assertEqual(self.pair(True), f"{self.IMAGE}@{own}")
+            self.tags[f"sha-{head}"] = (own, head, "same")
+            self.assertEqual(self.pair(True), f"{self.IMAGE}@{main}", "its own build equals main: main stands for it")
+            self.assertIsNone(self.pair(False), "no build of its own: no image stands for it")
+        self.tags[f"sha-{head}"] = (own, self.built, "new")
+        with self.assertRaisesRegex(ValueError, "was built from"):
+            self.pair(True)
+
+    def test_an_index_reads_its_digest_label_and_content_without_the_label(self):
+        spec = importlib.util.spec_from_file_location("replay_record_index", ROOT / ".github/scripts/replay-record.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        def config(revision, layer="l"):
+            return {"architecture": "amd64", "os": "linux", "rootfs": {"diff_ids": [layer]}, "created": revision,
+                    "config": {"Labels": {"org.opencontainers.image.revision": revision}}}
+        index = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
+            {"digest": "sha256:amd", "platform": {"architecture": "amd64"}},
+            {"digest": "sha256:arm", "platform": {"architecture": "arm64"}}]}).encode()
+        blobs = {}
+
+        class Response(io.BytesIO):
+            def __init__(self, body, headers=None):
+                super().__init__(body)
+                self.headers = headers or {}
+
+        def serve(url, token=None, accept=None):
+            path = url.split("/v2/qoeop/trade-runtime/", 1)[-1]
+            if path.startswith("manifests/sha256:"):
+                return Response(json.dumps({"config": {"digest": path.split("/")[-1].replace("sha256:", "cfg-")}}).encode())
+            if path.startswith("blobs/"):
+                return Response(json.dumps(blobs[path.split("/")[-1]]).encode())
+            return Response(index, {"Docker-Content-Digest": blobs.get("announced")})
+        module._open = serve
+        module.urlopen = lambda url, timeout: Response(b'{"token": "t"}')
+        blobs.update({"cfg-amd": config("a" * 40), "cfg-arm": config("a" * 40)})
+        digest, revision, content = module.index("ghcr.io/qoeop/trade-runtime", "main")
+        self.assertEqual(digest, "sha256:" + hashlib.sha256(index).hexdigest())
+        self.assertEqual(revision, "a" * 40)
+        blobs.update({"cfg-amd": config("b" * 40), "cfg-arm": config("b" * 40)})
+        self.assertEqual(module.index("ghcr.io/qoeop/trade-runtime", "main")[2], content,
+                         "a build that differs only in its revision label holds the same content")
+        blobs["cfg-arm"] = config("b" * 40, layer="other")
+        self.assertNotEqual(module.index("ghcr.io/qoeop/trade-runtime", "main")[2], content)
+        blobs["announced"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(ValueError, "announced"):
+            module.index("ghcr.io/qoeop/trade-runtime", "main")
+
+    def test_main_writes_the_record_release_ready_reads(self):
+        self.tags["main"] = ("sha256:" + "a" * 64, self.base, "same")
+        self.tags["main-built"] = ("sha256:" + "b" * 64, self.built, "same")
+        with unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "BUILT": "false"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.record.main()
+        self.assertEqual(json.loads((self.repo / "release.json").read_text()),
+                         {"revision": self.other, "replay": f"{self.IMAGE}@sha256:{'a' * 64}"})
+        with unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "BUILT": ""}), self.assertRaises(SystemExit):
+            self.record.main()
+
+    def test_the_workflow_records_main_pushes_under_the_name_release_ready_reads(self):
+        workflow = (ROOT / ".github/workflows/runtime-image.yml").read_text()
+        job = section(workflow, "\n  replay-record:\n")
+        self.assertIn("name: replay-image-amd64-${{ github.run_attempt }}", job)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", job)
+        self.assertIn("needs.changes.outputs.replay == 'false' || needs.replay-manifest.result == 'success'", job)
+        self.assertIn("'replay-image'", (ROOT / ".github/scripts/release-ready.cjs").read_text())
 
 
 class PublishPlatformImageTests(unittest.TestCase):
