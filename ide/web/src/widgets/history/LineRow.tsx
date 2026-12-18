@@ -1,0 +1,123 @@
+import type { ReactNode } from "react";
+import { plural } from "../../lib/format";
+import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
+import { priorTrials, type Metric } from "../../model/history";
+import { binding, lineAnswer, needWords, partReading, pctTarget, points, segmentReturns, shortName, widths, type Column, type Group } from "../../model/historyLine";
+import { verdictCounts, type Part } from "../../model/historyReading";
+import { Icon } from "../../icons/Icon";
+import { Tip } from "../../ui/Tip";
+import { activates } from "../../ui/activates";
+import { ReplayBar, SegmentLine, TargetMeter } from "../ProgressMarks";
+import { LineSummary, type Picked } from "./LinePanels";
+import { LineTable } from "./LineTable";
+import { Badge, LeftOut, PriorTip } from "./LineTips";
+import { useNarrow, usePaneWidth } from "./narrow";
+
+/** The replayed column's width at the head rows' right end. */
+const REPLAYED = 216;
+/** The head rows' grid on the table's columns: the line over the participant, the answer over the verdict, the closest
+ *  participant over the veto years' return and DD, the lowest return over the years and the holdout's return, the
+ *  deepest drawdown over the holdout's DD and DSR, then over the segments the line of the closest one's returns and the
+ *  replays at the right end; a narrow pane drops the line of returns first. */
+function useGrid(cols: readonly Column[]): { template: string; narrow: boolean } {
+  const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), tiles = w.slice(8).reduce((a, b) => a + b, 0);
+  const fixed = [w[0]!, w[1]!, w[2]! + w[3]!, w[4]! + w[5]!, w[6]! + w[7]!];
+  return { template: [...fixed, ...(narrow ? [tiles] : [tiles - REPLAYED, REPLAYED])].map((x) => `${x}px`).join(" "), narrow };
+}
+
+/** A head row's cell; the row's `col-rules` draws a gradient rule before each but the first, which starts on the inset. */
+const CELL = "flex min-w-0 items-center gap-2 overflow-hidden px-2 whitespace-nowrap first:pl-0";
+
+/** The column heads over the head rows, raised, in the text colour. */
+export function HeadColumns({ cols }: { cols: readonly Column[] }) {
+  const { template, narrow } = useGrid(cols);
+  const heads = ["Line", "Answer", "Closest participant", "Lowest return", "Deepest DD", ...(narrow ? [] : ["By segment"]), "Replayed"];
+  return (
+    <div className="col-rules grid h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg" style={{ gridTemplateColumns: template }}>
+      {heads.map((h, i) => <div key={h} className={`${CELL} ${i === heads.length - 1 ? "justify-end" : ""}`}>{h === "By segment"
+        ? <>By segment <span className="font-normal text-fg-faint">· the closest one's return, dashed the target</span></> : h}</div>)}
+    </div>
+  );
+}
+
+const TONE = { meets: "text-meets-fg", misses: "text-misses-fg", none: "text-fg-muted" } as const;
+const word = (r: HistoryRow): readonly [string, string] => (!r.summary ? ["No verdict", "text-fail-fg"] : r.summary.meets_targets === true ? ["Meets", "text-meets-fg"]
+  : r.summary.meets_targets === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
+
+/** A line's head row: its name and state, its answer with the verdicts counted, its closest participant and that one's
+ *  verdict, lowest return and deepest drawdown as target meters with the part each comes from, the line of its returns
+ *  over the segments and the line's replays. A click opens or closes the line. */
+function Head({ line, cols, near, prefix, open, toggle }: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; open: boolean; toggle: () => void }) {
+  const { template, narrow } = useGrid(cols), c = verdictCounts(line), a = lineAnswer(line), t = line.targets, p = line.progress;
+  const b = near ? binding(near) : { ret: null, dd: null }, [w, tone] = near ? word(near) : ["", ""];
+  const reading = (x: { part: Part; value: number } | null, kind: "return" | "DD", target: number | null | undefined) =>
+    <div className={CELL}>{x ? <><TargetMeter value={x.value} target={target} kind={kind} /><span className="-ml-0.5 text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}</div>;
+  return (
+    <div {...activates(toggle)} aria-expanded={open} className={`col-rules grid h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}
+         style={{ gridTemplateColumns: template }}>
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-0 whitespace-nowrap">
+        <span className="-ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
+        <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
+          <span className="truncate text-ui font-semibold">{line.line}</span></Tip>
+        <Badge>{line.closed ? "Closed" : "Closing"}</Badge>
+      </div>
+      <div className={CELL}><span className={`truncate font-semibold ${TONE[a.tone]}`}>{a.text}</span>
+        <Tip content={`${a.text}: ${c.meets} meet · ${c.misses} ${c.misses === 1 ? "miss" : "misses"} · ${c.undecided} undecided`}>
+          <span className="shrink-0 tabular-nums"><span className="text-meets-fg">{c.meets}</span><span className="text-fg-faint">·</span><span className="text-misses-fg">{c.misses}</span><span className="text-fg-faint">·</span><span className="text-fg-muted">{c.undecided}</span></span></Tip></div>
+      {near ? <>
+        <div className={CELL}><Tip content={near.candidate ?? near.source_sha256}><span className="truncate font-medium text-fg">{shortName(near, prefix)}</span></Tip><span className={`shrink-0 ${tone}`}>{w}</span></div>
+        {reading(b.ret, "return", t?.annual_return)}
+        {reading(b.dd, "DD", t?.max_drawdown)}
+        {!narrow && <div className={CELL}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} /></div>}
+      </> : <div className={CELL} style={{ gridColumn: narrow ? "3 / span 3" : "3 / span 4" }}>
+        <span className="truncate text-fg-faint">{t ? "No readings yet · the closest participant shows once a veto or holdout part is read" : "Set the line's targets to judge its participants"}</span></div>}
+      <div className={`${CELL} justify-end`}>
+        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} />
+          <Tip content={`${p.with_run} of ${p.segments} planned segments replayed`}><span className="tabular-nums">{p.with_run}<span className="text-fg-faint">/{p.segments}</span></span></Tip>
+          {p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-faint">none invalid</span>}</> : <span className="text-fg-ghost">–</span>}
+      </div>
+    </div>
+  );
+}
+
+/** The closest participant's part in words: each target short and its gap, that it holds, or why it is not judged. */
+function partWords(row: HistoryRow, line: HistoryLine, part: Part): ReactNode {
+  const r = partReading(row, line.targets, part), name = part === "veto" ? "veto years" : "holdout";
+  if (r.short.length) return r.short.map((f, i) => <span key={f.measure}>{i > 0 && ", "}{name} {f.measure} <span className="text-misses-fg">{points(f.gap)} pts</span></span>);
+  if (r.holds) return <span>{name} <span className="text-meets-fg">hold{r.unread.length ? `s on ${r.unread[0]!.measure === "return" ? "DD" : "return"}` : ""}</span></span>;
+  return <span>{name} not judged{r.why ? ` · ${r.why}` : ""}</span>;
+}
+
+/** An opened line: a line on its closest participant and its counts, its table, then its closing summary folded. */
+function Body({ line, cols, near, prefix, groups, metric, shortDays, picked, hidden, summary }: {
+  line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric; shortDays: number;
+  picked: Picked; hidden: { meets: number; misses: number; undecided: number }; summary: string | null | undefined;
+}) {
+  const left = line.without_economic_evidence ?? [], n = priorTrials(line), t = line.targets;
+  const waits = near?.summary && near.summary.meets_targets === null ? needWords(near.summary.missing) : [];
+  return (
+    <div className="border-t border-line bg-island pb-4">
+      <div className="sticky left-0 flex h-9 w-[calc(100cqw-18px)] items-center gap-3 px-4 whitespace-nowrap text-fg-faint">
+        <span className="min-w-0 flex-1 truncate">{near ? <>closest <Tip content={near.candidate ?? near.source_sha256}><span className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
+          {" · "}{partWords(near, line, "veto")}{" · "}{partWords(near, line, "holdout")}{waits.length > 0 && ` · waits on ${waits.join(", ")}`}</>
+          : t ? `no participant read yet · targets return ≥ ${pctTarget(t.annual_return)}, DD ≤ ${pctTarget(t.max_drawdown)}` : "no targets set"}</span>
+        <span className="shrink-0">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
+        <Tip content={<PriorTip line={line} />}><span className="shrink-0 underline decoration-fg-ghost decoration-dotted underline-offset-4">{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>
+        <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="shrink-0">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip>
+      </div>
+      <div className="px-4"><LineTable line={line} cols={cols} groups={groups} prefix={prefix} near={near} metric={metric} shortDays={shortDays} picked={picked} hidden={hidden} /></div>
+      {summary && <LineSummary text={summary} />}
+    </div>
+  );
+}
+
+/** One line of the page: its head row, and when open its body. */
+export function LineRow(props: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; groups: readonly Group[]; metric: Metric;
+  shortDays: number; picked: Picked; hidden: { meets: number; misses: number; undecided: number }; summary: string | null | undefined; open: boolean; toggle: () => void }) {
+  return (
+    <div className="border-b border-line last:border-b-0">
+      <Head line={props.line} cols={props.cols} near={props.near} prefix={props.prefix} open={props.open} toggle={props.toggle} />
+      {props.open && <Body {...props} />}
+    </div>
+  );
+}

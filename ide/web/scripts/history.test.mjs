@@ -32,11 +32,11 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.equal(hl.cellAt(row(2, []), cols[0]), null, "a year the row has no run of");
   const b = line([row(1, [cell("forward", "forward")]), row(2, [cell("holdout", "holdout", 0.1, 0.1, { years: [{ label: "2024-10", days: 365, annual_return: 0.1, close_drawdown: 0.1 }] })])]);
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
-  assert.deepEqual(hl.widths(cols), [208, 136, 160, 152, 160, 96, 80, 80, 80, 80], "every segment slot one width");
-  assert.deepEqual(hl.widths(cols, true).slice(0, 6), [160, 128, 144, 136, 144, 88], "a narrow pane narrows the answer columns, not the slots");
-  assert.deepEqual(hl.widths(cols, false, 912 + 400).slice(6), [100, 100, 100, 100], "the slots share the width left over equally");
-  assert.deepEqual(hl.widths(cols, false, 3000), [208, 136, 224, 216, 224, 160, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
-  assert.deepEqual(hl.widths(cols, false, 900).slice(6), [80, 80, 80, 80], "a pane narrower than the columns: each slot at its least, the table scrolls");
+  assert.deepEqual(hl.widths(cols), [248, 184, 100, 100, 64, 96, 96, 50, 76, 76, 76, 76], "every segment slot one width");
+  assert.deepEqual(hl.widths(cols, true).slice(0, 8), [248, 184, 88, 88, 64, 88, 88, 50], "a narrow pane narrows the reading columns, not the names or the slots");
+  assert.deepEqual(hl.widths(cols, false, 938 + 400).slice(8), [100, 100, 100, 100], "the slots share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 3000), [248, 184, 132, 132, 96, 128, 128, 82, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
+  assert.deepEqual(hl.widths(cols, false, 900).slice(8), [76, 76, 76, 76], "a pane narrower than the columns: each slot at its least, the table scrolls");
   const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
   assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
     "a line without veto years keeps their slots empty, so its development period sits where the other line's does");

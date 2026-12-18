@@ -27,7 +27,7 @@ function Tile({ step, quiet, short, meets, partial, invalid, small, children }: 
 }) {
   const [ink] = inkRoles(step);
   return (
-    <div className={`relative place-content-center whitespace-nowrap rounded-xs px-1.5 text-center leading-tight tabular-nums ${small ? "inline-grid h-[18px] text-small" : "grid h-10 min-w-[4.75rem]"} ${quiet ? "italic" : ""}`}
+    <div className={`relative place-content-center whitespace-nowrap rounded-xs px-1.5 text-center leading-tight tabular-nums ${small ? "inline-grid h-[18px] text-small" : "grid h-10 min-w-[4.5rem]"} ${quiet ? "italic" : ""}`}
          style={{ backgroundColor: short ? v("heat-0") : v(fillRole(step)), color: invalid ? v("fail-fg") : quiet ? v("fg-muted") : v(ink),
                   backgroundImage: partial ? HATCH : undefined, opacity: short ? 0.6 : 1 }}>
       {children}
@@ -35,8 +35,3 @@ function Tile({ step, quiet, short, meets, partial, invalid, small, children }: 
     </div>
   );
 }
-
-/** The closest participant's mark: a 2px bar in the yellow the tiles' star and the scatter's selected run take,
- *  `className` placing it (a row's left edge, or before a word). */
-export const NearMark = ({ className = "" }: { className?: string }) =>
-  <span aria-hidden className={`w-0.5 ${className}`} style={{ backgroundColor: v("selected-mark") }} />;

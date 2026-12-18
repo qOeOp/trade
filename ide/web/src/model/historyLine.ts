@@ -5,7 +5,7 @@
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
 import { ordered, partsRead, type Order } from "./history";
-import { causeNames, gap, shortfalls, verdictOf, type Part, type Shortfall } from "./historyReading";
+import { causeNames, gap, shortfalls, verdictCounts, verdictOf, type Part, type Shortfall } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
 export const pctTo = (v: number | null | undefined, digits: number): string =>
@@ -17,21 +17,17 @@ export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" :
 
 /** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
-/** The table's fixed column widths, shared with the line's header so its bands start on the table's edges: the
- *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
- *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
- *  participant, the meters, the years and the DSR narrow. Given the width to `fill`, the tiles share what is left
- *  equally, each at least its own width and at most TILE_MAX. */
-/** The widest a segment slot grows, and the most a reading column (the meters, the years, the DSR) grows past its own
- *  width once the slots are at their widest; past both the table stops short of the pane, the slack at its right edge. */
-const SLOT_MIN = 80, SLOT_MAX = 168, READING_MORE = 64;
-const FIXED = [208, 136, 160, 152, 160, 96] as const, NARROW = [160, 128, 144, 136, 144, 88] as const;
-/** The columns' widths: the fixed ones, then one width for every segment slot, the same on every line of the page
- *  since every line has the page's slots (`slots`): what the fixed columns leave of `fill`, shared equally. */
+/** The table's fixed column widths, shared with the line's head row so its cells start on the table's edges: the
+ *  participant, the verdict, the veto years' return, drawdown and years, the holdout's return, drawdown and DSR, then
+ *  each segment slot; in a `narrow` pane the fixed ones narrow. Given the width to `fill`, the slots share what is left
+ *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
+ *  each, then the table stops short of the pane. */
+const SLOT_MIN = 76, SLOT_MAX = 168, READING_MORE = 32;
+const FIXED = [248, 184, 100, 100, 64, 96, 96, 50] as const, NARROW = [248, 184, 88, 88, 64, 88, 88, 50] as const;
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
   const fixed = narrow ? NARROW : FIXED, used = fixed.reduce((a, b) => a + b, 0), n = Math.max(1, cols.length);
   const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));
-  const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 4)));
+  const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 6)));
   return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
 }
 
@@ -76,6 +72,19 @@ export function lineColumns(line: HistoryLine): Column[] {
     ...cells.some((c) => c.kind === "forward") ? [{ id: "forward", kind: "forward", label: "Forward", sub: "to end" } as Column] : [],
   ];
 }
+
+/** A line's answer in words, whether any participant meets the targets, and its tone. */
+export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "misses" | "none" } {
+  const c = verdictCounts(line);
+  if (!line.targets) return { text: "No targets set", tone: "none" };
+  if (c.meets) return { text: `${c.meets} of ${line.rows.length} meet the targets`, tone: "meets" };
+  return { text: c.undecided ? "None meets yet" : "No participant meets the targets", tone: "misses" };
+}
+
+/** A row's annual return in each of the line's segments it has a reading in, oldest first (the holdout's years and the
+ *  empty slots left out), for the head row's line of the closest participant. */
+export const segmentReturns = (row: HistoryRow, cols: readonly Column[]): number[] =>
+  cols.filter((c) => !c.none && c.kind !== "holdout_year").map((c) => cellAt(row, c)?.measures?.annual_return).filter((v): v is number => v != null);
 
 /** A row's run in a segment column (a holdout year has none of its own: historyReading's holdoutYear). */
 export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
