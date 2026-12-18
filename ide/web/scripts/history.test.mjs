@@ -25,18 +25,23 @@ test("each line has its own columns: its veto years, development, holdout, its h
   const a = line([row(1, [part, cell("veto", "2020-10"), cell("holdout", "holdout", 0.1, 0.1, { trade_start: "2024-10-01", trade_end: "2026-10-01" })])]);
   const cols = hl.lineColumns({ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" });
   assert.deepEqual(cols.map((c) => c.id), ["veto-2019-10", "veto-2020-10", "development", "holdout"], "no forward, no holdout years: not drawn");
-  assert.deepEqual(cols.map((c) => c.sub), ["from 2020-02", "whole year", "2021-10 → 2024-10", "2024-10 → 2026-10"]);
+  assert.deepEqual(cols.map((c) => c.sub), ["from 2020-02", "whole year", "to 2024-10", "to 2026-10"]);
   const [r] = a.rows;
   assert.equal(hl.cellAt(r, cols[1]).label, "2020-10");
   assert.equal(hl.cellAt(r, cols[2]).kind, "development");
   assert.equal(hl.cellAt(row(2, []), cols[0]), null, "a year the row has no run of");
   const b = line([row(1, [cell("forward", "forward")]), row(2, [cell("holdout", "holdout", 0.1, 0.1, { years: [{ label: "2024-10", days: 365, annual_return: 0.1, close_drawdown: 0.1 }] })])]);
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
-  assert.deepEqual(hl.widths(cols), [192, 128, 152, 104, 152, 104, 88, 84, 96, 84], "the first tile wider for its rule, development wider for its dates");
-  assert.deepEqual(hl.widths(cols, true).slice(0, 6), [152, 128, 128, 88, 128, 72], "a narrow pane narrows the answer columns, not the tiles");
-  assert.deepEqual(hl.widths(cols, false, 1184 + 100).slice(6), [113, 109, 121, 109], "the tiles share the width left over equally");
-  assert.deepEqual(hl.widths(cols, false, 3000).slice(6), [136, 136, 136, 136], "capped: the table stops short of a wide pane");
-  assert.deepEqual(hl.widths(cols, false, 900).slice(6), [88, 84, 96, 84], "a pane narrower than the columns: each at its own width, the table scrolls");
+  assert.deepEqual(hl.widths(cols), [208, 136, 160, 136, 160, 96, 84, 84, 84, 84], "every segment slot one width");
+  assert.deepEqual(hl.widths(cols, true).slice(0, 6), [160, 128, 144, 120, 144, 88], "a narrow pane narrows the answer columns, not the slots");
+  assert.deepEqual(hl.widths(cols, false, 896 + 400).slice(6), [100, 100, 100, 100], "the slots share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 3000), [208, 136, 224, 200, 224, 160, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
+  assert.deepEqual(hl.widths(cols, false, 900).slice(6), [84, 84, 84, 84], "a pane narrower than the columns: each slot at its least, the table scrolls");
+  const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
+  assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
+    "a line without veto years keeps their slots empty, so its development period sits where the other line's does");
+  assert.deepEqual(hl.slotted({ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, slots).map((c) => `${c.id}${c.none ? "?" : ""}`),
+    ["veto-2019-10", "veto-2020-10", "development", "holdout", "holdout-1?", "forward?"], "a segment the line lacks: an empty slot, not a shift");
 });
 
 test("the participants' common prefix stops at its last underscore and never strips a name to nothing", () => {

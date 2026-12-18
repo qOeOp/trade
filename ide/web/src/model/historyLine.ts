@@ -15,19 +15,44 @@ export const pctTarget = (v: number | null | undefined): string => pctTo(v, v !=
 /** A gap in percentage points, signed: +3.6, −9.7; one that rounds to zero is 0.0. */
 export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(1)}`);
 
-export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number };
+/** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
+export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
 /** The table's fixed column widths, shared with the line's header so its bands start on the table's edges: the
  *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
  *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
  *  participant, the meters, the years and the DSR narrow. Given the width to `fill`, the tiles share what is left
  *  equally, each at least its own width and at most TILE_MAX. */
-/** The widest a tile column grows: past it the table stops short of the pane, the slack at its right edge. */
-const TILE_MAX = 136;
-const FIXED = [192, 128, 152, 104, 152, 104] as const, NARROW = [152, 128, 128, 88, 128, 72] as const;
+/** The widest a segment slot grows, and the most a reading column (the meters, the years, the DSR) grows past its own
+ *  width once the slots are at their widest; past both the table stops short of the pane, the slack at its right edge. */
+const SLOT_MIN = 84, SLOT_MAX = 168, READING_MORE = 64;
+const FIXED = [208, 136, 160, 136, 160, 96] as const, NARROW = [160, 128, 144, 120, 144, 88] as const;
+/** The columns' widths: the fixed ones, then one width for every segment slot, the same on every line of the page
+ *  since every line has the page's slots (`slots`): what the fixed columns leave of `fill`, shared equally. */
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
-  const fixed = narrow ? NARROW : FIXED, tiles = cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84));
-  const used = [...fixed, ...tiles].reduce((a, b) => a + b, 0), extra = tiles.length ? Math.max(0, fill - used) / tiles.length : 0;
-  return [...fixed, ...tiles.map((t) => Math.floor(Math.max(t, Math.min(TILE_MAX, t + extra))))];
+  const fixed = narrow ? NARROW : FIXED, used = fixed.reduce((a, b) => a + b, 0), n = Math.max(1, cols.length);
+  const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));
+  const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 4)));
+  return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
+}
+
+/** The page's segment slots, which every line's table takes so that a segment sits at the same place on every line:
+ *  as many veto slots as the line with the most veto years has, then the development period, and the holdout, its
+ *  years and the forward part where any line has them. */
+export type Slots = { veto: number; tail: readonly Column[] };
+export function pageSlots(lines: readonly HistoryLine[]): Slots {
+  const own = lines.map(lineColumns), tail: Column[] = [];
+  for (const id of ["development", "holdout", "holdout-1", "holdout-2", "forward"]) {
+    const c = own.flat().find((x) => x.id === id);
+    if (c) tail.push({ ...c, sub: "" });
+  }
+  return { veto: Math.max(0, ...own.map((cs) => cs.filter((c) => c.kind === "veto").length)), tail };
+}
+/** A line's columns in the page's slots: its veto years right-aligned against its development period (the latest
+ *  year next to it, empty slots before the earliest), then each later slot, empty where the line has no such segment. */
+export function slotted(line: HistoryLine, slots: Slots): Column[] {
+  const own = lineColumns(line), vetos = own.filter((c) => c.kind === "veto");
+  const pad = Array.from({ length: Math.max(0, slots.veto - vetos.length) }, (_, i): Column => ({ id: `veto-none-${i}`, kind: "veto", label: "", sub: "", none: true }));
+  return [...pad, ...vetos, ...slots.tail.map((t) => own.find((c) => c.id === t.id) ?? { ...t, none: true })];
 }
 
 const month = (iso: string) => iso.slice(0, 7);
@@ -44,8 +69,8 @@ export function lineColumns(line: HistoryLine): Column[] {
       const c = vetos.find((v) => v.label === y)!;
       return { id: `veto-${y}`, kind: "veto", label: y, sub: c.whole_year ? "whole year" : `from ${month(c.trade_start)}` };
     }),
-    { id: "development", kind: "development", label: "Development", sub: `${month(line.dev_start)} → ${month(line.dev_end)}` },
-    ...held ? [{ id: "holdout", kind: "holdout", label: "Holdout", sub: `${month(held.trade_start)} → ${month(held.trade_end)}` } as Column] : [],
+    { id: "development", kind: "development", label: "Development", sub: `to ${month(line.dev_end)}` },
+    ...held ? [{ id: "holdout", kind: "holdout", label: "Holdout", sub: `to ${month(held.trade_end)}` } as Column] : [],
     ...[0, 1].filter((i) => cells.some((c) => c.kind === "holdout" && c.years?.[i]))
       .map((i): Column => ({ id: `holdout-${i + 1}`, kind: "holdout_year", label: `Year ${i + 1}`, sub: "close DD", index: i })),
     ...cells.some((c) => c.kind === "forward") ? [{ id: "forward", kind: "forward", label: "Forward", sub: "to end" } as Column] : [],

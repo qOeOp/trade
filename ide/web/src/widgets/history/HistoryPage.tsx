@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
-import { closest, commonPrefix, groups, lineColumns } from "../../model/historyLine";
+import { closest, commonPrefix, groups, pageSlots, slotted, type Slots } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
@@ -28,10 +28,10 @@ type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
 
 /** One line's section: its header on the table's column grid, then its table, then its closing summary folded. */
-function LineSection({ line, metric, order, off, shortDays, summary, picked }: {
-  line: HistoryLine; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; summary: string | null | undefined; picked: Picked;
+function LineSection({ line, slots, metric, order, off, shortDays, summary, picked }: {
+  line: HistoryLine; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; summary: string | null | undefined; picked: Picked;
 }) {
-  const rows = ordered(line.rows, order, line.targets), cols = lineColumns(line), prefix = commonPrefix(line.rows.map((r) => r.candidate));
+  const rows = ordered(line.rows, order, line.targets), cols = slotted(line, slots), prefix = commonPrefix(line.rows.map((r) => r.candidate));
   const near = closest(line, line.rows.filter((r) => !off(r))), hidden = verdictCounts({ ...line, rows: line.rows.filter(off) });
   return (
     <section id={sectionId(line.line)} className="mt-6 scroll-mt-0 border-t border-line-strong pt-6 first:mt-0">
@@ -54,7 +54,7 @@ export function HistoryPage() {
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
   const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
   const [pane, size] = useSize();
-  const lines = history?.lines ?? [], summaries = useResearchLines().lines, picked = usePicked(lines);
+  const lines = history?.lines ?? [], slots = useMemo(() => pageSlots(lines), [lines]), summaries = useResearchLines().lines, picked = usePicked(lines);
   if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
   return (
@@ -78,7 +78,7 @@ export function HistoryPage() {
         {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 24) }}><div className="w-max min-w-full pb-6">
           <Overview lines={lines} shortDays={history.short_days} off={off} />
           <div className="px-3">
-            {lines.map((l) => <LineSection key={l.line} line={l} metric={metric} order={order} off={off} shortDays={history.short_days}
+            {lines.map((l) => <LineSection key={l.line} line={l} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days}
                                            summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} />)}
           </div>
         </div></Pane> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}

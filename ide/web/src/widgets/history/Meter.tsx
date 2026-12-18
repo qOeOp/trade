@@ -3,22 +3,25 @@ import { meter, pctTo } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useNarrow } from "./narrow";
 
-/** One line of a target meter: the reading, then a track with the target at its middle, filled in the meets colour
- *  when the target holds and in the misses colour when it is short. A return must pass the middle; a drawdown must
- *  stop short of it. A narrow pane (narrow.ts) shortens the label and the track; `track` sets the track's own width. */
+/** One line of a target meter: a track with the target at its middle, filled in the meets colour when the target
+ *  holds and in the misses colour when it is short, then the reading. A return must pass the middle; a drawdown must
+ *  stop short of it. The track leads, so a column's tracks start on the edge its head starts on and their target ticks
+ *  form one vertical line; the readings follow left-aligned in a fixed slot, so a part's name after them lines up too.
+ *  A narrow pane (narrow.ts) shortens the label and the track; `track` sets the track's own width. */
 export function Meter({ value, target, kind, track: wide }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD"; track?: number }) {
   const narrow = useNarrow(), track = wide ?? (narrow ? 40 : 56);
   const label = <>{kind === "DD" && <span className="text-small text-fg-faint">DD </span>}{pctTo(value, 1)}</>;
-  if (value == null) return <span className="flex h-[18px] items-center text-fg-ghost">{pctTo(null, 1)}</span>;
-  if (target == null) return <span className="flex h-[18px] items-center">{label}</span>;
+  const slot = `${narrow ? "w-16" : "w-[72px]"} shrink-0 whitespace-nowrap`;
+  if (value == null) return <span className="flex h-[18px] items-center gap-2"><span className="shrink-0" style={{ width: track }} /><span className={`${slot} text-fg-ghost`}>{pctTo(null, 1)}</span></span>;
+  if (target == null) return <span className="flex h-[18px] items-center gap-2"><span className="shrink-0" style={{ width: track }} /><span className={slot}>{label}</span></span>;
   const { fill, ok } = meter(value, target, kind);
   return (
-    <span className="flex h-[18px] items-center gap-1.5">
-      <span className={`${narrow ? "w-16" : "w-[72px]"} shrink-0 text-right whitespace-nowrap ${ok ? "text-fg" : "text-misses-fg"}`}>{label}</span>
+    <span className="flex h-[18px] items-center gap-2">
       <span className="relative h-1.5 shrink-0 rounded-xs bg-grid" style={{ width: track }}>
         <span className={`absolute inset-y-0 left-0 rounded-xs ${ok ? "bg-meets" : "bg-misses"}`} style={{ width: `${fill * 100}%` }} />
         <span className="absolute -inset-y-[3px] left-1/2 w-px bg-fg-muted" />
       </span>
+      <span className={`${slot} ${ok ? "text-fg" : "text-misses-fg"}`}>{label}</span>
     </span>
   );
 }
