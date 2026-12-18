@@ -18,7 +18,7 @@ import { useNarrow } from "./narrow";
  *  (its chart's width; dropped in a narrow pane) and the replays (their content's). The answer, the closest one and the
  *  readings take their content's width and share the rest, so nothing is cut and no column is left empty. */
 export const listColumns = (narrow: boolean): string =>
-  ["max-content", "minmax(max-content,1fr)", "minmax(max-content,1fr)", "repeat(4,minmax(max-content,0.8fr))", ...(narrow ? [] : ["184px"]), "max-content"].join(" ");
+  ["max-content", "minmax(max-content,1fr)", "minmax(max-content,1fr)", "repeat(4,minmax(max-content,0.8fr))", ...(narrow ? [] : ["176px"]), "max-content"].join(" ");
 
 /** A head row's cell, the first on the row's inset; RULE opens a group of them (the closest one, its line). */
 const CELL = "flex min-w-0 items-center px-2 whitespace-nowrap first:pl-0";
@@ -29,14 +29,13 @@ const ROW = "col-span-full grid grid-cols-subgrid";
 export function HeadColumns({ lines }: { lines: readonly HistoryLine[] }) {
   const narrow = useNarrow(), t = lines[0]?.targets;
   const same = !!t && lines.every((l) => l.targets?.annual_return === t.annual_return && l.targets?.max_drawdown === t.max_drawdown);
-  const ret = same ? `≥ ${pctTarget(t.annual_return)}` : "", dd = same ? `≤ ${pctTarget(t.max_drawdown)}` : "";
-  // A reading's head on two lines, the part over the measure and its target, so the column is as narrow as its values.
-  const reading = (part: string, measure: string, target: string, first: boolean) => <div key={part + measure} className={`${CELL} flex-col items-end justify-center leading-tight ${first ? RULE : ""}`}>
-    <span>{part}</span><span className="text-small font-normal text-fg-muted">{measure}{target && <span className="text-fg-faint"> {target}</span>}</span></div>;
+  const ret = same ? `≥${pctTarget(t.annual_return)}` : "", dd = same ? `≤${pctTarget(t.max_drawdown)}` : "";
+  const reading = (head: string, target: string, first: boolean) => <div key={head} className={`${CELL} gap-1.5 ${first ? RULE : ""}`}>
+    {head}{target && <span className="text-small font-normal text-fg-faint">{target}</span>}</div>;
   return (
     <div className={`${ROW} h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg`}>
-      <div className={CELL}>Line</div><div className={CELL}>Meets the targets?</div><div className={`${CELL} ${RULE}`}>Closest participant</div>
-      {reading("Veto", "return", ret, true)}{reading("Veto", "DD", dd, false)}{reading("Holdout", "return", ret, true)}{reading("Holdout", "DD", dd, false)}
+      <div className={CELL}>Line</div><div className={CELL}>Meets the targets?</div><div className={`${CELL} ${RULE}`}><Tip content="The closest participant: first by verdict, then by its gap to the targets"><span className="underline decoration-fg-ghost decoration-dotted underline-offset-4">Closest</span></Tip></div>
+      {reading("Veto ret", ret, true)}{reading("Veto DD", dd, false)}{reading("Holdout ret", ret, true)}{reading("Holdout DD", dd, false)}
       {!narrow && <div className={`${CELL} ${RULE}`}><Tip content="The closest participant's annual return in each segment, oldest first; the dashed line is the return target">
         <span className="underline decoration-fg-ghost decoration-dotted underline-offset-4">By segment</span></Tip></div>}
       <div className={`${CELL} justify-end`}>Replays</div>
@@ -49,17 +48,18 @@ const word = (r: HistoryRow): readonly [string, string] => (!r.summary ? ["No ve
   : r.summary.meets_targets === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
 const PART = { veto: "Veto", holdout: "Holdout" } as const;
 
-/** One of the closest participant's readings as a whole cell: green where it holds, amber where it is short, the value
- *  then its gap (or "holds") on the cell's right edge; "not read" where the part has no such reading. */
+/** One of the closest participant's readings, from the cell's left edge: its distance to the target leading in its
+ *  colour ("−23.4 pts" amber, a tick and "holds" green) over the value, muted ("at −3.4%"); where the part has no such
+ *  reading, what is missing over why. Two lines, like the answer and the closest one, so the column stays narrow. */
 function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: Part; kind: "return" | "DD"; first: boolean; why: string | null }) {
-  const slot = `${part}-${kind}`, edge = first ? RULE : "";
-  if (!r) return <div className={`${CELL} justify-end gap-2 ${edge}`}><Tip content={why ? `${PART[part]} ${kind} not read · ${why}` : null}><span data-part={`${slot}-value`} className="text-fg-ghost">not read</span></Tip>
-    <span data-part={`${slot}-gap`} aria-hidden className="w-10 shrink-0" /></div>;
-  const words = r.ok === null ? null : `${PART[part]} ${kind} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
+  const slot = `${part}-${kind}`, cell = `${CELL} flex-col items-start justify-center leading-tight tabular-nums ${first ? RULE : ""}`, name = kind === "return" ? "return" : "DD";
+  if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {name}</span>{why && <span className="text-small text-fg-faint">{why}</span>}</div>;
+  const words = r.ok === null ? null : `${PART[part]} ${name} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
   return (
-    <div className={`${CELL} justify-end gap-2 tabular-nums ${r.ok === null ? "" : r.ok ? "bg-meets/12" : "bg-misses/16"} ${edge}`}>
-      <Tip content={words}><span data-part={`${slot}-value`} className={r.ok === false ? "text-misses-fg" : "text-fg"}>{pctTo(r.value, 1)}</span></Tip>
-      <span data-part={`${slot}-gap`} aria-hidden className={`w-10 shrink-0 text-right text-small ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>{r.ok === null ? "" : r.ok ? "holds" : points(r.gap!)}</span>
+    <div className={cell}>
+      {r.ok !== null && <span data-part={`${slot}-lead`} aria-hidden className={`flex items-center gap-1 font-semibold ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>
+        {r.ok ? <><Icon name="check" size={12} />holds</> : `${points(r.gap!)} pts`}</span>}
+      <Tip content={words}><span data-part={`${slot}-value`} aria-hidden className={r.ok === null ? "text-fg" : "text-small text-fg-muted"}>{r.ok === null ? "" : "at "}{pctTo(r.value, 1)}</span></Tip>
       {words && <span className="sr-only">{words}</span>}
     </div>
   );
@@ -71,7 +71,7 @@ function PartCells({ row, line, part }: { row: HistoryRow; line: HistoryLine; pa
   if (!ret && !dd) {
     const u = unjudged(row, part);
     return <div className={`${CELL} col-span-2 ${RULE}`}>{u.word === "invalid" ? <Badge fail>{PART[part]} invalid · {causeWord(u.causes)}</Badge>
-      : <span className="text-fg-ghost">{PART[part]} {u.word === "not replayed yet" ? "not replayed" : u.word}</span>}</div>;
+      : <span className="text-fg-faint">{PART[part]} {u.word}</span>}</div>;
   }
   const why = partReading(row, line.targets, part).unread[0]?.why ?? null;  // it ran: only a short year says why one reading is missing
   return <><ReadingCell r={ret} part={part} kind="return" first why={why} /><ReadingCell r={dd} part={part} kind="DD" first={false} why={why} /></>;
@@ -101,12 +101,12 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           <span data-part="closest-verdict" className={`text-small ${tone}`}>{w}</span></div>
         <PartCells row={near} line={line} part="veto" />
         <PartCells row={near} line={line} part="holdout" />
-        {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} /></div>}
+        {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} width={152} /></div>}
       </> : <div className={`${CELL} ${RULE} ${narrow ? "col-span-5" : "col-span-6"}`}><span className="truncate text-fg-faint">{noClosest(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end gap-2`}>
-        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} slot="replayed-bar" />
+        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} width={48} slot="replayed-bar" />
           <Tip content={`${p.with_run} of ${p.segments} planned segments replayed`}><span data-part="replayed-count" className="w-14 shrink-0 text-right tabular-nums">{p.with_run}<span className="text-fg-faint">/{p.segments}</span></span></Tip>
-          <span data-part="replayed-invalid" className="flex w-20 shrink-0 justify-end">{p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-ghost">–</span>}</span></> : <span className="text-fg-ghost">–</span>}
+          <span data-part="replayed-invalid" className="flex w-[72px] shrink-0 justify-end">{p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-ghost">–</span>}</span></> : <span className="text-fg-ghost">–</span>}
       </div>
     </div>
   );
