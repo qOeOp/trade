@@ -285,14 +285,15 @@ class Staging:
     def _measure(self, made: Path, depth: int) -> None:
         """Count what a command made against the call's limits before any of it is copied, so a copy that would pass
         them is refused before it starts rather than half done."""
-        for entry in os.scandir(made):
-            if entry.is_dir(follow_symlinks=False):
-                if depth >= CALL_DEPTH:
-                    raise refuse("TOOL_FAILED", f"the command made more than {CALL_DEPTH} directory levels")
-                self._count(0, "--output")
-                self._measure(Path(entry.path), depth + 1)
-            else:
-                self._count(entry.stat(follow_symlinks=False).st_size, "--output")
+        with os.scandir(made) as entries:  # closed when a limit refuses midway
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if depth >= CALL_DEPTH:
+                        raise refuse("TOOL_FAILED", f"the command made more than {CALL_DEPTH} directory levels")
+                    self._count(0, "--output")
+                    self._measure(Path(entry.path), depth + 1)
+                else:
+                    self._count(entry.stat(follow_symlinks=False).st_size, "--output")
 
     def _copy_out(self, source: Path, parent: int, name: str) -> None:
         info = source.lstat()
