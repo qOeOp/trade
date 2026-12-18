@@ -89,7 +89,8 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
     for command in commands:
         if (command.noun, command.verb) not in (*READ_ONLY, *WRITES):
             continue
-        every = _verb_parser(parser, command.noun, command.verb)._actions
+        verb = _verb_parser(parser, command.noun, command.verb)
+        every = verb._actions
         writes = (command.noun, command.verb) in WRITES
         withheld = WITHHELD if writes else WITHHELD | PATHS
         actions = tuple(action for action in every if not isinstance(action, argparse._HelpAction)
@@ -98,7 +99,8 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         reads, changes, returns, refuses = command.contract
         tools[name] = Tool(name, command.noun, command.verb,
-                           f"{command.help}.\nreads: {reads}\nwrites: {changes}\nreturns: {returns}\nrefuses: {refuses}",
+                           f"{command.help}.\nreads: {reads}\nwrites: {changes}\nreturns: {returns}\nrefuses: {refuses}"
+                           + (f"\n{verb.epilog}" if verb.epilog else ""),
                            _schema(actions), actions, profiles, writes)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
@@ -220,7 +222,8 @@ class Staging:
                 if parent is None:
                     raise refuse("USAGE_ERROR", f"{option} {path} is not in the workspace", missing=(option,))
                 self._copy_in(parent, parts[-1], staged, option, path)
-        for spelling in {str(home), os.path.realpath(home)}:  # temporary_path names the resolved path
+        # temporary_path names the resolved path; the longer spelling goes first, as on macOS /tmp/x is the tail of /private/tmp/x
+        for spelling in sorted({str(home), os.path.realpath(home)}, key=len, reverse=True):
             self.renames.append((spelling, str(Path(path).parent)))
         return str(staged)
 
