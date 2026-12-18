@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 import math
 import os
@@ -252,6 +252,33 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(every), (None, None, ["veto 2020", "control", "holdout", "targets"]))
         self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, targets=None)),
                          (None, None, ["targets"]))
+
+
+class ReadingTests(unittest.TestCase):
+    def test_a_holdout_reads_year_by_year_from_its_daily_returns(self):
+        start = datetime(2024, 10, 1)
+        day = lambda n: report_history.clock.moment_ns(start + timedelta(days=n))
+        # A year that doubles and falls 10% from its peak, then 30 days of a 1% daily loss.
+        returns = [(day(0), 1.0), (day(1), -0.1), *((day(n), 0.0) for n in range(2, 365)),
+                   *((day(365 + n), -0.01) for n in range(30))]
+        first, second = report_history._years(returns, start)
+        self.assertEqual((first["label"], first["days"], second["label"], second["days"]), ("2024-10", 365, "2025-10", 30))
+        self.assertAlmostEqual(first["annual_return"], 0.8)
+        self.assertAlmostEqual(first["close_drawdown"], 0.1)
+        self.assertAlmostEqual(second["close_drawdown"], 1 - 0.99 ** 30)
+        self.assertAlmostEqual(second["annual_return"], (0.99 ** 30) ** (365 / 30) - 1)
+        self.assertEqual(report_history._years([], start), [])
+
+    def test_an_invalid_run_names_each_cause_once_without_the_audit_exit(self):
+        reasons = [{"code": "AUDIT_EXIT_NONZERO", "locator": "audit"},
+                   {"code": "AUDIT_FINDINGS", "locator": "UNPROTECTED_POSITION: IPUSDT held"},
+                   {"code": "AUDIT_FINDINGS", "locator": "UNPROTECTED_POSITION: ENAUSDT held"},
+                   {"code": "AUDIT_FINDINGS", "locator": "FILL_ABOVE_BAR_VOLUME: order filled"},
+                   {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT"},
+                   {"code": "STAGE_MEMORY_LIMIT", "locator": "stage"}]
+        self.assertEqual(report_history._causes(json.dumps(reasons)), ["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME",
+                                                                       "WARMUP_INSUFFICIENT", "STAGE_MEMORY_LIMIT"])
+        self.assertEqual(report_history._causes(None), [])
 
 
 class UnfalsifiedTests(unittest.TestCase):

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { MISSING, pct, plural } from "../../lib/format";
 import type { HistoryLine } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
+import { verdictCounts } from "../../model/historyReading";
 import { Tip } from "../../ui/Tip";
 
 /** What a line's `holdout_prior_trials` says in words: the holdout's earlier searches in this ledger, which the holdout
@@ -47,13 +48,17 @@ function Field({ label, width, tip, children }: { label: string; width: string; 
  *  columns on a phone. The cell spans the whole table, so the strip is held to the visible width and sticks to the left:
  *  it wraps in view and stays there when the table scrolls sideways. The visible width is the scroll pane's (`100cqw`), not the window's, so a tool window beside it does not cut it. */
 export function LineHeader({ line, colSpan, hidden }: { line: HistoryLine; colSpan: number; hidden: { edge: number; cause: number } }) {
-  const t = line.targets, left = line.without_economic_evidence ?? [];
+  const t = line.targets, left = line.without_economic_evidence ?? [], counts = verdictCounts(line), p = line.progress;
   return (
     <tr className="bg-island-alt">
       <th colSpan={colSpan} className="sticky left-0 px-0 py-1.5 text-left font-normal">
         <div className="sticky left-0 flex max-w-[100cqw] flex-wrap gap-x-6 gap-y-1.5 px-2">
           <Field label={line.closed ? "Closed" : "Closing"} width="w-full md:w-auto md:min-w-44"
             tip={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : undefined}><span className="font-mono font-semibold">{line.line}</span></Field>
+          <Field label="Verdicts" width="w-full md:w-auto" tip="Each participant's combined verdict on the veto years and the holdout">
+            <span className="text-meets-fg">{counts.meets} meet</span> · <span className="text-misses-fg">{counts.misses} miss</span> · <span className="text-fg-muted">{counts.undecided} undecided</span></Field>
+          {p && <Field label="Replayed" width="w-full md:w-auto" tip="Planned segments with something to trade that have a run; a segment under way or interrupted has none yet">
+            {p.with_run} of {p.segments} segments{p.invalid ? ` · ${plural(p.invalid, "invalid")}` : ""}</Field>}
           <Field label="Participants" width="w-[calc(50%-0.75rem)] md:w-24">{line.participants}</Field>
           <Field label="Research trials" width="w-[calc(50%-0.75rem)] md:w-24">{line.research_trials}</Field>
           <Field label="Holdout searches" width="w-[calc(50%-0.75rem)] md:w-40" tip={<PriorTip line={line} />}>

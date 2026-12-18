@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const h = await namespace("model/history.ts", { sources: ["model/heat"], packages: [] });
+const h = await namespace("model/history.ts", { sources: ["model/heat", "model/historyReading", "lib/format", "lib/time"], packages: [] });
+const hr = await namespace("model/historyReading.ts", { sources: ["lib/format", "lib/time"], packages: [] });
 const cell = (kind, label, annual = 0.1, dd = 0.1, extra = {}) => ({ trial_id: 1, kind, label, trade_start: "", trade_end: "", status: "passed",
   whole_year: kind === "veto", short: false, measures: { annual_return: annual, mark_max_drawdown: dd, sharpe_365: 1, cycles: 3, plan_win_rate: 0.5 }, ...extra });
 // A summary as report/history.py's _summary gives it: a decided verdict on the veto years and the holdout.
@@ -172,4 +173,28 @@ test("a cell's colour follows the measure shown; the headers that order the rows
   assert.equal(h.headerOrder("holdout", "annual_return"), "holdout_return");
   assert.deepEqual(["development", "Median", "Meeting", "2021", "Verdict"].map((c) => h.headerOrder(c, "sharpe_365")),
     ["development", "median", "meeting", null, null]);
+});
+
+test("an invalid cell names its cause; a decided miss says where it falls short; rows sort closest to the targets first", () => {
+  assert.deepEqual([undefined, [], ["UNPROTECTED_POSITION"], ["FILL_ABOVE_BAR_VOLUME", "UNPROTECTED_POSITION"], ["NEW_CODE"]].map(hr.causeWord),
+                   ["Invalid", "Invalid", "No stop", "Fill > volume +1", "NEW_CODE"]);
+  const targets = { max_drawdown: 0.15, annual_return: 0.2 };
+  const ddOnly = row(1, [], { meets_targets: true }, { annual_return: 0.21, mark_max_drawdown: 0.19, meets_targets: false });
+  const both = row(2, [], { meets_targets: false, median_annual_return: 0.05, worst_mark_max_drawdown: 0.1 }, { annual_return: 0.14, mark_max_drawdown: 0.19, meets_targets: false });
+  assert.deepEqual(hr.shortfalls(ddOnly, targets), ["Holdout DD 19.00% > 15.00%"]);
+  assert.deepEqual(hr.shortfalls(both, targets), ["Veto return 5.00% < 20.00%", "Holdout return 14.00% < 20.00%", "Holdout DD 19.00% > 15.00%"]);
+  assert.deepEqual(hr.shortfalls({ ...ddOnly, summary: { ...ddOnly.summary, meets_targets: null } }, targets), ["Holdout DD 19.00% > 15.00%"], "a part judged short shows while the verdict waits");
+  assert.deepEqual(hr.shortfalls(row(5, [], { meets_targets: true }, { meets_targets: null, annual_return: 0.1, mark_max_drawdown: 0.3 }), targets), [], "an unjudged part names nothing");
+  const far = row(3, [], {}, { annual_return: -0.1, mark_max_drawdown: 0.4 }), none = { ...row(4, []), summary: null };
+  assert.deepEqual(h.ordered([far, none, both, ddOnly], "closest", targets).map((r) => r.run), [1, 2, 3, 4], "nearest first, no reading last");
+});
+
+test("the holdout's years get their own columns, the verdicts are counted, and the year tiles read the command's years", () => {
+  const years = [{ label: "2024-10", days: 365, annual_return: 0.5, close_drawdown: 0.09 }, { label: "2025-10", days: 365, annual_return: -0.05, close_drawdown: 0.16 }];
+  const a = line([row(1, [cell("holdout", "holdout", 0.2, 0.19, { years })], {}, {}, { meets_targets: true }), row(2, [cell("holdout", "holdout")]), { ...row(3, []), summary: null }]);
+  assert.deepEqual(h.columns([a]).map((c) => c.id), ["development", "holdout", "holdout-1", "holdout-2", "forward"]);
+  assert.deepEqual(h.columns([line([row(2, [cell("holdout", "holdout")])])]).map((c) => c.id), ["development", "holdout", "forward"], "no years, no year columns");
+  assert.equal(hr.holdoutYear(a.rows[0], 1).annual_return, -0.05);
+  assert.equal(hr.holdoutYear(a.rows[1], 0), null);
+  assert.deepEqual(hr.verdictCounts(a), { meets: 1, misses: 1, undecided: 1 });
 });

@@ -18,7 +18,12 @@ export type HistoryCell = {
   /** The segment's other history trials (one replayed again after an invalid run, or run before the test moved to `image`), kept in the
    *  ledger; absent on the development cell. */
   superseded?: number[];
+  /** An invalid run's causes: audit finding kinds (UNPROTECTED_POSITION, FILL_ABOVE_BAR_VOLUME), refusal codes. */
+  causes?: string[];
+  /** The holdout's years from its start, each annualised with its daily-close drawdown: they decide nothing. */
+  years?: HoldoutYear[];
 };
+export type HoldoutYear = { label: string; days: number; annual_return: number | null; close_drawdown: number | null };
 export type HistorySummary = {
   veto: { whole_years: number; profitable_years: number; median_annual_return: number | null; worst_annual_return: number | null;
           worst_mark_max_drawdown: number | null; years_meeting_targets: number | null; meets_targets: boolean | null;
@@ -41,6 +46,8 @@ export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
   targets: { max_drawdown: number | null; annual_return: number | null } | null;
   participants: number; research_trials: number;
+  /** The planned segments with something to trade, how many have a run, and how many of those are invalid. */
+  progress?: { segments: number; with_run: number; invalid: number };
   /** The corrected runtime image the whole test moved to (`line history --runtime`); null while each run replays on its own. */
   image?: string | null;
   discount?: { trials: number; trials_with_prior?: number | null; holdouts_with_returns: number; daily_sharpe_variance: number | null };
