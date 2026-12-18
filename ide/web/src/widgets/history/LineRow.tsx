@@ -115,8 +115,9 @@ function Body({ line, cols, near, prefix, groups, metric, shortDays, picked, hid
         <span className="shrink-0">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
         <Tip content={<PriorTip line={line} />}><span className="shrink-0 underline decoration-fg-ghost decoration-dotted underline-offset-4">{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>
         <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="shrink-0">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip>
+        {near && hiddenWords(hidden) && <Tip content={hiddenWords(hidden)}><span className="shrink-0">· {hidden.meets + hidden.misses + hidden.undecided} hidden</span></Tip>}
       </div>
-      <div className="px-4"><LineTable line={line} cols={cols} groups={groups} prefix={prefix} near={near} metric={metric} shortDays={shortDays} picked={picked} hidden={hidden} /></div>
+      <div className="px-4"><LineTable line={line} cols={cols} groups={groups} prefix={prefix} near={near} metric={metric} shortDays={shortDays} picked={picked} /></div>
       {summary && <LineSummary text={summary} />}
     </div>
   );

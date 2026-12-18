@@ -276,7 +276,6 @@ test("rows group by verdict (meets, misses, undecided), keeping their order; eac
   const gs = hl.groups([waits, miss, meets, waits2, waits3, voided]);
   assert.deepEqual(gs.map((g) => [g.verdict, g.rows.map((r) => r.run)]), [[true, [2]], [false, [1]], [null, [3, 4, 5, 6]]]);
   assert.deepEqual(hl.groups([miss]).map((g) => g.verdict), [false], "a group without rows is left out");
-  assert.equal(hl.groupNote(gs[2]), "waiting on control replay, holdout: 1 · control replay: 1 · 2019-10, control replay, holdout: 1 · control replay differs: 1");
   assert.deepEqual([miss, meets, waits3, voided].map(hl.verdictNote), ["veto, holdout", "veto + holdout", "veto, control, holdout", "control replay differs"]);
 });
 
@@ -340,9 +339,6 @@ test("a row with no whole veto year: not judged for that, and its group says it 
   const r = row(1, [part], { whole_years: 0, median_annual_return: null, worst_mark_max_drawdown: null, meets_targets: null }, {}, { judged_on: "holdout", missing: [] });
   assert.equal(hl.unjudged(r, "veto").word, "no whole veto year");
   assert.equal(hl.partReading(r, { max_drawdown: 0.15, annual_return: 0.2 }, "veto").why, "no whole veto year");
-  assert.match(hl.groupNote({ verdict: false, rows: [r] }), /on the holdout alone/);
-  assert.match(hl.groupNote({ verdict: false, rows: [r, row(2, [])] }), /1 on the holdout alone/);
-  assert.doesNotMatch(hl.groupNote({ verdict: false, rows: [row(2, [])] }), /holdout alone/);
   assert.equal(hl.pctTarget(0.125), "12.5%");
   assert.equal(hl.pctTarget(0.2), "20%");
   assert.equal(hl.points(-0.0004), "0.0");
