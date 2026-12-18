@@ -51,10 +51,11 @@ const word = (r: HistoryRow): readonly [string, string] => (!r.summary ? ["No ve
 function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string; hidden: Hidden; open: boolean; toggle: () => void }) {
   const { template, narrow } = useGrid(cols), c = verdictCounts(line), a = lineAnswer(line), t = line.targets, p = line.progress;
   const b = near ? binding(near) : { ret: null, dd: null }, [w, tone] = near ? word(near) : ["", ""];
-  const reading = (x: { part: Part; value: number } | null, kind: "return" | "DD", target: number | null | undefined) =>
-    <div className={CELL}>{x ? <><TargetMeter value={x.value} target={target} kind={kind} />
-      {target != null && !meter(x.value, target, kind).ok && <span className="text-small text-misses-fg/85 tabular-nums">{points(x.value - target)}</span>}
-      <span className="text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}</div>;
+  // Each part of a meter in a slot of its own, so the reading's end, the track, the gap and the part line up down the rows.
+  const reading = (x: { part: Part; value: number } | null, kind: "return" | "DD", target: number | null | undefined, slot: string) =>
+    <div className={`${CELL} gap-1.5`}>{x ? <><TargetMeter value={x.value} target={target} kind={kind} slot={slot} />
+      <span data-part={`${slot}-gap`} className="w-9 shrink-0 text-right text-small text-misses-fg/85 tabular-nums">{target != null && !meter(x.value, target, kind).ok ? points(x.value - target) : ""}</span>
+      <span data-part={`${slot}-part`} className="min-w-0 truncate text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}</div>;
   return (
     <div role="button" {...activates(toggle)} aria-expanded={open} className={`grid h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}
          style={{ gridTemplateColumns: template }}>
@@ -64,20 +65,21 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           <span className="truncate text-ui font-semibold">{line.line}</span></Tip>
         <Badge>{line.closed ? "Closed" : "Closing"}</Badge>
       </div>
-      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-2 whitespace-nowrap"><span className={`truncate font-semibold ${TONE[a.tone]}`}>{a.text}</span>
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-2 whitespace-nowrap"><span className={`min-w-0 flex-1 truncate font-semibold ${TONE[a.tone]}`}>{a.text}</span>
         <Tip content={`${a.text}: ${c.meets} meet · ${c.misses} ${c.misses === 1 ? "miss" : "misses"} · ${c.undecided} undecided`}>
-          <span className="shrink-0 text-small tabular-nums"><span className="text-meets-fg">{c.meets}</span><span className="text-fg-faint">·</span><span className="text-misses-fg">{c.misses}</span><span className="text-fg-faint">·</span><span className="text-fg-muted">{c.undecided}</span></span></Tip></div>
+          <span data-part="answer-counts" className="w-11 shrink-0 text-right text-small tabular-nums"><span className="text-meets-fg">{c.meets}</span><span className="text-fg-faint">·</span><span className="text-misses-fg">{c.misses}</span><span className="text-fg-faint">·</span><span className="text-fg-muted">{c.undecided}</span></span></Tip></div>
       {near ? <>
-        <div className={`${CELL} ${RULE}`}><Tip content={near.candidate ?? near.source_sha256}><span className="truncate font-medium text-fg">{shortName(near, prefix)}</span></Tip><span className={`shrink-0 ${tone}`}>{w}</span></div>
-        {reading(b.ret, "return", t?.annual_return)}
-        {reading(b.dd, "DD", t?.max_drawdown)}
+        <div className={`${CELL} ${RULE}`}><Tip content={near.candidate ?? near.source_sha256}><span className="min-w-0 flex-1 truncate font-medium text-fg">{shortName(near, prefix)}</span></Tip>
+          <span data-part="closest-verdict" className={`w-[72px] shrink-0 ${tone}`}>{w}</span></div>
+        {reading(b.ret, "return", t?.annual_return, "lowest")}
+        {reading(b.dd, "DD", t?.max_drawdown, "deepest")}
         {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} /></div>}
       </> : <div className={`${CELL} ${RULE}`} style={{ gridColumn: narrow ? "3 / span 3" : "3 / span 4" }}>
         <span className="truncate text-fg-faint">{noClosest(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end`}>
-        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} />
-          <Tip content={`${p.with_run} of ${p.segments} planned segments replayed`}><span className="tabular-nums">{p.with_run}<span className="text-fg-faint">/{p.segments}</span></span></Tip>
-          {p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-faint">none invalid</span>}</> : <span className="text-fg-ghost">–</span>}
+        {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} slot="replayed-bar" />
+          <Tip content={`${p.with_run} of ${p.segments} planned segments replayed`}><span data-part="replayed-count" className="w-14 shrink-0 text-right tabular-nums">{p.with_run}<span className="text-fg-faint">/{p.segments}</span></span></Tip>
+          <span data-part="replayed-invalid" className="flex w-20 shrink-0 justify-end">{p.invalid ? <Badge fail>{p.invalid} invalid</Badge> : <span className="text-fg-ghost">–</span>}</span></> : <span className="text-fg-ghost">–</span>}
       </div>
     </div>
   );

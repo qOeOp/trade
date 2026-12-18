@@ -7,13 +7,13 @@ import { meter, pctTo } from "../model/historyLine";
 /** A target meter on one line: the reading right-aligned in tabular figures, then a 4px track with rounded ends whose
  *  middle is the target, a 1px hairline 8px tall, filled in the meets colour when the target holds and in the misses
  *  colour when it is short. A return must pass the middle; a drawdown must stop short of it. */
-export function TargetMeter({ value, target, kind, track = 32 }: { value: number; target: number | null | undefined; kind: "return" | "DD"; track?: number }) {
-  if (target == null) return <span className="w-10 shrink-0 text-right">{pctTo(value, 1)}</span>;
+export function TargetMeter({ value, target, kind, track = 32, slot }: { value: number; target: number | null | undefined; kind: "return" | "DD"; track?: number; slot?: string }) {
+  if (target == null) return <span data-part={slot && `${slot}-value`} className="w-11 shrink-0 text-right">{pctTo(value, 1)}</span>;
   const { fill, ok } = meter(value, target, kind), w = fill > 0 ? Math.max(4, Math.round(fill * track)) : 0, mid = Math.floor(track / 2);
   return (
     <span className="flex h-5 shrink-0 items-center gap-1">
-      <span className={`w-10 shrink-0 text-right tabular-nums ${ok ? "text-fg" : "text-misses-fg"}`}>{pctTo(value, 1)}</span>
-      <svg width={track} height={8} viewBox={`0 0 ${track} 8`} aria-hidden className="block shrink-0">
+      <span data-part={slot && `${slot}-value`} className={`w-11 shrink-0 text-right tabular-nums ${ok ? "text-fg" : "text-misses-fg"}`}>{pctTo(value, 1)}</span>
+      <svg data-part={slot && `${slot}-track`} width={track} height={8} viewBox={`0 0 ${track} 8`} aria-hidden className="block shrink-0">
         <rect x={0} y={2} width={track} height={4} rx={2} className="fill-grid" />
         {w > 0 && <rect x={0} y={2} width={w} height={4} rx={2} className={ok ? "fill-meets" : "fill-misses"} />}
         <rect x={mid} y={0} width={1} height={8} className="fill-fg-muted" shapeRendering="crispEdges" />
@@ -60,10 +60,10 @@ export function SegmentLine({ values, target, width = 160, height = 24 }: { valu
 
 /** A line's planned segments as one 4px bar with rounded ends: those replayed and valid, a 1px gap, those invalid, then
  *  the rest not run yet. */
-export function ReplayBar({ valid, invalid, total, width = 64 }: { valid: number; invalid: number; total: number; width?: number }) {
+export function ReplayBar({ valid, invalid, total, width = 64, slot }: { valid: number; invalid: number; total: number; width?: number; slot?: string }) {
   const part = (n: number) => ({ flex: `0 0 ${(n / Math.max(1, total)) * width}px` });
   return (
-    <span className="flex h-1 shrink-0 gap-px overflow-hidden rounded-full" style={{ width }} aria-hidden>
+    <span data-part={slot} className="flex h-1 shrink-0 gap-px overflow-hidden rounded-full" style={{ width }} aria-hidden>
       {valid > 0 && <span className="bg-fg-muted" style={part(valid)} />}
       {invalid > 0 && <span className="bg-fail" style={part(invalid)} />}
       <span className="flex-1 bg-grid" />

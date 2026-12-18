@@ -36,7 +36,7 @@ export function VerdictCell({ row, line }: { row: HistoryRow; line: HistoryLine 
   const note = s?.meets_targets === null ? "" : verdictNote(row);
   return (
     <td className="px-2">
-      <Tip content={why}><span className={ONE}><span className={`font-medium ${tone}`}>{word}</span>{note && <span className="text-fg-faint"> · {note}</span>}</span></Tip>
+      <Tip content={why}><span className="flex min-w-0"><span data-part="verdict-word" className={`w-[72px] shrink-0 font-medium ${tone}`}>{word}</span>{note && <span className="min-w-0 truncate text-fg-faint">· {note}</span>}</span></Tip>
     </td>
   );
 }
@@ -46,8 +46,9 @@ export function VerdictCell({ row, line }: { row: HistoryRow; line: HistoryLine 
 function Reading({ value, target, kind }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD" }) {
   if (value == null) return <span className={`${ONE} text-fg-ghost`}>{MISSING}</span>;
   const ok = target == null || meter(value, target, kind).ok;
-  return <span className={`${ONE} tabular-nums`}><span className={ok ? "text-fg" : "text-misses-fg"}>{pctTo(value, 1)}</span>
-    {!ok && target != null && <span className="ml-1.5 text-small text-misses-fg/85">{points(value - target)}</span>}</span>;
+  // The reading over its gap, both on the column's right edge, so neither crowds the other out.
+  return <span className="flex flex-col items-end tabular-nums leading-tight"><span data-part={`${kind}-value`} className={ok ? "text-fg" : "text-misses-fg"}>{pctTo(value, 1)}</span>
+    {!ok && target != null && <span data-part={`${kind}-gap`} className="text-small text-misses-fg/85">{points(value - target)}</span>}</span>;
 }
 
 /** A part not judged, on one line: an invalid run and its cause in the fail colour, or why in faint words. */
@@ -74,8 +75,8 @@ export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine })
       : <td colSpan={2} className={td(z, true)}><Tip content={years.length ? `${tip} (${years.join(", ")})` : tip}><span className="block"><NotJudged row={row} part="veto" /></span></Tip></td>}
     <td className={td(z, false, "text-right tabular-nums")}>
       <Tip content={`Whole veto years ${v.whole_years} · profitable ${v.profitable_years} · meeting both targets ${v.years_meeting_targets ?? MISSING}; the worst whole year's annual return ${pctTo(v.worst_annual_return, 1)}`}>
-        <span className={ONE}>{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}
-          <span className={`ml-2 ${t && v.worst_annual_return != null && v.worst_annual_return < (t.annual_return ?? -Infinity) ? "text-misses-fg/85" : "text-fg-muted"}`}>{pctTo(v.worst_annual_return, 1)}</span></span></Tip></td>
+        <span className="flex justify-end"><span data-part="years-counts" className="shrink-0">{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}</span>
+          <span data-part="years-worst" className={`ml-1.5 w-12 shrink-0 text-right ${t && v.worst_annual_return != null && v.worst_annual_return < (t.annual_return ?? -Infinity) ? "text-misses-fg/85" : "text-fg-muted"}`}>{pctTo(v.worst_annual_return, 1)}</span></span></Tip></td>
   </>;
 }
 
