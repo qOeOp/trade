@@ -102,6 +102,16 @@ class ArgvTests(unittest.TestCase):
             for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "ledger", "market"):
                 self.assertNotIn(withheld, properties, name)
 
+    def test_the_service_names_the_profiles_on_the_commands_that_take_them(self) -> None:
+        service = {"--ledger": "/run/research.json", "--market": "/run/market.json"}
+        self.assertEqual(tools.argv(registry()["market_state"], {}, service),
+                         ["market", "state", "--market=/run/market.json"])
+        self.assertEqual(tools.argv(registry()["candidate_list"], {}, service),
+                         ["candidate", "list", "--ledger=/run/research.json"])
+        self.assertEqual(tools.argv(registry()["research_history"], {"line": "a"}, service),
+                         ["research", "history", "--ledger=/run/research.json", "--market=/run/market.json",
+                          "--line=a"])
+
     def test_an_argument_outside_the_schema_is_a_usage_refusal(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             answer, error = tools.call(registry()["candidate_list"], {"not_an_option": 1}, Path(workspace))

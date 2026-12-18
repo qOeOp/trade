@@ -99,6 +99,8 @@ services:
       # The DoltHub key, needed to bootstrap and to publish; nothing else sees it. Writable because a first start
       # makes one when this directory is empty; a directory holding anything (a `dolt login` ~/.dolt) is not written.
       - ${TRADE_DOLTHUB:-${TRADE_DATA}/dolthub}:/run/dolthub/.dolt
+    # research: the network it shares with mcp alone, so ide and paper never reach mcp.
+    networks: [default, research]
     healthcheck:
       test: ["CMD", "python", "-m", "cli.main", "ledger", "service", "check"]
       interval: 30s
@@ -109,6 +111,35 @@ services:
       # first passing check ends the period, so a later start is healthy within seconds.
       start_period: 6h
       start_interval: 10s
+
+  # The MCP service of the research tools (mcp_service/, docs/plans/product-distribution-20261208.zh.md §5): an
+  # Agent's entry container reaches it on the mcp network, which nothing else joins, and it reaches ledger on research,
+  # which only the two share; ide, paper and market-import reach neither. It has no authentication of its own, so it
+  # answers only the Host name mcp. Off unless its profile is named (`--profile mcp`): the read-only tools for now, with
+  # the readers' service file, as ide; a large result is written to TRADE_DATA/workspace, which must exist (README.md).
+  mcp:
+    <<: *product
+    profiles: [mcp]
+    command: ["python", "-m", "mcp_service", "--host=0.0.0.0", "--port=13340", "--allowed-host=mcp",
+              "--workspace=${TRADE_DATA}/workspace", "--ledger=/run/trade/ledgers/research.json",
+              "--market=/run/trade/ledgers/market.json"]
+    environment:
+      TRADE_DOLT_HOST: ledger
+      TRADE_LEDGER_HOME: /run/trade/ledgers
+      HOME: /tmp
+    configs:
+      - source: mcp-research
+        target: /run/trade/ledgers/research.json
+      - source: market
+        target: /run/trade/ledgers/market.json
+    volumes:
+      - trade-ledger-readers:/run/trade/ledger-readers:ro
+      - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
+      - ${TRADE_DATA}/workspace:${TRADE_DATA}/workspace
+    networks: [mcp, research]
+    depends_on:
+      ledger:
+        condition: service_healthy
 
   # The unattended import of Binance data (market/README.md, "Unattended upkeep"): bars of every eligible contract
   # (or of --bar-symbols) daily,
@@ -215,11 +246,20 @@ services:
 networks:
   docker-api:
     internal: true
+  # The Agents' entry containers join this one to reach mcp (§4.2); nothing in this file but mcp does.
+  mcp:
+    internal: true
+  research:
+    internal: true
 
-# The IDE's read-only ledger profile (kind null: never publishes) and the one market profile of the IDE, market-import
-# and paper. The readers' mounts are read-only.
+# The IDE's and mcp's read-only ledger profiles (kind null: never publishes) and the one market profile of the IDE,
+# mcp, market-import and paper. The readers' mounts are read-only.
 configs:
   ide-research:
+    content: |
+      {"name": "research", "holds": "research", "kind": null, "database": "research",
+       "service": "/run/trade/ledger-readers"}
+  mcp-research:
     content: |
       {"name": "research", "holds": "research", "kind": null, "database": "research",
        "service": "/run/trade/ledger-readers"}
