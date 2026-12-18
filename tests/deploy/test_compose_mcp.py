@@ -64,5 +64,18 @@ class McpServiceTests(unittest.TestCase):
         self.assertIn({"type": "volume", "source": "trade-ledger-researchers", "target": "/var/lib/trade-researchers",
                        "volume": {}}, ledger["volumes"])
 
+    def test_ledger_can_fill_every_service_file_volume(self) -> None:
+        """A named volume takes its first owner and mode from the image's directory: ledger runs as the host user,
+        so each volume it writes a service file into is a directory the service image makes world-writable."""
+        ledger = self.config("mcp")["services"]["ledger"]
+        targets = sorted(volume["target"] for volume in ledger["volumes"]
+                         if volume["type"] == "volume" and volume["target"].startswith("/var/lib/"))
+        self.assertIn("/var/lib/trade-researchers", targets)
+        dockerfile = (DEPLOY / "Dockerfile").read_text(encoding="utf-8")
+        service = dockerfile[dockerfile.index(" AS service\n"):dockerfile.index(" AS ide\n")]
+        chmod = next(line for line in service.replace("\\\n", " ").splitlines() if "chmod 1777" in line)
+        for target in targets:
+            self.assertIn(target, chmod.split("chmod 1777", 1)[1].split(), target)
+
 if __name__ == "__main__":
     unittest.main()

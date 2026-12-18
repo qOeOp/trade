@@ -39,11 +39,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(found, {*tools.READ_ONLY, *tools.WRITES})
         self.assertEqual({(tool.noun, tool.verb) for tool in registry().values() if tool.writes}, set(tools.WRITES))
 
-    def test_no_write_needs_docker_or_origin_main(self) -> None:
-        # registration and replay check the checkout against origin/main; source review resolves a runtime image
-        for later in (("registration", "add"), ("replay", "run"), ("replay", "precheck"), ("source", "review"),
-                      ("line", "history"), ("market", "import")):
-            self.assertNotIn(later, tools.WRITES)
+    def test_a_read_only_tool_takes_no_path(self) -> None:
+        for tool in registry().values():
+            if not tool.writes:
+                for action in tool.actions:
+                    self.assertFalse(tools.PATHS.intersection(action.option_strings), (tool.name, action.dest))
+        self.assertNotIn("output", registry()["market_bars"].schema["properties"])
 
     def test_a_tool_takes_no_withheld_option(self) -> None:
         for tool in registry().values():
@@ -174,12 +175,74 @@ class WorkspacePathTests(unittest.TestCase):
                 if tools.PATHS.intersection(action.option_strings):
                     self.assertIn("in the workspace", tool.schema["properties"][action.dest]["description"])
 
-    def test_a_command_makes_its_temporary_paths_in_the_workspace(self) -> None:
+    def test_a_write_makes_its_temporary_paths_in_the_workspace(self) -> None:
         script = "import json, tempfile; print(json.dumps({'tmp': tempfile.gettempdir()}))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
-            answer, error = tools.call(registry()["candidate_list"], {}, self.workspace)
-        self.assertFalse(error)
-        self.assertEqual(Path(answer["tmp"]).resolve(), self.workspace)
+            answer, error = tools.call(registry()["line_targets"], {"max_drawdown": "1", "annual_return": "1"},
+                                       self.workspace)
+            self.assertFalse(error)
+            self.assertEqual(Path(answer["tmp"]).resolve(), self.workspace)
+            answer, _ = tools.call(registry()["candidate_list"], {}, self.workspace)
+            self.assertNotEqual(Path(answer["tmp"]).resolve(), self.workspace, "a read changes no workspace file")
+
+    def stage(self, value: str) -> Path:
+        staging = self.root / "staging"
+        staging.mkdir(exist_ok=True)
+        line = tools.argv(registry()["judgment_add"], {"kind": "x", "line": "a", "based_on": "b", "body": value},
+                          None, self.workspace, staging)
+        staged = Path(next(item for item in line if item.startswith("--body=")).removeprefix("--body="))
+        self.assertTrue(staged.is_relative_to(staging), staged)
+        return staged
+
+    def test_a_command_reads_a_copy_of_its_input_outside_the_workspace(self) -> None:
+        (self.workspace / "d").mkdir()
+        (self.workspace / "d" / "body.md").write_text("a judgment\n")
+        staged = self.stage("d/body.md")
+        self.assertEqual(staged.name, "body.md")
+        self.assertEqual(staged.read_text(), "a judgment\n")
+
+    def test_a_link_swapped_in_after_the_check_is_not_followed(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "service.json").write_text("the writer's password")
+        (self.workspace / "d").mkdir()
+        (self.workspace / "d" / "service.json").write_text("mine")
+        checked = tools._in_workspace("d/service.json", self.workspace, registry()["judgment_add"].actions[0])
+        (self.workspace / "d" / "service.json").unlink()
+        (self.workspace / "d").rmdir()
+        (self.workspace / "d").symlink_to(outside)  # the Agent's swap, between the check and the read
+        action = next(action for action in registry()["judgment_add"].actions if action.dest == "body")
+        with self.assertRaises(tools.Refusal) as refused:
+            tools._copy_in(checked, self.workspace, self.root, action)
+        self.assertEqual(refused.exception.code, "USAGE_ERROR")
+        (self.workspace / "d").unlink()
+        (self.workspace / "e").mkdir()
+        (self.workspace / "e" / "body.md").symlink_to(outside / "service.json")
+        checked = str(self.workspace / "e" / "body.md")  # as if the file itself was swapped for a link
+        with self.assertRaises(tools.Refusal):
+            tools._copy_in(checked, self.workspace, self.root, action)
+
+    def test_an_input_that_is_no_regular_file_is_refused_without_waiting(self) -> None:
+        os.mkfifo(self.workspace / "pipe")
+        (self.workspace / "dir").mkdir()
+        for value in ("pipe", "dir", "missing.md"):
+            with self.assertRaises(tools.Refusal, msg=value):
+                self.stage(value)
+
+    def test_an_input_over_the_limit_is_refused(self) -> None:
+        (self.workspace / "big.md").write_bytes(b"x" * 11)
+        with patch.object(tools, "INPUT_BYTES", 10), self.assertRaises(tools.Refusal):
+            self.stage("big.md")
+
+    def test_a_call_removes_its_copies(self) -> None:
+        (self.workspace / "s.md").write_text("summary")
+        script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "s.md"}, self.workspace)
+        self.assertFalse(error, answer)
+        staged = Path(next(item for item in answer["argv"] if item.startswith("--summary=")).removeprefix("--summary="))
+        self.assertFalse(staged.is_relative_to(self.workspace), staged)
+        self.assertFalse(staged.exists(), "the copy outlived the call")
 
 
 class CallTests(unittest.TestCase):

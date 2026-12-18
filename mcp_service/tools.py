@@ -6,10 +6,12 @@ the command line in its own process and returns its JSON: the result on success,
 missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
 tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context.
 
-The WRITES tools write the research ledger with the service's own profile. A file or directory they read or make is
-named by a PATHS option, which must lie in the workspace (a relative path is taken from it); every command runs with
-the workspace as its TMPDIR, so a new working copy a command makes "under the temporary root" is made there, where the
-Agent reads it.
+The WRITES tools write the research ledger with the service's own profile. A file they read or a path they make is
+named by a PATHS option, which must lie in the workspace (a relative path is taken from it). A file a command reads is
+copied first, through the workspace with no link followed, into a directory of the service's own, and the command
+reads the copy: the Agent shares the workspace and could otherwise swap a directory for a link between the check and
+the read. Every write runs with the workspace as its TMPDIR, so a new working copy a command makes "under the
+temporary root" is made there, where the Agent reads it.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import json
 import os
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,8 +48,11 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
 # replay, source review (it resolves a runtime image) and line history come with the long tasks and code identity.
 WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"))
-# The options that name a file the command reads or a new path it makes: in the workspace, nowhere else.
-PATHS = frozenset({"--summary", "--items", "--file", "--body", "--output"})
+# The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
+# else. A read-only tool takes none of them, so it changes no file either.
+INPUTS = frozenset({"--summary", "--file", "--body"})
+PATHS = INPUTS | {"--output"}
+INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
 # Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
 # directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
 # needs --ledger), and --workers would let one call start any number of processes.
@@ -79,14 +85,16 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         if (command.noun, command.verb) not in (*READ_ONLY, *WRITES):
             continue
         every = _verb_parser(parser, command.noun, command.verb)._actions
+        writes = (command.noun, command.verb) in WRITES
+        withheld = WITHHELD if writes else WITHHELD | PATHS
         actions = tuple(action for action in every if not isinstance(action, argparse._HelpAction)
-                        and not WITHHELD.intersection(action.option_strings))
+                        and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
-        reads, writes, returns, refuses = command.contract
+        reads, changes, returns, refuses = command.contract
         tools[name] = Tool(name, command.noun, command.verb,
-                           f"{command.help}.\nreads: {reads}\nwrites: {writes}\nreturns: {returns}\nrefuses: {refuses}",
-                           _schema(actions), actions, profiles, (command.noun, command.verb) in WRITES)
+                           f"{command.help}.\nreads: {reads}\nwrites: {changes}\nreturns: {returns}\nrefuses: {refuses}",
+                           _schema(actions), actions, profiles, writes)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
@@ -128,10 +136,11 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
 
 
 def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None,
-         workspace: Path | None = None) -> list[str]:
+         workspace: Path | None = None, staging: Path | None = None) -> list[str]:
     """The command line of one call, with the service's own `service` profiles ({option: profile}) on a command that
-    takes them and each PATHS value as its absolute path in `workspace`; raises jsonschema.ValidationError when
-    `arguments` do not fit the schema and a Refusal (USAGE_ERROR) when a path lies outside the workspace."""
+    takes them and each PATHS value as its absolute path in `workspace`, or, with `staging`, each INPUTS file as its
+    copy there (_copy_in); raises jsonschema.ValidationError when `arguments` do not fit the schema and a Refusal
+    (USAGE_ERROR) when a path lies outside the workspace or an input is no regular file in it."""
     jsonschema.validate(arguments, tool.schema)
     line = [tool.noun, tool.verb,
             *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
@@ -142,8 +151,10 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
         if isinstance(value, float):  # jsonschema takes 3.0 as an integer, the command's parser does not
             value = int(value)
         if PATHS.intersection(action.option_strings):
-            value = ([_in_workspace(item, workspace, action) for item in value] if isinstance(value, list)
-                     else _in_workspace(value, workspace, action))
+            items = [_in_workspace(item, workspace, action) for item in (value if isinstance(value, list) else [value])]
+            if staging is not None and workspace is not None and INPUTS.intersection(action.option_strings):
+                items = [_copy_in(item, workspace, staging, action) for item in items]
+            value = items if isinstance(value, list) else items[0]
         if not action.option_strings:
             line.append(str(value))
         elif isinstance(action, argparse._StoreTrueAction):
@@ -170,18 +181,58 @@ def _in_workspace(value: str, workspace: Path | None, action: argparse.Action) -
     return str(resolved)
 
 
+def _copy_in(path: str, workspace: Path, staging: Path, action: argparse.Action) -> str:
+    """Copy the workspace file `path` (an _in_workspace answer) to a new directory under `staging`, under its own
+    name, opening each directory from the workspace down and the file itself without following a link, and answer
+    the copy's path. A link swapped in after _in_workspace resolved the path is refused, not followed."""
+    option = action.option_strings[-1]
+    root = Path(os.path.realpath(workspace))
+    parts = Path(path).relative_to(root).parts
+    descriptors = [os.open(root, os.O_RDONLY | os.O_DIRECTORY)]
+    try:
+        for part in parts[:-1]:
+            descriptors.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptors[-1]))
+        # O_NONBLOCK: a FIFO in its place is refused below rather than waited on.
+        source = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptors[-1])
+    except OSError as exc:
+        raise refuse("USAGE_ERROR", f"{option} {path} is no regular file in the workspace ({exc.strerror})",
+                     missing=(option,), expected=f"a regular file in {root}, reached through no link") from exc
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+    if not stat.S_ISREG(os.fstat(source).st_mode):
+        os.close(source)
+        raise refuse("USAGE_ERROR", f"{option} {path} is no regular file", missing=(option,))
+    with os.fdopen(source, "rb") as reader:
+        target = Path(tempfile.mkdtemp(dir=staging)) / parts[-1]
+        with open(target, "xb") as writer:
+            copied = 0
+            while chunk := reader.read(1 << 20):
+                copied += len(chunk)
+                if copied > INPUT_BYTES:
+                    raise refuse("USAGE_ERROR", f"{option} {path} is over {INPUT_BYTES} bytes", missing=(option,))
+                writer.write(chunk)
+    return str(target)
+
+
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
          service: dict[str, str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`."""
+    with tempfile.TemporaryDirectory(prefix="mcp-inputs-") as staging:  # the service's own, not the workspace
+        return _call(tool, arguments, workspace, service, Path(staging))
+
+
+def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None,
+          staging: Path) -> tuple[Any, bool]:
     try:
-        line = argv(tool, arguments, service, workspace)
+        line = argv(tool, arguments, service, workspace, staging)
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
     except Refusal as refusal:
         return refusal_json(refusal), True
     try:
-        done = _run(command(line), workspace)
+        done = _run(command(line), workspace if tool.writes else None)
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
@@ -200,11 +251,11 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
                                               f"{done.stderr[-2000:]}")), True
 
 
-def _run(argv: list[str], workspace: Path) -> subprocess.CompletedProcess[str]:
-    """Run one command line in its own process group with `workspace` as its TMPDIR, so a timeout or an oversized
-    answer stops it and every process it started. Its output goes to files, read only once it is known to be at
-    most RESULT_BYTES."""
-    environment = {**os.environ, "TMPDIR": str(workspace)}
+def _run(argv: list[str], workspace: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run one command line in its own process group, with `workspace` (a write's) as its TMPDIR, so a timeout or an
+    oversized answer stops it and every process it started. Its output goes to files, read only once it is known to
+    be at most RESULT_BYTES."""
+    environment = {**os.environ, **({"TMPDIR": str(workspace)} if workspace is not None else {})}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
                                    env=environment)
