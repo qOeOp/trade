@@ -22,11 +22,12 @@ import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 
 const SUMMARY_COLS = ["Whole yrs", "Profitable", "Meeting", "Median", "Worst", "Worst DD", "Veto", "Holdout", "Verdict", "DSR"] as const;
+/** A sticky column's classes; without the DSR column the Verdict sticks to the edge itself. */
+const stuck = (h: (typeof SUMMARY_COLS)[number], detail: boolean) => (h === "Verdict" && !detail ? STUCK.Verdict?.replace("right-24", "right-0") : STUCK[h]) ?? "";
 /** The columns the page opens with: what answers "does any participant meet the targets, and where does the nearest
  *  fall short"; the veto years' statistics and the deflated Sharpe show with All columns. */
 const KEY_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
 const ROWS_SHOWN = 5;
-const LEFT_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
 /** The Verdict and DSR columns stick to the right edge while the table scrolls sideways: DSR at the edge in a fixed
  *  width, Verdict just left of it behind a gutter and a shadow over the columns passing under. The Participant column
  *  sticks to the left edge the same way. */
@@ -115,7 +116,7 @@ function Summary({ row, line, detail }: { row: HistoryRow; line: HistoryLine; de
       <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td></>}
       <td className={tdl}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} short={shortOf(row, line.targets, "Veto")} /></td>
       <td className={tdl}><Verdict ok={s.holdout.meets_targets} short={shortOf(row, line.targets, "Holdout")} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
-      <td className={`${tdl} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets}
+      <td className={`${tdl} ${stuck("Verdict", detail)} font-semibold`}><Verdict ok={s.meets_targets}
         tip={shortfalls(row, line.targets).length ? <div className="space-y-0.5">{shortfalls(row, line.targets).map((f) => <p key={f}>{f}</p>)}</div> : combinedTip(s)} /></td>
       {detail && <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
         {dsr == null ? <span className="text-fg-faint">{MISSING}</span>
@@ -142,7 +143,7 @@ function ColumnHeads({ cols, pinned, metric, order, onOrder, detail }: { cols: r
       <th scope="col" className={`${th} ${PINNED_LEFT} ${z} text-left`}>Participant</th>
       {cols.map((c) => <th scope="col" key={c.id} className={`${th} text-center ${c.kind === "development" ? "border-l border-line" : ""}`}>{label(c.id, c.label)}</th>)}
       {SUMMARY_COLS.filter((h) => detail || KEY_COLS.has(h)).map((h) =>
-        <th scope="col" key={h} className={`${th} ${LEFT_COLS.has(h) ? "text-left" : "text-right"} ${h === (detail ? "Whole yrs" : "Veto") ? "border-l border-line" : ""} ${STUCK[h] ? `${STUCK[h]} ${z}` : ""}`}>{label(h, h, LEFT_COLS.has(h) ? undefined : "right")}</th>)}
+        <th scope="col" key={h} className={`${th} ${KEY_COLS.has(h) ? "text-left" : "text-right"} ${h === (detail ? "Whole yrs" : "Veto") ? "border-l border-line" : ""} ${STUCK[h] ? `${stuck(h, detail)} ${z}` : ""}`}>{label(h, h, KEY_COLS.has(h) ? undefined : "right")}</th>)}
     </tr>
   );
 }
@@ -159,7 +160,7 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
   const rows = ordered(line.rows, order, line.targets), edgeless = (r: HistoryRow) => !all && only === "all" && noEdge(r), other = (r: HistoryRow) => only !== "all" && cause(r) !== only;
   const listed = rows.filter((r) => !edgeless(r) && !other(r)), hidden = { edge: rows.filter(edgeless).length, cause: rows.filter(other).length };
   const shown = open ? listed : listed.slice(0, ROWS_SHOWN), near = listed.find((r) => r.summary);
-  const closest = near ? { run: near.run, name: near.candidate ?? near.source_sha256.slice(0, 12), why: shortfalls(near, line.targets), meets: near.summary?.meets_targets ?? null } : null;
+  const closest = near && line.targets ? { run: near.run, name: near.candidate ?? near.source_sha256.slice(0, 12), why: shortfalls(near, line.targets), meets: near.summary?.meets_targets ?? null } : null;
   return (
     <tbody className="border-t border-line">
       <LineHeader line={line} colSpan={span} hidden={hidden} first={first} closest={order === "closest" ? closest : null} detail={detail} />

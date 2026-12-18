@@ -151,7 +151,7 @@ export const CAUSES_SAID: Record<Cause, readonly [string, string]> = {
  *  first, the rest highest first. */
 function key(r: HistoryRow, by: Exclude<Order, "development">, targets: HistoryLine["targets"]): number | null {
   const s = r.summary;
-  if (by === "closest") { const g = gap(r, targets); return g === null ? null : -g; }
+  if (by === "closest") { const g = gap(r, targets); return s?.meets_targets === true ? 1 : g === null ? null : -g; }
   if (by === "median") return s?.veto.median_annual_return ?? null;
   if (by === "meeting") return s?.veto.years_meeting_targets ?? null;
   if (by === "holdout_return") return s?.holdout.annual_return ?? null;
@@ -159,7 +159,7 @@ function key(r: HistoryRow, by: Exclude<Order, "development">, targets: HistoryL
   return r.cells.find((c) => c.kind === "holdout" && counted(c) && c.measures)?.measures?.sharpe_365 ?? null;
 }
 
-/** The rows in the order chosen: closest to both of the line's `targets` first (historyReading's gap), as the command gives them (development-period Sharpe), by the median whole-year return,
+/** The rows in the order chosen: closest to both of the line's `targets` first (a row meeting them, then historyReading's gap), as the command gives them (development-period Sharpe), by the median whole-year return,
  *  the years meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
  *  unknowns last, ties keep the command's order. */
 export function ordered(rows: readonly HistoryRow[], by: Order, targets: HistoryLine["targets"] = null): HistoryRow[] {

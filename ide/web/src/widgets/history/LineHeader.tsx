@@ -64,6 +64,8 @@ export function LineHeader({ line, colSpan, hidden, first, closest, detail }: { 
               <span className="text-ui"><span className="text-meets-fg">{counts.meets} meet</span> · <span className="text-misses-fg">{counts.misses} miss</span> · <span className="text-fg-muted">{counts.undecided} undecided</span></span></Tip>
             {p && <Tip content="Planned segments with something to trade that have a run; a segment under way or interrupted has none yet">
               <span className="text-ui text-fg-muted">{p.with_run} of {p.segments} segments replayed{p.invalid ? ` · ${plural(p.invalid, "invalid")}` : ""}</span></Tip>}
+            {hidden.edge + hidden.cause > 0 && <span className="text-ui text-fg-faint">
+              {[hidden.edge && `${hidden.edge} with no edge hidden`, hidden.cause && `${hidden.cause} hidden by cause`].filter(Boolean).join(" · ")}</span>}
           </div>
           {closest && <p className="text-ui">
             <span className="text-fg-faint">Closest </span><span className="font-mono">{closest.name}</span>
@@ -78,8 +80,6 @@ export function LineHeader({ line, colSpan, hidden, first, closest, detail }: { 
             <Fact label="Holdout searches" tip={<PriorTip line={line} />}><span className={priorTrials(line) ? "text-fg" : "text-fg-muted"}>{priorWords(line)}</span></Fact>
             <Fact label="Sources left out" tip={left.length ? <LeftOut left={left} /> : undefined}>
               {line.without_economic_evidence === undefined ? MISSING : left.length ? plural(left.length, "source") : <span className="text-fg-muted">none</span>}</Fact>
-            {hidden.edge + hidden.cause > 0 && <Fact label="Hidden">
-              {[hidden.edge && `${hidden.edge} with no edge`, hidden.cause && `${hidden.cause} by cause`].filter(Boolean).join(" · ")}</Fact>}
           </div>}
         </div><LineMap line={line} closest={closest?.run ?? null} /></div>
       </th>
