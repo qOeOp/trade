@@ -13,6 +13,8 @@ import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { SortHead } from "../../ui/SortHead";
 import { LineHeader, PriorTip } from "./LineHeader";
+import { causeSentences, causeWord, shortfalls } from "../../model/historyReading";
+import { YearCell } from "./YearCell";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
 import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
@@ -27,7 +29,7 @@ const PINNED_LEFT = "sticky left-0 border-r border-line bg-island pl-2 pr-4 shad
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
                  { value: "sharpe_365", label: "Sharpe" }] as const;
-const ORDERS = [{ value: "development", label: "Development Sharpe" }, { value: "median", label: "Median whole-year return" },
+const ORDERS = [{ value: "closest", label: "Closest to targets" }, { value: "development", label: "Development Sharpe" }, { value: "median", label: "Median whole-year return" },
                 { value: "meeting", label: "Years meeting targets" }, { value: "holdout_return", label: "Holdout annual return" },
                 { value: "holdout_sharpe", label: "Holdout Sharpe" }, { value: "holdout_drawdown", label: "Holdout max drawdown" }] as const;
 type Causes = Cause | "all";
@@ -36,7 +38,10 @@ const KIND: Record<HistoryCell["kind"], string> = { veto: "Veto year", control: 
                                                     forward: "Forward", development: "Development period (the research run)" };
 
 const day = (iso: string) => iso.slice(0, 10);
-const shown = (metric: Metric, m: NonNullable<HistoryCell["measures"]>) => (metric === "sharpe_365" ? ratio(m[metric]) : pct(m[metric]));
+/** A tile's two lines: the annual return over the drawdown, or the Sharpe over the return when the Sharpe is shown. */
+const shown = (metric: Metric, m: NonNullable<HistoryCell["measures"]>) => (metric === "sharpe_365"
+  ? <><span>{ratio(m.sharpe_365)}</span><span className="text-small opacity-80">{pct(m.annual_return)}</span></>
+  : <><span>{pct(m.annual_return)}</span><span className="text-small opacity-80">DD {pct(m.mark_max_drawdown)}</span></>);
 
 /** What a cell's hover says: its segment and dates, and for a passed run its trades, win rate and readings. */
 function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: number): ReactNode {
@@ -51,6 +56,8 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
         <p>Annual return {pct(m.annual_return)} · max drawdown {pct(m.mark_max_drawdown)} · Sharpe {ratio(m.sharpe_365)}</p>
         <p>{m.cycles == null ? "Trades unknown" : plural(m.cycles, "trade")} · win rate {pct(m.plan_win_rate)}</p>
       </> : <p>{cell.untradable ? "No contract held the declared warm-up at any time in the segment: nothing to trade, counted in no summary" : cell.status === "invalid" ? "The run is invalid: no readings" : "No run yet"}</p>}
+      {causeSentences(cell.causes).map((c) => <p key={c}>{c}</p>)}
+      {cell.years?.map((y, i) => <p key={y.label}>Year {i + 1} from {y.label}: {pct(y.annual_return)} a year · daily-close drawdown {pct(y.close_drawdown)}</p>)}
       {supersededWords(cell) && <p>{supersededWords(cell)}</p>}
       {cell.kind === "development" && row.control_reproduces !== null &&
         <p>{row.control_reproduces ? "Its replay at closing reproduced it exactly" : "Its replay at closing differs: the row has no verdict"}</p>}
@@ -63,11 +70,12 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
  *  both of the line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
  *  when there is nothing to read. */
 function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: HistoryCell | null; row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked }) {
-  const base = "h-7 min-w-[4.75rem] px-1.5 text-center tabular-nums";
+  const base = "h-10 min-w-[4.75rem] px-1.5 text-center tabular-nums";
+  if (column.kind === "holdout_year") return <YearCell row={row} index={column.index ?? 0} metric={metric} />;
   if (!cell) return <td className={`${base} text-fg-ghost`}><Tip content={column.kind === "forward" ? "No forward part: the holdout reaches the market's end"
     : column.kind === "year" ? "No run this year: the contracts were not listed, or the year is in another segment" : "No run"}><span>{MISSING}</span></Tip></td>;
   const m = cell.measures, traded = !!m && m.cycles !== 0;
-  const text = !m ? unreadLabel(cell) : !traded ? "No trades" : shown(metric, m);
+  const text = !m ? (cell.status === "invalid" && !cell.untradable ? causeWord(cell.causes) : unreadLabel(cell)) : !traded ? "No trades" : shown(metric, m);
   const version = row.candidate, quiet = !counted(cell) || !traded;
   return (
     <td className="p-0.5">
@@ -81,8 +89,9 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
   );
 }
 
-const Verdict = ({ ok, tip: why }: { ok: boolean | null | undefined; tip?: ReactNode }) => {
-  const body = <span className={ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}</span>;
+const Verdict = ({ ok, tip: why, why: short }: { ok: boolean | null | undefined; tip?: ReactNode; why?: readonly string[] }) => {
+  const body = <span className={ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}
+    {short?.map((w) => <span key={w} className="block text-small font-normal">{w}</span>)}</span>;
   return why ? <Tip content={why}>{body}</Tip> : body;
 };
 
@@ -103,7 +112,7 @@ function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
       <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td>
       <td className={td}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} /></td>
       <td className={td}><Verdict ok={s.holdout.meets_targets} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
-      <td className={`${td} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets} tip={combinedTip(s)} /></td>
+      <td className={`${td} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets} tip={combinedTip(s)} why={shortfalls(row, line.targets)} /></td>
       <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
         {dsr == null ? <span className="text-fg-faint">{MISSING}</span>
           : <Tip content={<PriorTip line={line} lead={`The holdout's deflated Sharpe with ${line.participants} participants as the trials: the probability its Sharpe beats the best of that many by luck${prior == null || withPrior == null ? "" : `; ${prior.toFixed(2)} with the ${withPrior} trials that include the earlier searches below`}`} />}>
@@ -142,7 +151,7 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
   summary: string | null | undefined; picked: Picked;
 }) {
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
-  const rows = ordered(line.rows, order), edgeless = (r: HistoryRow) => !all && only === "all" && noEdge(r), other = (r: HistoryRow) => only !== "all" && cause(r) !== only;
+  const rows = ordered(line.rows, order, line.targets), edgeless = (r: HistoryRow) => !all && only === "all" && noEdge(r), other = (r: HistoryRow) => only !== "all" && cause(r) !== only;
   const shown = rows.filter((r) => !edgeless(r) && !other(r)), hidden = { edge: rows.filter(edgeless).length, cause: rows.filter(other).length };
   return (
     <tbody className="border-t border-line">
@@ -169,7 +178,7 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
  *  participant-deflated Sharpe as `research history` gives them. A falsification test, not out-of-sample validation. */
 export function HistoryPage() {
   const { history, reading, error, next } = useHistory();
-  const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("development"), [all, setAll] = useState(false);
+  const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("closest"), [all, setAll] = useState(false);
   const [only, setOnly] = useState<Causes>("all");
   const lines = history?.lines ?? [], cols = useMemo(() => columns(lines), [lines]);
   const summaries = useResearchLines().lines, picked = usePicked(lines);
@@ -188,7 +197,7 @@ export function HistoryPage() {
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Show" label="Show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
-          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+          <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
             + "The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
@@ -201,7 +210,7 @@ export function HistoryPage() {
               {[0, 1, 2, 3, 4].map((r) => (
                 <tr key={r}>
                   <th className={`${PINNED_LEFT} z-10 py-1 text-left font-normal`}><Skeleton className="w-32" /></th>
-                  {cols.map((c) => <td key={c.id} className="p-0.5"><div className="skeleton h-7 min-w-[4.75rem] rounded-badge opacity-45" /></td>)}
+                  {cols.map((c) => <td key={c.id} className="p-0.5"><div className="skeleton h-10 min-w-[4.75rem] rounded-badge opacity-45" /></td>)}
                   {SUMMARY_COLS.map((h) => <td key={h} className={`px-2 text-right ${STUCK[h] ?? ""}`}><Skeleton className="w-8" /></td>)}
                 </tr>
               ))}

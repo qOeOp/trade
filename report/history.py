@@ -60,11 +60,13 @@ from ledger import db, execution, lines, problems, sealed_runs
 from ledger import targets as line_targets
 from registration import availability, precheck, reproduction, seams as registration_seams
 from report import candidates as report_candidates, measures, status
+from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 SHORT_DAYS = 90  # about three months
+FOLLOW_ON = frozenset({"AUDIT_EXIT_NONZERO", "NATIVE_EXIT_NONZERO", "AUDIT_NOT_RUN", "AUDIT_RESULT_MISSING"})
 MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "cycles", "plan_win_rate")
 
 
@@ -120,8 +122,8 @@ def _latest(rows: list[dict], kind, image: str | None = None) -> list[dict]:
 
 
 def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set[int]
-              ) -> tuple[dict[int, dict], dict[int, list[float]], dict[int, str | None], dict[int, datetime]]:
-    """(MEASURES of each passed run, the trade-window daily returns of each of the `holdouts` among them, each run's
+              ) -> tuple[dict[int, dict], dict[int, list[tuple[int, float]]], dict[int, str | None], dict[int, datetime]]:
+    """(MEASURES of each passed run, the trade-window daily returns (day, return) of each of the `holdouts` among them, each run's
     fingerprint hash, the start of its first instance, after the declared WARMUP), by trial. Every captured byte is
     read and hash checked; a run load_run refuses raises its refusal."""
     ids = sorted(set(trial_ids))
@@ -138,9 +140,49 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
             if instances := summary.get("trade_start_by_strategy"):
                 starts[trial_id] = datetime(1970, 1, 1) + timedelta(microseconds=min(instances.values()) // 1000)
             if trial_id in holdouts:
-                returns[trial_id] = [value for ts, value, _ in facts["returns"]
+                returns[trial_id] = [(ts, value) for ts, value, _ in facts["returns"]
                                      if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
     return read, returns, prints, starts
+
+
+def _years(returns: list[tuple[int, float]], start: datetime) -> list[dict]:
+    """A holdout's years one by one from its trade start (the last one as far as it goes), from its daily returns:
+    each year's `annual_return` (annualised over its days, as measures.annual_return) and `close_drawdown` (the
+    largest fall of the daily-close equity within the year; the mark drawdown is sealed for the whole run alone), `short`
+    under SHORT_DAYS as other segments. A year from 29 February ends on 28 February. They describe the holdout and
+    decide nothing: its verdict reads the whole two years."""
+    found: list[dict] = []
+    begin = start
+    while returns and clock.moment_ns(begin) <= returns[-1][0]:
+        end = begin.replace(year=begin.year + 1, day=min(begin.day, 28) if begin.month == 2 else begin.day)
+        values = [value for ts, value in returns if clock.moment_ns(begin) <= ts < clock.moment_ns(end)]
+        equity = peak = 1.0
+        fall = 0.0
+        for value in values:
+            equity *= 1 + value
+            peak = max(peak, equity)
+            fall = max(fall, 1 - equity / peak)
+        if values:
+            found.append({"label": begin.strftime("%Y-%m"), "days": len(values), "short": len(values) < SHORT_DAYS,
+                          "annual_return": measures.annual_return(equity, len(values)), "close_drawdown": fall})
+        begin = end
+    return found
+
+
+def _causes(failure_reasons) -> list[str]:
+    """What made a run invalid, one name per kind: an audit finding's (UNPROTECTED_POSITION, FILL_ABOVE_BAR_VOLUME,
+    ...), a refusal's code, or the runner's refusal reason (WARMUP_INSUFFICIENT); what only follows another failure (the
+    audit's exit, the native exit, an audit not run or without a result) is left out unless nothing else is named."""
+    found: list[str] = []
+    for reason in db.json_column(failure_reasons) or []:
+        code, locator = reason.get("code"), str(reason.get("locator") or "")
+        if code in FOLLOW_ON:
+            continue
+        name = locator.split(":", 1)[0] if code == "AUDIT_FINDINGS" and ":" in locator else \
+            locator.split(":", 1)[1] if code == "RUNNER_REFUSED" and ":" in locator else code
+        if name and name not in found:
+            found.append(name)
+    return found or [str(reason.get("code")) for reason in db.json_column(failure_reasons) or []][:1]
 
 
 def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, str | None]:
@@ -168,6 +210,8 @@ def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: dat
             "cut": kind == "holdout" and holdout_until is not None and row["trade_end"] < holdout_until}
     if row["status"] == "passed":
         cell["measures"] = readings[row["trial_id"]]
+    elif row["status"] == "invalid":
+        cell["causes"] = _causes(row.get("failure_reasons"))
     return cell
 
 
@@ -376,7 +420,12 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     kept, without = candidates(conn, record["line_id"], checker, records, source)
     planned: dict[str, list[str]] = {}
     uncovered: dict[str, list[str]] = {}
+    progress = {"segments": 0, "with_run": 0, "invalid": 0}
     for item in lines.history_plan(conn, record["line_id"], *days, kept):
+        if item["window"] is not None:
+            progress["segments"] += 1
+            progress["with_run"] += item["status"] is not None
+            progress["invalid"] += item["status"] == "invalid"
         if item["kind"] == "veto" and item["window"] is not None:
             planned.setdefault(item["source_sha256"], []).append(item["label"])
         if item["uncovered"]:
@@ -404,6 +453,9 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     for participant in kept:
         own, control = segments[participant["source_sha256"]], controls[participant["source_sha256"]]
         cells = [{**_cell(row, kind(row), readings, holdout_until, starts), "superseded": row["superseded"]} for row in own]
+        for cell, row in zip(cells, own, strict=True):
+            if cell["kind"] == "holdout" and row["trial_id"] in returns:
+                cell["years"] = _years(returns[row["trial_id"]], row["trade_start"])
         development = _cell(researched[participant["trial_id"]], "development", readings)
         reproduces = _control_reproduces(prints, control, participant["trial_id"])
         rows.append({"source_sha256": participant["source_sha256"], "candidate": participant["candidate"],
@@ -418,13 +470,13 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                                -(row["development"]["measures"]["sharpe_365"] or 0), row["run"]))
     prior = None if counted is None else _prior_trials(
         conn, record["line_id"], dev_end, held, {row["trial_id"] for row in found}, counted)
-    discount = _discount(rows, returns, None if prior is None else prior["trials"])
+    discount = _discount(rows, {trial: [value for _, value in dated] for trial, dated in returns.items()}, None if prior is None else prior["trials"])
     research = conn.one("SELECT COUNT(*) AS n FROM trial WHERE purpose = 'research' AND line_id = %s",
                         (record["line_id"],))
     return {"line": record["name"], "closed": record["closed"], "image": image, "dev_start": record["dev_start"],
             "dev_end": record["dev_end"], "targets": targets, "participants": len(rows),
             "research_trials": research["n"] if research else 0, "discount": discount,
-            "holdout_prior_trials": prior,
+            "holdout_prior_trials": prior, "progress": progress,
             "rows": rows, "without_economic_evidence": without}
 
 
