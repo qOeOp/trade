@@ -23,11 +23,10 @@ from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
 from engine.warmup import declared as declared_warmup, declared_funding
-from engine.config import (EXECUTION_BAR_MINUTES, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
+from engine.config import (EXECUTION_BAR_MINUTES, RUNTIME_CONTRACT, Refusal, parse_window,
                            read_regular_file, utc_text)
 
 
-BAR_INTERVAL_NS = EXECUTION_BAR_MINUTES * MINUTE_NS
 TIMEFRAME = f"{EXECUTION_BAR_MINUTES}m"
 LIFECYCLE_COUNTS = ("instrument_close", "instrument_status")
 COVERAGE_FORMAT = "execution-input-coverage-v1"

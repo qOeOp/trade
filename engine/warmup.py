@@ -112,6 +112,27 @@ def bucket_start(at_ns: int, period: str) -> int:
     return at_ns // step * step
 
 
+def bar_stamps(row: dict, period: str, start: int | None = None, end: int | None = None) -> list[int]:
+    """The ts_event of the contract's exported `period` bars with ts_init in [start, end] (a catalog bar query's
+    bounds), ascending: read from the export's files two columns at a time, never as Bars (#5395)."""
+    import numpy as np
+    import pyarrow.parquet as parquet
+    from pathlib import Path
+    from urllib.parse import unquote
+    name, parts = str(bar_type(row["instrument_id"], period)), []
+    for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
+        if unquote(path.parent.name) == name:
+            table = parquet.read_table(path, columns=["ts_event", "ts_init"])
+            stamps, init = (table[column].to_numpy().astype(np.int64) for column in ("ts_event", "ts_init"))
+            held = np.ones(len(init), dtype=bool)
+            if start is not None:
+                held &= init >= start
+            if end is not None:
+                held &= init <= end
+            parts.append(stamps[held])
+    return np.sort(np.concatenate(parts)).tolist() if parts else []
+
+
 def history_range(at_ns: int, period: str, count: int) -> tuple[int, int]:
     """[first, last] ts_event of the `count` bars of `period` a start at `at_ns` receives."""
     end = bucket_start(at_ns, period)

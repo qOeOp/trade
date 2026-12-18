@@ -610,22 +610,14 @@ def funding_settlements(rows: list[dict], strategy: LoadedStrategy) -> dict[str,
 
 
 def history_stamps(rows: list[dict], window: Window, strategy: LoadedStrategy) -> dict[str, dict]:
-    """Per contract, the ts_event of each period's bars a declared history can come from (engine.warmup): the
-    export's one-minute bars of the window and Binance's own klines of each longer period. A contract piece holding no
-    kline of a period gets none (a limitation); KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it."""
-    needed = [period for period, count in strategy.warmup if count or period != "1-MINUTE"]  # a kline subscribed alone too
-    found: dict[str, dict] = {}
-    for row in rows:
-        catalog, instrument_id = ParquetDataCatalog(str(row["catalog_path"])), row["instrument_id"]
-        stamps: dict[str, list[int]] = {}
-        for period in needed:
-            minute = period == "1-MINUTE"
-            bars = catalog.query_bars([str(warmup.bar_type(instrument_id, period))],
-                                      start=window.start_ns if minute else None, end=window.end_ns if minute else None)
-            stamps[period] = sorted(bar.ts_event for bar in bars)
-        found[str(instrument_id)] = stamps
+    """Per contract, the ts_event of each longer period's bars a declared history can come from (engine.warmup):
+    Binance's own klines. A contract piece holding no kline of a period gets none (a limitation);
+    KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it. The one-minute history comes from the
+    window's minutes, read a contract at a time as it is planned (plan_instances, #5395)."""
+    needed = [period for period, _ in strategy.warmup if period != "1-MINUTE"]  # a kline subscribed alone too
+    found = {str(row["instrument_id"]): {period: warmup.bar_stamps(row, period) for period in needed} for row in rows}
     for period in needed:
-        if period != "1-MINUTE" and rows and not any(own[period] for own in found.values()):
+        if rows and not any(own[period] for own in found.values()):
             raise Refusal("KLINE_INTERVAL_NOT_HELD", kline_import_text(
                 ", ".join(sorted({row["symbol"] for row in rows})), period, window, dict(strategy.warmup)[period]))
     return found
@@ -647,7 +639,8 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
     """[(row, T)] of the contracts that get an instance, and the limitations.
 
     A contract whose lifecycle meets the window gets one at the first whole minute T from the later of the trade start
-    and its listing at which its WARMUP's histories are adjacent (engine.warmup, `stamps`) and its funding settlements are known (`settled`, the export's); else none.
+    and its listing at which its WARMUP's histories are adjacent (engine.warmup: `stamps`, and the export's minutes of
+    the window, read a contract at a time) and its funding settlements are known (`settled`, the export's); else none.
     """
     planned, limitations, waiting = [], [], 0
     needed = any(count for _, count in strategy.warmup) or strategy.funding > 0
@@ -659,8 +652,10 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
         end = trading_end(episode, window.end_ns)
         ready = warmup.funding_start([update.ts_event for update in (settled or {}).get(str(row["instrument_id"]), [])],
                                      strategy.funding)
-        found = None if ready is None else warmup.first_start(stamps.get(str(row["instrument_id"]), {}), strategy.warmup,
-                                                              max(earliest, ready), end)
+        own = stamps.get(str(row["instrument_id"]), {})
+        if ready is not None and dict(strategy.warmup).get("1-MINUTE"):  # the export's minutes of the window
+            own = own | {"1-MINUTE": warmup.bar_stamps(row, "1-MINUTE", window.start_ns, window.end_ns)}
+        found = None if ready is None else warmup.first_start(own, strategy.warmup, max(earliest, ready), end)
         if found is None:
             waiting += needed
             limitations.append(f"{row['symbol']}: its declared warm-up {declared_text(strategy)} never holds in the "
