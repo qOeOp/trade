@@ -1,1 +1,0 @@
-- Research (skill): the code that closes a position whose STOP_LIMIT the price ran past is now a template, `.agents/skills/research-round/templates/passed_stop.py`, which a source with STOP_LIMIT stops copies instead of writing it from the description; the native and loopback tests run that file (#5475).
