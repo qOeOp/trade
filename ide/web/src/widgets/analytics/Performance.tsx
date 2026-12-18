@@ -1,10 +1,11 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { signed } from "../../lib/paperApi";
 import { MISSING, pct } from "../../lib/format";
 import type { Account, TradeStats } from "../../model/account";
 import type { Backtest } from "../../model/backtest";
 import { pnlClass } from "../../theme/roles";
 import { Section } from "../../ui/Section";
+import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
 import { TradeStrip } from "./TradeStrip";
 
@@ -89,14 +90,19 @@ function byContract(trades: Account["trades"]) {
   return by;
 }
 
+/** How many contracts By contract lists before Show more: the best after fees. */
+const TOP = 5;
+
+/** The contracts by net after fees, best first: the first TOP, the rest, two or more, behind Show more. */
 function Contracts({ by }: { by: ReturnType<typeof byContract> }) {
-  const rows = [...by].sort((a, b) => b[1].pnl - a[1].pnl);
+  const rows = [...by].sort((a, b) => b[1].pnl - a[1].pnl), [all, setAll] = useState(false);
+  const more = rows.length > TOP + 1 ? rows.length - TOP : 0, shown = all || !more ? rows : rows.slice(0, TOP);
   const winPct = (s: SideStat) => (s.n ? `${((s.won / s.n) * 100).toFixed(1)}%` : MISSING);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-1.5 text-dense tabular-nums">
       <span /><span className="text-right text-small text-fg-faint">Long / Short</span>
       <span className="text-right text-small text-fg-faint">Win rate</span><span className="text-right text-small text-fg-faint">P&L</span>
-      {rows.map(([symbol, c]) => (
+      {shown.map(([symbol, c]) => (
         <Tip key={symbol} content={
           <div className="space-y-0.5 tabular-nums">
             <div className="font-mono font-semibold text-fg">{symbol} · {c.n} closed {c.n === 1 ? "trade" : "trades"}</div>
@@ -122,6 +128,7 @@ function Contracts({ by }: { by: ReturnType<typeof byContract> }) {
           </div>
         </Tip>
       ))}
+      {more > 0 && <TextButton className="col-span-full justify-self-start" onClick={() => setAll(!all)}>{all ? "Show less" : `Show ${more} more`}</TextButton>}
     </div>
   );
 }
