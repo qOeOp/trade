@@ -62,9 +62,9 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
         <tr>
           <Sub className={`${ZONE_HEAD.participant} text-left`} tip={prefix ? `Names without the line's prefix ${prefix}` : null}>{prefix ? `${prefix}…` : "Name"}</Sub>
           <Sub className={`${ZONE_HEAD.participant} text-left`} tip="Both targets, on the veto years and the holdout">Verdict</Sub>
-          <Sub className={`${ZONE_HEAD.veto} ${OPENS} text-right`} tip="The whole veto years' median annual return">Return</Sub>
-          <Sub className={`${ZONE_HEAD.veto} text-right`} tip="The veto years' worst mark drawdown">DD</Sub>
-          <Sub className={`${ZONE_HEAD.veto} text-right`} tip="Whole · profitable · meeting both targets">Years</Sub>
+          <Sub className={`${ZONE_HEAD.veto} ${OPENS} text-right`} tip="The whole veto years' median annual return">Median</Sub>
+          <Sub className={`${ZONE_HEAD.veto} text-right`} tip="The veto years' worst mark drawdown">Worst DD</Sub>
+          <Sub className={`${ZONE_HEAD.veto} text-right`} tip="Whole years · profitable · meeting both targets, then the worst whole year's annual return">Yrs · worst</Sub>
           <Sub className={`${ZONE_HEAD.holdout} ${OPENS} text-right`}>Return</Sub>
           <Sub className={`${ZONE_HEAD.holdout} text-right`}>DD</Sub>
           <Sub className={`${ZONE_HEAD.holdout} text-right`} tip={`The holdout's deflated Sharpe over ${d ? `${d.trials} participants (${d.trials_with_prior ?? "–"} with the earlier holdout searches, in each value's tip)` : "the participants"}`}>DSR</Sub>

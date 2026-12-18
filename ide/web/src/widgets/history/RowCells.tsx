@@ -74,7 +74,8 @@ export function VetoCells({ row, line }: { row: HistoryRow; line: HistoryLine })
       : <td colSpan={2} className={td(z, true)}><Tip content={years.length ? `${tip} (${years.join(", ")})` : tip}><span className="block"><NotJudged row={row} part="veto" /></span></Tip></td>}
     <td className={td(z, false, "text-right tabular-nums")}>
       <Tip content={`Whole veto years ${v.whole_years} · profitable ${v.profitable_years} · meeting both targets ${v.years_meeting_targets ?? MISSING}; the worst whole year's annual return ${pctTo(v.worst_annual_return, 1)}`}>
-        <span className={ONE}>{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}</span></Tip></td>
+        <span className={ONE}>{v.whole_years}<span className="text-fg-ghost">/</span>{v.profitable_years}<span className="text-fg-ghost">/</span>{v.years_meeting_targets ?? MISSING}
+          <span className={`ml-2 ${t && v.worst_annual_return != null && v.worst_annual_return < (t.annual_return ?? -Infinity) ? "text-misses-fg/85" : "text-fg-muted"}`}>{pctTo(v.worst_annual_return, 1)}</span></span></Tip></td>
   </>;
 }
 

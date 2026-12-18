@@ -23,7 +23,7 @@ export type Column = { id: string; kind: "veto" | "development" | "holdout" | "h
  *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
  *  each, then the table stops short of the pane. */
 const SLOT_MIN = 76, SLOT_MAX = 168, READING_MORE = 32;
-const FIXED = [248, 184, 100, 100, 64, 96, 96, 50] as const, NARROW = [248, 184, 88, 88, 64, 88, 88, 50] as const;
+const FIXED = [248, 176, 88, 88, 104, 88, 88, 48] as const, NARROW = [248, 176, 80, 80, 96, 80, 80, 48] as const;
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
   const fixed = narrow ? NARROW : FIXED, used = fixed.reduce((a, b) => a + b, 0), n = Math.max(1, cols.length);
   const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));

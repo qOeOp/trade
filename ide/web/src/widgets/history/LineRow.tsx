@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { binding, closest, hiddenWords, lineAnswer, needWords, partReading, pctTarget, points, segmentReturns, shortName, widths, type Column, type Group } from "../../model/historyLine";
+import { binding, closest, meter, hiddenWords, lineAnswer, needWords, partReading, pctTarget, points, segmentReturns, shortName, widths, type Column, type Group } from "../../model/historyLine";
 import { verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { Tip } from "../../ui/Tip";
@@ -17,24 +17,25 @@ import { useNarrow, usePaneWidth } from "./narrow";
 const REPLAYED = 216;
 /** The head rows' grid on the table's columns: the line over the participant, the answer over the verdict, the closest
  *  participant over the veto years' return and DD, the lowest return over the years and the holdout's return, the
- *  deepest drawdown over the holdout's DD and DSR, then over the segments the line of the closest one's returns and the
- *  replays at the right end; a narrow pane drops the line of returns first. */
+ *  deepest drawdown over the holdout's DD, the DSR and the first segment, then over the other segments the line of the
+ *  closest one's returns and the replays at the right end; a narrow pane drops the line of returns first. */
 function useGrid(cols: readonly Column[]): { template: string; narrow: boolean } {
-  const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), tiles = w.slice(8).reduce((a, b) => a + b, 0);
-  const fixed = [w[0]!, w[1]!, w[2]! + w[3]!, w[4]! + w[5]!, w[6]! + w[7]!];
+  const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), tiles = w.slice(9).reduce((a, b) => a + b, 0);
+  const fixed = [w[0]!, w[1]!, w[2]! + w[3]!, w[4]! + w[5]!, w[6]! + w[7]! + (w[8] ?? 0)];
   return { template: [...fixed, ...(narrow ? [tiles] : [tiles - REPLAYED, REPLAYED])].map((x) => `${x}px`).join(" "), narrow };
 }
 
-/** A head row's cell; the row's `col-rules` draws a gradient rule before each but the first, which starts on the inset. */
+/** A head row's cell, the first on the row's inset; RULE opens a group of them (the closest one's readings, its line). */
 const CELL = "flex min-w-0 items-center gap-2 overflow-hidden px-2 whitespace-nowrap first:pl-0";
+const RULE = "col-rule pl-3";
 
 /** The column heads over the head rows, raised, in the text colour. */
 export function HeadColumns({ cols }: { cols: readonly Column[] }) {
   const { template, narrow } = useGrid(cols);
   const heads = ["Line", "Answer", "Closest participant", "Lowest return", "Deepest DD", ...(narrow ? [] : ["By segment"]), "Replayed"];
   return (
-    <div className="col-rules grid h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg" style={{ gridTemplateColumns: template }}>
-      {heads.map((h, i) => <div key={h} className={`${CELL} ${i === heads.length - 1 ? "justify-end" : ""}`}>{h === "By segment"
+    <div className="grid h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg" style={{ gridTemplateColumns: template }}>
+      {heads.map((h, i) => <div key={h} className={`${CELL} ${i === heads.length - 1 ? "justify-end" : ""} ${i === 2 || (i === 5 && !narrow) ? RULE : ""}`}>{h === "By segment"
         ? <Tip content="The closest participant's annual return in each segment, oldest first; the dashed line is the return target"><span className="underline decoration-fg-ghost decoration-dotted underline-offset-4">By segment</span></Tip> : h}</div>)}
     </div>
   );
@@ -51,9 +52,11 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
   const { template, narrow } = useGrid(cols), c = verdictCounts(line), a = lineAnswer(line), t = line.targets, p = line.progress;
   const b = near ? binding(near) : { ret: null, dd: null }, [w, tone] = near ? word(near) : ["", ""];
   const reading = (x: { part: Part; value: number } | null, kind: "return" | "DD", target: number | null | undefined) =>
-    <div className={CELL}>{x ? <><TargetMeter value={x.value} target={target} kind={kind} /><span className="-ml-0.5 text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}</div>;
+    <div className={CELL}>{x ? <><TargetMeter value={x.value} target={target} kind={kind} />
+      {target != null && !meter(x.value, target, kind).ok && <span className="text-small text-misses-fg/85 tabular-nums">{points(x.value - target)}</span>}
+      <span className="text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}</div>;
   return (
-    <div role="button" {...activates(toggle)} aria-expanded={open} className={`col-rules grid h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}
+    <div role="button" {...activates(toggle)} aria-expanded={open} className={`grid h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}
          style={{ gridTemplateColumns: template }}>
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-0 whitespace-nowrap">
         <span className="-ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
@@ -61,15 +64,15 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           <span className="truncate text-ui font-semibold">{line.line}</span></Tip>
         <Badge>{line.closed ? "Closed" : "Closing"}</Badge>
       </div>
-      <div className={CELL}><span className={`truncate font-semibold ${TONE[a.tone]}`}>{a.text}</span>
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden pr-1 pl-2 whitespace-nowrap"><span className={`truncate font-semibold ${TONE[a.tone]}`}>{a.text}</span>
         <Tip content={`${a.text}: ${c.meets} meet · ${c.misses} ${c.misses === 1 ? "miss" : "misses"} · ${c.undecided} undecided`}>
-          <span className="shrink-0 tabular-nums"><span className="text-meets-fg">{c.meets}</span><span className="text-fg-faint">·</span><span className="text-misses-fg">{c.misses}</span><span className="text-fg-faint">·</span><span className="text-fg-muted">{c.undecided}</span></span></Tip></div>
+          <span className="shrink-0 text-small tabular-nums"><span className="text-meets-fg">{c.meets}</span><span className="text-fg-faint">·</span><span className="text-misses-fg">{c.misses}</span><span className="text-fg-faint">·</span><span className="text-fg-muted">{c.undecided}</span></span></Tip></div>
       {near ? <>
-        <div className={CELL}><Tip content={near.candidate ?? near.source_sha256}><span className="truncate font-medium text-fg">{shortName(near, prefix)}</span></Tip><span className={`shrink-0 ${tone}`}>{w}</span></div>
+        <div className={`${CELL} ${RULE}`}><Tip content={near.candidate ?? near.source_sha256}><span className="truncate font-medium text-fg">{shortName(near, prefix)}</span></Tip><span className={`shrink-0 ${tone}`}>{w}</span></div>
         {reading(b.ret, "return", t?.annual_return)}
         {reading(b.dd, "DD", t?.max_drawdown)}
-        {!narrow && <div className={CELL}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} /></div>}
-      </> : <div className={CELL} style={{ gridColumn: narrow ? "3 / span 3" : "3 / span 4" }}>
+        {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} /></div>}
+      </> : <div className={`${CELL} ${RULE}`} style={{ gridColumn: narrow ? "3 / span 3" : "3 / span 4" }}>
         <span className="truncate text-fg-faint">{noClosest(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end`}>
         {p ? <><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} />
