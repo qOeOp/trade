@@ -1,1 +1,0 @@
-- MCP (feature): `python -m mcp_service` serves the read-only research commands as MCP tools over Streamable HTTP, each with its command's own options and its JSON result or refusal; only the service image carries the `mcp` library.
