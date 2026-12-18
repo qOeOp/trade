@@ -81,10 +81,14 @@ export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "
   return { text: c.undecided ? "None meets yet" : "No participant meets the targets", tone: "misses" };
 }
 
-/** A row's annual return in each of the line's segments it has a reading in, oldest first (the holdout's years and the
- *  empty slots left out), for the head row's line of the closest participant. */
-export const segmentReturns = (row: HistoryRow, cols: readonly Column[]): number[] =>
-  cols.filter((c) => !c.none && c.kind !== "holdout_year").map((c) => cellAt(row, c)?.measures?.annual_return).filter((v): v is number => v != null);
+/** A row's annual return in each segment slot, oldest first (the holdout's years left out), for the head row's line of
+ *  the closest participant: one value per slot, so a point stays over its segment; null for an empty slot, a segment
+ *  without a reading and one too short to count (its annualised stub would flatten the rest). */
+export const segmentReturns = (row: HistoryRow, cols: readonly Column[]): (number | null)[] =>
+  cols.filter((c) => c.kind !== "holdout_year").map((c) => {
+    const cell = c.none ? null : cellAt(row, c);
+    return cell && !cell.short ? cell.measures?.annual_return ?? null : null;
+  });
 
 /** A row's run in a segment column (a holdout year has none of its own: historyReading's holdoutYear). */
 export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {

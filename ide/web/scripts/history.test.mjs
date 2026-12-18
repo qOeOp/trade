@@ -350,3 +350,20 @@ test("the line opened first is the one whose closest participant is read on the 
   assert.equal(hl.openingLine([unread], (l) => hl.closest(l)).line, "unread", "none read: the first line");
   assert.equal(hl.openingLine([], (l) => hl.closest(l)), null);
 });
+
+test("the closest one's line of returns keeps one point per segment slot: a missing or short segment is a gap, never a shift", () => {
+  const cols = [{ id: "veto-none-0", kind: "veto", label: "", sub: "", none: true }, { id: "veto-2019-10", kind: "veto", label: "2019-10", sub: "" },
+    { id: "veto-2020-10", kind: "veto", label: "2020-10", sub: "" }, { id: "development", kind: "development", label: "Development", sub: "" },
+    { id: "holdout", kind: "holdout", label: "Holdout", sub: "" }, { id: "holdout-1", kind: "holdout_year", label: "Year 1", sub: "", index: 0 }];
+  const r = row(1, [cell("veto", "2020-10", 0.3), cell("holdout", "holdout", 9.5, 0.1, { short: true })]);
+  assert.deepEqual(hl.segmentReturns(r, cols), [null, null, 0.3, 0.1, null], "no run in 2019-10, a short holdout stub left out, the holdout's years not plotted");
+});
+
+test("a line's answer: meeting rows counted, else none yet while some wait, else none meets; no targets said", () => {
+  const meets = row(1, [], { meets_targets: true }, { meets_targets: true }, { meets_targets: true });
+  const waits = row(2, [], {}, {}, { meets_targets: null });
+  assert.deepEqual(hl.lineAnswer(line([meets, row(3, [])])), { text: "1 of 2 meet the targets", tone: "meets" });
+  assert.deepEqual(hl.lineAnswer(line([waits, row(3, [])])), { text: "None meets yet", tone: "misses" });
+  assert.deepEqual(hl.lineAnswer(line([row(3, [])])), { text: "No participant meets the targets", tone: "misses" });
+  assert.deepEqual(hl.lineAnswer({ ...line([row(3, [])]), targets: null }), { text: "No targets set", tone: "none" });
+});

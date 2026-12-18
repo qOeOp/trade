@@ -40,21 +40,32 @@ function monotone(xs: readonly number[], ys: readonly number[]): string {
   return path;
 }
 
-/** A participant's annual return over its segments, oldest first: a 1.5px line with round joins over a faint fill
- *  fading downward, the return target as a dashed hairline, the last reading a dot. Padded so nothing clips. */
-export function SegmentLine({ values, target, width = 160, height = 20 }: { values: readonly number[]; target: number | null | undefined; width?: number; height?: number }) {
-  const id = useId();
-  if (values.length < 2) return <span className="text-fg-ghost">–</span>;
-  const pad = 3, lo = Math.min(...values, target ?? Infinity), hi = Math.max(...values, target ?? -Infinity), span = hi - lo || 1;
-  const xs = values.map((_, i) => pad + (i * (width - 2 * pad)) / (values.length - 1)), y = (v: number) => pad + ((hi - v) / span) * (height - 2 * pad);
-  const ys = values.map(y), path = monotone(xs, ys), ty = target == null ? null : Math.round(y(target)) + 0.5;
+/** A participant's annual return over its segments, one x position per segment slot, oldest first: a 1.5px line with
+ *  round joins over a faint fill fading downward, broken where a slot has no reading (null), the return target as a
+ *  dashed hairline, the last reading a dot. Padded so nothing clips. */
+export function SegmentLine({ values, target, width = 160, height = 20 }: { values: readonly (number | null)[]; target: number | null | undefined; width?: number; height?: number }) {
+  const id = useId(), read = values.filter((v): v is number => v != null);
+  if (read.length < 2) return <span className="text-fg-ghost">–</span>;
+  const pad = 3, lo = Math.min(...read, target ?? Infinity), hi = Math.max(...read, target ?? -Infinity), span = hi - lo || 1;
+  const x = (i: number) => pad + (i * (width - 2 * pad)) / Math.max(1, values.length - 1), y = (v: number) => pad + ((hi - v) / span) * (height - 2 * pad);
+  // The runs of consecutive readings, each its own piece of line; a lone reading is a dot.
+  const runs: { xs: number[]; ys: number[] }[] = [];
+  values.forEach((v, i) => {
+    if (v == null) return;
+    const last = runs[runs.length - 1];
+    if (last && values[i - 1] != null) { last.xs.push(x(i)); last.ys.push(y(v)); } else runs.push({ xs: [x(i)], ys: [y(v)] });
+  });
+  const end = values.reduce<number>((k, v, i) => (v == null ? k : i), 0), ty = target == null ? null : Math.round(y(target)) + 0.5;
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="block shrink-0 overflow-visible text-fg-muted">
       <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity={0.18} /><stop offset="1" stopColor="currentColor" stopOpacity={0} /></linearGradient></defs>
       {ty != null && <line x1={0} x2={width} y1={ty} y2={ty} className="stroke-meets" strokeWidth={1} strokeDasharray="2 3" opacity={0.5} shapeRendering="crispEdges" />}
-      <path d={`${path} L${xs[xs.length - 1]!.toFixed(2)},${height} L${xs[0]!.toFixed(2)},${height} Z`} fill={`url(#${id})`} />
-      <path d={path} fill="none" className="stroke-fg-muted" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={xs[xs.length - 1]} cy={ys[ys.length - 1]} r={1.5} className="fill-fg" />
+      {runs.map((r, k) => r.xs.length < 2 ? <circle key={k} cx={r.xs[0]} cy={r.ys[0]} r={1} className="fill-fg-muted" /> : (
+        <g key={k}>
+          <path d={`${monotone(r.xs, r.ys)} L${r.xs[r.xs.length - 1]!.toFixed(2)},${height} L${r.xs[0]!.toFixed(2)},${height} Z`} fill={`url(#${id})`} />
+          <path d={monotone(r.xs, r.ys)} fill="none" className="stroke-fg-muted" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+        </g>))}
+      <circle cx={x(end)} cy={y(values[end]!)} r={1.5} className="fill-fg" />
     </svg>
   );
 }
