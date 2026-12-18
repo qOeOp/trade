@@ -13,8 +13,10 @@ BLOCK = 256  # series whose pairs one set of matrix products reads (memory grows
 
 
 def mean_squared_correlation(series: Sequence[Mapping[int, float]]) -> float | None:
-    """The mean squared Pearson correlation of every pair of daily return series, each pair over the days both
-    hold; a pair with fewer than two common days, or constant on them, is left out. None without a pair.
+    """The mean squared Pearson correlation of every pair of daily return series, each pair over the n days both
+    hold and its r² adjusted for them, r² − (1 − r²)/(n − 2): a raw r² of two independent series averages
+    about 1/(n − 1), which would count trials sharing few days as correlated. A pair with fewer than three
+    common days, or constant on them, is left out. None without a pair.
     Each pair's common-day sums come from matrix products over BLOCK series at a time; a pair where
     centring cancels nearly all of a side's sum of squares (a side close to constant) is centred again
     on its own common-day means."""
@@ -31,7 +33,7 @@ def mean_squared_correlation(series: Sequence[Mapping[int, float]]) -> float | N
     for start in range(0, len(series), BLOCK):
         rows = slice(start, start + BLOCK)
         count = held[rows] @ held.T
-        later = (np.arange(len(series))[None, :] > np.arange(start, start + count.shape[0])[:, None]) & (count >= 2)
+        later = (np.arange(len(series))[None, :] > np.arange(start, start + count.shape[0])[:, None]) & (count >= 3)
         first, second = np.nonzero(later)
         count = count[later]
         x, y = (values[rows] @ held.T)[later], (held[rows] @ values.T)[later]  # each side summed over the common days
@@ -46,14 +48,15 @@ def mean_squared_correlation(series: Sequence[Mapping[int, float]]) -> float | N
             sxx[at] = (centred_a * centred_a).sum() if a.min() != a.max() else 0.0
             syy[at] = (centred_b * centred_b).sum() if b.min() != b.max() else 0.0
         kept = (sxx > 0) & (syy > 0)
-        correlations.append(sxy[kept] / np.sqrt(sxx[kept] * syy[kept]))
+        squared = sxy[kept] ** 2 / (sxx[kept] * syy[kept])
+        correlations.append(squared - (1 - squared) / (count[kept] - 2))
     pairs = np.concatenate(correlations).tolist() if correlations else []
-    return statistics.fmean(value * value for value in pairs) if pairs else None
+    return statistics.fmean(pairs) if pairs else None
 
 
 def effective_trials(squared: float | None, trials: int) -> float | None:
     """The effective rank (participation ratio) of the correlation matrix of `trials` trials whose pairs have
-    mean squared correlation `squared`: (Σλ)² / Σλ² over its eigenvalues λ, which for a correlation matrix is
+    mean squared correlation `squared` (a negative mean, left by the adjustment, taken as zero): (Σλ)² / Σλ² over its eigenvalues λ, which for a correlation matrix is
     trace² over the sum of its squared entries, trials / (1 + (trials − 1)·squared). Measured on every pair of
     the trials, it is their matrix's own participation ratio; it lies between 1 (all perfectly correlated) and
     `trials` (uncorrelated), and a line of a few families of near-identical variants counts about one trial per
