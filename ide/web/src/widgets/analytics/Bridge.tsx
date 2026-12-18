@@ -1,6 +1,6 @@
 // The Profit and loss card in Details (detail/StagePerformance.tsx): what moved equity since the start (model/bridge.ts).
 // The closed trades come first, each contract's wins and losses before fees with bars to the largest of them, the
-// top TOP of each and the rest in one row until Show all; then the bridge from the gross to the net on its own
+// top TOP of each and the rest, two or more, in one row until Show all; then the bridge from the gross to the net on its own
 // scale, and the return and the fees' share under it.
 import { useState } from "react";
 import { baseAsset, fixed } from "../../lib/paperApi";
@@ -69,7 +69,7 @@ export function PnlBridge({ a, b }: { a: Account; b: Bridge }) {
   });
   const group = (kind: "win" | "loss") => {
     const list = b.trades.filter((s): s is Step & { kind: typeof kind } => s.kind === kind).sort((x, y) => Math.abs(y.value) - Math.abs(x.value));
-    const rest = all ? [] : list.slice(TOP), rows = (all ? list : list.slice(0, TOP)).map(contract);
+    const cut = all || list.length <= TOP + 1 ? list.length : TOP, rest = list.slice(cut), rows = list.slice(0, cut).map(contract);
     const sum = rest.reduce((t, s) => t + s.value, 0);
     if (rest.length) rows.push({ name: `${rest.length} more ${words(kind)}`, note: `${rest.length} more contracts' ${NOTE[kind](sum > 0)}`, from: 0, to: Math.abs(sum), value: sum, tone: tone(kind), bar: false });
     return { rows, folded: rest.length, n: list.length };
@@ -77,7 +77,7 @@ export function PnlBridge({ a, b }: { a: Account; b: Bridge }) {
   const wins = group("win"), losses = group("loss");
   const others = b.trades.filter((s) => s.kind === "other").map((s): Row => ({ name: s.name, note: NOTE.other(s.value > 0), from: 0, to: Math.abs(s.value), value: s.value, tone: "bar" }));
   const trades = [...wins.rows, ...losses.rows, ...others], largest = Math.max(0, ...trades.filter((r) => r.bar !== false).map((r) => r.to));
-  const toLargest = (x: number) => (largest > 0 ? x / largest : 0), foldable = wins.n > TOP || losses.n > TOP;
+  const toLargest = (x: number) => (largest > 0 ? x / largest : 0), foldable = wins.n > TOP + 1 || losses.n > TOP + 1;
   let run = b.gross;
   const toNet = b.costs.map((s): Row => { const r: Row = { name: s.name, note: NOTE[s.kind](s.value > 0), from: run, to: run + s.value, value: s.value, tone: "bar" }; run += s.value; return r; });
   const sign = (x: number) => (x < 0 ? "down" : "up");
@@ -92,13 +92,13 @@ export function PnlBridge({ a, b }: { a: Account; b: Bridge }) {
   const ret = pc === null ? MISSING : `${pc > 0 ? "↑" : pc < 0 ? "↓" : ""}${Math.abs(pc).toFixed(2)}%`;
   const rule = <i className="my-1 h-px bg-line" />, logos = rows.some((r) => r.coin);
   const name = Math.min(120, Math.max(40, Math.ceil(Math.max(...rows.map((r) => r.name.length)) * CHAR))) + (logos ? LOGO + LOGO_GAP : 0);
-  const line = (scale: (x: number) => number) => (r: Row) => <Line key={r.name} r={r} at={scale} dp={b.dp} name={name} logos={logos} />;
+  const line = (scale: (x: number) => number) => (r: Row) => <Line key={`${r.coin ?? ""} ${r.name}`} r={r} at={scale} dp={b.dp} name={name} logos={logos} />;
   return (
     <div className="flex flex-col gap-1 text-dense">
       <div role="group" aria-label={`Profit and loss since the start: ${[...steps.map((s) => `${s.kind === "win" || s.kind === "loss" ? `${s.name} ${words(s.kind)}` : s.name} ${signed(s.value)}`), `Gross ${signed(b.gross)}`, `Net ${signed(b.net)}`].join(", ")}`} className="flex flex-col">
         {trades.length > 0 && <>
           {trades.map(line(toLargest))}
-          {foldable && <TextButton className="self-start" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${wins.n + losses.n} rows`}</TextButton>}
+          {foldable && <TextButton className="self-start" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${wins.n + losses.n} contract rows`}</TextButton>}
           {rule}
         </>}
         <div className="relative flex flex-col">
