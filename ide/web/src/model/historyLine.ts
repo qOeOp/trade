@@ -83,7 +83,7 @@ export const groups = (rows: readonly HistoryRow[]): Group[] =>
 export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.rows): HistoryRow | null {
   const t = line.targets;
   if (!t || t.annual_return == null || t.max_drawdown == null) return null;
-  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, t).length ? 1 : 2);
+  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && partsRead(r) > 0 && !shortfalls(r, t).length ? 1 : 2);
   const listed = ordered(rows, "closest" satisfies Order, t).filter((r) => r.summary);
   const far = (r: HistoryRow) => gap(r, t) ?? Infinity;
   return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) || far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;

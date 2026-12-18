@@ -20,7 +20,7 @@ function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) =>
   const verdict = !s ? null : s.meets_targets === true ? <span className="font-semibold text-meets-fg">Meets</span>
     : s.meets_targets === false ? <span className="font-semibold text-misses-fg">Misses</span> : <span className="text-fg-muted">Undecided</span>;
   const metered = (x: { part: string; value: number } | null, kind: "return" | "DD", target: number | null | undefined): ReactNode =>
-    x ? <span className="inline-flex items-center gap-1.5"><Meter value={x.value} target={target} kind={kind} track={narrow ? 56 : 112} /><span className="text-small text-fg-faint">{x.part}</span></span>
+    x ? <span className="inline-flex items-center gap-1.5"><Meter value={x.value} target={target} kind={kind} track={narrow ? 56 : 88} /><span className="text-small text-fg-faint">{x.part}</span></span>
       : <span className="text-fg-ghost">–</span>;
   return (
     <tr>
@@ -34,7 +34,7 @@ function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) =>
         : <span className="text-fg-ghost">{t ? "–" : "no targets set"}</span>}</td>
       <td className={TD}>{metered(b.ret, "return", t?.annual_return)}</td>
       <td className={TD}>{metered(b.dd, "DD", t?.max_drawdown)}</td>
-      <td className={TD}>{p && <span className="inline-flex items-center gap-2"><ProgressBar line={line} width={narrow ? 80 : 160} /><span className="text-fg-muted">{p.with_run}/{p.segments}</span>
+      <td className={TD}>{p && <span className="inline-flex items-center gap-2"><ProgressBar line={line} width={narrow ? 80 : 120} /><span className="text-fg-muted">{p.with_run}/{p.segments}</span>
         <span className="text-fg-faint">·</span>{p.invalid ? <span className="text-fail-fg">{p.invalid} invalid</span> : <span className="text-fg-faint">0 invalid</span>}</span>}</td>
     </tr>
   );
@@ -60,7 +60,7 @@ function Legend({ shortDays }: { shortDays: number }) {
 /** The overview's columns: the line at its own width, the bars and meters at widths that hold their tracks, and the
  *  closest participant taking what is left of the pane; slimmer in a narrow pane, which scrolls sideways past them. */
 const COLUMNS = [["Line", "", ""], ["Meet · miss · undecided", "w-[220px]", "w-[170px]"], ["Closest participant, its verdict", "w-full", "w-full"],
-                 ["Lowest return", "w-[260px]", "w-[200px]"], ["Deepest DD", "w-[260px]", "w-[200px]"], ["Segments replayed", "w-[300px]", "w-[210px]"]] as const;
+                 ["Lowest return", "w-[224px]", "w-[184px]"], ["Deepest DD", "w-[224px]", "w-[184px]"], ["Segments replayed", "w-[264px]", "w-[200px]"]] as const;
 
 /** "Does any participant meet the targets?": one row per line, then the legend. */
 export function Overview({ lines, shortDays, off }: { lines: readonly HistoryLine[]; shortDays: number; off: (r: HistoryRow) => boolean }) {
