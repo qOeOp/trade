@@ -1,5 +1,5 @@
 // One line of the History page as the page lays it out: its own segment columns (only those some row has), the
-// participants' common name prefix, the rows grouped by verdict, the closest participant, the target meters' values,
+// participants' common name prefix, the rows grouped by verdict, the closest participant, its readings against the targets,
 // each column's invalid runs and what a part of the closest participant reads. Everything is read from
 // `research history`; nothing here decides a verdict.
 import { MISSING } from "../lib/format";
@@ -17,8 +17,7 @@ export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" :
 
 /** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
-/** The table's fixed column widths, shared with the line's head row so its cells start on the table's edges: the
- *  participant, the verdict, the veto years' return, drawdown and years, the holdout's return, drawdown and DSR, then
+/** The table's fixed column widths: the participant, the verdict, the veto years' return, drawdown and years, the holdout's return, drawdown and DSR, then
  *  each segment slot; in a `narrow` pane the fixed ones narrow. Given the width to `fill`, the slots share what is left
  *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
  *  each, then the table stops short of the pane. */
@@ -29,18 +28,6 @@ export function widths(cols: readonly Column[], narrow = false, fill = 0): numbe
   const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));
   const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 6)));
   return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
-}
-
-/** The head rows' tracks over a table of widths `w`: the line, its answer, the closest participant and its lowest return
- *  at widths of their own, its deepest drawdown ending where the table's first segment slot does, then over the other
- *  slots the line of the closest one's returns, never narrower than its chart, and the replays at the right end; a
- *  narrow pane drops the line of returns. With few slots the tracks run past the table rather than below their floors. */
-const HEAD = [248, 176, 176, 192] as const, HEAD_NARROW = [248, 176, 160, 176] as const;
-export const REPLAYED = 216, SPARK = 180;
-export function headTracks(w: readonly number[], narrow: boolean): number[] {
-  const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0), head = narrow ? HEAD_NARROW : HEAD;
-  const lead = sum(w.slice(0, 9)) - sum(head), tiles = sum(w.slice(9));
-  return [...head, lead, ...(narrow ? [Math.max(REPLAYED, tiles)] : [Math.max(SPARK, tiles - REPLAYED), REPLAYED])];
 }
 
 /** The page's segment slots, which every line's table takes so that a segment sits at the same place on every line:
@@ -156,20 +143,17 @@ export function hiddenWords(n: { meets: number; misses: number; undecided: numbe
   return total ? `${total} ${total === 1 ? "row" : "rows"} hidden by the filters: ${parts.join(" · ")}` : "";
 }
 
-/** A target meter's reading: the fill as a share of a track whose middle is the target, and whether it holds (a return
- *  at least the target, a drawdown at most it). */
-export function meter(value: number, target: number, kind: "return" | "DD"): { fill: number; ok: boolean } {
-  return { fill: target > 0 ? Math.max(0, Math.min(1, value / (2 * target))) : 0, ok: kind === "return" ? value >= target : value <= target };
-}
+/** Whether a reading holds against its target: a return at least the target, a drawdown at most it. */
+export const holds = (value: number, target: number, kind: "return" | "DD"): boolean => (kind === "return" ? value >= target : value <= target);
 
-/** The closest reading of a row: its lowest return and its deepest drawdown over the parts read, each with the part. */
-export function binding(row: HistoryRow): { ret: { part: Part; value: number } | null; dd: { part: Part; value: number } | null } {
-  const s = row.summary;
-  const parts = !s ? [] : ([["veto", s.veto.median_annual_return, s.veto.worst_mark_max_drawdown], ["holdout", s.holdout.annual_return, s.holdout.mark_max_drawdown]] as const)
-    .filter((p): p is readonly [Part, number, number] => p[1] != null && p[2] != null);
-  const lo = parts.reduce<typeof parts[number] | null>((m, p) => (!m || p[1] < m[1] ? p : m), null);
-  const hi = parts.reduce<typeof parts[number] | null>((m, p) => (!m || p[2] > m[2] ? p : m), null);
-  return { ret: lo && { part: lo[0], value: lo[1] }, dd: hi && { part: hi[0], value: hi[2] } };
+/** A part's two readings against the targets, each on its own: the value, whether it holds (null without a target)
+ *  and its gap to the target; null where the part has no such reading. A drawdown read without a return still shows. */
+export type Reading = { value: number; ok: boolean | null; gap: number | null };
+export function partValues(row: HistoryRow, targets: HistoryLine["targets"], part: Part): { ret: Reading | null; dd: Reading | null } {
+  const s = row.summary, [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
+  const read = (value: number | null | undefined, target: number | null | undefined, kind: "return" | "DD"): Reading | null =>
+    value == null ? null : target == null ? { value, ok: null, gap: null } : { value, ok: holds(value, target, kind), gap: value - target };
+  return { ret: read(ret, targets?.annual_return, "return"), dd: read(dd, targets?.max_drawdown, "DD") };
 }
 
 /** A summary's `missing` as short words: a veto year by its label, the control run as "control replay". */
@@ -209,7 +193,7 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
 }
 
 /** What one part of a row reads against the targets, for the line's header: its shortfalls, that it holds, or why it is
- *  not judged. A part that holds on one reading alone names the other in `unread`, with why when the page can tell:
+ *  not judged. A part read on one reading alone names the other in `unread`, with why when the page can tell:
  *  the veto years' return is not read when every whole year is under the short-segment days (its drawdown alone counts). */
 export function partReading(row: HistoryRow, targets: HistoryLine["targets"], part: Part): {
   short: Shortfall[]; holds: boolean; why: string | null; unread: { measure: "return" | "DD"; why: string | null }[];
@@ -218,6 +202,6 @@ export function partReading(row: HistoryRow, targets: HistoryLine["targets"], pa
   const [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
   const whole = row.cells.filter((c) => c.kind === (part === "veto" ? "veto" : "holdout") && (part !== "veto" || c.whole_year) && c.measures);
   const shortYear = whole.length > 0 && whole.every((c) => c.short) ? (part === "veto" ? "short year" : "short holdout") : null;
-  const unread = ok !== true ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
+  const unread = !s ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
   return { short, holds: ok === true, why: short.length || ok !== null ? null : unjudged(row, part).word, unread };
 }

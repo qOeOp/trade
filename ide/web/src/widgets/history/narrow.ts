@@ -1,5 +1,5 @@
 // The History page's scroll pane as each line's table lays out on it: whether it is narrow (under NARROW_AT px: the
-// narrow column widths of model/historyLine's widths, shorter meter labels and tracks) and the width a line's table
+// narrow column widths of model/historyLine's widths, the line list without its line of returns) and the width a line's table
 // fills (its segment tiles share what the fixed columns leave).
 import { createContext, useContext } from "react";
 

@@ -64,7 +64,7 @@ test("a refusal keeps the steps the product names, and the History page shows th
     "state/history": { useHistory: () => ({ history: null, reading: false, error: refusal.message, next: steps }) },
     "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
     "widgets/history/LinePanels": { LineSummary: () => null, PickedBar: () => null, usePicked: () => ({}) },
-    "widgets/history/LineRow": { ...empty("HeadColumns"), ...empty("LineRow") }, "widgets/history/LineTips": empty("Legend"),
+    "widgets/history/LineRow": { ...empty("HeadColumns"), ...empty("LineRow"), listColumns: () => "" },
     "ui/Dropdown": empty("DropdownChoice"), "ui/InfoTip": empty("InfoTip"), "ui/Tip": empty("Tip"),
   } }).namespace("widgets/history/HistoryPage.tsx");
   const page = renderToStaticMarkup(createElement(HistoryPage)).split(/<[^>]*>/).join("");
