@@ -15,6 +15,7 @@ services:
   ledger:
     logging: *journald
     ports: !reset []
+    networks: !override [default]  # research is the workstation's mcp service's, which this host never runs
     healthcheck:
       # Paper's accounts too, as its controller reads them: the mirror writes them last at its start, and a new data
       # generation's start step reads both databases with them as soon as `up --wait` returns (deploy/generation.py).

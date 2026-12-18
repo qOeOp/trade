@@ -177,8 +177,9 @@ docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/curren
   up -d --no-deps mcp
 ```
 
-`deploy/update.sh` does not move it: it updates the services the default profile names. Run the same command after
-each update, so mcp runs the version the other services run.
+The command works once `current` names a version that has mcp. `deploy/update.sh` does not move it: it updates the
+services the default profile names, and a new data generation leaves mcp reading the new ledger on the old version.
+Run the same command after each update, so mcp runs the version the other services run.
 
 To try it from a host Agent before the entry container exists, run it on the host instead, with the host's profiles
 (`uv run --frozen python -m mcp_service --workspace DIR`, then point the Agent at `http://127.0.0.1:13340/mcp`).
