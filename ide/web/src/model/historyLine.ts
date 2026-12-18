@@ -16,10 +16,11 @@ export const points = (v: number): string => `${v > 0 ? "+" : "−"}${(Math.abs(
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number };
 /** The table's fixed column widths, shared with the line's header so its bands start on the table's edges: the
  *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
- *  first a little wider for the rule before it, the development period wider for its dates). */
-const FIXED = [192, 128, 152, 104, 152, 104] as const;
-export const widths = (cols: readonly Column[]): number[] =>
-  [...FIXED, ...cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84))];
+ *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
+ *  participant, the meters, the years and the DSR narrow. */
+const FIXED = [192, 128, 152, 104, 152, 104] as const, NARROW = [152, 128, 128, 88, 128, 72] as const;
+export const widths = (cols: readonly Column[], narrow = false): number[] =>
+  [...narrow ? NARROW : FIXED, ...cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84))];
 
 const month = (iso: string) => iso.slice(0, 7);
 
@@ -39,7 +40,7 @@ export function lineColumns(line: HistoryLine): Column[] {
     ...held ? [{ id: "holdout", kind: "holdout", label: "Holdout", sub: `${month(held.trade_start)} → ${month(held.trade_end)}` } as Column] : [],
     ...[0, 1].filter((i) => cells.some((c) => c.kind === "holdout" && c.years?.[i]))
       .map((i): Column => ({ id: `holdout-${i + 1}`, kind: "holdout_year", label: `Year ${i + 1}`, sub: "close DD", index: i })),
-    ...cells.some((c) => c.kind === "forward") ? [{ id: "forward", kind: "forward", label: "Forward", sub: "to market end" } as Column] : [],
+    ...cells.some((c) => c.kind === "forward") ? [{ id: "forward", kind: "forward", label: "Forward", sub: "to end" } as Column] : [],
   ];
 }
 
@@ -70,11 +71,12 @@ export type Group = { verdict: boolean | null; rows: HistoryRow[] };
 export const groups = (rows: readonly HistoryRow[]): Group[] =>
   ([true, false, null] as const).map((verdict) => ({ verdict, rows: rows.filter((r) => verdictOf(r) === verdict) })).filter((g) => g.rows.length);
 
-/** The line's closest participant: the first row of the closest order that has a summary; none without targets. */
-export function closest(line: HistoryLine): HistoryRow | null {
+/** The line's closest participant among the rows the table lists (`rows`, after the page's filters; all of them by
+ *  default): the first of the closest order that has a summary; none without targets. */
+export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.rows): HistoryRow | null {
   const t = line.targets;
   if (!t || t.annual_return == null || t.max_drawdown == null) return null;
-  return ordered(line.rows, "closest" satisfies Order, t).find((r) => r.summary) ?? null;
+  return ordered(rows, "closest" satisfies Order, t).find((r) => r.summary) ?? null;
 }
 
 /** A target meter's reading: the fill as a share of a track whose middle is the target, and whether it holds (a return
@@ -137,8 +139,15 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
 }
 
 /** What one part of a row reads against the targets, for the line's header: its shortfalls, that it holds, or why it is
- *  not judged. */
-export function partReading(row: HistoryRow, targets: HistoryLine["targets"], part: Part): { short: Shortfall[]; holds: boolean; why: string | null } {
-  const short = shortfalls(row, targets).filter((f) => f.part === part), ok = row.summary?.[part].meets_targets ?? null;
-  return { short, holds: ok === true, why: short.length || ok !== null ? null : unjudged(row, part).word };
+ *  not judged. A part that holds on one reading alone names the other in `unread`, with why when the page can tell:
+ *  the veto years' return is not read when every whole year is under the short-segment days (its drawdown alone counts). */
+export function partReading(row: HistoryRow, targets: HistoryLine["targets"], part: Part): {
+  short: Shortfall[]; holds: boolean; why: string | null; unread: { measure: "return" | "DD"; why: string | null }[];
+} {
+  const s = row.summary, short = shortfalls(row, targets).filter((f) => f.part === part), ok = s?.[part].meets_targets ?? null;
+  const [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
+  const whole = row.cells.filter((c) => c.kind === (part === "veto" ? "veto" : "holdout") && (part !== "veto" || c.whole_year) && c.measures);
+  const shortYear = whole.length > 0 && whole.every((c) => c.short) ? (part === "veto" ? "short year" : "short holdout") : null;
+  const unread = ok !== true ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
+  return { short, holds: ok === true, why: short.length || ok !== null ? null : unjudged(row, part).word, unread };
 }

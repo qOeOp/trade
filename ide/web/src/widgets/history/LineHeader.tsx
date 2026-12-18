@@ -7,6 +7,7 @@ import { tileWord, verdictCounts, type Part } from "../../model/historyReading";
 import { NearMark } from "../../ui/HistoryTile";
 import { Tip } from "../../ui/Tip";
 import { Counts, ProgressBar } from "./Meter";
+import { useNarrow } from "./narrow";
 
 /** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
  *  with, counted by line and purpose and by instrument (never listed). The deflated Sharpe counts only this line's
@@ -46,24 +47,36 @@ const At = ({ col, row, span = 1, className = "px-2", children }: { col: number;
 function partLines({ row, line, part }: { row: HistoryRow; line: HistoryLine; part: Part }) {
   const r = partReading(row, line.targets, part);
   if (r.short.length) return r.short.slice(0, 2).map((f) => (
-    <span key={f.measure} className="truncate"><span className="text-fg-faint">{part}</span> {f.measure} <span className="font-semibold text-misses-fg">{pctTo(f.value, 1)}</span>
-      <span className="text-fg-faint"> {f.measure === "return" ? "<" : ">"} {pctTo(f.target, 0)}</span> <span className="text-misses-fg">{points(f.gap)} pts</span></span>));
+    <Tip key={f.measure} content={`${part} ${f.measure} ${pctTo(f.value, 2)} ${f.measure === "return" ? "<" : ">"} ${pctTo(f.target, 0)}`}>
+      <span className="truncate"><span className="text-fg-faint">{part}</span> {f.measure} <span className="font-semibold text-misses-fg">{pctTo(f.value, 1)}</span>{" "}
+        <span className="text-misses-fg">{points(f.gap)} pts</span></span></Tip>));
+  if (r.holds && r.unread.length) {
+    const held = r.unread.some((u) => u.measure === "return") ? "DD" : "return", u = r.unread.map((x) => `${x.measure} not read${x.why ? ` (${x.why})` : ""}`).join(" · ");
+    return [<span key="ok" className="truncate"><span className="text-fg-faint">{part}</span> <span className="text-meets-fg">{r.unread.length > 1 ? "holds" : `${held} holds`}</span></span>,
+      <span key="unread" className="truncate text-fg-faint">{u}</span>];
+  }
   if (r.holds) return [<span key="ok" className="truncate"><span className="text-fg-faint">{part}</span> <span className="text-meets-fg">holds both targets</span></span>];
   const said = r.why === "invalid" || r.why === "cut short" ? `${r.why}: not judged` : r.why ?? "misses";
   return [<span key="why" className="truncate text-fg-faint">{part} {said}</span>];
 }
 
-/** A line's header on the table's own column grid, in three bands of four fixed rows: who took part (pinned with the
+/** A line's header on the table's own column grid, in three bands of four fixed rows (more when a column names two
+ *  causes, each with its count): who took part (pinned with the
  *  participant and verdict columns), the answer and the closest participant's readings over the target columns, and
  *  the replays over the segment tiles, each column's invalid runs and their causes over that column. */
 export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string }) {
-  const c = verdictCounts(line), p = line.progress, left = line.without_economic_evidence ?? [], n = priorTrials(line);
+  const narrow = useNarrow(), c = verdictCounts(line), p = line.progress, left = line.without_economic_evidence ?? [], n = priorTrials(line);
   const waits = near?.summary && near.summary.meets_targets === null ? needWords(near.summary.missing) : [];
   const name = near ? (near.candidate ?? near.source_sha256.slice(0, 12)) : null, short = name && prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
   const veto = near ? partLines({ row: near, line, part: "veto" }) : [], held = near ? partLines({ row: near, line, part: "holdout" }) : [];
   const forward = cols.some((x) => x.kind === "forward");
+  // Each cause has its row and, when a column has more than one, its count the row under it: the four rows grow by
+  // those a column with two causes needs.
+  const invalid = cols.map((col) => (col.kind === "holdout_year" ? null : invalidAt(line, col)));
+  const lines = (x: ReturnType<typeof invalidAt> | null) => (!x ? [] : x.causes.slice(0, 2).flatMap(([w, k]) => (x.causes.length > 1 ? [[w, "cause"], [`${k} runs`, "count"]] : [[w, "cause"]])));
+  const rows = Math.max(2, ...invalid.map((x) => lines(x).length));
   return (
-    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols).map((w) => `${w}px`).join(" "), gridTemplateRows: "32px 20px 20px 20px" }}>
+    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols, narrow).map((w) => `${w}px`).join(" "), gridTemplateRows: `32px 20px${" 20px".repeat(rows)}` }}>
       <div className="sticky left-0 z-10 grid min-w-0 grid-rows-subgrid bg-island pl-2 text-dense" style={{ gridColumn: "1 / span 2", gridRow: "1 / span 4" }}>
         <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
           <h2 className="truncate pt-1 text-h1 font-bold">{line.line}</h2></Tip>
@@ -88,14 +101,14 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
         {p ? <><span className="text-fg-faint">Segments replayed</span> {p.with_run} of {p.segments}<ProgressBar line={line} width={64} /></> : <span className="text-fg-faint">Segments replayed</span>}
         {!forward && <span className="text-fg-faint">· no forward part</span>}</At>
       {cols.map((col, i) => {
-        const x = col.kind === "holdout_year" ? null : invalidAt(line, col), edge = i === 0 ? "border-l border-line-strong" : "";
+        const x = invalid[i] ?? null, edge = i === 0 ? "border-l border-line-strong" : "", said = lines(x);
         return [
           <At key={`${col.id}n`} col={7 + i} row={2} className={`justify-center px-0.5 text-small ${edge}`}>
-            {x && (x.count ? <span className="font-semibold text-fail-fg">{x.count} invalid</span> : <span className="text-fg-ghost">0 invalid</span>)}</At>,
-          ...[0, 1].map((j) => {
-            const k = x?.causes[j];
+            {x && x.count > 0 && <span className="font-semibold text-fail-fg">{x.count} invalid</span>}</At>,
+          ...Array.from({ length: rows }, (_, j) => {
+            const [text, kind] = said[j] ?? [];
             return <At key={`${col.id}c${j}`} col={7 + i} row={3 + j} className={`justify-center px-0.5 text-small ${edge}`}>
-              {k && <><span className="truncate text-fail-fg">{tileWord(k[0])}</span>{x.causes.length > 1 && <span className="text-fg-faint">{k[1]}</span>}</>}</At>;
+              {text && <span className={`truncate ${kind === "count" ? "text-fg-faint" : "text-fail-fg"}`}>{kind === "cause" ? tileWord(text) : text}</span>}</At>;
           })];
       })}
     </div>

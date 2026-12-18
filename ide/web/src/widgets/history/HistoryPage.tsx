@@ -12,6 +12,8 @@ import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
+import { useSize } from "../../ui/hooks/useSize";
+import { Narrow, NARROW_AT } from "./narrow";
 import { LineHeader } from "./LineHeader";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
 import { LineTable } from "./LineTable";
@@ -26,13 +28,11 @@ type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
 
 /** One line's section: its header on the table's column grid, then its table, then its closing summary folded. */
-function LineSection({ line, metric, order, all, only, shortDays, summary, picked }: {
-  line: HistoryLine; metric: Metric; order: Order; all: boolean; only: Causes; shortDays: number; summary: string | null | undefined; picked: Picked;
+function LineSection({ line, metric, order, off, shortDays, summary, picked }: {
+  line: HistoryLine; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; summary: string | null | undefined; picked: Picked;
 }) {
-  // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
-  const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
   const rows = ordered(line.rows, order, line.targets), cols = lineColumns(line), prefix = commonPrefix(line.rows.map((r) => r.candidate));
-  const near = closest(line), hidden = (v: boolean | null) => rows.filter((r) => off(r) && verdictOf(r) === v).length;
+  const near = closest(line, line.rows.filter((r) => !off(r))), hidden = (v: boolean | null) => rows.filter((r) => off(r) && verdictOf(r) === v).length;
   return (
     <section id={sectionId(line.line)} className="mt-6 scroll-mt-0 border-t border-line-strong pt-6 first:mt-0">
       <LineHeader line={line} cols={cols} near={near} prefix={prefix} />
@@ -51,16 +51,19 @@ export function HistoryPage() {
   const { history, reading, error, next } = useHistory();
   const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("closest"), [all, setAll] = useState(false);
   const [only, setOnly] = useState<Causes>("all");
+  // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
+  const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
+  const [pane, size] = useSize();
   const lines = history?.lines ?? [], summaries = useResearchLines().lines, picked = usePicked(lines);
   if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-(--header-h) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-dense">
+      <div className="flex min-h-(--header-h) shrink-0 items-center gap-3 overflow-hidden px-3 py-1 text-dense">
         <span className="whitespace-nowrap font-semibold">Line-close history</span>
-        <span className="min-w-0 truncate text-fg-faint">{history ? <>{plural(lines.length, "line")} · each cell replayed from flat · ledger {history.ledger_commit.slice(0, 8)}{reading ? " · reading…" : ""}{error ? ` · ${error}` : ""}</> : <Skeleton className="w-40" />}</span>
+        <span className="min-w-0 flex-1 truncate text-fg-faint">{history ? <>{plural(lines.length, "line")} · each cell replayed from flat · ledger {history.ledger_commit.slice(0, 8)}{reading ? " · reading…" : ""}{error ? ` · ${error}` : ""}</> : <Skeleton className="w-40" />}</span>
         <PickedBar lines={lines} picked={picked} />
-        <span className="ml-auto flex shrink-0 items-center gap-3">
+        <span className="flex shrink-0 items-center gap-3">
           <DropdownChoice<Causes> name="Cause" label="Cause" options={CAUSES} value={only} onChange={setOnly} />
           <Tip content={only === "all" ? null : "A Cause shows its rows whatever their edge"}>
             <label className={`flex items-center gap-1.5 whitespace-nowrap ${only === "all" ? "text-fg-muted" : "text-fg-ghost"}`}>
@@ -71,14 +74,14 @@ export function HistoryPage() {
             + "Rows group by verdict; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
-      <div className="@container min-h-0 flex-1 overflow-auto">
-        {history ? <div className="w-max min-w-full pb-6">
-          <Overview lines={lines} shortDays={history.short_days} />
+      <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">
+        {history ? <Narrow value={size.width > 0 && size.width < NARROW_AT}><div className="w-max min-w-full pb-6">
+          <Overview lines={lines} shortDays={history.short_days} off={off} />
           <div className="px-3">
-            {lines.map((l) => <LineSection key={l.line} line={l} metric={metric} order={order} all={all} only={only} shortDays={history.short_days}
+            {lines.map((l) => <LineSection key={l.line} line={l} metric={metric} order={order} off={off} shortDays={history.short_days}
                                            summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} />)}
           </div>
-        </div> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
+        </div></Narrow> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
       </div>
     </div>
   );

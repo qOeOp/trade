@@ -4,11 +4,12 @@ import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import type { Metric } from "../../model/history";
 import { groupNote, pctTo, shortName, widths, type Column, type Group } from "../../model/historyLine";
 import type { Picked } from "./LinePanels";
-import { DsrCell, HoldoutMeters, NameCell, PIN_NAME, PIN_VERDICT, VerdictCell, VetoMeters, YearsCell } from "./RowCells";
+import { useNarrow } from "./narrow";
+import { DsrCell, HoldoutMeters, NameCell, PIN_NAME, pinVerdict, VerdictCell, VetoMeters, YearsCell } from "./RowCells";
 import { SegmentCell } from "./SegmentCell";
 
 const TH = "bg-island px-2 text-left font-normal whitespace-nowrap";
-/** A column head of two lines, the second small and faint, clipped to the column or, for a tile (`wrap`), wrapped in it. */
+/** A column head of two lines, the second small and faint, clipped to the column or wrapped in it (`wrap`). */
 const Head = ({ label, sub, wrap = false, className = "" }: { label: ReactNode; sub: ReactNode; wrap?: boolean; className?: string }) => (
   <th scope="col" className={`${TH} sticky top-7 z-20 overflow-hidden border-b border-line-strong pt-0.5 pb-1.5 align-top text-fg-muted ${className}`}>
     <span className="block truncate">{label}</span><span className={`block text-small text-fg-faint ${wrap ? "whitespace-normal" : "truncate"}`}>{sub}</span>
@@ -24,7 +25,7 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
   line: HistoryLine; cols: readonly Column[]; groups: readonly Group[]; prefix: string; near: HistoryRow | null; metric: Metric; shortDays: number;
   picked: Picked; hidden: (verdict: boolean | null) => number;
 }) {
-  const t = line.targets, w = widths(cols), span = w.length, d = line.discount;
+  const narrow = useNarrow(), t = line.targets, w = widths(cols, narrow), span = w.length, d = line.discount;
   return (
     <table className="table-fixed border-separate border-spacing-0 text-dense tabular-nums" style={{ width: w.reduce((a, b) => a + b, 0) }}>
       <colgroup>{w.map((x, i) => <col key={i} style={{ width: x }} />)}</colgroup>
@@ -33,7 +34,7 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
           <th scope="col" rowSpan={2} className={`${TH} ${PIN_NAME} top-0 z-30 border-b border-line-strong pb-1.5 align-bottom`}>
             <span className="block truncate font-semibold text-fg">{line.line}</span>
             <span className="block truncate text-small text-fg-faint">{prefix ? `${prefix}…` : "participant"}</span></th>
-          <th scope="col" rowSpan={2} className={`${TH} ${PIN_VERDICT} top-0 z-30 border-b border-line-strong pb-1.5 align-bottom text-fg-muted`}>
+          <th scope="col" rowSpan={2} className={`${TH} ${pinVerdict(narrow)} top-0 z-30 border-b border-line-strong pb-1.5 align-bottom text-fg-muted`}>
             <span className="block">Verdict</span><span className="block text-small text-fg-faint">both targets</span></th>
           <th scope="colgroup" colSpan={4} className={`${TH} sticky top-0 z-20 truncate border-b border-line pt-1.5 font-semibold`}>
             Against the targets <span className="ml-2 text-small font-normal text-fg-faint">
@@ -43,9 +44,9 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
         </tr>
         <tr>
           <Head label="Veto years" sub="median · worst DD" />
-          <Head label="Years" sub="whole · profit · meet" />
+          <Head label="Years" sub="whole · profit · meet" wrap />
           <Head label="Holdout" sub="return · DD" />
-          <Head label="DSR" sub={d ? `${d.trials} / ${d.trials_with_prior ?? "–"} trials` : "trials"} />
+          <Head label="DSR" sub={d ? `${d.trials} / ${d.trials_with_prior ?? "–"} trials` : "trials"} wrap />
           {cols.map((c, i) => <Head key={c.id} label={c.label} sub={c.sub} wrap className={`text-center ${i === 0 ? "border-l border-l-line-strong" : ""}`} />)}
         </tr>
       </thead>

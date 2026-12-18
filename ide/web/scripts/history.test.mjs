@@ -33,6 +33,7 @@ test("each line has its own columns: its veto years, development, holdout, its h
   const b = line([row(1, [cell("forward", "forward")]), row(2, [cell("holdout", "holdout", 0.1, 0.1, { years: [{ label: "2024-10", days: 365, annual_return: 0.1, close_drawdown: 0.1 }] })])]);
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
   assert.deepEqual(hl.widths(cols), [192, 128, 152, 104, 152, 104, 88, 84, 96, 84], "the first tile wider for its rule, development wider for its dates");
+  assert.deepEqual(hl.widths(cols, true).slice(0, 6), [152, 128, 128, 88, 128, 72], "a narrow pane narrows the answer columns, not the tiles");
 });
 
 test("the participants' common prefix stops at its last underscore and never strips a name to nothing", () => {
@@ -279,11 +280,19 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.deepEqual(hl.partReading(r, targets, "veto").short.map((f) => [f.measure, +f.gap.toFixed(3)]), [["DD", 0.036]]);
   assert.equal(hl.partReading(r, targets, "holdout").why, "not replayed yet");
   assert.equal(hl.partReading(row(8, [], { meets_targets: true }), targets, "veto").holds, true);
+  const shortYear = row(9, [cell("veto", "2020-10", 0.1, 0.03, { short: true })], { meets_targets: true, median_annual_return: null, worst_mark_max_drawdown: 0.03 });
+  assert.deepEqual(hl.partReading(shortYear, targets, "veto").unread, [{ measure: "return", why: "short year" }], "a short whole year: its drawdown alone holds");
+  assert.deepEqual(hl.partReading(row(10, [], { meets_targets: true }), targets, "veto").unread, [], "both read");
 });
 
-test("within one verdict, a row read on both parts comes before one whose holdout has no reading, whatever their gaps", () => {
-  const targets = { max_drawdown: 0.15, annual_return: 0.2 };
-  const vetoOnly = row(1, [], { meets_targets: false, median_annual_return: 0.19, worst_mark_max_drawdown: 0.1 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null }, { meets_targets: false });
-  const both = row(2, [], { meets_targets: false, median_annual_return: 0.1, worst_mark_max_drawdown: 0.1 }, { annual_return: 0.1, mark_max_drawdown: 0.2, meets_targets: false }, { meets_targets: false });
-  assert.deepEqual(h.ordered([vetoOnly, both], "closest", targets).map((r) => r.run), [2, 1]);
+test("within one verdict the gap orders; only at an equal gap does a row read on both parts come first", () => {
+  const targets = { max_drawdown: 0.25, annual_return: 0.5 };
+  // Each 0.25 short of the targets (exact in binary): the veto years alone, or 0.125 on each part.
+  const vetoOnly = row(1, [], { median_annual_return: 0.25, worst_mark_max_drawdown: 0.125 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null });
+  const both = row(2, [], { median_annual_return: 0.375, worst_mark_max_drawdown: 0.125 }, { annual_return: 0.375, mark_max_drawdown: 0.125 });
+  assert.deepEqual(h.ordered([vetoOnly, both], "closest", targets).map((r) => r.run), [2, 1], "equal gaps: read on both first");
+  const nearer = row(3, [], { median_annual_return: 0.4375, worst_mark_max_drawdown: 0.125 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null });
+  assert.deepEqual(h.ordered([both, nearer], "closest", targets).map((r) => r.run), [3, 2], "a smaller gap leads whatever it reads");
+  const l = { ...line([nearer, both]), targets };
+  assert.equal(hl.closest(l, [both]).run, 2, "the closest is picked from the rows the table lists");
 });

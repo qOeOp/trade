@@ -8,10 +8,11 @@ import { NearMark } from "../../ui/HistoryTile";
 import { Tip } from "../../ui/Tip";
 import { PriorTip } from "./LineHeader";
 import { Meter } from "./Meter";
+import { useNarrow } from "./narrow";
 
 /** The participant and verdict columns' pinned classes: they stay while the segment tiles scroll under them. */
 export const PIN_NAME = "sticky left-0 bg-island";
-export const PIN_VERDICT = "sticky left-[192px] bg-island shadow-pinned-left";
+export const pinVerdict = (narrow: boolean) => `sticky ${narrow ? "left-[152px]" : "left-[192px]"} bg-island shadow-pinned-left`;
 const LINES = "block truncate";
 
 /** A cell of two lines, the second small and faint, neither wrapping. */
@@ -32,12 +33,12 @@ export function NameCell({ row, name, near }: { row: HistoryRow; name: string; n
 
 /** The combined verdict's word, and under it the parts short or what it waits on. */
 export function VerdictCell({ row, line }: { row: HistoryRow; line: HistoryLine }) {
-  const s = row.summary, short = shortfalls(row, line.targets);
+  const narrow = useNarrow(), s = row.summary, short = shortfalls(row, line.targets);
   const [word, tone] = !s ? ["No verdict", "text-fail-fg"] : s.meets_targets === true ? ["Meets", "text-meets-fg"] : s.meets_targets === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"];
   const why = !s ? "The control replay differs from the research run: no verdict"
     : short.length ? <div className="space-y-0.5">{short.map((f) => <p key={`${f.part}${f.measure}`}>{shortfallWords(f)}</p>)}{s.meets_targets === null && <p>{combinedTip(s)}</p>}</div> : combinedTip(s);
   return (
-    <td className={`${PIN_VERDICT} z-10 px-2`}>
+    <td className={`${pinVerdict(narrow)} z-10 px-2`}>
       <Tip content={why}><span className="block"><Two top={word} sub={verdictNote(row) || MISSING} className={`font-semibold ${tone}`} /></span></Tip>
     </td>
   );

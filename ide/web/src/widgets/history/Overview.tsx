@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { HistoryLine } from "../../lib/historyApi";
+import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { binding, closest, commonPrefix, shortName } from "../../model/historyLine";
 import { HistoryTile } from "../../ui/HistoryTile";
 import { TextButton } from "../../ui/TextButton";
@@ -11,10 +11,10 @@ export const sectionId = (line: string) => `history-${line}`;
 
 const TD = "border-t border-line py-1.5 pr-3 text-left align-middle whitespace-nowrap";
 
-/** One line's answer: its verdicts as shares, the closest participant and its verdict, that participant's lowest
+/** One line's answer: its verdicts as shares, the closest participant among the rows its table lists (`off`: hidden by the filters) and its verdict, that participant's lowest
  *  return and deepest drawdown as target meters with the part each comes from, and how far the replays are. */
-function OverviewRow({ line }: { line: HistoryLine }) {
-  const near = closest(line), s = near?.summary, t = line.targets, p = line.progress, b = near ? binding(near) : { ret: null, dd: null };
+function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) => boolean }) {
+  const near = closest(line, line.rows.filter((r) => !off(r))), s = near?.summary, t = line.targets, p = line.progress, b = near ? binding(near) : { ret: null, dd: null };
   const verdict = !s ? null : s.meets_targets === true ? <span className="font-semibold text-meets-fg">Meets</span>
     : s.meets_targets === false ? <span className="font-semibold text-misses-fg">Misses</span> : <span className="text-fg-muted">Undecided</span>;
   const metered = (x: { part: string; value: number } | null, kind: "return" | "DD", target: number | null | undefined): ReactNode =>
@@ -24,7 +24,7 @@ function OverviewRow({ line }: { line: HistoryLine }) {
     <tr>
       <th scope="row" className={`${TD} font-semibold`}>
         <span className="inline-flex items-center gap-2">
-          <TextButton className="text-ui font-semibold" onClick={() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" })}>{line.line}</TextButton>
+          <TextButton quiet className="text-ui font-semibold" onClick={() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" })}>{line.line}</TextButton>
           <span className="rounded-xs bg-pressed px-1.5 text-badge font-normal">{line.closed ? "Closed" : "Closing"}</span></span></th>
       <td className={TD}><span className="inline-flex items-center gap-2"><VerdictBar line={line} /><Counts line={line} /></span></td>
       <td className={TD}>{near ? <span className="inline-flex items-baseline gap-2">
@@ -56,7 +56,7 @@ function Legend({ shortDays }: { shortDays: number }) {
 }
 
 /** "Does any participant meet the targets?": one row per line, then the legend. */
-export function Overview({ lines, shortDays }: { lines: readonly HistoryLine[]; shortDays: number }) {
+export function Overview({ lines, shortDays, off }: { lines: readonly HistoryLine[]; shortDays: number; off: (r: HistoryRow) => boolean }) {
   const th = "pr-3 pb-1 text-left text-small font-normal text-fg-faint whitespace-nowrap";
   return (
     <section className="sticky left-0 w-[100cqw] px-3 pt-3 pb-6">
@@ -64,7 +64,7 @@ export function Overview({ lines, shortDays }: { lines: readonly HistoryLine[]; 
       <table className="border-separate border-spacing-0 text-dense tabular-nums">
         <thead><tr>{["Line", "Meet · miss · undecided", "Closest participant, its verdict", "Lowest return", "Deepest DD", "Segments replayed"].map((h) =>
           <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
-        <tbody>{lines.map((l) => <OverviewRow key={l.line} line={l} />)}</tbody>
+        <tbody>{lines.map((l) => <OverviewRow key={l.line} line={l} off={off} />)}</tbody>
       </table>
       <Legend shortDays={shortDays} />
     </section>

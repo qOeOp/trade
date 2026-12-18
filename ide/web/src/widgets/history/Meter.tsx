@@ -1,18 +1,20 @@
 import type { HistoryLine } from "../../lib/historyApi";
 import { meter, pctTo } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
+import { useNarrow } from "./narrow";
 
 /** One line of a target meter: the reading, then a track with the target at its middle, filled in the meets colour
  *  when the target holds and in the misses colour when it is short. A return must pass the middle; a drawdown must
- *  stop short of it. */
-export function Meter({ value, target, kind, track = 56 }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD"; track?: number }) {
+ *  stop short of it. A narrow pane (narrow.ts) shortens the label and the track. */
+export function Meter({ value, target, kind }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD" }) {
+  const narrow = useNarrow(), track = narrow ? 40 : 56;
   const label = <>{kind === "DD" && <span className="text-small text-fg-faint">DD </span>}{pctTo(value, 1)}</>;
   if (value == null) return <span className="flex h-[18px] items-center text-fg-ghost">{pctTo(null, 1)}</span>;
   if (target == null) return <span className="flex h-[18px] items-center">{label}</span>;
   const { fill, ok } = meter(value, target, kind);
   return (
     <span className="flex h-[18px] items-center gap-1.5">
-      <span className={`w-[72px] shrink-0 text-right whitespace-nowrap ${ok ? "text-fg" : "text-misses-fg"}`}>{label}</span>
+      <span className={`${narrow ? "w-16" : "w-[72px]"} shrink-0 text-right whitespace-nowrap ${ok ? "text-fg" : "text-misses-fg"}`}>{label}</span>
       <span className="relative h-1.5 shrink-0 rounded-xs bg-grid" style={{ width: track }}>
         <span className={`absolute inset-y-0 left-0 rounded-xs ${ok ? "bg-meets" : "bg-misses"}`} style={{ width: `${fill * 100}%` }} />
         <span className="absolute -inset-y-[3px] left-1/2 w-px bg-fg-muted" />
