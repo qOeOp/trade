@@ -4,7 +4,7 @@
 // `research history`; nothing here decides a verdict.
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
-import { ordered, type Order } from "./history";
+import { ordered, partsRead, type Order } from "./history";
 import { causeNames, gap, shortfalls, verdictOf, type Part, type Shortfall } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
@@ -86,7 +86,7 @@ export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.ro
   const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, t).length ? 1 : 2);
   const listed = ordered(rows, "closest" satisfies Order, t).filter((r) => r.summary);
   const far = (r: HistoryRow) => gap(r, t) ?? Infinity;
-  return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
+  return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) || far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
 }
 
 /** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 misses · 1 undecided"), or "". */

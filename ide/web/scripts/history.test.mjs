@@ -251,7 +251,7 @@ test("the closest order groups by verdict first, so a row with an invalid holdou
   assert.ok(hr.gap(halfRead, targets) < hr.gap(bothRead, targets), "the defect's premise: the half-read row's gap is smaller");
   assert.deepEqual(h.ordered([voided, halfRead, bothRead, meets], "closest", targets).map((r) => r.run), [3, 2, 1, 4]);
   const l = { ...line([voided, halfRead, bothRead]), targets };
-  assert.equal(hl.closest(l).run, 1, "the closest pick: an undecided row already short competes with the misses by gap alone");
+  assert.equal(hl.closest(l).run, 2, "the closest pick: a row judged on both parts beats one already short with fewer read");
   assert.equal(hl.closest({ ...l, rows: [voided, halfRead] }).run, 1);
   assert.equal(hl.closest({ ...l, targets: null }), null, "no targets, no closest");
   assert.equal(hl.closest({ ...l, rows: [voided] }), null);
@@ -309,7 +309,7 @@ test("the rows the filters hide are counted for the line, whole groups included"
   assert.deepEqual(hr.verdictCounts({ ...l, rows: l.rows.filter(h.noEdge) }), { meets: 0, misses: 1, undecided: 0 }, "still counted for the line");
 });
 
-test("closest: a meeting row, then an undecided one with nothing short, then the least gap", () => {
+test("closest: a meeting row, then an undecided one with nothing short, then the rows read on most parts by gap", () => {
   const targets = { max_drawdown: 0.25, annual_return: 0.5 };
   const miss = row(1, [], { median_annual_return: 0.4375, worst_mark_max_drawdown: 0.125 }, { annual_return: 0.5, mark_max_drawdown: 0.125, meets_targets: true });
   const open = row(2, [], { median_annual_return: 0.5, worst_mark_max_drawdown: 0.125, meets_targets: true }, { annual_return: null, mark_max_drawdown: null, meets_targets: null },
@@ -318,7 +318,7 @@ test("closest: a meeting row, then an undecided one with nothing short, then the
     { meets_targets: null, missing: ["control", "holdout"] });
   const l = { ...line([shortWaiting, miss, open]), targets };
   assert.equal(hl.closest(l).run, 2, "nothing short yet: it may still meet, so it is closer than any miss");
-  assert.equal(hl.closest(l, [shortWaiting, miss]).run, 1, "an undecided row already short ranks by its gap with the misses");
+  assert.equal(hl.closest(l, [shortWaiting, miss]).run, 1, "a row read on both parts comes before one already short with fewer read");
   assert.equal(hl.closest({ ...l, rows: [...l.rows, row(4, [], {}, {}, { meets_targets: true })] }).run, 4);
   assert.deepEqual(hl.groups(h.ordered(l.rows, "closest", targets)).map((g) => g.verdict), [false, null], "the table keeps Misses before Undecided");
 });

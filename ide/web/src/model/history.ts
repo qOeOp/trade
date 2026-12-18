@@ -131,7 +131,7 @@ function key(r: HistoryRow, by: Exclude<Order, "development" | "closest">): numb
 
 /** How many of the two parts (the veto years, the holdout) a row has a reading of: within a verdict and an equal gap,
  *  a row read on more parts comes first. */
-const partsRead = (r: HistoryRow) => { const s = r.summary;
+export const partsRead = (r: HistoryRow) => { const s = r.summary;
   return s ? Number(s.veto.median_annual_return != null && s.veto.worst_mark_max_drawdown != null) + Number(s.holdout.annual_return != null && s.holdout.mark_max_drawdown != null) : 0; };
 
 /** A verdict's place in the closest order: meeting rows, then missing, then undecided ones (no summary included). */
