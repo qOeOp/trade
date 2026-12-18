@@ -5,22 +5,28 @@
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
 import { ordered, type Order } from "./history";
-import { causeNames, shortfalls, verdictOf, type Part, type Shortfall } from "./historyReading";
+import { causeNames, gap, shortfalls, verdictOf, type Part, type Shortfall } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
 export const pctTo = (v: number | null | undefined, digits: number): string =>
   v == null ? MISSING : `${(+(v * 100).toFixed(digits) || 0).toFixed(digits)}%`.replace(/^-/, "−");
-/** A gap in percentage points, signed: +3.6, −9.7. */
-export const points = (v: number): string => `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(1)}`;
+/** A target in percent, a decimal only when it has one: 20%, 12.5%. */
+export const pctTarget = (v: number | null | undefined): string => pctTo(v, v != null && Math.abs(v * 100 - Math.round(v * 100)) > 1e-9 ? 1 : 0);
+/** A gap in percentage points, signed: +3.6, −9.7; one that rounds to zero is 0.0. */
+export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(1)}`);
 
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number };
 /** The table's fixed column widths, shared with the line's header so its bands start on the table's edges: the
  *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
  *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
- *  participant, the meters, the years and the DSR narrow. */
+ *  participant, the meters, the years and the DSR narrow. Given the width to `fill`, the tiles share what is left
+ *  equally, each at least its own width. */
 const FIXED = [192, 128, 152, 104, 152, 104] as const, NARROW = [152, 128, 128, 88, 128, 72] as const;
-export const widths = (cols: readonly Column[], narrow = false): number[] =>
-  [...narrow ? NARROW : FIXED, ...cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84))];
+export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
+  const fixed = narrow ? NARROW : FIXED, tiles = cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84));
+  const used = [...fixed, ...tiles].reduce((a, b) => a + b, 0), extra = tiles.length ? Math.max(0, fill - used) / tiles.length : 0;
+  return [...fixed, ...tiles.map((t) => Math.floor(t + extra))];
+}
 
 const month = (iso: string) => iso.slice(0, 7);
 
@@ -72,11 +78,21 @@ export const groups = (rows: readonly HistoryRow[]): Group[] =>
   ([true, false, null] as const).map((verdict) => ({ verdict, rows: rows.filter((r) => verdictOf(r) === verdict) })).filter((g) => g.rows.length);
 
 /** The line's closest participant among the rows the table lists (`rows`, after the page's filters; all of them by
- *  default): the first of the closest order that has a summary; none without targets. */
+ *  default), of those with a summary: a meeting row, else an undecided one with nothing short yet (it may still meet),
+ *  else the least gap, ties kept in the closest order; none without targets. */
 export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.rows): HistoryRow | null {
   const t = line.targets;
   if (!t || t.annual_return == null || t.max_drawdown == null) return null;
-  return ordered(rows, "closest" satisfies Order, t).find((r) => r.summary) ?? null;
+  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, t).length ? 1 : 2);
+  const listed = ordered(rows, "closest" satisfies Order, t).filter((r) => r.summary);
+  const far = (r: HistoryRow) => gap(r, t) ?? Infinity;
+  return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
+}
+
+/** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 misses · 1 undecided"), or "". */
+export function hiddenWords(n: { meets: number; misses: number; undecided: number }): string {
+  const total = n.meets + n.misses + n.undecided, parts = [n.meets && `${n.meets} meet`, n.misses && `${n.misses} ${n.misses === 1 ? "miss" : "misses"}`, n.undecided && `${n.undecided} undecided`].filter(Boolean);
+  return total ? `${total} ${total === 1 ? "row" : "rows"} hidden by the filters: ${parts.join(" · ")}` : "";
 }
 
 /** A target meter's reading: the fill as a share of a track whose middle is the target, and whether it holds (a return
@@ -110,8 +126,10 @@ export function verdictNote(row: HistoryRow): string {
 
 /** Why a group's rows are where they are, one line: for the undecided, what they wait on, counted. */
 export function groupNote(group: Group): string {
-  if (group.verdict === true) return "meet both targets on the veto years and the holdout";
-  if (group.verdict === false) return "short of a target on the parts named under the word, the value in amber";
+  const alone = group.rows.filter((r) => r.summary?.judged_on === "holdout").length, all = alone === group.rows.length;
+  const aside = alone && !all ? ` · ${alone} on the holdout alone (no whole veto year)` : "";
+  if (group.verdict === true) return `meet both targets ${all ? "on the holdout alone (no whole veto year)" : "on the veto years and the holdout"}${aside}`;
+  if (group.verdict === false) return `short of a target on the parts named under the word, the value in amber${all ? " · on the holdout alone (no whole veto year)" : aside}`;
   const need = new Map<string, number>();
   for (const r of group.rows) { const k = r.summary ? needWords(r.summary.missing).join(", ") || "nothing named" : "control replay differs"; need.set(k, (need.get(k) ?? 0) + 1); }
   return `waiting on ${[...need].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(" · ")}`;
@@ -134,6 +152,8 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
     : row.cells.filter((c) => c.kind === "veto" && (s.missing ?? []).includes(`veto ${c.label}`));
   const bad = runs.filter((c) => c.status === "invalid" && !c.untradable);
   if (bad.length) return { word: "invalid", causes: [...new Set(bad.flatMap((c) => causeNames(c.causes)))] };
+  // Every veto segment ran but none is a whole year (report/history.py's _veto): nothing to judge them on.
+  if (part === "veto" && s.veto.whole_years === 0) return { word: "no whole veto year", causes: [] };
   if (part === "holdout" && runs.some((c) => c.cut)) return { word: "cut short", causes: [] };
   return { word: runs.length ? "not run yet" : "not replayed yet", causes: [] };
 }

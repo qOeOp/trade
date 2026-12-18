@@ -41,7 +41,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
 }
 
 /** A segment the row has no run of: an empty hairline slot. */
-const Absent = ({ td }: { td: string }) => <td className={td}><div className="h-10 rounded-xs border border-card-border" /></td>;
+const Absent = ({ td }: { td: string }) => <td className={td}><div className="mx-auto h-10 max-w-40 rounded-xs border border-card-border" /></td>;
 
 /** A holdout year's tile (report/history.py's `years`): its annual return over its daily-close drawdown, coloured like
  *  the others but never starred, since no verdict reads a year of the holdout alone. */
@@ -51,20 +51,21 @@ function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; inde
   const step = metric === "sharpe_365" ? null : metricStep(metric, { annual_return: y.annual_return, mark_max_drawdown: y.close_drawdown, sharpe_365: null, cycles: null, plan_win_rate: null });
   return (
     <td className={td}>
-      <Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
+      <div className="mx-auto max-w-40"><Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
         <p>{pct(y.annual_return)} a year · drawdown {pct(y.close_drawdown)} on daily closes (the mark drawdown is sealed for the whole holdout alone)</p>
         {y.short && <p>Under {shortDays} days: annualised from a short stub, greyed as other short segments</p>}
         <p>Read in no verdict: the holdout's verdict reads both years together</p></div>}>
         <HistoryTile step={y.short ? null : step} quiet={false} short={y.short === true} meets={false} partial={false}>
           <span>{pct(y.annual_return)}</span><span className="text-small opacity-80">DD {pct(y.close_drawdown)}</span></HistoryTile>
-      </Tip>
+      </Tip></div>
     </td>
   );
 }
 
 /** One segment tile: the chosen metric in its own colour, a star when a segment the verdict reads meets both of the
  *  line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), "Invalid" over
- *  its cause in the fail colour, and an empty slot when the row has no run there; the `first` tile column opens with a
+ *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell up to 160px,
+ *  centred beyond; the `first` tile column opens with a
  *  rule. */
 export function SegmentCell({ row, column, line, metric, shortDays, picked, first }: {
   row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked; first: boolean;
@@ -79,12 +80,12 @@ export function SegmentCell({ row, column, line, metric, shortDays, picked, firs
   const version = row.candidate, quiet = !counted(cell) || !traded;
   return (
     <td className={td}>
-      <Tip content={tip(cell, row, column, shortDays)}>
+      <div className="mx-auto max-w-40"><Tip content={tip(cell, row, column, shortDays)}>
         <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short} invalid={invalid}
                      meets={meetsBoth(cell)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
                      onPick={version === null ? undefined : () => { openTrial(line.line, version, cell.trial_id); showToolWindow("inspector", "right"); }}>{text}</HistoryTile>
-      </Tip>
+      </Tip></div>
     </td>
   );
 }

@@ -2,12 +2,12 @@ import type { ReactNode } from "react";
 import { MISSING, plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
-import { invalidAt, needWords, partReading, pctTo, points, widths, type Column } from "../../model/historyLine";
+import { invalidAt, needWords, partReading, pctTarget, pctTo, points, widths, type Column } from "../../model/historyLine";
 import { tileWord, verdictCounts, type Part } from "../../model/historyReading";
 import { NearMark } from "../../ui/HistoryTile";
 import { Tip } from "../../ui/Tip";
 import { Counts, ProgressBar } from "./Meter";
-import { useNarrow } from "./narrow";
+import { useNarrow, usePaneWidth } from "./narrow";
 
 /** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
  *  with, counted by line and purpose and by instrument (never listed). The deflated Sharpe counts only this line's
@@ -47,7 +47,7 @@ const At = ({ col, row, span = 1, className = "px-2", children }: { col: number;
 function partLines({ row, line, part }: { row: HistoryRow; line: HistoryLine; part: Part }) {
   const r = partReading(row, line.targets, part);
   if (r.short.length) return r.short.slice(0, 2).map((f) => (
-    <Tip key={f.measure} content={`${part} ${f.measure} ${pctTo(f.value, 2)} ${f.measure === "return" ? "<" : ">"} ${pctTo(f.target, 0)}`}>
+    <Tip key={f.measure} content={`${part} ${f.measure} ${pctTo(f.value, 2)} ${f.measure === "return" ? "<" : ">"} ${pctTarget(f.target)}`}>
       <span className="truncate"><span className="text-fg-faint">{part}</span> {f.measure} <span className="font-semibold text-misses-fg">{pctTo(f.value, 1)}</span>{" "}
         <span className="text-misses-fg">{points(f.gap)} pts</span></span></Tip>));
   if (r.holds && r.unread.length) {
@@ -56,7 +56,7 @@ function partLines({ row, line, part }: { row: HistoryRow; line: HistoryLine; pa
       <span key="unread" className="truncate text-fg-faint">{u}</span>];
   }
   if (r.holds) return [<span key="ok" className="truncate"><span className="text-fg-faint">{part}</span> <span className="text-meets-fg">holds both targets</span></span>];
-  const said = r.why === "invalid" || r.why === "cut short" ? `${r.why}: not judged` : r.why ?? "misses";
+  const said = r.why === "invalid" || r.why === "cut short" ? `${r.why}: not judged` : r.why === "no whole veto year" ? "not judged: no whole year" : r.why ?? "misses";
   return [<span key="why" className="truncate text-fg-faint">{part} {said}</span>];
 }
 
@@ -65,7 +65,7 @@ function partLines({ row, line, part }: { row: HistoryRow; line: HistoryLine; pa
  *  participant and verdict columns), the answer and the closest participant's readings over the target columns, and
  *  the replays over the segment tiles, each column's invalid runs and their causes over that column. */
 export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; cols: readonly Column[]; near: HistoryRow | null; prefix: string }) {
-  const narrow = useNarrow(), c = verdictCounts(line), p = line.progress, left = line.without_economic_evidence ?? [], n = priorTrials(line);
+  const narrow = useNarrow(), fill = usePaneWidth(), c = verdictCounts(line), p = line.progress, left = line.without_economic_evidence ?? [], n = priorTrials(line);
   const waits = near?.summary && near.summary.meets_targets === null ? needWords(near.summary.missing) : [];
   const name = near ? (near.candidate ?? near.source_sha256.slice(0, 12)) : null, short = name && prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
   const veto = near ? partLines({ row: near, line, part: "veto" }) : [], held = near ? partLines({ row: near, line, part: "holdout" }) : [];
@@ -76,7 +76,7 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
   const lines = (x: ReturnType<typeof invalidAt> | null) => (!x ? [] : x.causes.slice(0, 2).flatMap(([w, k]) => (x.causes.length > 1 ? [[w, "cause"], [`${k} runs`, "count"]] : [[w, "cause"]])));
   const rows = Math.max(2, ...invalid.map((x) => lines(x).length));
   return (
-    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols, narrow).map((w) => `${w}px`).join(" "), gridTemplateRows: `32px 20px${" 20px".repeat(rows)}` }}>
+    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols, narrow, fill).map((w) => `${w}px`).join(" "), gridTemplateRows: `32px 20px${" 20px".repeat(rows)}` }}>
       <div className="sticky left-0 z-10 grid min-w-0 grid-rows-subgrid bg-island pl-2 text-dense" style={{ gridColumn: "1 / span 2", gridRow: "1 / span 4" }}>
         <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
           <h2 className="truncate pt-1 text-h1 font-bold">{line.line}</h2></Tip>
@@ -89,7 +89,9 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
       </div>
       <At col={3} row={1} span={4} className="px-2 text-value font-semibold">
         {!line.targets ? <span className="text-fg-faint">No targets set</span> : c.meets
-          ? <span className="text-meets-fg">{c.meets} of {line.rows.length} meet the targets</span> : <span className="text-misses-fg">No participant meets the targets</span>}</At>
+          ? <span className="text-meets-fg">{c.meets} of {line.rows.length} meet the targets</span> : c.undecided
+          ? <span className="text-misses-fg">None meets yet<span className="font-normal text-fg-muted"> · {c.undecided} undecided</span></span>
+          : <span className="text-misses-fg">No participant meets the targets</span>}</At>
       <At col={3} row={2} span={4}>
         {near && <><NearMark className="h-3 shrink-0" /><span className="text-fg-faint">Closest</span>
           <Tip content={name}><span className="font-semibold">{short}</span></Tip>

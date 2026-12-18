@@ -5,9 +5,9 @@ import { useNarrow } from "./narrow";
 
 /** One line of a target meter: the reading, then a track with the target at its middle, filled in the meets colour
  *  when the target holds and in the misses colour when it is short. A return must pass the middle; a drawdown must
- *  stop short of it. A narrow pane (narrow.ts) shortens the label and the track. */
-export function Meter({ value, target, kind }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD" }) {
-  const narrow = useNarrow(), track = narrow ? 40 : 56;
+ *  stop short of it. A narrow pane (narrow.ts) shortens the label and the track; `track` sets the track's own width. */
+export function Meter({ value, target, kind, track: wide }: { value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD"; track?: number }) {
+  const narrow = useNarrow(), track = wide ?? (narrow ? 40 : 56);
   const label = <>{kind === "DD" && <span className="text-small text-fg-faint">DD </span>}{pctTo(value, 1)}</>;
   if (value == null) return <span className="flex h-[18px] items-center text-fg-ghost">{pctTo(null, 1)}</span>;
   if (target == null) return <span className="flex h-[18px] items-center">{label}</span>;

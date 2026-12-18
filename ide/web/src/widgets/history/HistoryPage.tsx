@@ -3,7 +3,7 @@ import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
 import { closest, commonPrefix, groups, lineColumns } from "../../model/historyLine";
-import { verdictOf } from "../../model/historyReading";
+import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
 import { DropdownChoice } from "../../ui/Dropdown";
@@ -13,7 +13,7 @@ import { NextSteps } from "../../ui/NextSteps";
 import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 import { useSize } from "../../ui/hooks/useSize";
-import { Narrow, NARROW_AT } from "./narrow";
+import { NARROW_AT, Pane } from "./narrow";
 import { LineHeader } from "./LineHeader";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
 import { LineTable } from "./LineTable";
@@ -32,7 +32,7 @@ function LineSection({ line, metric, order, off, shortDays, summary, picked }: {
   line: HistoryLine; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; summary: string | null | undefined; picked: Picked;
 }) {
   const rows = ordered(line.rows, order, line.targets), cols = lineColumns(line), prefix = commonPrefix(line.rows.map((r) => r.candidate));
-  const near = closest(line, line.rows.filter((r) => !off(r))), hidden = (v: boolean | null) => rows.filter((r) => off(r) && verdictOf(r) === v).length;
+  const near = closest(line, line.rows.filter((r) => !off(r))), hidden = verdictCounts({ ...line, rows: line.rows.filter(off) });
   return (
     <section id={sectionId(line.line)} className="mt-6 scroll-mt-0 border-t border-line-strong pt-6 first:mt-0">
       <LineHeader line={line} cols={cols} near={near} prefix={prefix} />
@@ -75,13 +75,13 @@ export function HistoryPage() {
         </span>
       </div>
       <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">
-        {history ? <Narrow value={size.width > 0 && size.width < NARROW_AT}><div className="w-max min-w-full pb-6">
+        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 24) }}><div className="w-max min-w-full pb-6">
           <Overview lines={lines} shortDays={history.short_days} off={off} />
           <div className="px-3">
             {lines.map((l) => <LineSection key={l.line} line={l} metric={metric} order={order} off={off} shortDays={history.short_days}
                                            summary={summaries.find((s) => s.name === l.line)?.summary} picked={picked} />)}
           </div>
-        </div></Narrow> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
+        </div></Pane> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
       </div>
     </div>
   );

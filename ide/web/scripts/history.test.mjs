@@ -34,6 +34,8 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
   assert.deepEqual(hl.widths(cols), [192, 128, 152, 104, 152, 104, 88, 84, 96, 84], "the first tile wider for its rule, development wider for its dates");
   assert.deepEqual(hl.widths(cols, true).slice(0, 6), [152, 128, 128, 88, 128, 72], "a narrow pane narrows the answer columns, not the tiles");
+  assert.deepEqual(hl.widths(cols, false, 1184 + 200).slice(6), [138, 134, 146, 134], "the tiles share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 900).slice(6), [88, 84, 96, 84], "a pane narrower than the columns: each at its own width, the table scrolls");
 });
 
 test("the participants' common prefix stops at its last underscore and never strips a name to nothing", () => {
@@ -236,7 +238,7 @@ test("the holdout's years get their own columns, the verdicts are counted, and t
   assert.deepEqual(hr.verdictCounts(a), { meets: 1, misses: 1, undecided: 1 });
 });
 
-test("closest: by verdict group first, so a row with an invalid holdout never passes one judged on both (its gap sums fewer parts)", () => {
+test("the closest order groups by verdict first, so a row with an invalid holdout never passes one judged on both in the table", () => {
   const targets = { max_drawdown: 0.15, annual_return: 0.2 };
   // Undecided: only the veto years read (the holdout invalid), 0.097 short of the return.
   const halfRead = row(1, [cell("holdout", "holdout", 0, 0, { status: "invalid", measures: undefined, causes: ["UNPROTECTED_POSITION"] })],
@@ -249,7 +251,7 @@ test("closest: by verdict group first, so a row with an invalid holdout never pa
   assert.ok(hr.gap(halfRead, targets) < hr.gap(bothRead, targets), "the defect's premise: the half-read row's gap is smaller");
   assert.deepEqual(h.ordered([voided, halfRead, bothRead, meets], "closest", targets).map((r) => r.run), [3, 2, 1, 4]);
   const l = { ...line([voided, halfRead, bothRead]), targets };
-  assert.equal(hl.closest(l).run, 2, "the closest is the first row of that order with a summary");
+  assert.equal(hl.closest(l).run, 1, "the closest pick: an undecided row already short competes with the misses by gap alone");
   assert.equal(hl.closest({ ...l, rows: [voided, halfRead] }).run, 1);
   assert.equal(hl.closest({ ...l, targets: null }), null, "no targets, no closest");
   assert.equal(hl.closest({ ...l, rows: [voided] }), null);
@@ -295,4 +297,41 @@ test("within one verdict the gap orders; only at an equal gap does a row read on
   assert.deepEqual(h.ordered([both, nearer], "closest", targets).map((r) => r.run), [3, 2], "a smaller gap leads whatever it reads");
   const l = { ...line([nearer, both]), targets };
   assert.equal(hl.closest(l, [both]).run, 2, "the closest is picked from the rows the table lists");
+});
+
+test("the rows the filters hide are counted for the line, whole groups included", () => {
+  assert.equal(hl.hiddenWords({ meets: 0, misses: 2, undecided: 0 }), "2 rows hidden by the filters: 2 misses");
+  assert.equal(hl.hiddenWords({ meets: 0, misses: 1, undecided: 3 }), "4 rows hidden by the filters: 1 miss · 3 undecided");
+  assert.equal(hl.hiddenWords({ meets: 0, misses: 0, undecided: 0 }), "");
+  const edgeless = row(1, [], { median_annual_return: -0.1 }, { annual_return: -0.1 }), kept = row(2, [], {}, {}, { meets_targets: null, missing: ["control"] });
+  const l = line([edgeless, kept]), listed = l.rows.filter((r) => !h.noEdge(r));
+  assert.deepEqual(hl.groups(listed).map((g) => g.verdict), [null], "the misses group is gone with its only row");
+  assert.deepEqual(hr.verdictCounts({ ...l, rows: l.rows.filter(h.noEdge) }), { meets: 0, misses: 1, undecided: 0 }, "still counted for the line");
+});
+
+test("closest: a meeting row, then an undecided one with nothing short, then the least gap", () => {
+  const targets = { max_drawdown: 0.25, annual_return: 0.5 };
+  const miss = row(1, [], { median_annual_return: 0.4375, worst_mark_max_drawdown: 0.125 }, { annual_return: 0.5, mark_max_drawdown: 0.125, meets_targets: true });
+  const open = row(2, [], { median_annual_return: 0.5, worst_mark_max_drawdown: 0.125, meets_targets: true }, { annual_return: null, mark_max_drawdown: null, meets_targets: null },
+    { meets_targets: null, missing: ["holdout"] });
+  const shortWaiting = row(3, [], { median_annual_return: 0.25, worst_mark_max_drawdown: 0.125 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null },
+    { meets_targets: null, missing: ["control", "holdout"] });
+  const l = { ...line([shortWaiting, miss, open]), targets };
+  assert.equal(hl.closest(l).run, 2, "nothing short yet: it may still meet, so it is closer than any miss");
+  assert.equal(hl.closest(l, [shortWaiting, miss]).run, 1, "an undecided row already short ranks by its gap with the misses");
+  assert.equal(hl.closest({ ...l, rows: [...l.rows, row(4, [], {}, {}, { meets_targets: true })] }).run, 4);
+  assert.deepEqual(hl.groups(h.ordered(l.rows, "closest", targets)).map((g) => g.verdict), [false, null], "the table keeps Misses before Undecided");
+});
+
+test("a row with no whole veto year: not judged for that, and its group says it was judged on the holdout alone", () => {
+  const part = cell("veto", "2021-01", 0.1, 0.1, { whole_year: false });
+  const r = row(1, [part], { whole_years: 0, median_annual_return: null, worst_mark_max_drawdown: null, meets_targets: null }, {}, { judged_on: "holdout", missing: [] });
+  assert.equal(hl.unjudged(r, "veto").word, "no whole veto year");
+  assert.equal(hl.partReading(r, { max_drawdown: 0.15, annual_return: 0.2 }, "veto").why, "no whole veto year");
+  assert.match(hl.groupNote({ verdict: false, rows: [r] }), /on the holdout alone/);
+  assert.match(hl.groupNote({ verdict: false, rows: [r, row(2, [])] }), /1 on the holdout alone/);
+  assert.doesNotMatch(hl.groupNote({ verdict: false, rows: [row(2, [])] }), /holdout alone/);
+  assert.equal(hl.pctTarget(0.125), "12.5%");
+  assert.equal(hl.pctTarget(0.2), "20%");
+  assert.equal(hl.points(-0.0004), "0.0");
 });

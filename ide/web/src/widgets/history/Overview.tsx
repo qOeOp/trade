@@ -5,6 +5,7 @@ import { HistoryTile } from "../../ui/HistoryTile";
 import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
 import { Counts, Meter, ProgressBar, VerdictBar } from "./Meter";
+import { useNarrow } from "./narrow";
 
 /** The id of a line's section, for the overview to scroll to. */
 export const sectionId = (line: string) => `history-${line}`;
@@ -14,11 +15,12 @@ const TD = "border-t border-line py-1.5 pr-3 text-left align-middle whitespace-n
 /** One line's answer: its verdicts as shares, the closest participant among the rows its table lists (`off`: hidden by the filters) and its verdict, that participant's lowest
  *  return and deepest drawdown as target meters with the part each comes from, and how far the replays are. */
 function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) => boolean }) {
+  const narrow = useNarrow();
   const near = closest(line, line.rows.filter((r) => !off(r))), s = near?.summary, t = line.targets, p = line.progress, b = near ? binding(near) : { ret: null, dd: null };
   const verdict = !s ? null : s.meets_targets === true ? <span className="font-semibold text-meets-fg">Meets</span>
     : s.meets_targets === false ? <span className="font-semibold text-misses-fg">Misses</span> : <span className="text-fg-muted">Undecided</span>;
   const metered = (x: { part: string; value: number } | null, kind: "return" | "DD", target: number | null | undefined): ReactNode =>
-    x ? <span className="inline-flex items-center gap-1.5"><Meter value={x.value} target={target} kind={kind} /><span className="text-small text-fg-faint">{x.part}</span></span>
+    x ? <span className="inline-flex items-center gap-1.5"><Meter value={x.value} target={target} kind={kind} track={narrow ? 56 : 112} /><span className="text-small text-fg-faint">{x.part}</span></span>
       : <span className="text-fg-ghost">–</span>;
   return (
     <tr>
@@ -26,13 +28,13 @@ function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) =>
         <span className="inline-flex items-center gap-2">
           <TextButton quiet className="text-ui font-semibold" onClick={() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" })}>{line.line}</TextButton>
           <span className="rounded-xs bg-pressed px-1.5 text-badge font-normal">{line.closed ? "Closed" : "Closing"}</span></span></th>
-      <td className={TD}><span className="inline-flex items-center gap-2"><VerdictBar line={line} /><Counts line={line} /></span></td>
+      <td className={TD}><span className="inline-flex items-center gap-2"><VerdictBar line={line} width={narrow ? 80 : 120} /><Counts line={line} /></span></td>
       <td className={TD}>{near ? <span className="inline-flex items-baseline gap-2">
         <Tip content={near.candidate ?? near.source_sha256}><span>{shortName(near, commonPrefix(line.rows.map((r) => r.candidate)))}</span></Tip>{verdict}</span>
         : <span className="text-fg-ghost">{t ? "–" : "no targets set"}</span>}</td>
       <td className={TD}>{metered(b.ret, "return", t?.annual_return)}</td>
       <td className={TD}>{metered(b.dd, "DD", t?.max_drawdown)}</td>
-      <td className={TD}>{p && <span className="inline-flex items-center gap-2"><ProgressBar line={line} /><span className="text-fg-muted">{p.with_run}/{p.segments}</span>
+      <td className={TD}>{p && <span className="inline-flex items-center gap-2"><ProgressBar line={line} width={narrow ? 80 : 160} /><span className="text-fg-muted">{p.with_run}/{p.segments}</span>
         <span className="text-fg-faint">·</span>{p.invalid ? <span className="text-fail-fg">{p.invalid} invalid</span> : <span className="text-fg-faint">0 invalid</span>}</span>}</td>
     </tr>
   );
@@ -55,15 +57,21 @@ function Legend({ shortDays }: { shortDays: number }) {
   );
 }
 
+/** The overview's columns: the line at its own width, the bars and meters at widths that hold their tracks, and the
+ *  closest participant taking what is left of the pane; slimmer in a narrow pane, which scrolls sideways past them. */
+const COLUMNS = [["Line", "", ""], ["Meet · miss · undecided", "w-[220px]", "w-[170px]"], ["Closest participant, its verdict", "w-full", "w-full"],
+                 ["Lowest return", "w-[260px]", "w-[200px]"], ["Deepest DD", "w-[260px]", "w-[200px]"], ["Segments replayed", "w-[300px]", "w-[210px]"]] as const;
+
 /** "Does any participant meet the targets?": one row per line, then the legend. */
 export function Overview({ lines, shortDays, off }: { lines: readonly HistoryLine[]; shortDays: number; off: (r: HistoryRow) => boolean }) {
+  const narrow = useNarrow();
   const th = "pr-3 pb-1 text-left text-small font-normal text-fg-faint whitespace-nowrap";
   return (
-    <section className="sticky left-0 w-[100cqw] px-3 pt-3 pb-6">
+    <section className="sticky left-0 w-[100cqw] overflow-x-auto px-3 pt-3 pb-6">
       <h3 className="mb-2 text-ui font-semibold">Does any participant meet the targets?</h3>
-      <table className="border-separate border-spacing-0 text-dense tabular-nums">
-        <thead><tr>{["Line", "Meet · miss · undecided", "Closest participant, its verdict", "Lowest return", "Deepest DD", "Segments replayed"].map((h) =>
-          <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
+      <table className="w-full border-separate border-spacing-0 text-dense tabular-nums">
+        <thead><tr>{COLUMNS.map(([h, wide, slim]) =>
+          <th key={h} scope="col" className={`${th} ${narrow ? slim : wide}`}>{h}</th>)}</tr></thead>
         <tbody>{lines.map((l) => <OverviewRow key={l.line} line={l} off={off} />)}</tbody>
       </table>
       <Legend shortDays={shortDays} />
