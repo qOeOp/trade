@@ -53,13 +53,13 @@ const PART = { veto: "Veto", holdout: "Holdout" } as const;
  *  reading, what is missing over why. Two lines, like the answer and the closest one, so the column stays narrow. */
 function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: Part; kind: "return" | "DD"; first: boolean; why: string | null }) {
   const slot = `${part}-${kind}`, cell = `${CELL} flex-col items-start justify-center leading-tight tabular-nums ${first ? RULE : ""}`;
-  if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {kind}</span>{why && <span className="text-small text-fg-faint">{why}</span>}</div>;
+  if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {kind}</span>{why && <span className="text-fg-faint">{why}</span>}</div>;
   const words = r.ok === null ? null : `${PART[part]} ${kind} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
   return (
     <div className={cell}>
       {r.ok !== null && <span data-part={`${slot}-lead`} aria-hidden className={`flex items-center gap-1 font-semibold ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>
         {r.ok ? <><Icon name="check" size={12} />holds</> : `${points(r.gap!)} pts`}</span>}
-      <Tip content={words}><span data-part={`${slot}-value`} aria-hidden className={r.ok === null ? "text-fg" : "text-small text-fg-muted"}>{r.ok === null ? "" : "at "}{pctTo(r.value, 1)}</span></Tip>
+      <Tip content={words}><span data-part={`${slot}-value`} aria-hidden className={r.ok === null ? "text-fg" : "text-fg-muted"}>{r.ok === null ? "" : "at "}{pctTo(r.value, 1)}</span></Tip>
       {words && <span className="sr-only">{words}</span>}
     </div>
   );
@@ -89,16 +89,16 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
         <span className="-mr-1.5 -ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
         <span className="flex flex-col leading-tight">
           <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
-            <span data-part="line-name" className="text-ui font-semibold">{line.line}</span></Tip>
-          <span data-part="line-state" className="text-small text-fg-faint">{line.closed ? "Closed" : "Closing"}</span></span>
+            <span data-part="line-name" className="font-semibold">{line.line}</span></Tip>
+          <span data-part="line-state" className="text-fg-faint">{line.closed ? "Closed" : "Closing"}</span></span>
       </div>
       <div className={`${CELL} flex-col items-start justify-center leading-tight`}><span data-part="answer-text" className={`font-semibold ${TONE[a.tone]}`}>{a.text}</span>
-        <span data-part="answer-counts" className="text-small text-fg-faint tabular-nums"><span className="text-meets-fg">{c.meets}</span> meet · <span className="text-misses-fg">{c.misses}</span> {c.misses === 1 ? "miss" : "misses"} · <span className="text-fg-muted">{c.undecided}</span> undecided</span></div>
+        <span data-part="answer-counts" className="text-fg-faint tabular-nums"><span className="text-meets-fg">{c.meets}</span> meet · <span className="text-misses-fg">{c.misses}</span> {c.misses === 1 ? "miss" : "misses"} · <span className="text-fg-muted">{c.undecided}</span> undecided</span></div>
       {near ? <>
         <div className={`${CELL} ${RULE} flex-col items-start justify-center leading-tight`}>
           <Tip content={<div className="space-y-0.5"><p>{near.candidate ?? near.source_sha256}</p>{waits.length > 0 && <p>Waits on {waits.join(", ")}</p>}</div>}>
             <span data-part="closest-name" className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
-          <span data-part="closest-verdict" className={`text-small ${tone}`}>{w}</span></div>
+          <span data-part="closest-verdict" className={tone}>{w}</span></div>
         <PartCells row={near} line={line} part="veto" />
         <PartCells row={near} line={line} part="holdout" />
         {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} width={152} /></div>}
