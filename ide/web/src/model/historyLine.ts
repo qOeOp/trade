@@ -20,12 +20,14 @@ export type Column = { id: string; kind: "veto" | "development" | "holdout" | "h
  *  participant, the verdict, the veto meters, the years, the holdout meters, the DSR, then each segment tile (the
  *  first a little wider for the rule before it, the development period wider for its dates); in a `narrow` pane the
  *  participant, the meters, the years and the DSR narrow. Given the width to `fill`, the tiles share what is left
- *  equally, each at least its own width. */
+ *  equally, each at least its own width and at most TILE_MAX. */
+/** The widest a tile column grows: past it the table stops short of the pane, the slack at its right edge. */
+const TILE_MAX = 136;
 const FIXED = [192, 128, 152, 104, 152, 104] as const, NARROW = [152, 128, 128, 88, 128, 72] as const;
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
   const fixed = narrow ? NARROW : FIXED, tiles = cols.map((c, i) => (i === 0 ? 88 : c.kind === "development" ? 96 : 84));
   const used = [...fixed, ...tiles].reduce((a, b) => a + b, 0), extra = tiles.length ? Math.max(0, fill - used) / tiles.length : 0;
-  return [...fixed, ...tiles.map((t) => Math.floor(t + extra))];
+  return [...fixed, ...tiles.map((t) => Math.floor(Math.max(t, Math.min(TILE_MAX, t + extra))))];
 }
 
 const month = (iso: string) => iso.slice(0, 7);

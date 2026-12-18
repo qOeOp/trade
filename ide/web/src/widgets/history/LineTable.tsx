@@ -7,11 +7,13 @@ import { useNarrow, usePaneWidth } from "./narrow";
 import { DsrCell, HoldoutMeters, NameCell, PIN_NAME, pinVerdict, VerdictCell, VetoMeters, YearsCell } from "./RowCells";
 import { SegmentCell } from "./SegmentCell";
 
-const TH = "bg-island px-2 font-normal whitespace-nowrap";
-/** A column head of two lines, the second small and faint, clipped to the column or wrapped in it (`wrap`). */
-const Head = ({ label, sub, wrap = false, className = "" }: { label: ReactNode; sub: ReactNode; wrap?: boolean; className?: string }) => (
-  <th scope="col" className={`${TH} sticky top-7 z-20 overflow-hidden border-b border-line-strong pt-0.5 pb-1.5 align-top text-fg-muted ${className || "text-left"}`}>
-    <span className="block truncate">{label}</span><span className={`block text-small text-fg-faint ${wrap ? "whitespace-normal" : "truncate"}`}>{sub}</span>
+const TH = "bg-island font-normal whitespace-nowrap";
+/** A column head: its label, then its sub-label small and faint on one line or, given as a pair, on two, each
+ *  clipped to the column. */
+const Head = ({ label, sub, className = "" }: { label: ReactNode; sub: string | readonly [string, string]; className?: string }) => (
+  <th scope="col" className={`${TH} sticky top-7 z-20 overflow-hidden border-b border-line-strong pt-0.5 pb-1.5 align-top text-fg-muted ${className || "px-2 text-left"}`}>
+    <span className="block truncate">{label}</span>
+    {(typeof sub === "string" ? [sub] : sub).map((s) => <span key={s} className="block truncate text-small text-fg-faint">{s}</span>)}
   </th>
 );
 
@@ -31,23 +33,23 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
       <colgroup>{w.map((x, i) => <col key={i} style={{ width: x }} />)}</colgroup>
       <thead>
         <tr className="h-7">
-          <th scope="col" rowSpan={2} className={`${TH} ${PIN_NAME} top-0 z-30 border-b border-line-strong pb-1.5 text-left align-bottom`}>
+          <th scope="col" rowSpan={2} className={`${TH} ${PIN_NAME} top-0 z-30 border-b border-line-strong px-2 pb-1.5 text-left align-bottom`}>
             <span className="block truncate font-semibold text-fg">{line.line}</span>
             <span className="block truncate text-small text-fg-faint">{prefix ? `${prefix}…` : "participant"}</span></th>
-          <th scope="col" rowSpan={2} className={`${TH} ${pinVerdict(narrow)} top-0 z-30 border-b border-line-strong pb-1.5 text-left align-bottom text-fg-muted`}>
+          <th scope="col" rowSpan={2} className={`${TH} ${pinVerdict(narrow)} top-0 z-30 border-b border-line-strong px-2 pb-1.5 text-left align-bottom text-fg-muted`}>
             <span className="block">Verdict</span><span className="block text-small text-fg-faint">both targets</span></th>
-          <th scope="colgroup" colSpan={4} className={`${TH} sticky top-0 z-20 truncate border-b border-line pt-1.5 text-left font-semibold`}>
+          <th scope="colgroup" colSpan={4} className={`${TH} sticky top-0 z-20 truncate border-b border-line px-2 pt-1.5 text-left font-semibold`}>
             Against the targets <span className="ml-2 text-small font-normal text-fg-faint">
               {t ? `return ≥ ${pctTarget(t.annual_return)} · DD ≤ ${pctTarget(t.max_drawdown)}, target at mid-track` : "no targets set"}</span></th>
-          <th scope="colgroup" colSpan={cols.length} className={`${TH} sticky top-0 z-20 truncate border-b border-l border-line border-l-line-strong pt-1.5 pl-3 text-left font-semibold`}>
+          <th scope="colgroup" colSpan={cols.length} className={`${TH} sticky top-0 z-20 truncate border-b border-l border-line border-l-line-strong pt-1.5 pr-2 pl-3 text-left font-semibold`}>
             Each segment replayed from flat <span className="ml-2 text-small font-normal text-fg-faint">{metric === "sharpe_365" ? "Sharpe over return" : "return over DD"}</span></th>
         </tr>
         <tr>
           <Head label="Veto years" sub="median · worst DD" />
-          <Head label="Years" sub="whole · profit · meet" wrap />
+          <Head label="Years" sub={["whole · profit", "meet"]} className="px-1 text-left" />
           <Head label="Holdout" sub="return · DD" />
-          <Head label="DSR" sub={d ? `${d.trials} / ${d.trials_with_prior ?? "–"} trials` : "trials"} wrap />
-          {cols.map((c, i) => <Head key={c.id} label={c.label} sub={c.sub} wrap className={`text-center ${i === 0 ? "border-l border-l-line-strong" : ""}`} />)}
+          <Head label="DSR" sub={d ? [`${d.trials} / ${d.trials_with_prior ?? "–"}`, "trials"] : "trials"} className="px-1 text-left" />
+          {cols.map((c, i) => <Head key={c.id} label={c.label} sub={c.sub.includes(" → ") ? [`${c.sub.split(" → ")[0]} →`, c.sub.split(" → ")[1] ?? ""] : c.sub} className={`text-center ${i === 0 ? "border-l border-l-line-strong" : ""}`} />)}
         </tr>
       </thead>
       <tbody>

@@ -34,7 +34,8 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
   assert.deepEqual(hl.widths(cols), [192, 128, 152, 104, 152, 104, 88, 84, 96, 84], "the first tile wider for its rule, development wider for its dates");
   assert.deepEqual(hl.widths(cols, true).slice(0, 6), [152, 128, 128, 88, 128, 72], "a narrow pane narrows the answer columns, not the tiles");
-  assert.deepEqual(hl.widths(cols, false, 1184 + 200).slice(6), [138, 134, 146, 134], "the tiles share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 1184 + 100).slice(6), [113, 109, 121, 109], "the tiles share the width left over equally");
+  assert.deepEqual(hl.widths(cols, false, 3000).slice(6), [136, 136, 136, 136], "capped: the table stops short of a wide pane");
   assert.deepEqual(hl.widths(cols, false, 900).slice(6), [88, 84, 96, 84], "a pane narrower than the columns: each at its own width, the table scrolls");
 });
 

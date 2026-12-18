@@ -40,18 +40,25 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
   );
 }
 
-/** A segment the row has no run of: an empty hairline slot. */
-const Absent = ({ td }: { td: string }) => <td className={td}><div className="mx-auto h-10 max-w-40 rounded-xs border border-card-border" /></td>;
+/** A segment the row has no run of: an empty hairline slot, why in its tip. */
+const Absent = ({ td, why }: { td: string; why: string }) =>
+  <td className={td}><Tip content={why}><div className="h-10 rounded-xs border border-card-border" /></Tip></td>;
+/** Why a column's slot is empty, one line. */
+const EMPTY: Record<Column["kind"], string> = {
+  veto: "No run this year: the contracts were not listed, or the year is in another segment",
+  forward: "No forward part: the holdout reaches the market's end", holdout: "No holdout run registered for this participant",
+  holdout_year: "No reading for this year: the holdout has none here", development: "No research run",
+};
 
 /** A holdout year's tile (report/history.py's `years`): its annual return over its daily-close drawdown, coloured like
  *  the others but never starred, since no verdict reads a year of the holdout alone. */
 function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; index: number; metric: Metric; shortDays: number; td: string }) {
   const y = holdoutYear(row, index);
-  if (!y) return <Absent td={td} />;
+  if (!y) return <Absent td={td} why={EMPTY.holdout_year} />;
   const step = metric === "sharpe_365" ? null : metricStep(metric, { annual_return: y.annual_return, mark_max_drawdown: y.close_drawdown, sharpe_365: null, cycles: null, plan_win_rate: null });
   return (
     <td className={td}>
-      <div className="mx-auto max-w-40"><Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
+      <div><Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
         <p>{pct(y.annual_return)} a year · drawdown {pct(y.close_drawdown)} on daily closes (the mark drawdown is sealed for the whole holdout alone)</p>
         {y.short && <p>Under {shortDays} days: annualised from a short stub, greyed as other short segments</p>}
         <p>Read in no verdict: the holdout's verdict reads both years together</p></div>}>
@@ -64,8 +71,7 @@ function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; inde
 
 /** One segment tile: the chosen metric in its own colour, a star when a segment the verdict reads meets both of the
  *  line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), "Invalid" over
- *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell up to 160px,
- *  centred beyond; the `first` tile column opens with a
+ *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell; the `first` tile column opens with a
  *  rule. */
 export function SegmentCell({ row, column, line, metric, shortDays, picked, first }: {
   row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked; first: boolean;
@@ -73,14 +79,14 @@ export function SegmentCell({ row, column, line, metric, shortDays, picked, firs
   const td = first ? "border-l border-line-strong p-0.5 pl-1" : "p-0.5";
   if (column.kind === "holdout_year") return <YearCell row={row} index={column.index ?? 0} metric={metric} shortDays={shortDays} td={td} />;
   const cell = cellAt(row, column);
-  if (!cell) return <Absent td={td} />;
+  if (!cell) return <Absent td={td} why={EMPTY[column.kind]} />;
   const m = cell.measures, traded = !!m && m.cycles !== 0, invalid = !m && cell.status === "invalid" && !cell.untradable;
   const text = invalid ? <><span>Invalid</span>{tileCause(cell.causes) && <span className="text-small">{tileCause(cell.causes)}</span>}</>
     : !m ? unreadLabel(cell) : !traded ? "No trades" : shown(metric, m);
   const version = row.candidate, quiet = !counted(cell) || !traded;
   return (
     <td className={td}>
-      <div className="mx-auto max-w-40"><Tip content={tip(cell, row, column, shortDays)}>
+      <div><Tip content={tip(cell, row, column, shortDays)}>
         <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short} invalid={invalid}
                      meets={meetsBoth(cell)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
