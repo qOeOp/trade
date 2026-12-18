@@ -41,6 +41,8 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
 # needs --ledger), and --workers would let one call start any number of processes.
 WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory", "--reproduction",
                       "--reproduction-trial", "--lifecycle-bundle", "--workers"})
+# Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
+PROFILES = ("--ledger", "--market")
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
@@ -55,6 +57,7 @@ class Tool:
     description: str
     schema: dict[str, Any]
     actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
+    profiles: frozenset[str]  # the PROFILES options its command takes, which the service fills in
 
 
 def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[str, Tool]:
@@ -63,14 +66,15 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
     for command in commands:
         if (command.noun, command.verb) not in READ_ONLY:
             continue
-        actions = tuple(action for action in _verb_parser(parser, command.noun, command.verb)._actions
-                        if not isinstance(action, argparse._HelpAction)
+        every = _verb_parser(parser, command.noun, command.verb)._actions
+        actions = tuple(action for action in every if not isinstance(action, argparse._HelpAction)
                         and not WITHHELD.intersection(action.option_strings))
+        profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         reads, writes, returns, refuses = command.contract
         tools[name] = Tool(name, command.noun, command.verb,
                            f"{command.help}.\nreads: {reads}\nreturns: {returns}\nrefuses: {refuses}",
-                           _schema(actions), actions)
+                           _schema(actions), actions, profiles)
     missing = set(READ_ONLY) - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
@@ -106,10 +110,12 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
             "required": [action.dest for action in actions if action.required]}
 
 
-def argv(tool: Tool, arguments: dict[str, Any]) -> list[str]:
-    """The command line of one call; raises jsonschema.ValidationError when `arguments` do not fit the schema."""
+def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None) -> list[str]:
+    """The command line of one call, with the service's own `service` profiles ({option: profile}) on a command that
+    takes them; raises jsonschema.ValidationError when `arguments` do not fit the schema."""
     jsonschema.validate(arguments, tool.schema)
-    line = [tool.noun, tool.verb]
+    line = [tool.noun, tool.verb,
+            *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
     for action in tool.actions:
         if action.dest not in arguments:
             continue
@@ -127,10 +133,11 @@ def argv(tool: Tool, arguments: dict[str, Any]) -> list[str]:
     return line
 
 
-def call(tool: Tool, arguments: dict[str, Any], workspace: Path) -> tuple[Any, bool]:
+def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
+         service: dict[str, str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`."""
     try:
-        line = argv(tool, arguments)
+        line = argv(tool, arguments, service)
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True

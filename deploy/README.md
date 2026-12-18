@@ -162,6 +162,28 @@ The ledger service, the paper daemon and the market import restart with Docker. 
 `service.json` has no socket is run this way: host commands reach it over TCP, and `ledger service stop`
 refuses it (`docker compose stop ledger`).
 
+### The research tools over MCP
+
+The `mcp` service ([`mcp_service/`](../mcp_service/__init__.py)) serves the read-only research commands as MCP tools
+over Streamable HTTP, each with its command's own options and its JSON result or refusal. It is off unless its
+profile is named, and it has no authentication of its own: it listens only on the internal `mcp` network, which
+an Agent's entry container is to join (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger
+on `research`, which ide, paper and market-import do not join. A result over 64 KiB is written to
+`$TRADE_DATA/workspace/outputs/`, so that directory must exist and belong to `TRADE_UID`:
+
+```bash
+mkdir -p "$TRADE_DATA/workspace"
+docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
+  up -d --no-deps mcp
+```
+
+The command works once `current` names a version that has mcp. `deploy/update.sh` does not move it: it updates the
+services the default profile names, and a new data generation leaves mcp reading the new ledger on the old version.
+Run the same command after each update, so mcp runs the version the other services run.
+
+To try it from a host Agent before the entry container exists, run it on the host instead, with the host's profiles
+(`uv run --frozen python -m mcp_service --workspace DIR`, then point the Agent at `http://127.0.0.1:13340/mcp`).
+
 A workstation running Paper must stay awake. In system sleep Docker's VM sleeps too, so every running run misses those
 minutes: each journals a `data_gap` per contract, its stops are not watched meanwhile, and nothing backfills the
 minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's bars over one evening, #5291). On
