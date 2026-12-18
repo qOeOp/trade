@@ -558,6 +558,7 @@ class ReplayRecordTests(ReplayHistory):
         self.record.selector.replay_paths = lambda: ["engine/run.py"]
         self.tags = {}
         self.record.index = lambda image, tag: self.tags[tag]
+        self.record.time = unittest.mock.Mock()  # no waits between reads of main
 
     def pair(self, base):
         return self.record.paired(self.IMAGE, base)
@@ -570,6 +571,11 @@ class ReplayRecordTests(ReplayHistory):
         self.assertEqual(self.pair(self.built), f"{self.IMAGE}@{main}")  # only engine/paper.py changed since
         self.tags["main"] = (main, "c" * 40, "later")  # a later build of other inputs moved main since
         self.assertIsNone(self.pair(self.built))
+        self.assertEqual(self.record.time.sleep.call_count, self.record.READS - 1)
+        # The build of `base` moves main after main-built: main still served at its old content is read again.
+        reads = iter([("sha256:" + "c" * 64, "c" * 40, "older"), (main, self.base, "same")])
+        self.record.index = lambda image, tag: next(reads) if tag == "main" else self.tags[tag]
+        self.assertEqual(self.pair(self.built), f"{self.IMAGE}@{main}")
 
     def test_the_revision_compared_must_build_this_content(self):
         self.tags["main"] = ("sha256:" + "a" * 64, self.base, "same")

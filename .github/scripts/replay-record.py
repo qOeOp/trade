@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ _spec.loader.exec_module(selector)
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
+READS = 5  # reads of `main` before pairing with none
 INDEX_KINDS = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 
 
@@ -77,8 +79,14 @@ def paired(image: str, base: str) -> str | None:
     _, label, content = index(image, f"sha-{base}")
     if label != base:
         raise ValueError(f"{image}:sha-{base} was built from {label}")
-    digest, _, now = index(image, "main")
-    return f"{image}@{digest}" if now == content else None
+    # The build of `base` moves `main` after `main-built`, and ghcr may serve it late: read it a few times.
+    for attempt in range(READS):
+        digest, _, now = index(image, "main")
+        if now == content:
+            return f"{image}@{digest}"
+        if attempt < READS - 1:
+            time.sleep(3)
+    return None
 
 
 def main() -> None:

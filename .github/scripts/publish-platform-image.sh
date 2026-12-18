@@ -84,12 +84,14 @@ admitted() {  # whether a deploy-ready or main-ready record names the amd64 imag
   fi
   child="$(jq -r '.manifests[]? | select(.platform.architecture == "amd64") | .digest // empty' <<< "$raw" || true)"
   [ -n "$child" ] || return 1
-  index="$(digest_of "$image:${prefix}sha-$revision")" || exit 1
+  index=""  # Only a replay main build's index can be a pair; other publishes read nothing more.
+  if [ -n "${PAIR_RECORD:-}" ]; then index="$(digest_of "$image:${prefix}sha-$revision")" || exit 1; fi
   git fetch --quiet --no-tags "https://github.com/$GITHUB_REPOSITORY.git" \
     +refs/heads/deploy-ready:refs/channels/deploy-ready +refs/heads/main-ready:refs/channels/main-ready \
     || { echo "cannot read the channels to tell whether $image@$child is admitted" >&2; exit 1; }
   [ -n "$(git log -1 --format=%H -S "$image@$child" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ] \
-    || [ -n "$(git log -1 --format=%H -S "$image@$index" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ]
+    || { [ -n "$index" ] \
+         && [ -n "$(git log -1 --format=%H -S "$image@$index" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ]; }
 }
 if admitted; then
   echo "$image:${prefix}sha-$revision stays: a channel admits it or its amd64 image"
