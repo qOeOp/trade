@@ -193,7 +193,7 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
 }
 
 /** What one part of a row reads against the targets, for the line's header: its shortfalls, that it holds, or why it is
- *  not judged. A part that holds on one reading alone names the other in `unread`, with why when the page can tell:
+ *  not judged. A part read on one reading alone names the other in `unread`, with why when the page can tell:
  *  the veto years' return is not read when every whole year is under the short-segment days (its drawdown alone counts). */
 export function partReading(row: HistoryRow, targets: HistoryLine["targets"], part: Part): {
   short: Shortfall[]; holds: boolean; why: string | null; unread: { measure: "return" | "DD"; why: string | null }[];
@@ -202,6 +202,6 @@ export function partReading(row: HistoryRow, targets: HistoryLine["targets"], pa
   const [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
   const whole = row.cells.filter((c) => c.kind === (part === "veto" ? "veto" : "holdout") && (part !== "veto" || c.whole_year) && c.measures);
   const shortYear = whole.length > 0 && whole.every((c) => c.short) ? (part === "veto" ? "short year" : "short holdout") : null;
-  const unread = ok !== true ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
+  const unread = !s ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
   return { short, holds: ok === true, why: short.length || ok !== null ? null : unjudged(row, part).word, unread };
 }

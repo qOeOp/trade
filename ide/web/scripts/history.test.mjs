@@ -66,6 +66,8 @@ test("a reading holds at or above its return target and at or below its drawdown
   const v = hl.partValues(row(1, [], { median_annual_return: null, worst_mark_max_drawdown: 0.265 }), t, "veto");
   assert.equal(v.ret, null, "the return not read");
   assert.equal(v.dd.value, 0.265); assert.equal(v.dd.ok, false); assert.ok(Math.abs(v.dd.gap - 0.115) < 1e-9, "the drawdown read without the return");
+  const shortYears = row(1, [cell("veto", "2019-10", 0.1, 0.265, { whole_year: true, short: true })], { median_annual_return: null, worst_mark_max_drawdown: 0.265, meets_targets: false });
+  assert.deepEqual(hl.partReading(shortYears, t, "veto").unread, [{ measure: "return", why: "short year" }], "a part that misses names why its return is not read: not \"not replayed yet\"");
   const h = hl.partValues(row(1, [], {}, { annual_return: 0.21, mark_max_drawdown: 0.19 }), t, "holdout");
   assert.deepEqual([h.ret.ok, h.dd.ok], [true, false]);
   assert.deepEqual(hl.partValues(row(1, [], {}, { annual_return: 0.21 }), null, "holdout").ret, { value: 0.21, ok: null, gap: null }, "no targets: read, not judged");

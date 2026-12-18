@@ -73,7 +73,7 @@ function PartCells({ row, line, part }: { row: HistoryRow; line: HistoryLine; pa
     return <div className={`${CELL} col-span-2 ${RULE}`}>{u.word === "invalid" ? <Badge fail>{PART[part]} invalid · {causeWord(u.causes)}</Badge>
       : <span className="text-fg-ghost">{PART[part]} {u.word === "not replayed yet" ? "not replayed" : u.word}</span>}</div>;
   }
-  const why = partReading(row, line.targets, part).unread[0]?.why ?? unjudged(row, part).word;
+  const why = partReading(row, line.targets, part).unread[0]?.why ?? null;  // it ran: only a short year says why one reading is missing
   return <><ReadingCell r={ret} part={part} kind="return" first why={why} /><ReadingCell r={dd} part={part} kind="DD" first={false} why={why} /></>;
 }
 
