@@ -37,12 +37,6 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.deepEqual(hl.widths(cols, false, 920 + 400).slice(8), [100, 100, 100, 100], "the slots share the width left over equally");
   assert.deepEqual(hl.widths(cols, false, 3000), [144, 120, 136, 148, 208, 136, 112, 108, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
   assert.deepEqual(hl.widths(cols, false, 900).slice(8), [76, 76, 76, 76], "a pane narrower than the columns: each slot at its least, the table scrolls");
-  for (const n of [1, 2, 3, 4]) {
-    const t = hl.headTracks(hl.widths(cols.slice(0, n), false, 3000), false), narrowT = hl.headTracks(hl.widths(cols.slice(0, n), true, 3000), true);
-    assert.ok([...t, ...narrowT].every((x) => x > 0), `${n} slots: no track at or below zero (${t})`);
-    assert.ok(t.at(-2) >= hl.SPARK && t.at(-1) === hl.REPLAYED, `${n} slots: the line of returns keeps its chart's width (${t})`);
-    assert.ok(narrowT.at(-1) >= hl.REPLAYED, `${n} slots, narrow: the replays keep their width (${narrowT})`);
-  }
   const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
   assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
     "a line without veto years keeps their slots empty, so its development period sits where the other line's does");
@@ -60,17 +54,22 @@ test("the participants' common prefix stops at its last underscore and never str
   assert.equal(hl.shortName({ ...row(1, []), candidate: null, source_sha256: "abcdef0123456789" }, "cs_"), "abcdef012345");
 });
 
-test("a target meter: the target at mid-track, a return holds at or above it, a drawdown at or below it", () => {
-  assert.deepEqual(hl.meter(0.2, 0.2, "return"), { fill: 0.5, ok: true });
-  assert.deepEqual(hl.meter(0.1, 0.2, "return"), { fill: 0.25, ok: false });
-  assert.deepEqual(hl.meter(0.225, 0.15, "DD"), { fill: 0.75, ok: false });
-  assert.deepEqual(hl.meter(0.6, 0.15, "DD"), { fill: 1, ok: false }, "clamped at the track's end");
-  assert.deepEqual(hl.meter(-0.1, 0.2, "return"), { fill: 0, ok: false });
+test("a reading holds at or above its return target and at or below its drawdown target; each part's readings stand alone", () => {
+  assert.equal(hl.holds(0.2, 0.2, "return"), true);
+  assert.equal(hl.holds(0.1, 0.2, "return"), false);
+  assert.equal(hl.holds(0.15, 0.15, "DD"), true);
+  assert.equal(hl.holds(0.225, 0.15, "DD"), false);
   assert.equal(hl.pctTo(-0.0971, 1), "\u22129.7%");
   assert.equal(hl.points(0.036), "+3.6");
-  const b = hl.binding(row(1, [], { median_annual_return: 0.1, worst_mark_max_drawdown: 0.12 }, { annual_return: 0.3, mark_max_drawdown: 0.19 }));
-  assert.deepEqual(b, { ret: { part: "veto", value: 0.1 }, dd: { part: "holdout", value: 0.19 } }, "the lowest return and the deepest drawdown over the parts read");
-  assert.deepEqual(hl.binding({ ...row(1, []), summary: null }), { ret: null, dd: null });
+  const t = { max_drawdown: 0.15, annual_return: 0.2 };
+  // cs-ctrend-ranker's mom4w@2: a veto drawdown of 26.5% with no median return read showed no drawdown at all
+  const v = hl.partValues(row(1, [], { median_annual_return: null, worst_mark_max_drawdown: 0.265 }), t, "veto");
+  assert.equal(v.ret, null, "the return not read");
+  assert.equal(v.dd.value, 0.265); assert.equal(v.dd.ok, false); assert.ok(Math.abs(v.dd.gap - 0.115) < 1e-9, "the drawdown read without the return");
+  const h = hl.partValues(row(1, [], {}, { annual_return: 0.21, mark_max_drawdown: 0.19 }), t, "holdout");
+  assert.deepEqual([h.ret.ok, h.dd.ok], [true, false]);
+  assert.deepEqual(hl.partValues(row(1, [], {}, { annual_return: 0.21 }), null, "holdout").ret, { value: 0.21, ok: null, gap: null }, "no targets: read, not judged");
+  assert.deepEqual(hl.partValues({ ...row(1, []), summary: null }, t, "veto"), { ret: null, dd: null });
 });
 
 test("a cell without measures reads Invalid or No run, never Running: an interrupted run's status stays null (#4179)", () => {

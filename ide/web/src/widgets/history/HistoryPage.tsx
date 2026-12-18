@@ -13,9 +13,9 @@ import { NextSteps } from "../../ui/NextSteps";
 import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 import { useSize } from "../../ui/hooks/useSize";
-import { NARROW_AT, Pane } from "./narrow";
+import { NARROW_AT, Pane, useNarrow, usePaneWidth } from "./narrow";
 import { PickedBar, usePicked, type Picked } from "./LinePanels";
-import { HeadColumns, LineRow } from "./LineRow";
+import { HeadColumns, LineRow, listColumns } from "./LineRow";
 import { TextButton } from "../../ui/TextButton";
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
@@ -33,7 +33,7 @@ function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
   const first = openingLine(lines, (l) => closest(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
-  const toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
+  const narrow = useNarrow(), paneWidth = usePaneWidth(), toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
   return (
     <section className="w-max min-w-full rounded-card border border-card-border bg-island">
       <div className="sticky left-0 flex h-12 w-[calc(100cqw-18px)] items-center gap-3 px-4">
@@ -42,13 +42,16 @@ function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
         <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
         <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton>
       </div>
-      <HeadColumns cols={slotted(lines[0]!, slots)} />
+      {/* the list as wide as a line's table fills, never narrower than its columns' content */}
+      <div className="grid min-w-min" style={{ gridTemplateColumns: listColumns(narrow), width: paneWidth + 32 }}>
+      <HeadColumns lines={lines} />
       {lines.map((line) => {
         const rows = ordered(line.rows, order, line.targets), shown = rows.filter((r) => !off(r));
         return <LineRow key={line.line} line={line} cols={slotted(line, slots)} near={closest(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
                         groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
                         summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
       })}
+      </div>
     </section>
   );
 }
@@ -81,8 +84,8 @@ export function HistoryPage() {
           <DropdownChoice<Metric> name="Tiles show" label="Tiles show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
           <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
-            + "Meters: the target at mid-track, the fill green where it holds and amber where it is short. By segment: the closest participant's return in each segment, a point per segment, dashed the return target. Replayed: valid, invalid (red), not run yet. "
-            + "Rows group by verdict; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
+            + "Readings: green where one holds and amber where it is short, with its gap in points. By segment: the closest participant's return in each segment, a point per segment, dashed the return target. Replays: valid, invalid (red), not run yet. "
+            + "Rows run by verdict, meets, misses, then undecided; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
       <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">

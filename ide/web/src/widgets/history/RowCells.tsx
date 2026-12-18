@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { MISSING, pct } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, combinedTip, vetoTip } from "../../model/history";
-import { meter, needWords, pctTarget, pctTo, points, unjudged, verdictNote } from "../../model/historyLine";
+import { holds, needWords, pctTarget, pctTo, points, unjudged, verdictNote } from "../../model/historyLine";
 import { causeWord, shortfalls, shortfallWords, type Part } from "../../model/historyReading";
 import { Tip } from "../../ui/Tip";
 import { Badge, PriorTip } from "./LineTips";
@@ -53,7 +53,7 @@ function ReadingCell({ k, value, target, kind, tip, opens, zone }: {
   k: string; value: number | null | undefined; target: number | null | undefined; kind: "return" | "DD"; tip: ReactNode; opens: boolean; zone: string;
 }) {
   if (value == null) return <td className={td(zone, opens)}><Kv k={k} slot={kind}><span className="text-fg-ghost">{MISSING}</span></Kv></td>;
-  const ok = target == null ? null : meter(value, target, kind).ok;
+  const ok = target == null ? null : holds(value, target, kind);
   const gap = target == null ? null : `${k} ${pctTo(value, 1)}: ${ok ? "holds" : "short of"} the ${kind === "return" ? "≥" : "≤"} ${pctTarget(target)} target by ${points(value - target).replace(/^[+−]/, "")} pts`;
   return (
     <td className={td(ok === null ? zone : ok ? "bg-meets/12" : "bg-misses/16", opens, "", ok === null ? undefined : "border-island")}>

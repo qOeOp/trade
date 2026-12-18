@@ -1,26 +1,7 @@
-// The small marks of progress toward the targets the History page draws in its rows: a target meter, a line of a
-// participant's return over its segments with the target dashed, and a line's replayed segments as a bar. Each is
+// The small marks of progress toward the targets the History page draws in its rows: a line of a participant's
+// return over its segments with the target dashed, and a line's replayed segments as a bar. Each is
 // drawn at whole pixels so its edges stay crisp at any device pixel ratio.
 import { useId } from "react";
-import { meter, pctTo } from "../model/historyLine";
-
-/** A target meter on one line: the reading right-aligned in tabular figures, then a 4px track with rounded ends whose
- *  middle is the target, a 1px hairline 8px tall, filled in the meets colour when the target holds and in the misses
- *  colour when it is short. A return must pass the middle; a drawdown must stop short of it. */
-export function TargetMeter({ value, target, kind, track = 32, slot }: { value: number; target: number | null | undefined; kind: "return" | "DD"; track?: number; slot?: string }) {
-  if (target == null) return <span data-part={slot && `${slot}-value`} className="w-11 shrink-0 text-left">{pctTo(value, 1)}</span>;
-  const { fill, ok } = meter(value, target, kind), w = fill > 0 ? Math.max(4, Math.round(fill * track)) : 0, mid = Math.floor(track / 2);
-  return (
-    <span className="flex h-5 shrink-0 items-center gap-1">
-      <span data-part={slot && `${slot}-value`} className={`w-11 shrink-0 text-left tabular-nums ${ok ? "text-fg" : "text-misses-fg"}`}>{pctTo(value, 1)}</span>
-      <svg data-part={slot && `${slot}-track`} width={track} height={8} viewBox={`0 0 ${track} 8`} aria-hidden className="block shrink-0">
-        <rect x={0} y={2} width={track} height={4} rx={2} className="fill-grid" />
-        {w > 0 && <rect x={0} y={2} width={w} height={4} rx={2} className={ok ? "fill-meets" : "fill-misses"} />}
-        <rect x={mid} y={0} width={1} height={8} className="fill-fg-muted" shapeRendering="crispEdges" />
-      </svg>
-    </span>
-  );
-}
 
 /** Straight segments through the points, as an SVG path. */
 const polyline = (xs: readonly number[], ys: readonly number[]): string => xs.map((x, i) => `${i ? "L" : "M"}${x.toFixed(2)},${ys[i]!.toFixed(2)}`).join(" ");
