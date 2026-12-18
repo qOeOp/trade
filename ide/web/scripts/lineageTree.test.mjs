@@ -68,10 +68,25 @@ test("a bar of versions before the first shown one sits at their own first trial
     ],
     [{ from: "a@1", to: "a@2" }],
   );
-  assert.deepEqual(compactLineage(raw, "core").foldBars.map((f) => [f.id, f.parentId, f.x]), [["fold:a@1", null, 212.35]]);
+  assert.deepEqual(compactLineage(raw, "core").foldBars.map((f) => [f.id, f.parentId, f.x]), [["fold:a@1", null, 212]]);
   const unrun = lineage([node("u@1", 0, null, "unrun", "unrun"), node("u@2", 1, null, "unrun", "unrun"),
     node("b@1", 2, 239, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 })], []);
-  assert.deepEqual(compactLineage(unrun, "core").foldBars.map((f) => f.x), [239.35], "never run: on the line's own span");
+  assert.deepEqual(compactLineage(unrun, "core").foldBars.map((f) => f.x), [239], "never run: on the line's own span");
+});
+
+test("a bar under a shown parent takes a child's slot: its versions' first trial, at least one trial right of the parent", () => {
+  const raw = lineage(
+    [
+      node("p@1", 0, 10, "superseded", "meets_targets", { annual_return: 0.3, max_drawdown: 0.1 }),
+      node("q@1", 1, 9, "precheck_failed", "precheck_failed"),
+      node("q@2", 2, null, "unrun", "unrun"),
+      node("p@2", 3, 12, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 }),
+      node("r@1", 4, 20, "precheck_failed", "precheck_failed"),
+      node("r@2", 5, 21, "precheck_failed", "precheck_failed"),
+    ],
+    [{ from: "p@1", to: "q@1" }, { from: "q@1", to: "q@2" }, { from: "p@1", to: "p@2" }, { from: "p@2", to: "r@1" }, { from: "r@1", to: "r@2" }],
+  );
+  assert.deepEqual(compactLineage(raw, "core").foldBars.map((f) => [f.id, f.parentId, f.x]), [["fold:q@1", "p@1", 11], ["fold:r@1", "p@2", 20]]);
 });
 
 // #5405: cs-ctrend-ranker's start, three roots without evidence before the fourth ran.
