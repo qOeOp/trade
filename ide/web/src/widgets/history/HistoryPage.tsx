@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
-import { closest, commonPrefix, groups, pageSlots, slotted, type Slots } from "../../model/historyLine";
+import { closest, commonPrefix, groups, openingLine, pageSlots, slotted, type Slots } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
@@ -33,7 +33,7 @@ function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
   lines: readonly HistoryLine[]; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; picked: Picked;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
-  const open = opened ?? new Set(lines.slice(0, 1).map((l) => l.line));
+  const first = openingLine(lines, (l) => closest(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
   const toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
   return (
     <section className="w-max min-w-full rounded-card border border-card-border bg-island">

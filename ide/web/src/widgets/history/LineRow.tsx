@@ -35,7 +35,7 @@ export function HeadColumns({ cols }: { cols: readonly Column[] }) {
   return (
     <div className="col-rules grid h-9 border-b border-line-strong bg-island-alt px-4 font-medium text-fg" style={{ gridTemplateColumns: template }}>
       {heads.map((h, i) => <div key={h} className={`${CELL} ${i === heads.length - 1 ? "justify-end" : ""}`}>{h === "By segment"
-        ? <>By segment <span className="font-normal text-fg-faint">· the closest one's return, dashed the target</span></> : h}</div>)}
+        ? <Tip content="The closest participant's annual return in each segment, oldest first; the dashed line is the return target"><span className="underline decoration-fg-ghost decoration-dotted underline-offset-4">By segment</span></Tip> : h}</div>)}
     </div>
   );
 }

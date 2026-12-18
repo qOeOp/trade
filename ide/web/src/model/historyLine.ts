@@ -125,6 +125,15 @@ export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.ro
   return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) || far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
 }
 
+/** The line to open first: the one whose closest participant (`near`, by line) is read on the most parts, then
+ *  meets, may still meet or misses, then has the least gap to its line's targets; the first line when none has one. */
+export function openingLine(lines: readonly HistoryLine[], near: (line: HistoryLine) => HistoryRow | null): HistoryLine | null {
+  const rank = (r: HistoryRow, l: HistoryLine) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, l.targets).length ? 1 : 2);
+  const found = lines.map((l) => [l, near(l)] as const).filter((x): x is readonly [HistoryLine, HistoryRow] => x[1] !== null && partsRead(x[1]) > 0);
+  found.sort(([la, a], [lb, b]) => partsRead(b) - partsRead(a) || rank(a, la) - rank(b, lb) || (gap(a, la.targets) ?? Infinity) - (gap(b, lb.targets) ?? Infinity));
+  return found[0]?.[0] ?? lines[0] ?? null;
+}
+
 /** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 misses · 1 undecided"), or "". */
 export function hiddenWords(n: { meets: number; misses: number; undecided: number }): string {
   const total = n.meets + n.misses + n.undecided, parts = [n.meets && `${n.meets} meet`, n.misses && `${n.misses} ${n.misses === 1 ? "miss" : "misses"}`, n.undecided && `${n.undecided} undecided`].filter(Boolean);

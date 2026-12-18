@@ -23,6 +23,8 @@ const Band = ({ span, zone, opens, children, note }: { span: number; zone: strin
 );
 
 const VERDICT = (v: boolean | null): readonly [string, string] => (v === true ? ["Meets", "text-meets-fg"] : v === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
+/** A group's caption in a short phrase; its tip has the detail (model/historyLine's groupNote). */
+const PHRASE: Record<string, string> = { true: "meet both targets", false: "short of a target", null: "waiting on a reading" };
 /** A segment column's head label, short enough for its slot; the tip has its whole name and dates. */
 const slotLabel = (c: Column) => (c.kind === "development" ? "Dev" : c.label);
 
@@ -84,7 +86,7 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
           return [
             <Spanning key={`g${g.verdict}`} cols={cols.length} className="h-7 *:border-b *:border-line">
               <Tip content={groupNote(g)}><span className="block truncate"><span className={`font-semibold ${tone}`}>{word}</span>
-                <span className="ml-1.5 text-fg-muted">{g.rows.length}</span><span className="ml-3 text-small text-fg-faint">{groupNote(g)}</span></span></Tip>
+                <span className="ml-1.5 text-fg-muted">{g.rows.length}</span><span className="ml-3 text-small text-fg-faint">{PHRASE[String(g.verdict)]}</span></span></Tip>
             </Spanning>,
             ...g.rows.map((r) => (
               <tr key={r.run} className="h-11 *:border-b *:border-line hover:bg-row-hover">

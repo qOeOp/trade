@@ -341,3 +341,12 @@ test("a row with no whole veto year: not judged for that, and its group says it 
   assert.equal(hl.pctTarget(0.2), "20%");
   assert.equal(hl.points(-0.0004), "0.0");
 });
+
+test("the line opened first is the one whose closest participant is read on the most parts, else the first line", () => {
+  const unread = { ...line([{ ...row(1, []), summary: null }]), line: "unread" };
+  const vetoOnly = { ...line([row(2, [], {}, { annual_return: null, mark_max_drawdown: null })]), line: "veto only" };
+  const both = { ...line([row(3, [])]), line: "both" };
+  assert.equal(hl.openingLine([unread, vetoOnly, both], (l) => hl.closest(l)).line, "both");
+  assert.equal(hl.openingLine([unread], (l) => hl.closest(l)).line, "unread", "none read: the first line");
+  assert.equal(hl.openingLine([], (l) => hl.closest(l)), null);
+});
