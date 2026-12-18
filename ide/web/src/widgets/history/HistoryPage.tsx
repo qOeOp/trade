@@ -16,7 +16,6 @@ import { useSize } from "../../ui/hooks/useSize";
 import { NARROW_AT, Pane } from "./narrow";
 import { PickedBar, usePicked, type Picked } from "./LinePanels";
 import { HeadColumns, LineRow } from "./LineRow";
-import { Legend } from "./LineTips";
 import { TextButton } from "../../ui/TextButton";
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
@@ -82,13 +81,13 @@ export function HistoryPage() {
           <DropdownChoice<Metric> name="Tiles show" label="Tiles show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
           <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+            + "Meters: the target at mid-track, the fill green where it holds and amber where it is short. By segment: the closest participant's return in each segment, a point per segment, dashed the return target. Replayed: valid, invalid (red), not run yet. "
             + "Rows group by verdict; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
       <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">
         {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 50) }}><div className="w-max min-w-full p-2 pb-6">
           <Lines lines={lines} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days} picked={picked} />
-          <Legend shortDays={history.short_days} />
         </div></Pane> : <div className="space-y-2 p-3">{[0, 1, 2, 3, 4].map((r) => <Skeleton key={r} className="h-6 w-96" />)}</div>}
       </div>
     </div>

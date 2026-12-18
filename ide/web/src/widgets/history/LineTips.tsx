@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 import { MISSING, plural } from "../../lib/format";
 import type { HistoryLine } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
-import { HistoryTile } from "../../ui/HistoryTile";
-import { ReplayBar, TargetMeter } from "../ProgressMarks";
 
 /** A small badge: a tinted fill, no border; `fail` in the fail colour, else muted. */
 export const Badge = ({ children, fail = false }: { children: ReactNode; fail?: boolean }) => (
@@ -40,25 +38,6 @@ export function LeftOut({ left }: { left: NonNullable<HistoryLine["without_econo
       <p className="font-semibold">Left out: no economic evidence</p>
       <p>A participant whose latest research run has none now (a failed source review, no real activity) is not replayed or judged here: no row, no reading.</p>
       {left.map((l) => <p key={l.run}>{l.candidate ?? l.source_sha256.slice(0, 12)}: {l.reasons.join("; ") || MISSING}</p>)}
-    </div>
-  );
-}
-
-/** A legend entry: its sample in a fixed box, so the words of every entry start on one edge, then what it means. */
-const Key = ({ sample, children }: { sample: ReactNode; children: ReactNode }) =>
-  <div className="flex min-w-0 items-center gap-3"><span className="flex w-28 shrink-0 justify-end">{sample}</span><span className="min-w-0">{children}</span></div>;
-
-/** What the marks mean, once for the page, as a grid. */
-export function Legend({ shortDays }: { shortDays: number }) {
-  return (
-    <div className="sticky left-0 mt-4 grid w-[calc(100cqw-16px)] grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-x-6 gap-y-2 px-2 text-small text-fg-faint">
-      <Key sample={<TargetMeter value={0.24} target={0.2} kind="return" />}>holds: return past the target, DD under it; the target at mid-track</Key>
-      <Key sample={<TargetMeter value={0.12} target={0.2} kind="return" />}>short of the target</Key>
-      <Key sample={<ReplayBar valid={6} invalid={2} total={12} />}>replayed · invalid · not run yet</Key>
-      <Key sample={<span>★</span>}>a read segment meeting both</Key>
-      <Key sample={<HistoryTile small step={2} quiet={false} short={false} meets={false} partial>part</HistoryTile>}>part of a year</Key>
-      <Key sample={<HistoryTile small step={null} quiet={false} short meets={false} partial={false}>short</HistoryTile>}>under {shortDays} days, not counted</Key>
-      <Key sample={<HistoryTile small step={null} quiet invalid short={false} meets={false} partial={false}>Invalid</HistoryTile>}>invalid run, its cause under</Key>
     </div>
   );
 }
