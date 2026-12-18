@@ -175,23 +175,70 @@ class WorkspacePathTests(unittest.TestCase):
                 if tools.PATHS.intersection(action.option_strings):
                     self.assertIn("in the workspace", tool.schema["properties"][action.dest]["description"])
 
-    def test_a_write_makes_its_temporary_paths_in_the_workspace(self) -> None:
-        script = "import json, tempfile; print(json.dumps({'tmp': tempfile.gettempdir()}))"
+    def test_a_write_makes_its_temporary_paths_outside_the_workspace(self) -> None:
+        script = "import json, os, tempfile; print(json.dumps({'tmp': os.environ.get('TMPDIR')}))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
             answer, error = tools.call(registry()["line_targets"], {"max_drawdown": "1", "annual_return": "1"},
                                        self.workspace)
             self.assertFalse(error)
-            self.assertEqual(Path(answer["tmp"]).resolve(), self.workspace)
+            private = Path(answer["tmp"])
+            self.assertFalse(private.resolve().is_relative_to(self.workspace), private)
+            self.assertFalse(private.exists(), "the private directory outlived the call")
             answer, _ = tools.call(registry()["candidate_list"], {}, self.workspace)
-            self.assertNotEqual(Path(answer["tmp"]).resolve(), self.workspace, "a read changes no workspace file")
+            self.assertNotEqual(answer["tmp"], str(private), "a read gets no TMPDIR of the call's")
 
-    def stage(self, value: str) -> Path:
-        staging = self.root / "staging"
-        staging.mkdir(exist_ok=True)
-        line = tools.argv(registry()["judgment_add"], {"kind": "x", "line": "a", "based_on": "b", "body": value},
-                          None, self.workspace, staging)
-        staged = Path(next(item for item in line if item.startswith("--body=")).removeprefix("--body="))
-        self.assertTrue(staged.is_relative_to(staging), staged)
+    # A stand-in for candidate export: the file at --output and a note beside it, answered by their paths.
+    EXPORT = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+              "if a.startswith('--output=')).removeprefix('--output=')); target.write_text('source'); "
+              "(target.parent / 'AGENTS.md').write_text('notes'); "
+              "print(json.dumps({'path': str(target), 'notes': [str(target.parent / 'AGENTS.md')]}))")
+
+    def export(self, output: str) -> tuple[dict, bool]:
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", self.EXPORT, *line]):
+            return tools.call(registry()["candidate_export"], {"candidate": "c", "output": output}, self.workspace)
+
+    def test_an_output_is_made_privately_and_copied_into_the_workspace(self) -> None:
+        answer, error = self.export("work/c/strategy.py")
+        self.assertFalse(error, answer)
+        target = self.workspace / "work" / "c" / "strategy.py"
+        self.assertEqual(answer, {"path": str(target), "notes": [str(target.parent / "AGENTS.md")]})
+        self.assertEqual(target.read_text(), "source")
+        self.assertEqual((target.parent / "AGENTS.md").read_text(), "notes")
+
+    def test_an_output_over_an_existing_name_copies_nothing(self) -> None:
+        (self.workspace / "taken.py").write_text("mine")
+        with patch.object(tools, "_run", side_effect=AssertionError("ran")):
+            answer, error = self.export("taken.py")
+        self.assertEqual((error, answer["code"]), (True, "PATH_EXISTS"))
+        (self.workspace / "AGENTS.md").write_text("mine")  # a note's name taken: found only after the run
+        answer, error = self.export("new.py")
+        self.assertEqual((error, answer["code"]), (True, "PATH_EXISTS"))
+        self.assertFalse((self.workspace / "new.py").exists(), "copied in part")
+        self.assertEqual((self.workspace / "AGENTS.md").read_text(), "mine")
+
+    def test_an_output_directory_swapped_for_a_link_is_not_written_through(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.workspace / "d").mkdir()
+        script = (f"import os, shutil; os.rmdir({str(self.workspace / 'd')!r}); "
+                  f"os.symlink({str(outside)!r}, {str(self.workspace / 'd')!r}); exec({self.EXPORT!r})")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["candidate_export"], {"candidate": "c", "output": "d/s.py"},
+                                       self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def staging(self) -> tools.Staging:
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        return tools.Staging(directory)
+
+    def stage(self, value: str, tool: str = "judgment_add", arguments: dict | None = None) -> Path:
+        staging = self.staging()
+        given = arguments or {"kind": "x", "line": "a", "based_on": "b", "body": value}
+        line = tools.argv(registry()[tool], given, None, self.workspace, staging)
+        option = "--file=" if tool == "evidence_add" else "--body="
+        staged = Path(next(item for item in line if item.startswith(option)).removeprefix(option))
+        self.assertTrue(staged.is_relative_to(staging.root), staged)
         return staged
 
     def test_a_command_reads_a_copy_of_its_input_outside_the_workspace(self) -> None:
@@ -213,19 +260,43 @@ class WorkspacePathTests(unittest.TestCase):
         (self.workspace / "d").symlink_to(outside)  # the Agent's swap, between the check and the read
         action = next(action for action in registry()["judgment_add"].actions if action.dest == "body")
         with self.assertRaises(tools.Refusal) as refused:
-            tools._copy_in(checked, self.workspace, self.root, action)
+            self.staging().place(checked, self.workspace, action)
         self.assertEqual(refused.exception.code, "USAGE_ERROR")
         (self.workspace / "d").unlink()
         (self.workspace / "e").mkdir()
         (self.workspace / "e" / "body.md").symlink_to(outside / "service.json")
         checked = str(self.workspace / "e" / "body.md")  # as if the file itself was swapped for a link
         with self.assertRaises(tools.Refusal):
-            tools._copy_in(checked, self.workspace, self.root, action)
+            self.staging().place(checked, self.workspace, action)
+
+    def test_a_directory_input_is_copied_as_a_tree_and_a_link_in_it_refused(self) -> None:
+        (self.workspace / "run" / "sub").mkdir(parents=True)
+        (self.workspace / "run" / "a.md").write_text("a")
+        (self.workspace / "run" / "sub" / "b.md").write_text("b")
+        staged = self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+        self.assertEqual(sorted(str(path.relative_to(staged)) for path in staged.rglob("*")),
+                         ["a.md", "sub", "sub/b.md"])
+        (self.workspace / "run" / "sub" / "c.md").symlink_to(self.root)
+        with self.assertRaises(tools.Refusal):
+            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+
+    def test_a_call_copies_a_bounded_number_of_files(self) -> None:
+        (self.workspace / "run").mkdir()
+        for index in range(3):
+            (self.workspace / "run" / f"{index}.md").write_text("x")
+        with patch.object(tools, "CALL_FILES", 2), self.assertRaises(tools.Refusal):
+            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+
+    def test_a_workspace_gone_mid_call_is_an_error_result(self) -> None:
+        (self.workspace / "s.md").write_text("summary")
+        with patch.object(tools.Staging, "place", side_effect=FileNotFoundError(2, "gone")):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "s.md"}, self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "TOOL_FAILED"))
 
     def test_an_input_that_is_no_regular_file_is_refused_without_waiting(self) -> None:
         os.mkfifo(self.workspace / "pipe")
         (self.workspace / "dir").mkdir()
-        for value in ("pipe", "dir", "missing.md"):
+        for value in ("pipe", "missing.md"):
             with self.assertRaises(tools.Refusal, msg=value):
                 self.stage(value)
 

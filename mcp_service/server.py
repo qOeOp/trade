@@ -63,8 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m mcp_service", description=__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=PORT, help=f"port to listen on (default: {PORT})")
-    parser.add_argument("--workspace", type=Path, required=True, help="the directory the Agent shares: the files tools read, the paths they make "
-                        "(each command's TMPDIR), large results")
+    parser.add_argument("--workspace", type=Path, required=True, help="the directory the Agent shares: the files tools read, the paths they make, "
+                        "large results")
     parser.add_argument("--ledger", metavar="PROFILE",
                         help="the research ledger profile (name or file) every command that takes --ledger uses; "
                              "unset, the active one")

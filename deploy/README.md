@@ -174,8 +174,9 @@ it listens only on the internal `mcp` network, which an Agent's entry container 
 market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every
 start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp mounts; it never publishes, ledger does.
 `$TRADE_DATA/workspace` is the directory it shares with the Agent: every file a tool reads or path it makes must lie in
-it (a relative path is taken from it, each write runs with it as `TMPDIR`), and a result over 64 KiB is written to
-its `outputs/`. So the directory must exist and belong to `TRADE_UID`:
+it (a relative path is taken from it). A write reads a copy the service makes of each file, works in a directory of the
+service's own and copies what it made back in, never through a link and never over an existing file. A result over
+64 KiB is written to its `outputs/`. So the directory must exist and belong to `TRADE_UID`:
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace"
