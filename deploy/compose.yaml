@@ -59,7 +59,7 @@ services:
   # The Dolt service of the research ledger. On first start it bootstraps from the DoltHub repository
   # TRADE_RESEARCH_ORIGIN or the IDE's page names (an empty one starts a new ledger; later starts do not read it),
   # waiting on that page for what it lacks, so `up -d` waits until it is healthy before starting paper. The setup
-  # port is reached only by ide. Dolt's memory grows with what it serves,
+  # port is reached by ide (and by mcp on research, which starts only once ledger is healthy). Dolt's memory grows with what it serves,
   # and the cap keeps the service from taking the memory of paper and
   # the other services: a service over it is killed and restarted.
   ledger:
@@ -120,6 +120,11 @@ services:
   mcp:
     <<: *product
     profiles: [mcp]
+    # At most four tool calls run at once (mcp_service/server.py), each a command of its own; the cap keeps them from
+    # the memory of ledger and paper. Over it the service is killed and restarts.
+    mem_limit: ${TRADE_MCP_MEMORY:-4g}
+    memswap_limit: ${TRADE_MCP_MEMORY:-4g}
+    pids_limit: 512
     command: ["python", "-m", "mcp_service", "--host=0.0.0.0", "--port=13340", "--allowed-host=mcp",
               "--workspace=${TRADE_DATA}/workspace", "--ledger=/run/trade/ledgers/research.json",
               "--market=/run/trade/ledgers/market.json"]

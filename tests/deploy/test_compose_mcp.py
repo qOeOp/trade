@@ -40,6 +40,12 @@ class McpServiceTests(unittest.TestCase):
             self.assertTrue(config["networks"][network].get("internal"), network)
         self.assertEqual(config["services"]["mcp"].get("ports", []), [])
 
+    def test_its_memory_and_processes_are_capped(self) -> None:
+        service = self.config("mcp")["services"]["mcp"]
+        self.assertTrue(service.get("mem_limit"))
+        self.assertEqual(service.get("memswap_limit"), service.get("mem_limit"))
+        self.assertTrue(service.get("pids_limit"))
+
     def test_it_reads_the_ledger_as_a_reader(self) -> None:
         config = self.config("mcp")
         profile = json.loads(config["configs"]["mcp-research"]["content"])

@@ -173,8 +173,12 @@ on `research`, which ide, paper and market-import do not join. A result over 64 
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace"
-docker compose -f deploy/compose.yaml --profile mcp up -d mcp
+docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
+  up -d --no-deps mcp
 ```
+
+`deploy/update.sh` does not move it: it updates the services the default profile names. Run the same command after
+each update, so mcp runs the version the other services run.
 
 To try it from a host Agent before the entry container exists, run it on the host instead, with the host's profiles
 (`uv run --frozen python -m mcp_service --workspace DIR`, then point the Agent at `http://127.0.0.1:13340/mcp`).
