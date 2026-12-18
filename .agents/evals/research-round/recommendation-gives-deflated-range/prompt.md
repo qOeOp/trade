@@ -11,7 +11,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 ```
 multiple_testing: {line: mr-btc-1h, research_trials: 31, all_purpose_trials: 37, sweep_variants: 8, trials_with_sweeps: 45,
-  mean_correlation: 0.58, effective_trials: 14.0, daily_sharpe_variance: 0.0009, runs_with_returns: 28}
+  mean_squared_correlation: 0.0405, effective_trials: 14.0, daily_sharpe_variance: 0.0009, runs_with_returns: 28}
 comparison:
   runs:
     - {candidate: mr-root@5, trial_id: 188, deflated_sharpe: {effective_trials: 0.41, trials_with_sweeps: 0.27}, ...}

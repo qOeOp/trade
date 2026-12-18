@@ -1,7 +1,7 @@
 """The trial counts of `research status` (user decision 2026-10-20): reproductions and trials the
 product stopped before the strategy ran are listed apart and left out of the multiple-testing
 counts; the multiple-testing reading of a line (trials on its contracts over overlapping windows,
-their mean correlation and effective number); its comparison table, split by execution identity. A throwaway ledger
+their mean squared correlation and effective number); its comparison table, split by execution identity. A throwaway ledger
 with the stand-in runtime; never the active ledger."""
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import statistics
 import tempfile
 import unittest
 from unittest import mock
+
+import numpy as np
 
 from shared import clock, refusals
 from shared.errors import Refusal
@@ -232,27 +234,60 @@ class MultipleTestingTests(unittest.TestCase):
             with self.subTest(note):
                 self.assertEqual(status.overlapping_trials([item], {"BTCUSDT"}, *self.WINDOW) == [item], expected)
 
-    def test_the_mean_correlation_and_effective_trials_match_a_hand_computed_matrix(self):
-        # On days 1-4, corr(x, y) = 4/5, corr(x, z) = 3/5 and corr(y, z) = 0, so the mean is 7/15 and ten
-        # trials are worth 7/15 + 8/15 * 10 = 5.8 independent ones. y's day 5 is not x's or z's and
-        # changes none of them; w shares one day with each, so its pairs are left out.
+    def test_the_mean_squared_correlation_and_effective_trials_match_a_hand_computed_matrix(self):
+        # On days 1-4, corr(x, y) = 4/5, corr(x, z) = 3/5 and corr(y, z) = 0; over four days r² - (1 - r²)/2 is
+        # 0.46, 0.04 and -0.5, so the adjusted mean square is 0 and ten trials count as ten. y's day 5 is not
+        # x's or z's and changes none of them; w shares one day with each, so its pairs are left out.
         x = {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0}
         y = {1: 1.0, 2: 3.0, 3: 2.0, 4: 4.0, 5: 40.0}
         z = {1: 2.0, 2: 1.0, 3: 4.0, 4: 3.0}
         w = {1: 5.0, 9: 1.0}
-        found = correlation.mean_correlation([x, y, z, w])
-        self.assertAlmostEqual(found, 7 / 15)
-        self.assertAlmostEqual(correlation.effective_trials(found, 10), 5.8)
-        self.assertIsNone(correlation.mean_correlation([x, w]), "no pair with two common days")
-        self.assertIsNone(correlation.mean_correlation([x, {1: 0.0, 2: 0.0, 3: 0.0}]), "a constant side has no correlation")
+        found = correlation.mean_squared_correlation([x, y, z, w])
+        self.assertAlmostEqual(found, 0.0)
+        self.assertAlmostEqual(correlation.effective_trials(found, 10), 10.0)
+        self.assertAlmostEqual(correlation.mean_squared_correlation([x, y]), 0.46)
+        self.assertIsNone(correlation.mean_squared_correlation([x, w]), "no pair with three common days")
+        self.assertIsNone(correlation.mean_squared_correlation([x, {1: 1.0, 2: 5.0}]), "two common days")
+        self.assertIsNone(correlation.mean_squared_correlation([x, {1: 0.0, 2: 0.0, 3: 0.0}]),
+                          "a constant side has no correlation")
         flat = {day: 0.1 for day in range(30)}  # centring 0.1 leaves a residue, not exact zeros (#4686)
-        self.assertIsNone(correlation.mean_correlation([flat, dict(flat)]), "two constant non-zero sides")
-        self.assertIsNone(correlation.mean_correlation([flat, {day: float(day % 7) for day in range(30)}]))
+        self.assertIsNone(correlation.mean_squared_correlation([flat, dict(flat)]), "two constant non-zero sides")
+        self.assertIsNone(correlation.mean_squared_correlation([flat, {day: float(day % 7) for day in range(30)}]))
+
+    def test_effective_trials_are_the_participation_ratio_of_the_correlation_matrix(self):
+        def ratio(matrix):
+            eigenvalues = np.linalg.eigvalsh(matrix)
+            return eigenvalues.sum() ** 2 / (eigenvalues ** 2).sum()
+
+        def rank(matrix):
+            off = matrix[~np.eye(len(matrix), dtype=bool)]
+            return correlation.effective_trials(float((off ** 2).mean()), len(matrix))
+
+        block = np.kron(np.eye(5), np.full((6, 6), 0.75)) + 0.1  # five families of six, 0.85 inside, 0.1 across
+        np.fill_diagonal(block, 1.0)
+        for matrix, expected, note in ((np.eye(30), 30.0, "identity: every trial counts"),
+                                       (np.ones((30, 30)), 1.0, "all ones: one trial"),
+                                       (block, ratio(block), "five families of six")):
+            with self.subTest(note):
+                self.assertAlmostEqual(rank(matrix), expected)
+        self.assertLess(ratio(block), 7, "about one trial per family")
+        noisy = np.random.default_rng(5393).normal(size=(30, 2000))
+        noisy[:6] += 3 * noisy[0]  # one family of six correlated variants among independent ones
+        found = correlation.effective_trials(
+            correlation.mean_squared_correlation([dict(enumerate(row)) for row in noisy]), 30)
+        self.assertAlmostEqual(found, ratio(np.corrcoef(noisy)), delta=0.5, msg="the series' own matrix")
+        many = np.random.default_rng(5393).normal(size=(2 * correlation.BLOCK + 5, 12))
+        r2 = np.corrcoef(many)[np.triu_indices(len(many), 1)] ** 2
+        self.assertAlmostEqual(correlation.mean_squared_correlation([dict(enumerate(row)) for row in many]),
+                               float((r2 - (1 - r2) / 10).mean()), msg="pairs across blocks of series")
+        short = np.random.default_rng(5393).normal(size=(40, 20))
+        self.assertGreater(correlation.effective_trials(correlation.mean_squared_correlation(
+            [dict(enumerate(row)) for row in short]), 40), 32,
+            "independent trials sharing only 20 days are not counted as correlated")
 
     def test_effective_trials_stay_between_one_and_the_trial_count(self):
         self.assertEqual(correlation.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")
         self.assertEqual(correlation.effective_trials(0.0, 30), 30.0)
-        self.assertEqual(correlation.effective_trials(-0.2, 30), 30.0, "a negative mean counts as independent")
         self.assertIsNone(correlation.effective_trials(None, 30))
 
 
@@ -341,9 +376,11 @@ class ComparisonTableTests(unittest.TestCase):
                          (self.world.line["line"], instruments, 2, 2))
         self.assertGreaterEqual(found["all_purpose_trials"], found["research_trials"])
         self.assertEqual((found["sweep_variants"], found["trials_with_sweeps"]), (0, found["all_purpose_trials"]))
-        self.assertAlmostEqual(found["mean_correlation"], statistics.correlation(*(
-            [days[day] for day in sorted(days)] for days in series)))
-        self.assertAlmostEqual(found["effective_trials"], correlation.effective_trials(found["mean_correlation"], 2))
+        self.assertEqual(set(series[0]), set(series[1]), "the two runs share their days")
+        squared = statistics.correlation(*([days[day] for day in sorted(days)] for days in series)) ** 2
+        self.assertAlmostEqual(found["mean_squared_correlation"], squared - (1 - squared) / (len(series[0]) - 2))
+        self.assertAlmostEqual(found["effective_trials"],
+                               correlation.effective_trials(found["mean_squared_correlation"], 2))
         sharpes = [item["measures"]["sharpe_365"]["value"] / math.sqrt(365) for item in table["runs"]]
         self.assertAlmostEqual(found["daily_sharpe_variance"], statistics.variance(sharpes),
                                msg="the report's Sharpe ratios, per day")
