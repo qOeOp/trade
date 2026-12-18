@@ -82,6 +82,7 @@ services:
       - --port=${TRADE_LEDGER_PORT:-13330}
       - --readers=/var/lib/trade-readers
       - --controllers=/var/lib/trade-controllers
+      - --researchers=/var/lib/trade-researchers
       - --setup=ledger:8770
     environment:
       TRADE_LEDGER_HOME: ${TRADE_DATA}/ledgers
@@ -97,6 +98,8 @@ services:
       - trade-ledger-readers:/var/lib/trade-readers
       # Paper's service.json and profiles, written at every start: its accounts and the research reader only.
       - trade-paper-controller:/var/lib/trade-controllers
+      # mcp's service.json, written at every start: the research ledger's writer and reader only.
+      - trade-ledger-researchers:/var/lib/trade-researchers
       # The DoltHub key, needed to bootstrap and to publish; nothing else sees it. Writable because a first start
       # makes one when this directory is empty; a directory holding anything (a `dolt login` ~/.dolt) is not written.
       - ${TRADE_DOLTHUB:-${TRADE_DATA}/dolthub}:/run/dolthub/.dolt
@@ -116,8 +119,9 @@ services:
   # The MCP service of the research tools (mcp_service/, docs/plans/product-distribution-20261208.zh.md §5): an
   # Agent's entry container reaches it on the mcp network, which nothing else joins, and it reaches ledger on research,
   # which only the two share; ide, paper and market-import reach neither. It has no authentication of its own, so it
-  # answers only the Host name mcp. Off unless its profile is named (`--profile mcp`): the read-only tools for now, with
-  # the readers' service file, as ide; a large result is written to TRADE_DATA/workspace, which must exist (README.md).
+  # answers only the Host name mcp. Off unless its profile is named (`--profile mcp`). It writes research with the
+  # research writer's service file, which only it mounts, and shares TRADE_DATA/workspace with the Agent: the files
+  # tools read, the paths they make and large results; the directory must exist (README.md).
   mcp:
     <<: *product
     profiles: [mcp]
@@ -139,7 +143,7 @@ services:
       - source: market
         target: /run/trade/ledgers/market.json
     volumes:
-      - trade-ledger-readers:/run/trade/ledger-readers:ro
+      - trade-ledger-researchers:/run/trade/ledger-researchers:ro
       - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
       - ${TRADE_DATA}/workspace:${TRADE_DATA}/workspace
     networks: [mcp, research]
@@ -258,8 +262,8 @@ networks:
   research:
     internal: true
 
-# The IDE's and mcp's read-only ledger profiles (kind null: never publishes) and the one market profile of the IDE,
-# mcp, market-import and paper. The readers' mounts are read-only.
+# The IDE's read-only and mcp's research ledger profiles (kind null: neither publishes, ledger does) and the one market
+# profile of the IDE, mcp, market-import and paper. The service files' mounts are read-only.
 configs:
   ide-research:
     content: |
@@ -268,7 +272,7 @@ configs:
   mcp-research:
     content: |
       {"name": "research", "holds": "research", "kind": null, "database": "research",
-       "service": "/run/trade/ledger-readers"}
+       "service": "/run/trade/ledger-researchers"}
   market:
     content: |
       {"name": "market", "holds": "market", "kind": null, "root": "${TRADE_DATA}/market"}
@@ -277,5 +281,6 @@ volumes:
   trade-ide-agent:
   trade-dolt-data:
   trade-ledger-readers:
+  trade-ledger-researchers:
   trade-paper-controller:
   trade-market-import:

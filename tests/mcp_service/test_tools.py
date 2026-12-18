@@ -1,6 +1,7 @@
-"""The MCP tools: each read-only product command is one tool whose schema is its own options, a call runs the
-command line and answers its JSON, and a refusal stays the product's refusal. If this fails, an Agent calling the
-service would get a tool that does not match the command, or an answer the command line would not give."""
+"""The MCP tools: each listed product command is one tool whose schema is its own options, a call runs the command
+line and answers its JSON, a refusal stays the product's refusal, and a path names a file in the workspace only. If
+this fails, an Agent calling the service would get a tool that does not match the command, an answer the command line
+would not give, or a tool that reads or makes a file outside the workspace."""
 
 from __future__ import annotations
 
@@ -33,9 +34,17 @@ def registry() -> dict[str, tools.Tool]:
 
 
 class RegistryTests(unittest.TestCase):
-    def test_every_read_only_command_is_one_tool(self) -> None:
+    def test_every_listed_command_is_one_tool(self) -> None:
         found = {(tool.noun, tool.verb) for tool in registry().values()}
-        self.assertEqual(found, set(tools.READ_ONLY))
+        self.assertEqual(found, {*tools.READ_ONLY, *tools.WRITES})
+        self.assertEqual({(tool.noun, tool.verb) for tool in registry().values() if tool.writes}, set(tools.WRITES))
+
+    def test_a_read_only_tool_takes_no_path(self) -> None:
+        for tool in registry().values():
+            if not tool.writes:
+                for action in tool.actions:
+                    self.assertFalse(tools.PATHS.intersection(action.option_strings), (tool.name, action.dest))
+        self.assertNotIn("output", registry()["market_bars"].schema["properties"])
 
     def test_a_tool_takes_no_withheld_option(self) -> None:
         for tool in registry().values():
@@ -118,6 +127,220 @@ class ArgvTests(unittest.TestCase):
         self.assertTrue(error)
         self.assertEqual(answer["code"], "USAGE_ERROR")
         self.assertIn("next_actions", answer)
+
+
+class WorkspacePathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(os.path.realpath(directory.name))
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+
+    def argv(self, name: str, arguments: dict) -> list[str]:
+        return tools.argv(registry()[name], arguments, None, self.workspace)
+
+    def test_a_relative_path_is_taken_from_the_workspace(self) -> None:
+        line = self.argv("judgment_add", {"kind": "x", "line": "a", "based_on": "b", "body": "notes/j.md"})
+        self.assertIn(f"--body={self.workspace / 'notes/j.md'}", line)
+        line = self.argv("candidate_new", {"output": str(self.workspace / "c1"), "strategy_id": "s"})
+        self.assertIn(f"--output={self.workspace / 'c1'}", line)
+
+    def test_a_path_outside_the_workspace_is_refused(self) -> None:
+        (self.root / "secret").write_text("x")
+        (self.workspace / "link").symlink_to(self.root / "secret")
+        (self.workspace / "out").symlink_to(self.root)
+        for body in (str(self.root / "secret"), "../secret", "link", "out/secret", "/etc/passwd", ".", "",
+                     str(self.workspace)):
+            with self.assertRaises(tools.Refusal, msg=body) as refused:
+                self.argv("judgment_add", {"kind": "x", "line": "a", "based_on": "b", "body": body})
+            self.assertEqual(refused.exception.code, "USAGE_ERROR")
+
+    def test_a_refused_path_is_an_error_result_and_runs_nothing(self) -> None:
+        with patch.object(tools, "_run", side_effect=AssertionError("ran")):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "/etc/passwd"},
+                                       self.workspace)
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
+
+    def test_a_repeated_option_is_given_once_per_item(self) -> None:
+        line = self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "b.txt"]})
+        self.assertEqual(line[-2:], [f"--file={self.workspace / 'a.txt'}", f"--file={self.workspace / 'b.txt'}"])
+        with self.assertRaises(tools.Refusal):
+            self.argv("evidence_add", {"bundle": "b", "files": ["a.txt", "../b.txt"]})
+
+    def test_every_path_option_is_held_to_the_workspace(self) -> None:
+        for tool in registry().values():
+            for action in tool.actions:
+                if tools.PATHS.intersection(action.option_strings):
+                    self.assertIn("in the workspace", tool.schema["properties"][action.dest]["description"])
+
+    def test_a_write_makes_its_temporary_paths_outside_the_workspace(self) -> None:
+        script = "import json, os, tempfile; print(json.dumps({'tmp': os.environ.get('TMPDIR')}))"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
+            answer, error = tools.call(registry()["line_targets"], {"max_drawdown": "1", "annual_return": "1"},
+                                       self.workspace)
+            self.assertFalse(error)
+            private = Path(answer["tmp"])
+            self.assertFalse(private.resolve().is_relative_to(self.workspace), private)
+            self.assertFalse(private.exists(), "the private directory outlived the call")
+            answer, _ = tools.call(registry()["candidate_list"], {}, self.workspace)
+            self.assertNotEqual(answer["tmp"], str(private), "a read gets no TMPDIR of the call's")
+
+    # A stand-in for candidate export: the file at --output and a note beside it, answered by their paths.
+    EXPORT = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+              "if a.startswith('--output=')).removeprefix('--output=')); target.write_text('source'); "
+              "(target.parent / 'AGENTS.md').write_text('notes'); "
+              "print(json.dumps({'path': str(target), 'notes': [str(target.parent / 'AGENTS.md')]}))")
+
+    def export(self, output: str) -> tuple[dict, bool]:
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", self.EXPORT, *line]):
+            return tools.call(registry()["candidate_export"], {"candidate": "c", "output": output}, self.workspace)
+
+    def test_an_output_is_made_privately_and_copied_into_the_workspace(self) -> None:
+        answer, error = self.export("work/c/strategy.py")
+        self.assertFalse(error, answer)
+        target = self.workspace / "work" / "c" / "strategy.py"
+        self.assertEqual(answer, {"path": str(target), "notes": [str(target.parent / "AGENTS.md")]})
+        self.assertEqual(target.read_text(), "source")
+        self.assertEqual((target.parent / "AGENTS.md").read_text(), "notes")
+
+    def test_an_output_over_an_existing_name_copies_nothing(self) -> None:
+        (self.workspace / "taken.py").write_text("mine")
+        with patch.object(tools, "_run", side_effect=AssertionError("ran")):
+            answer, error = self.export("taken.py")
+        self.assertEqual((error, answer["code"]), (True, "PATH_EXISTS"))
+        (self.workspace / "AGENTS.md").write_text("mine")  # a note's name taken: found only after the run
+        answer, error = self.export("new.py")
+        self.assertEqual((error, answer["code"]), (True, "PATH_EXISTS"))
+        self.assertFalse((self.workspace / "new.py").exists(), "copied in part")
+        self.assertEqual((self.workspace / "AGENTS.md").read_text(), "mine")
+
+    def test_an_output_directory_swapped_for_a_link_is_not_written_through(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.workspace / "d").mkdir()
+        script = (f"import os, shutil; os.rmdir({str(self.workspace / 'd')!r}); "
+                  f"os.symlink({str(outside)!r}, {str(self.workspace / 'd')!r}); exec({self.EXPORT!r})")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["candidate_export"], {"candidate": "c", "output": "d/s.py"},
+                                       self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def staging(self) -> tools.Staging:
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        return tools.Staging(directory)
+
+    def stage(self, value: str, tool: str = "judgment_add", arguments: dict | None = None) -> Path:
+        staging = self.staging()
+        given = arguments or {"kind": "x", "line": "a", "based_on": "b", "body": value}
+        line = tools.argv(registry()[tool], given, None, self.workspace, staging)
+        option = "--file=" if tool == "evidence_add" else "--body="
+        staged = Path(next(item for item in line if item.startswith(option)).removeprefix(option))
+        self.assertTrue(staged.is_relative_to(staging.root), staged)
+        return staged
+
+    def test_a_command_reads_a_copy_of_its_input_outside_the_workspace(self) -> None:
+        (self.workspace / "d").mkdir()
+        (self.workspace / "d" / "body.md").write_text("a judgment\n")
+        staged = self.stage("d/body.md")
+        self.assertEqual(staged.name, "body.md")
+        self.assertEqual(staged.read_text(), "a judgment\n")
+
+    def test_a_link_swapped_in_after_the_check_is_not_followed(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "service.json").write_text("the writer's password")
+        (self.workspace / "d").mkdir()
+        (self.workspace / "d" / "service.json").write_text("mine")
+        checked = tools._in_workspace("d/service.json", self.workspace, registry()["judgment_add"].actions[0])
+        (self.workspace / "d" / "service.json").unlink()
+        (self.workspace / "d").rmdir()
+        (self.workspace / "d").symlink_to(outside)  # the Agent's swap, between the check and the read
+        action = next(action for action in registry()["judgment_add"].actions if action.dest == "body")
+        with self.assertRaises(tools.Refusal) as refused:
+            self.staging().place(checked, self.workspace, action)
+        self.assertEqual(refused.exception.code, "USAGE_ERROR")
+        (self.workspace / "d").unlink()
+        (self.workspace / "e").mkdir()
+        (self.workspace / "e" / "body.md").symlink_to(outside / "service.json")
+        checked = str(self.workspace / "e" / "body.md")  # as if the file itself was swapped for a link
+        with self.assertRaises(tools.Refusal):
+            self.staging().place(checked, self.workspace, action)
+
+    def test_a_directory_input_is_copied_as_a_tree_and_a_link_in_it_refused(self) -> None:
+        (self.workspace / "run" / "sub").mkdir(parents=True)
+        (self.workspace / "run" / "a.md").write_text("a")
+        (self.workspace / "run" / "sub" / "b.md").write_text("b")
+        staged = self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+        self.assertEqual(sorted(str(path.relative_to(staged)) for path in staged.rglob("*")),
+                         ["a.md", "sub", "sub/b.md"])
+        (self.workspace / "run" / "sub" / "c.md").symlink_to(self.root)
+        with self.assertRaises(tools.Refusal):
+            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+
+    def test_a_bad_path_value_or_a_deep_tree_is_a_refusal(self) -> None:
+        for summary in ("a\x00b", "a\udc80b"):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": summary}, self.workspace)
+            self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"), summary)
+        deep = self.workspace / "deep"
+        deep.joinpath(*["d"] * (tools.CALL_DEPTH + 1)).mkdir(parents=True)
+        answer, error = tools.call(registry()["evidence_add"], {"bundle": "x", "files": ["deep"]}, self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+
+    def test_an_output_over_the_call_limit_copies_nothing(self) -> None:
+        with patch.object(tools, "CALL_BYTES", 8):
+            answer, error = self.export("over.py")  # source (6 bytes) and notes (5 bytes)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+        self.assertEqual(sorted(path.name for path in self.workspace.iterdir()), [])
+
+    def test_a_message_naming_a_staged_path_names_the_workspace_path(self) -> None:
+        script = ("import json, os, sys; out = next(a for a in sys.argv[1:] if a.startswith('--output='))[9:]; "
+                  "print(json.dumps({'code': 'X', 'message': f'{out} is refused', "
+                  "'real': os.path.realpath(out)})); sys.exit(1)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["candidate_new"], {"output": "c1", "strategy_id": "s"},
+                                       self.workspace)
+        self.assertTrue(error)
+        self.assertEqual(answer["message"], f"{self.workspace / 'c1'} is refused")
+        self.assertEqual(answer["real"], str(self.workspace / "c1"))
+
+    def test_a_call_copies_a_bounded_number_of_files(self) -> None:
+        (self.workspace / "run").mkdir()
+        for index in range(3):
+            (self.workspace / "run" / f"{index}.md").write_text("x")
+        with patch.object(tools, "CALL_FILES", 2), self.assertRaises(tools.Refusal):
+            self.stage("run", "evidence_add", {"bundle": "x", "files": ["run"]})
+
+    def test_a_workspace_gone_mid_call_is_an_error_result(self) -> None:
+        (self.workspace / "s.md").write_text("summary")
+        with patch.object(tools.Staging, "place", side_effect=FileNotFoundError(2, "gone")):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "s.md"}, self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "TOOL_FAILED"))
+
+    def test_an_input_that_is_no_regular_file_is_refused_without_waiting(self) -> None:
+        os.mkfifo(self.workspace / "pipe")
+        for value in ("pipe", "missing.md"):
+            with self.assertRaises(tools.Refusal, msg=value):
+                self.stage(value)
+
+    def test_an_input_over_the_limit_is_refused(self) -> None:
+        (self.workspace / "big.md").write_bytes(b"x" * 11)
+        with patch.object(tools, "INPUT_BYTES", 10), self.assertRaises(tools.Refusal):
+            self.stage("big.md")
+
+    def test_a_call_removes_its_copies(self) -> None:
+        (self.workspace / "s.md").write_text("summary")
+        script = ("import json, os, sys; read = next(a for a in sys.argv[1:] if a.startswith('--summary='))[10:]; "
+                  "print(json.dumps({'argv': sys.argv[1:], 'tmp': os.environ['TMPDIR'], "
+                  "'outside': not read.startswith(os.environ['TMPDIR'] + '/') or open(read).read()}))")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["line_close"], {"line": "a", "summary": "s.md"}, self.workspace)
+        self.assertFalse(error, answer)
+        self.assertEqual(answer["outside"], "summary", "the command read the private copy")
+        self.assertIn(f"--summary={self.workspace / 's.md'}", answer["argv"], "the answer names the workspace path")
+        self.assertFalse(Path(answer["tmp"]).exists(), "the copy outlived the call")
 
 
 class CallTests(unittest.TestCase):
@@ -227,11 +450,11 @@ class ServerTests(unittest.TestCase):
                 return await body(client)
         return anyio.run(session)
 
-    def test_the_tools_are_listed_read_only(self) -> None:
+    def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
         self.assertEqual({tool.name for tool in listed.tools}, set(registry()))
         for tool in listed.tools:
-            self.assertTrue(tool.annotations.read_only_hint, tool.name)
+            self.assertEqual(tool.annotations.read_only_hint, not registry()[tool.name].writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 
     def test_a_refusal_is_an_error_result(self) -> None:

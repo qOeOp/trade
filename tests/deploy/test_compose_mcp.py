@@ -1,5 +1,6 @@
-"""The mcp service in deploy/compose.yaml: off by default, and alone with ledger on its networks. If this fails, the
-unauthenticated MCP service either starts on every deployment or is reachable from ide, paper or market-import."""
+"""The mcp service in deploy/compose.yaml: off by default, alone with ledger on its networks, and alone with the
+research writer's service file. If this fails, the unauthenticated MCP service either starts on every deployment, is
+reachable from ide, paper or market-import, or another container holds the research writer."""
 import json
 from pathlib import Path
 import shutil
@@ -46,15 +47,35 @@ class McpServiceTests(unittest.TestCase):
         self.assertEqual(service.get("memswap_limit"), service.get("mem_limit"))
         self.assertTrue(service.get("pids_limit"))
 
-    def test_it_reads_the_ledger_as_a_reader(self) -> None:
+    def test_only_it_mounts_the_research_writers_service_file(self) -> None:
         config = self.config("mcp")
         profile = json.loads(config["configs"]["mcp-research"]["content"])
-        self.assertEqual(profile["service"], "/run/trade/ledger-readers")
-        self.assertIsNone(profile["kind"])
+        self.assertEqual(profile["service"], "/run/trade/ledger-researchers")
+        self.assertIsNone(profile["kind"])  # it never publishes; ledger does
         mounts = {volume["target"]: volume for volume in config["services"]["mcp"]["volumes"]}
-        self.assertTrue(mounts["/run/trade/ledger-readers"].get("read_only"))
-        self.assertEqual(mounts["/run/trade/ledger-readers"]["source"], "trade-ledger-readers")
+        self.assertTrue(mounts["/run/trade/ledger-researchers"].get("read_only"))
+        self.assertEqual(mounts["/run/trade/ledger-researchers"]["source"], "trade-ledger-researchers")
+        self.assertNotIn("/run/trade/ledger-readers", mounts)
+        mounting = sorted(name for name, service in config["services"].items()
+                          if any(volume.get("source") == "trade-ledger-researchers" for volume in service.get("volumes", [])))
+        self.assertEqual(mounting, ["ledger", "mcp"])
+        ledger = config["services"]["ledger"]
+        self.assertIn("--researchers=/var/lib/trade-researchers", ledger["command"])
+        self.assertIn({"type": "volume", "source": "trade-ledger-researchers", "target": "/var/lib/trade-researchers",
+                       "volume": {}}, ledger["volumes"])
 
+    def test_ledger_can_fill_every_service_file_volume(self) -> None:
+        """A named volume takes its first owner and mode from the image's directory: ledger runs as the host user,
+        so each volume it writes a service file into is a directory the service image makes world-writable."""
+        ledger = self.config("mcp")["services"]["ledger"]
+        targets = sorted(volume["target"] for volume in ledger["volumes"]
+                         if volume["type"] == "volume" and volume["target"].startswith("/var/lib/"))
+        self.assertIn("/var/lib/trade-researchers", targets)
+        dockerfile = (DEPLOY / "Dockerfile").read_text(encoding="utf-8")
+        service = dockerfile[dockerfile.index(" AS service\n"):dockerfile.index(" AS ide\n")]
+        chmod = next(line for line in service.replace("\\\n", " ").splitlines() if "chmod 1777" in line)
+        for target in targets:
+            self.assertIn(target, chmod.split("chmod 1777", 1)[1].split(), target)
 
 if __name__ == "__main__":
     unittest.main()

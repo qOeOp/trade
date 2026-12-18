@@ -76,15 +76,16 @@ ENV PATH="/opt/trade/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/trade
 
 # The ledger service and the paper daemon; compose names each one's command, environment and the host paths
-# at their own place. The Dolt data lives in a volume mounted at /var/lib/trade-dolt, and the reader-only
-# service file in one at /var/lib/trade-readers, which the service's user (the host user's uid, unknown
-# here) must be able to fill on first start.
+# at their own place. The Dolt data lives in a volume mounted at /var/lib/trade-dolt, and the service files ledger
+# writes at every start (the readers', Paper's and mcp's) in volumes at /var/lib/trade-readers,
+# /var/lib/trade-controllers and /var/lib/trade-researchers, which the service's user (the host user's uid, unknown
+# here) must be able to fill: a named volume takes its first owner and mode from the directory here.
 FROM product AS service
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 # The MCP service's own packages (pyproject.toml's mcp group): only this image carries them.
 RUN uv sync --frozen --no-dev --group mcp --no-cache --compile-bytecode
-RUN mkdir -p /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers \
-    && chmod 1777 /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers
+RUN mkdir -p /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers /var/lib/trade-researchers \
+    && chmod 1777 /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers /var/lib/trade-researchers
 EXPOSE 8767 13330
 LABEL org.opencontainers.image.title="Trade services"
 

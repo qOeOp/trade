@@ -5,6 +5,14 @@ under the option's name with - as _, and the command's parser refuses as it does
 the command line in its own process and returns its JSON: the result on success, the refusal (code, message,
 missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
 tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context.
+
+The WRITES tools write the research ledger with the service's own profile. A file they read or a path they make is
+named by a PATHS option, which must lie in the workspace (a relative path is taken from it). A file a command reads is
+copied first, through the workspace with no link followed, into a directory of the service's own, and the command
+reads the copy: the Agent shares the workspace and could otherwise swap a directory for a link between the check and
+the read, and the command would read whatever the link names with the service's access. For the same reason a write
+runs with that private directory as its TMPDIR, makes its --output there, and the service then copies what it made
+into the workspace, again through no link and over no existing file; the answer names the workspace paths.
 """
 
 from __future__ import annotations
@@ -15,10 +23,12 @@ import json
 import os
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,10 +46,22 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
              ("market", "bars"), ("replay", "report"))
-# Options no tool takes: the service reads its own ledger and market profiles, a path option would name a file or
+# The writes that run within one call and need neither Docker nor the product checkout's origin/main: registration,
+# replay, source review (it resolves a runtime image) and line history come with the long tasks and code identity.
+WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
+          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"))
+# The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
+# else. A read-only tool takes none of them, so it changes no file either.
+INPUTS = frozenset({"--summary", "--file", "--body"})
+PATHS = INPUTS | {"--output"}
+INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
+CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
+CALL_FILES = 10_000
+CALL_DEPTH = 64  # directory levels below a directory input or output
+# Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
 # directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
 # needs --ledger), and --workers would let one call start any number of processes.
-WITHHELD = frozenset({"--ledger", "--market", "--output", "--review", "--directory", "--reproduction",
+WITHHELD = frozenset({"--ledger", "--market", "--review", "--directory", "--reproduction",
                       "--reproduction-trial", "--lifecycle-bundle", "--workers"})
 # Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
 PROFILES = ("--ledger", "--market")
@@ -58,24 +80,29 @@ class Tool:
     schema: dict[str, Any]
     actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
     profiles: frozenset[str]  # the PROFILES options its command takes, which the service fills in
+    writes: bool  # one of WRITES
 
 
 def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[str, Tool]:
-    """The tools of READ_ONLY, from `commands` and the product `parser` (cli.main.build_parser)."""
+    """The tools of READ_ONLY and WRITES, from `commands` and the product `parser` (cli.main.build_parser)."""
     tools = {}
     for command in commands:
-        if (command.noun, command.verb) not in READ_ONLY:
+        if (command.noun, command.verb) not in (*READ_ONLY, *WRITES):
             continue
-        every = _verb_parser(parser, command.noun, command.verb)._actions
+        verb = _verb_parser(parser, command.noun, command.verb)
+        every = verb._actions
+        writes = (command.noun, command.verb) in WRITES
+        withheld = WITHHELD if writes else WITHHELD | PATHS
         actions = tuple(action for action in every if not isinstance(action, argparse._HelpAction)
-                        and not WITHHELD.intersection(action.option_strings))
+                        and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
-        reads, writes, returns, refuses = command.contract
+        reads, changes, returns, refuses = command.contract
         tools[name] = Tool(name, command.noun, command.verb,
-                           f"{command.help}.\nreads: {reads}\nreturns: {returns}\nrefuses: {refuses}",
-                           _schema(actions), actions, profiles)
-    missing = set(READ_ONLY) - {(tool.noun, tool.verb) for tool in tools.values()}
+                           f"{command.help}.\nreads: {reads}\nwrites: {changes}\nreturns: {returns}\nrefuses: {refuses}"
+                           + (f"\n{verb.epilog}" if verb.epilog else ""),
+                           _schema(actions), actions, profiles, writes)
+    missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
     return tools
@@ -92,6 +119,8 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
     for action in actions:
         if isinstance(action, argparse._StoreTrueAction):
             value: dict[str, Any] = {"type": "boolean"}
+        elif isinstance(action, argparse._AppendAction):  # the option once per item
+            value = {"type": "array", "items": {"type": "string"}, "minItems": 1}
         else:
             value = ({"type": "integer"} if action.type is int else {"type": "integer", "minimum": 1}
                      if action.type is _count else {"type": "string", "pattern": "^[^-]"}
@@ -102,6 +131,11 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
                 value = {"type": "array", "items": value, **({"minItems": 1} if action.nargs == "+" else {})}
         if action.help:
             value["description"] = action.help
+        if PATHS.intersection(action.option_strings):
+            made = "" if INPUTS.intersection(action.option_strings) else (
+                "; the service makes it in a directory of its own, then copies it to this path")
+            value["description"] = (value.get("description", "") + f" (a path in the workspace{made}; a relative path "
+                                    "is taken from the workspace)")
         if value.get("pattern") or value.get("items", {}).get("pattern"):
             # A positional or list value that starts with - would be read as an option (one that is withheld, too).
             value["description"] = value.get("description", "") + " (must not start with -)"
@@ -110,9 +144,12 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
             "required": [action.dest for action in actions if action.required]}
 
 
-def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None) -> list[str]:
+def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None,
+         workspace: Path | None = None, staging: Staging | None = None) -> list[str]:
     """The command line of one call, with the service's own `service` profiles ({option: profile}) on a command that
-    takes them; raises jsonschema.ValidationError when `arguments` do not fit the schema."""
+    takes them and each PATHS value as its absolute path in `workspace`, or, with `staging`, as its private stand-in
+    there (Staging.place); raises jsonschema.ValidationError when `arguments` do not fit the schema and a Refusal
+    (USAGE_ERROR) when a path lies outside the workspace or an input is no regular file in it."""
     jsonschema.validate(arguments, tool.schema)
     line = [tool.noun, tool.verb,
             *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
@@ -122,10 +159,17 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
         value = arguments[action.dest]
         if isinstance(value, float):  # jsonschema takes 3.0 as an integer, the command's parser does not
             value = int(value)
+        if PATHS.intersection(action.option_strings):
+            items = [_in_workspace(item, workspace, action) for item in (value if isinstance(value, list) else [value])]
+            if staging is not None and workspace is not None:
+                items = [staging.place(item, workspace, action) for item in items]
+            value = items if isinstance(value, list) else items[0]
         if not action.option_strings:
             line.append(str(value))
         elif isinstance(action, argparse._StoreTrueAction):
             line.extend([action.option_strings[-1]] if value else [])
+        elif isinstance(action, argparse._AppendAction):
+            line.extend(f"{action.option_strings[-1]}={item}" for item in value)
         elif isinstance(value, list):
             line.extend([action.option_strings[-1], *map(str, value)])
         else:
@@ -133,16 +177,214 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
     return line
 
 
+def _in_workspace(value: str, workspace: Path | None, action: argparse.Action) -> str:
+    """`value` as an absolute path, refused unless it resolves (links followed) to a path strictly in `workspace`."""
+    option = action.option_strings[-1]
+    if workspace is None:
+        raise refuse("USAGE_ERROR", f"{option} names a path, and this service has no workspace")
+    root = Path(os.path.realpath(workspace))
+    resolved = Path(os.path.realpath(root / value))  # an absolute value replaces the root
+    if resolved == root or not resolved.is_relative_to(root):
+        raise refuse("USAGE_ERROR", f"{option} {value} is not in the workspace", missing=(option,),
+                     expected=f"a path in {root}")
+    return str(resolved)
+
+
+class Staging:
+    """One write's private directory (the service's, not the workspace): the copies of the files it reads, the paths
+    it makes, and its TMPDIR. Every walk of the workspace opens each directory from the workspace root down without
+    following a link and makes nothing over an existing name, so a link the Agent swaps in after _in_workspace
+    resolved a path is refused, never followed with the service's access."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
+        self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
+        self.bytes = 0
+        self.files = 0
+
+    def place(self, path: str, workspace: Path, action: argparse.Action) -> str:
+        """The stand-in for the workspace path `path` (an _in_workspace answer): a copy of an INPUTS file or tree, or
+        a free path for --output."""
+        option = action.option_strings[-1]
+        root = Path(os.path.realpath(workspace))
+        parts = Path(path).relative_to(root).parts
+        home = Path(tempfile.mkdtemp(dir=self.root))
+        staged = home / parts[-1]
+        if not INPUTS.intersection(action.option_strings):
+            with _walk(root, parts[:-1], option, create=False) as parent:
+                if parent is not None and _exists(parent, parts[-1]):
+                    raise refuse("PATH_EXISTS", f"{option} {path} already exists", missing=(option,),
+                                 expected="a path that does not exist yet")
+            self.outputs.append((staged, Path(path)))
+        else:
+            with _walk(root, parts[:-1], option, create=False) as parent:
+                if parent is None:
+                    raise refuse("USAGE_ERROR", f"{option} {path} is not in the workspace", missing=(option,))
+                self._copy_in(parent, parts[-1], staged, option, path)
+        # temporary_path names the resolved path; the longer spelling goes first, as on macOS /tmp/x is the tail of /private/tmp/x
+        for spelling in sorted({str(home), os.path.realpath(home)}, key=len, reverse=True):
+            self.renames.append((spelling, str(Path(path).parent)))
+        return str(staged)
+
+    def _count(self, size: int, option: str) -> None:
+        self.bytes += size
+        self.files += 1
+        if self.bytes > CALL_BYTES or self.files > CALL_FILES:
+            raise refuse("USAGE_ERROR", f"{option}: one call copies at most {CALL_FILES} files and {CALL_BYTES} bytes",
+                         missing=(option,))
+
+    def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str, depth: int = 0) -> None:
+        try:  # O_NONBLOCK: a FIFO in its place is refused below rather than waited on
+            source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        except OSError as exc:
+            raise refuse("USAGE_ERROR", f"{option} {shown} cannot be read ({exc.strerror}); a link is refused",
+                         missing=(option,), expected="a regular file or directory in the workspace") from exc
+        try:
+            mode = os.fstat(source).st_mode
+            if stat.S_ISDIR(mode):
+                if depth >= CALL_DEPTH:
+                    raise refuse("USAGE_ERROR", f"{option} {shown} is more than {CALL_DEPTH} directories deep",
+                                 missing=(option,))
+                target.mkdir()
+                self._count(0, option)
+                for entry in sorted(os.listdir(source)):
+                    self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}", depth + 1)
+                return
+            if not stat.S_ISREG(mode):
+                raise refuse("USAGE_ERROR", f"{option} {shown} is no regular file or directory", missing=(option,))
+            with open(target, "xb") as writer:
+                copied = 0
+                while chunk := os.read(source, 1 << 20):
+                    copied += len(chunk)
+                    if copied > INPUT_BYTES:
+                        raise refuse("USAGE_ERROR", f"{option} {shown} is over {INPUT_BYTES} bytes", missing=(option,))
+                    writer.write(chunk)
+            self._count(copied, option)
+        finally:
+            os.close(source)
+
+    def copy_out(self, workspace: Path) -> None:
+        """Copy what each --output made (the staged path and what the command put beside it) into the workspace,
+        refusing PATH_EXISTS before copying anything when a name is taken."""
+        root = Path(os.path.realpath(workspace))
+        for staged, wanted in self.outputs:
+            made = sorted(os.listdir(staged.parent))
+            if not made:
+                continue
+            self._measure(staged.parent, 0)
+            parts = wanted.relative_to(root).parts
+            with _walk(root, parts[:-1], "--output", create=True) as parent:
+                if parent is None:  # the Agent removed a directory just made
+                    raise refuse("TOOL_FAILED", f"{wanted.parent} went away while the output was copied in")
+                taken = [name for name in made if _exists(parent, name)]
+                if taken:
+                    raise refuse("PATH_EXISTS", f"{', '.join(taken)} already in {wanted.parent}; nothing was "
+                                                "copied there", missing=("--output",),
+                                 expected="a path that does not exist yet")
+                for name in made:
+                    self._copy_out(staged.parent / name, parent, name)
+
+    def _measure(self, made: Path, depth: int) -> None:
+        """Count what a command made against the call's limits before any of it is copied, so a copy that would pass
+        them is refused before it starts rather than half done."""
+        with os.scandir(made) as entries:  # closed when a limit refuses midway
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if depth >= CALL_DEPTH:
+                        raise refuse("TOOL_FAILED", f"the command made more than {CALL_DEPTH} directory levels")
+                    self._count(0, "--output")
+                    self._measure(Path(entry.path), depth + 1)
+                else:
+                    self._count(entry.stat(follow_symlinks=False).st_size, "--output")
+
+    def _copy_out(self, source: Path, parent: int, name: str) -> None:
+        info = source.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            os.mkdir(name, 0o755, dir_fd=parent)
+            directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                for entry in sorted(os.listdir(source)):
+                    self._copy_out(source / entry, directory, entry)
+            finally:
+                os.close(directory)
+        elif stat.S_ISREG(info.st_mode):
+            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
+            with os.fdopen(descriptor, "wb") as writer, open(source, "rb") as reader:
+                while chunk := reader.read(1 << 20):
+                    writer.write(chunk)
+        else:
+            raise refuse("TOOL_FAILED", f"the command made {name}, which is no regular file or directory")
+
+    def rename(self, printed: Any) -> Any:
+        """`printed` with every staged path it names replaced by the workspace path it stands for."""
+        if isinstance(printed, str):  # a path, or a message that names one
+            for staged, shown in self.renames:
+                printed = printed.replace(staged, shown)
+            return printed
+        if isinstance(printed, list):
+            return [self.rename(item) for item in printed]
+        if isinstance(printed, dict):
+            return {key: self.rename(value) for key, value in printed.items()}
+        return printed
+
+
+def _exists(parent: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> Iterator[int | None]:
+    """The directory `parts` below `root`, opened without following a link, made where missing with `create`; None
+    when it is missing without `create`."""
+    descriptors = [os.open(root, os.O_RDONLY | os.O_DIRECTORY)]
+    try:
+        for part in parts:
+            if create and not _exists(descriptors[-1], part):
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o755, dir_fd=descriptors[-1])
+            try:
+                descriptors.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptors[-1]))
+            except FileNotFoundError:
+                yield None
+                return
+            except OSError as exc:
+                raise refuse("USAGE_ERROR", f"{option}: {part} is no directory of the workspace ({exc.strerror}); a "
+                                            f"link is refused", missing=(option,)) from exc
+        yield descriptors[-1]
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
          service: dict[str, str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`."""
+    with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
+        try:
+            return _call(tool, arguments, workspace, service, Staging(Path(private)))
+        except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
+            return refusal_json(refuse("TOOL_FAILED", f"{tool.name}: {failed}")), True
+
+
+def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None,
+          staging: Staging) -> tuple[Any, bool]:
     try:
-        line = argv(tool, arguments, service)
+        line = argv(tool, arguments, service, workspace, staging)
+    except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
+        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
     except jsonschema.ValidationError as invalid:
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+    except Refusal as refusal:
+        return refusal_json(refusal), True
     try:
-        done = _run(command(line))
+        done = _run(command(line), staging.root if tool.writes else None)
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
         return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
                                    expected=", ".join(tool.schema["properties"]) or "no arguments")), True
@@ -154,18 +396,23 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
         except ValueError:
             continue
         try:
-            return _inline(tool.name, printed, workspace), error
+            if not error:
+                staging.copy_out(workspace)
+            return _inline(tool.name, staging.rename(printed), workspace), error
         except Refusal as refusal:
             return refusal_json(refusal), True
     return refusal_json(refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
                                               f"{done.stderr[-2000:]}")), True
 
 
-def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run one command line in its own process group, so a timeout or an oversized answer stops it and every
-    process it started. Its output goes to files, read only once it is known to be at most RESULT_BYTES."""
+def _run(argv: list[str], temporary: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run one command line in its own process group, with `temporary` (a write's private directory) as its TMPDIR, so
+    a timeout or an oversized answer stops it and every process it started. Its output goes to files, read only once it
+    is known to be at most RESULT_BYTES."""
+    environment = {**os.environ, **({"TMPDIR": str(temporary)} if temporary is not None else {})}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True)
+        process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
+                                   env=environment)
         deadline = time.monotonic() + TIMEOUT_SECONDS
         stopped = None
         while process.poll() is None:
