@@ -34,7 +34,7 @@ function LineSection({ line, slots, metric, order, off, shortDays, summary, pick
   const rows = ordered(line.rows, order, line.targets), cols = slotted(line, slots), prefix = commonPrefix(line.rows.map((r) => r.candidate));
   const near = closest(line, line.rows.filter((r) => !off(r))), hidden = verdictCounts({ ...line, rows: line.rows.filter(off) });
   return (
-    <section id={sectionId(line.line)} className="mt-6 scroll-mt-0 border-t border-line-strong pt-6 first:mt-0">
+    <section id={sectionId(line.line)} className="mt-6 w-max scroll-mt-3 rounded-card border border-card-border first:mt-0">
       <LineHeader line={line} cols={cols} near={near} prefix={prefix} />
       <LineTable line={line} cols={cols} groups={groups(rows.filter((r) => !off(r)))} prefix={prefix} near={near} metric={metric}
                  shortDays={shortDays} picked={picked} hidden={hidden} />
@@ -75,7 +75,7 @@ export function HistoryPage() {
         </span>
       </div>
       <div ref={pane} className="@container min-h-0 flex-1 overflow-auto">
-        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 24) }}><div className="w-max min-w-full pb-6">
+        {history ? <Pane value={{ narrow: size.width > 0 && size.width < NARROW_AT, width: Math.max(0, size.width - 26) }}><div className="w-max min-w-full pb-6">
           <Overview lines={lines} shortDays={history.short_days} off={off} />
           <div className="px-3">
             {lines.map((l) => <LineSection key={l.line} line={l} slots={slots} metric={metric} order={order} off={off} shortDays={history.short_days}

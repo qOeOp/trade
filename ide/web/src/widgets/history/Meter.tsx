@@ -1,6 +1,5 @@
 import type { HistoryLine } from "../../lib/historyApi";
 import { meter, pctTo } from "../../model/historyLine";
-import { verdictCounts } from "../../model/historyReading";
 import { useNarrow } from "./narrow";
 
 /** One line of a target meter: a track with the target at its middle, filled in the meets colour when the target
@@ -35,23 +34,9 @@ function Shares({ parts, total, width }: { parts: readonly [string, number][]; t
   );
 }
 
-/** The line's verdicts as shares: meeting, missing, undecided. */
-export function VerdictBar({ line, width = 80 }: { line: HistoryLine; width?: number }) {
-  const c = verdictCounts(line);
-  return <Shares parts={[["bg-meets", c.meets], ["bg-misses", c.misses], ["bg-line-strong", c.undecided]]} total={line.rows.length} width={width} />;
-}
-
 /** The line's planned segments: those with a valid run, those invalid, the rest not run yet. */
 export function ProgressBar({ line, width = 80 }: { line: HistoryLine; width?: number }) {
   const p = line.progress;
   if (!p) return null;
   return <Shares parts={[["bg-fg-muted", p.with_run - p.invalid], ["bg-fail", p.invalid]]} total={p.segments} width={width} />;
-}
-
-/** The line's verdicts counted, in their colours. */
-export function Counts({ line, words = false }: { line: HistoryLine; words?: boolean }) {
-  const c = verdictCounts(line);
-  return words
-    ? <span><span className="font-semibold text-meets-fg">{c.meets}</span> meet <span className="font-semibold text-misses-fg">{c.misses}</span> miss <span className="font-semibold text-fg-muted">{c.undecided}</span> undecided</span>
-    : <span className="text-fg-muted"><span className="font-semibold text-meets-fg">{c.meets}</span> · <span className="font-semibold text-misses-fg">{c.misses}</span> · <span className="font-semibold">{c.undecided}</span></span>;
 }

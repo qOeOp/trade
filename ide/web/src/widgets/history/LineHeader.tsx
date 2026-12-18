@@ -7,6 +7,7 @@ import { tileWord, verdictCounts, type Part } from "../../model/historyReading";
 import { NearMark } from "../../ui/HistoryTile";
 import { Tip } from "../../ui/Tip";
 import { ProgressBar } from "./Meter";
+import { BAR, Chip, Pill } from "./Overview";
 import { useNarrow, usePaneWidth } from "./narrow";
 
 /** The holdout's earlier searches in this ledger, which the holdout verdict and the deflated Sharpe are to be read
@@ -43,8 +44,6 @@ function LeftOut({ left }: { left: NonNullable<HistoryLine["without_economic_evi
   );
 }
 
-/** A card: one group of the header, on the island-alt surface with a hairline edge. */
-const CARD = "min-w-0 rounded-card border border-card-border bg-island-alt px-3 py-2";
 
 /** A stat: a small muted label over its value, and under it a small note; `size` the value's type step. */
 function Stat({ label, value, note, tone = "text-fg", size = "value", tip }: {
@@ -83,7 +82,7 @@ function VerdictBadge({ line }: { line: HistoryLine }) {
   const c = verdictCounts(line);
   const [text, tone] = !line.targets ? ["No targets set", "border-line-strong text-fg-faint"] : c.meets ? [`${c.meets} of ${line.rows.length} meet the targets`, "border-meets text-meets-fg"]
     : c.undecided ? ["None meets yet", "border-misses text-misses-fg"] : ["No participant meets the targets", "border-misses text-misses-fg"];
-  return <span className={`inline-flex shrink-0 items-center rounded-badge border px-2 text-ui font-semibold ${tone}`}>{text}</span>;
+  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 font-semibold ${tone}`}>{text}</span>;
 }
 
 /** A line's header: three cards over the table's own column bands, so each sits over the columns it speaks for. Who
@@ -95,42 +94,42 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
   const name = near ? (near.candidate ?? near.source_sha256.slice(0, 12)) : null, short = name && prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
   const invalid = cols.map((col) => (col.kind === "holdout_year" || col.none ? null : invalidAt(line, col)));
   const placed = invalid.reduce((a, x) => a + (x?.count ?? 0), 0);
+  const cell = "min-w-0 border-b border-card-border px-3 py-3";
   return (
-    <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols, narrow, fill).map((w) => `${w}px`).join(" ") }}>
-      <div className={`${CARD} sticky left-0 z-10 mr-3 flex flex-col gap-2`} style={{ gridColumn: "1 / span 2" }}>
-        <div className="min-w-0">
+    <div className="grid w-max" style={{ gridTemplateColumns: widths(cols, narrow, fill).map((w) => `${w}px`).join(" ") }}>
+      <div className={`${BAR} h-12`} style={{ gridColumn: "1 / -1" }}>
+        <div className="sticky left-3 flex min-w-0 items-baseline gap-3 whitespace-nowrap">
           <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
-            <h2 className="truncate text-h1 font-bold">{line.line}</h2></Tip>
-          <div className="flex min-w-0 items-center gap-2 text-small text-fg-faint">
-            <span className="shrink-0 rounded-badge bg-pressed px-1.5 text-badge text-fg">{line.closed ? "Closed" : "Closing"}</span>
-            <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="truncate">{line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip></div></div>
-        <div className="grid grid-cols-[repeat(3,max-content)] gap-x-6 gap-y-2">
-          <Stat label="Meet" value={c.meets} tone="text-meets-fg" /><Stat label="Miss" value={c.misses} tone="text-misses-fg" /><Stat label="Undecided" value={c.undecided} tone="text-fg-muted" />
-          <Stat size="ui" label="Participants" value={line.participants} />
-          <Stat size="ui" label="Trials" value={line.research_trials} />
-          <Stat size="ui" label="Searches" value={n ?? MISSING} note="of holdout" tip={<PriorTip line={line} />} /></div>
+            <h2 className="text-h1 font-bold">{line.line}</h2></Tip>
+          <Pill>{line.closed ? "Closed" : "Closing"}</Pill>
+          <span className="text-fg-faint">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
+          <Tip content={<PriorTip line={line} />}><span className="text-fg-faint">{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>
+          <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="text-fg-faint">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip>
+        </div>
       </div>
-      <div className={`${CARD} mr-3 grid grid-cols-subgrid content-start gap-y-2`} style={{ gridColumn: "3 / span 4" }}>
-        <div className="col-span-4 flex min-w-0 items-center gap-3"><VerdictBadge line={line} />
-          {c.undecided > 0 && line.targets && <span className="truncate text-fg-muted">{c.undecided} undecided</span>}</div>
-        {near ? <>
-          <div className="col-span-4 flex min-w-0 items-center gap-1.5 whitespace-nowrap"><NearMark className="h-3 shrink-0" /><span className="text-fg-faint">Closest</span>
+      <div className={`${cell} sticky left-0 z-10 flex flex-wrap content-start gap-2 bg-island`} style={{ gridColumn: "1 / span 2" }}>
+        <Chip value={c.meets} unit="meet" tone="text-meets-fg" /><Chip value={c.misses} unit="miss" tone="text-misses-fg" /><Chip value={c.undecided} unit="undecided" tone="text-fg-muted" />
+      </div>
+      <div className={`${cell} grid grid-cols-subgrid content-start gap-y-2 border-l border-l-line`} style={{ gridColumn: "3 / span 4" }}>
+        <div className="col-span-4 flex min-w-0 items-center gap-3 whitespace-nowrap"><VerdictBadge line={line} />
+          {near ? <><NearMark className="h-3 shrink-0" /><span className="text-fg-faint">Closest</span>
             <Tip content={name}><span className="font-semibold">{short}</span></Tip>
-            {waits.length > 0 && <span className="truncate text-fg-faint">· waits on {waits.join(", ")}</span>}</div>
+            {waits.length > 0 && <span className="truncate text-fg-faint">· waits on {waits.join(", ")}</span>}</>
+            : <span className="text-fg-faint">{line.targets ? "No participant has a reading yet" : "Set the line's targets to judge its participants"}</span>}</div>
+        {near && <>
           <div className="col-span-2 min-w-0 pr-3"><PartStats row={near} line={line} part="veto" /></div>
-          <div className="col-span-2 min-w-0"><PartStats row={near} line={line} part="holdout" /></div>
-        </> : <div className="col-span-4 text-fg-faint">{line.targets ? "No participant has a reading yet" : "Set the line's targets to judge its participants"}</div>}
+          <div className="col-span-2 min-w-0"><PartStats row={near} line={line} part="holdout" /></div></>}
       </div>
-      <div className={`${CARD} grid grid-cols-subgrid content-start gap-y-2`} style={{ gridColumn: `7 / span ${cols.length}` }}>
-        <div className="flex min-w-0 items-end gap-3" style={{ gridColumn: `1 / span ${cols.length}` }}>
-          <Stat label="Segments replayed" value={p ? <>{p.with_run}<span className="text-fg-faint"> / {p.segments}</span></> : MISSING} />
-          {p && <span className="mb-2"><ProgressBar line={line} width={160} /></span>}
-          {p && (p.invalid === 0 ? <span className="mb-1.5 text-small text-fg-faint">none invalid</span>
-            : placed !== p.invalid && <span className="mb-1.5 truncate text-small text-fail-fg">{p.invalid - placed} invalid elsewhere</span>)}</div>
+      <div className={`${cell} grid grid-cols-subgrid content-start gap-y-2 border-l border-l-line`} style={{ gridColumn: `7 / span ${cols.length}` }}>
+        <div className="flex min-w-0 items-center gap-3 whitespace-nowrap" style={{ gridColumn: `1 / span ${cols.length}` }}>
+          {p ? <Chip value={`${p.with_run}/${p.segments}`} unit="segments replayed" /> : <span className="text-fg-ghost">{MISSING}</span>}
+          {p && <ProgressBar line={line} width={160} />}
+          {p && (p.invalid === 0 ? <span className="text-small text-fg-faint">none invalid</span>
+            : placed !== p.invalid && <span className="truncate text-small text-fail-fg">{p.invalid - placed} invalid elsewhere</span>)}</div>
         {cols.map((col, i) => {
           const x = invalid[i];
           return <div key={col.id} className="flex min-w-0 flex-col items-center gap-0.5 text-small" style={{ gridColumn: i + 1, gridRow: 2 }}>
-            {x && x.count > 0 && <><span className="rounded-badge border border-fail px-1.5 font-semibold whitespace-nowrap text-fail-fg">{x.count} invalid</span>
+            {x && x.count > 0 && <><Tip content={`${plural(x.count, "invalid run")} in ${col.label}`}><span className="max-w-full truncate rounded-full border border-fail px-1 font-semibold whitespace-nowrap text-fail-fg">{x.count} invalid</span></Tip>
               {x.causes.slice(0, 2).map(([w, k]) => <span key={w} className="max-w-full truncate text-fail-fg">{tileWord(w)}{x.causes.length > 1 && <span className="text-fg-faint"> {k}</span>}</span>)}</>}
           </div>;
         })}

@@ -55,14 +55,14 @@ function NotJudged({ row, part, tip }: { row: HistoryRow; part: Part; tip: React
 /** The veto years against the targets: their median return and worst drawdown as meters, or why they are not judged. */
 export function VetoMeters({ row, line }: { row: HistoryRow; line: HistoryLine }) {
   const s = row.summary, t = line.targets;
-  if (!s) return <td className="border-l border-line-strong px-3 text-fg-ghost">{MISSING}</td>;
+  if (!s) return <td className="border-l border-line px-3 text-fg-ghost">{MISSING}</td>;
   const v = s.veto, tip = vetoTip(s);
   if (v.median_annual_return == null && v.worst_mark_max_drawdown == null) {
     const years = needWords((s.missing ?? []).filter((m) => m.startsWith("veto ")));
-    return <td className="border-l border-line-strong px-3"><NotJudged row={row} part="veto" tip={years.length ? `${tip} (${years.join(", ")})` : tip} /></td>;
+    return <td className="border-l border-line px-3"><NotJudged row={row} part="veto" tip={years.length ? `${tip} (${years.join(", ")})` : tip} /></td>;
   }
   return (
-    <td className="border-l border-line-strong px-3"><Tip content={tip}><span className="block">
+    <td className="border-l border-line px-3"><Tip content={tip}><span className="block">
       <Meter value={v.median_annual_return} target={t?.annual_return} kind="return" />
       <Meter value={v.worst_mark_max_drawdown} target={t?.max_drawdown} kind="DD" /></span></Tip></td>
   );

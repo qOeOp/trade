@@ -1,49 +1,71 @@
 import type { ReactNode } from "react";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { binding, closest, commonPrefix, shortName } from "../../model/historyLine";
+import { verdictCounts } from "../../model/historyReading";
 import { HistoryTile } from "../../ui/HistoryTile";
-import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
-import { Counts, Meter, ProgressBar, VerdictBar } from "./Meter";
-import { useNarrow } from "./narrow";
+import { activates } from "../../ui/activates";
+import { Meter } from "./Meter";
 
 /** The id of a line's section, for the overview to scroll to. */
 export const sectionId = (line: string) => `history-${line}`;
 
-/** The overview's column groups and their rule: who (the line), the verdicts, the closest participant against the
- *  targets, the replays; a column opening a group draws the rule on its left. */
-const GROUPS = [["", 1], ["Verdicts", 2], ["Closest participant", 2], ["Replays", 1]] as const;
-const OPENS = new Set([1, 3, 5]);
-const RULE = "border-l border-line-strong";
-const TD = "h-10 border-b border-line px-3 text-left align-middle whitespace-nowrap overflow-hidden";
-const td = (i: number) => `${TD} ${OPENS.has(i) ? RULE : ""}`;
+/** GitHub-style box parts, on the IDE's tokens: a hairline box with a small radius, its raised header bar, a small
+ *  uppercase caption, a muted pill, and a stat chip (a bold number, then its muted unit). */
+export const BOX = "rounded-card border border-card-border";
+export const BAR = "flex min-w-0 items-center gap-2 rounded-t-card border-b border-card-border bg-island-alt px-3";
+const Caption = ({ children }: { children: ReactNode }) => <span className="truncate text-small font-semibold tracking-wider text-fg-muted uppercase">{children}</span>;
+export const Pill = ({ children }: { children: ReactNode }) =>
+  <span className="shrink-0 rounded-full border border-card-border px-2 text-small text-fg-muted">{children}</span>;
+export const Chip = ({ value, unit, tone = "text-fg" }: { value: ReactNode; unit: string; tone?: string }) => (
+  <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-badge border border-card-border px-2 tabular-nums whitespace-nowrap">
+    <span className={`font-semibold ${tone}`}>{value}</span><span className="text-fg-faint">{unit}</span></span>
+);
 
-/** One line's answer: its verdicts as shares, the closest participant among the rows its table lists (`off`: hidden by the filters) and its verdict, that participant's lowest
- *  return and deepest drawdown as target meters with the part each comes from, and how far the replays are. */
-function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) => boolean }) {
-  const narrow = useNarrow();
-  const near = closest(line, line.rows.filter((r) => !off(r))), s = near?.summary, t = line.targets, p = line.progress, b = near ? binding(near) : { ret: null, dd: null };
+/** A line's answer in words: whether any participant meets the targets. */
+function answer(line: HistoryLine): { text: string; tone: string } {
+  const c = verdictCounts(line);
+  if (!line.targets) return { text: "No targets set", tone: "text-fg-muted" };
+  if (c.meets) return { text: `${c.meets} of ${line.rows.length} meet the targets`, tone: "text-meets-fg" };
+  return c.undecided ? { text: "None meets yet", tone: "text-misses-fg" } : { text: "No participant meets the targets", tone: "text-misses-fg" };
+}
+
+/** One line as a card: its name and state, its answer, its counts as chips, then its closest participant among the rows
+ *  its table lists (`off`: hidden by the filters), that participant's lowest return and deepest drawdown as target
+ *  meters, each with the part it comes from. A click scrolls to the line's section. */
+function LineCard({ line, off }: { line: HistoryLine; off: (r: HistoryRow) => boolean }) {
+  const near = closest(line, line.rows.filter((r) => !off(r))), s = near?.summary, t = line.targets, p = line.progress, c = verdictCounts(line);
+  const b = near ? binding(near) : { ret: null, dd: null }, a = answer(line);
   const verdict = !s ? null : s.meets_targets === true ? <span className="font-semibold text-meets-fg">Meets</span>
     : s.meets_targets === false ? <span className="font-semibold text-misses-fg">Misses</span> : <span className="text-fg-muted">Undecided</span>;
-  // One unit: the track, the reading, then the part it comes from.
-  const metered = (x: { part: string; value: number } | null, kind: "return" | "DD", target: number | null | undefined): ReactNode =>
-    x ? <span className="inline-flex items-center gap-2"><Meter value={x.value} target={target} kind={kind} track={narrow ? 40 : 72} />{!narrow && <span className="text-small text-fg-faint">{x.part}</span>}</span>
-      : <span className="text-fg-ghost">–</span>;
+  const reading = (label: string, x: { part: string; value: number } | null, kind: "return" | "DD", target: number | null | undefined) => (
+    <div className="flex h-9 min-w-0 items-center gap-3 border-t border-line px-3">
+      <span className="w-28 shrink-0 text-fg-faint">{label}</span>
+      {x ? <><Meter value={x.value} target={target} kind={kind} track={88} /><span className="truncate text-small text-fg-faint">{x.part}</span></> : <span className="text-fg-ghost">–</span>}
+    </div>
+  );
   return (
-    <tr className="hover:bg-row-hover">
-      <th scope="row" className={`${td(0)} font-semibold`}>
-        <span className="inline-flex items-center gap-2">
-          <TextButton quiet className="text-ui font-semibold" onClick={() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" })}>{line.line}</TextButton>
-          <span className="rounded-xs bg-pressed px-1.5 text-badge font-normal">{line.closed ? "Closed" : "Closing"}</span></span></th>
-      <td className={td(1)}><span className="inline-flex items-center gap-3">{!narrow && <VerdictBar line={line} width={120} />}<Counts line={line} /></span></td>
-      <td className={td(2)}>{near ? <span className="inline-flex items-baseline gap-2">
-        <Tip content={near.candidate ?? near.source_sha256}><span>{shortName(near, commonPrefix(line.rows.map((r) => r.candidate)))}</span></Tip>{verdict}</span>
-        : <span className="text-fg-ghost">{t ? "–" : "no targets set"}</span>}</td>
-      <td className={td(3)}>{metered(b.ret, "return", t?.annual_return)}</td>
-      <td className={td(4)}>{metered(b.dd, "DD", t?.max_drawdown)}</td>
-      <td className={td(5)}>{p && <span className="inline-flex items-center gap-3">{!narrow && <ProgressBar line={line} width={120} />}<span className="text-fg-muted">{p.with_run}/{p.segments}</span>
-        {p.invalid ? <span className="text-fail-fg">{p.invalid} invalid</span> : <span className="text-fg-faint">0 invalid</span>}</span>}</td>
-    </tr>
+    <div {...activates(() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" }))}
+         className={`${BOX} min-w-0 cursor-pointer transition-colors outline-none hover:border-line-strong focus-visible:border-focus`}>
+      <div className={`${BAR} h-10`}><span className="truncate text-ui font-semibold">{line.line}</span><Pill>{line.closed ? "Closed" : "Closing"}</Pill></div>
+      <div className="space-y-2 p-3">
+        <div className={`truncate font-semibold ${a.tone}`}>{a.text}</div>
+        <div className="flex flex-wrap gap-2">
+          <Chip value={c.meets} unit="meet" tone="text-meets-fg" /><Chip value={c.misses} unit="miss" tone="text-misses-fg" />
+          <Chip value={c.undecided} unit="undecided" tone="text-fg-muted" /></div>
+        <div className="flex flex-wrap gap-2"><Chip value={line.participants} unit="participants" />
+          {p && <Chip value={`${p.with_run}/${p.segments}`} unit="replayed" />}
+          {p && <Chip value={p.invalid} unit="invalid" tone={p.invalid ? "text-fail-fg" : "text-fg-muted"} />}
+        </div>
+        <div className={`${BOX} mt-3`}>
+          <div className="flex h-8 min-w-0 items-center gap-2 px-3"><Caption>Closest participant</Caption><span className="flex-1" />
+            {near ? <><Tip content={near.candidate ?? near.source_sha256}><span className="truncate font-semibold">{shortName(near, commonPrefix(line.rows.map((r) => r.candidate)))}</span></Tip>{verdict}</>
+              : <span className="text-fg-ghost">{t ? "none yet" : "no targets set"}</span>}</div>
+          {reading("Lowest return", b.ret, "return", t?.annual_return)}
+          {reading("Deepest DD", b.dd, "DD", t?.max_drawdown)}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -66,30 +88,12 @@ function Legend({ shortDays }: { shortDays: number }) {
   );
 }
 
-/** The overview's columns as shares of the pane, so it fills the pane at any width; a narrow pane drops the bars and
- *  the parts' names and shortens the heads. */
-const COLUMNS = [["Line", 19, 28, "Line"], ["Meet · miss · undecided", 15, 10, "Verdicts"],
-                 ["Participant, its verdict", 17, 19, "Closest"], ["Lowest return", 15, 14, "Lowest return"],
-                 ["Deepest DD", 15, 14, "Deepest DD"], ["Segments replayed", 19, 15, "Replayed"]] as const;
-
-/** "Does any participant meet the targets?": one row per line, then the legend. */
+/** "Does any participant meet the targets?": one card per line, as many to a row as the pane holds, then the legend. */
 export function Overview({ lines, shortDays, off }: { lines: readonly HistoryLine[]; shortDays: number; off: (r: HistoryRow) => boolean }) {
-  const narrow = useNarrow();
-  const th = "px-3 text-left font-normal whitespace-nowrap overflow-hidden";
-  let at = 0;
   return (
     <section className="sticky left-0 w-[100cqw] px-3 pt-3 pb-6">
       <h3 className="mb-3 text-ui font-semibold">Does any participant meet the targets?</h3>
-      <table className="w-full table-fixed border-separate border-spacing-0 text-dense tabular-nums">
-        <colgroup>{COLUMNS.map(([h, wide, slim]) => <col key={h} style={{ width: `${narrow ? slim : wide}%` }} />)}</colgroup>
-        <thead>
-          <tr>{GROUPS.map(([g, n]) => { const i = at; at += n;
-            return <th key={i} scope="colgroup" colSpan={n} className={`${th} border-b border-line pb-1 text-small font-semibold text-fg-muted ${OPENS.has(i) ? RULE : ""}`}>{g}</th>; })}</tr>
-          <tr>{COLUMNS.map(([h, , , short], i) =>
-            <th key={h} scope="col" className={`${th} truncate border-b border-line-strong pt-1.5 pb-1.5 text-small text-fg-faint ${OPENS.has(i) ? RULE : ""}`}>{narrow ? short : h}</th>)}</tr>
-        </thead>
-        <tbody>{lines.map((l) => <OverviewRow key={l.line} line={l} off={off} />)}</tbody>
-      </table>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(480px,1fr))] gap-3">{lines.map((l) => <LineCard key={l.line} line={l} off={off} />)}</div>
       <Legend shortDays={shortDays} />
     </section>
   );

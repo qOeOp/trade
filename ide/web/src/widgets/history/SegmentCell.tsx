@@ -76,7 +76,7 @@ function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; inde
 export function SegmentCell({ row, column, line, metric, shortDays, picked, first }: {
   row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked; first: boolean;
 }) {
-  const td = first ? "border-l border-line-strong p-0.5 pl-1" : "p-0.5";
+  const td = first ? "border-l border-line p-0.5 pl-1" : "p-0.5";
   if (column.kind === "holdout_year") return <YearCell row={row} index={column.index ?? 0} metric={metric} shortDays={shortDays} td={td} />;
   const cell = cellAt(row, column);
   if (!cell) return <Absent td={td} why={EMPTY[column.kind]} />;
