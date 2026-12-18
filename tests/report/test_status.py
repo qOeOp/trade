@@ -372,8 +372,9 @@ class ComparisonTableTests(unittest.TestCase):
                          (self.world.line["line"], instruments, 2, 2))
         self.assertGreaterEqual(found["all_purpose_trials"], found["research_trials"])
         self.assertEqual((found["sweep_variants"], found["trials_with_sweeps"]), (0, found["all_purpose_trials"]))
-        self.assertAlmostEqual(found["mean_squared_correlation"], statistics.correlation(*(
-            [days[day] for day in sorted(days)] for days in series)) ** 2)
+        self.assertEqual(set(series[0]), set(series[1]), "the two runs share their days")
+        squared = statistics.correlation(*([days[day] for day in sorted(days)] for days in series)) ** 2
+        self.assertAlmostEqual(found["mean_squared_correlation"], squared - (1 - squared) / (len(series[0]) - 2))
         self.assertAlmostEqual(found["effective_trials"],
                                correlation.effective_trials(found["mean_squared_correlation"], 2))
         sharpes = [item["measures"]["sharpe_365"]["value"] / math.sqrt(365) for item in table["runs"]]
