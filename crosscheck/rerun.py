@@ -166,7 +166,7 @@ def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: i
 def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> int:
     """The first minute a replay warmed at `start` must export so the histories the run `received` ({instrument:
     {period: digest}}) lie in it: the opening of the first one-minute bar of a 1-MINUTE history, as the replay reads it
-    from the window's minutes (engine.run.history_stamps), and the minute of the first funding settlement, as the
+    from the window's minutes (engine.run.plan_instances), and the minute of the first funding settlement, as the
     replay reads settlements from its window (engine.run.funding_settlements); every longer period's history is
     Binance's own klines, which the export holds from the contract's start, and so is the kline of a bucket holding
     `start` (docs/plans/venue-klines-20261208.zh.md)."""
