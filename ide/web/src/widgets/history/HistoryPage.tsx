@@ -13,7 +13,7 @@ import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { SortHead } from "../../ui/SortHead";
 import { LineHeader, PriorTip } from "./LineHeader";
-import { causeSentences, causeWord, shortfalls } from "../../model/historyReading";
+import { causeSentences, causeWord, shortfalls, shortOf } from "../../model/historyReading";
 import { YearCell } from "./YearCell";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
 import { Tip } from "../../ui/Tip";
@@ -23,6 +23,7 @@ const SUMMARY_COLS = ["Whole yrs", "Profitable", "Meeting", "Median", "Worst", "
 /** The Verdict and DSR columns stick to the right edge while the table scrolls sideways: DSR at the edge in a fixed
  *  width, Verdict just left of it behind a gutter and a shadow over the columns passing under. The Participant column
  *  sticks to the left edge the same way. */
+const LEFT_COLS: ReadonlySet<string> = new Set(["Veto", "Holdout", "Verdict"]);
 const STUCK: Partial<Record<(typeof SUMMARY_COLS)[number], string>> = {
   Verdict: "sticky right-24 border-l border-line bg-island pl-4 shadow-pinned-right", DSR: "sticky right-0 w-24 min-w-24 bg-island" };
 const PINNED_LEFT = "sticky left-0 border-r border-line bg-island pl-2 pr-4 shadow-pinned-left";
@@ -89,9 +90,13 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
   );
 }
 
-const Verdict = ({ ok, tip: why, why: short }: { ok: boolean | null | undefined; tip?: ReactNode; why?: readonly string[] }) => {
-  const body = <span className={ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}
-    {short?.map((w) => <span key={w} className="block text-small font-normal">{w}</span>)}</span>;
+/** A verdict on one line, left-aligned: the word, then for a part two fixed slots naming the target it falls short of
+ *  (return, DD), each blank when it holds, so rows read down as columns; the numbers are in the tip. */
+const Verdict = ({ ok, tip: why, short }: { ok: boolean | null | undefined; tip?: ReactNode; short?: { ret: boolean; dd: boolean } }) => {
+  const body = <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+    <span className={`w-14 ${ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}`}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}</span>
+    {short && <><span className="w-12 font-normal text-misses-fg">{short.ret ? "return" : ""}</span>
+      <span className="w-6 font-normal text-misses-fg">{short.dd ? "DD" : ""}</span></>}</span>;
   return why ? <Tip content={why}>{body}</Tip> : body;
 };
 
@@ -99,7 +104,7 @@ const Verdict = ({ ok, tip: why, why: short }: { ok: boolean | null | undefined;
  *  and, on every row with a reading, its holdout's Sharpe deflated at the line's participant count and, after a slash,
  *  at that count plus the line's earlier searches of the holdout. */
 function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
-  const s = row.summary, td = "px-2 text-right tabular-nums whitespace-nowrap";
+  const s = row.summary, td = "px-2 text-right tabular-nums whitespace-nowrap", tdl = "px-2 text-left tabular-nums whitespace-nowrap";
   if (!s) return <td colSpan={10} className="px-2 text-misses-fg">Control replay differs from the research run: no verdict</td>;
   const veto = s.veto, dsr = s.holdout.deflated_sharpe, prior = s.holdout.deflated_sharpe_with_prior_trials, withPrior = line.discount?.trials_with_prior;
   return (
@@ -110,9 +115,10 @@ function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
       <td className={td}>{pct(veto.median_annual_return)}</td>
       <td className={td}>{pct(veto.worst_annual_return)}</td>
       <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td>
-      <td className={td}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} /></td>
-      <td className={td}><Verdict ok={s.holdout.meets_targets} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
-      <td className={`${td} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets} tip={combinedTip(s)} why={shortfalls(row, line.targets)} /></td>
+      <td className={tdl}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} short={shortOf(row, line.targets, "Veto")} /></td>
+      <td className={tdl}><Verdict ok={s.holdout.meets_targets} short={shortOf(row, line.targets, "Holdout")} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
+      <td className={`${tdl} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets}
+        tip={<div className="space-y-0.5">{combinedTip(s)}{shortfalls(row, line.targets).map((f) => <p key={f}>{f}</p>)}</div>} /></td>
       <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
         {dsr == null ? <span className="text-fg-faint">{MISSING}</span>
           : <Tip content={<PriorTip line={line} lead={`The holdout's deflated Sharpe with ${line.participants} participants as the trials: the probability its Sharpe beats the best of that many by luck${prior == null || withPrior == null ? "" : `; ${prior.toFixed(2)} with the ${withPrior} trials that include the earlier searches below`}`} />}>
@@ -138,7 +144,7 @@ function ColumnHeads({ cols, pinned, metric, order, onOrder }: { cols: readonly 
       <th scope="col" className={`${th} ${PINNED_LEFT} ${z} text-left`}>Participant</th>
       {cols.map((c) => <th scope="col" key={c.id} className={`${th} text-center ${c.kind === "development" ? "border-l border-line" : ""}`}>{label(c.id, c.label)}</th>)}
       {SUMMARY_COLS.map((h) =>
-        <th scope="col" key={h} className={`${th} text-right ${h === "Whole yrs" ? "border-l border-line" : ""} ${STUCK[h] ? `${STUCK[h]} ${z}` : ""}`}>{label(h, h, "right")}</th>)}
+        <th scope="col" key={h} className={`${th} ${LEFT_COLS.has(h) ? "text-left" : "text-right"} ${h === "Whole yrs" ? "border-l border-line" : ""} ${STUCK[h] ? `${STUCK[h]} ${z}` : ""}`}>{label(h, h, LEFT_COLS.has(h) ? undefined : "right")}</th>)}
     </tr>
   );
 }
@@ -155,7 +161,7 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
   const shown = rows.filter((r) => !edgeless(r) && !other(r)), hidden = { edge: rows.filter(edgeless).length, cause: rows.filter(other).length };
   return (
     <tbody className="border-t border-line">
-      <LineHeader line={line} colSpan={cols.length + 11} hidden={hidden} />
+      <LineHeader line={line} colSpan={cols.length + 11} hidden={hidden} first={first} />
       {summary && <LineSummary text={summary} colSpan={cols.length + 11} />}
       {!first && <ColumnHeads cols={cols} pinned={false} metric={metric} order={order} onOrder={onOrder} />}
       {shown.map((row) => (

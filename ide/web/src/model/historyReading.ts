@@ -8,11 +8,12 @@ const CAUSE_WORDS: Record<string, readonly [string, string]> = {
   UNPROTECTED_POSITION: ["No stop", "a position was held without its reduce-only stop"],
   FILL_ABOVE_BAR_VOLUME: ["Fill > volume", "a fill exceeded its minute's traded volume (the fill model the corrected image fixes)"],
   WARMUP_INSUFFICIENT: ["No warm-up", "no contract held the declared warm-up"],
+  INTEGRITY_REPORTED_FAILED: ["Order rejected", "the engine denied or rejected an order the strategy sent"],
+  RUNNER_INTEGRITY_FAILED: ["Order rejected", "the runner's integrity check found denied or rejected orders"],
 };
 export function causeWord(causes: readonly string[] | undefined): string {
-  const [first, ...rest] = causes ?? [];
-  if (first === undefined) return "Invalid";
-  const word = CAUSE_WORDS[first]?.[0] ?? first;
+  const [word, ...rest] = [...new Set((causes ?? []).map((c) => CAUSE_WORDS[c]?.[0] ?? c))];
+  if (word === undefined) return "Invalid";
   return rest.length ? `${word} +${rest.length}` : word;
 }
 export const causeSentences = (causes: readonly string[] | undefined): string[] =>
@@ -32,6 +33,13 @@ export function shortfalls(row: HistoryRow, targets: Targets): string[] {
   if (s.holdout.meets_targets === false) part("Holdout", s.holdout.annual_return, s.holdout.mark_max_drawdown);
   return found;
 }
+
+/** Which target one judged part ("Veto" or "Holdout") falls short of, for its cell's fixed slots; the numbers are in
+ *  `shortfalls`. */
+export const shortOf = (row: HistoryRow, targets: Targets, part: "Veto" | "Holdout"): { ret: boolean; dd: boolean } => {
+  const found = shortfalls(row, targets).filter((f) => f.startsWith(`${part} `));
+  return { ret: found.some((f) => f.includes(" return ")), dd: found.some((f) => f.includes(" DD ")) };
+};
 
 /** How far a row is from both targets: the return it lacks plus the drawdown over the limit, summed over the veto
  *  years and the holdout, each where it is read; null without any reading or targets. Zero meets both. */

@@ -176,13 +176,14 @@ test("a cell's colour follows the measure shown; the headers that order the rows
 });
 
 test("an invalid cell names its cause; a decided miss says where it falls short; rows sort closest to the targets first", () => {
-  assert.deepEqual([undefined, [], ["UNPROTECTED_POSITION"], ["FILL_ABOVE_BAR_VOLUME", "UNPROTECTED_POSITION"], ["NEW_CODE"]].map(hr.causeWord),
-                   ["Invalid", "Invalid", "No stop", "Fill > volume +1", "NEW_CODE"]);
+  assert.deepEqual([undefined, [], ["UNPROTECTED_POSITION"], ["FILL_ABOVE_BAR_VOLUME", "UNPROTECTED_POSITION"], ["NEW_CODE"], ["INTEGRITY_REPORTED_FAILED", "RUNNER_INTEGRITY_FAILED"]].map(hr.causeWord),
+                   ["Invalid", "Invalid", "No stop", "Fill > volume +1", "NEW_CODE", "Order rejected"]);
   const targets = { max_drawdown: 0.15, annual_return: 0.2 };
   const ddOnly = row(1, [], { meets_targets: true }, { annual_return: 0.21, mark_max_drawdown: 0.19, meets_targets: false });
   const both = row(2, [], { meets_targets: false, median_annual_return: 0.05, worst_mark_max_drawdown: 0.1 }, { annual_return: 0.14, mark_max_drawdown: 0.19, meets_targets: false });
   assert.deepEqual(hr.shortfalls(ddOnly, targets), ["Holdout DD 19.00% > 15.00%"]);
   assert.deepEqual(hr.shortfalls(both, targets), ["Veto return 5.00% < 20.00%", "Holdout return 14.00% < 20.00%", "Holdout DD 19.00% > 15.00%"]);
+  assert.deepEqual([hr.shortOf(both, targets, "Veto"), hr.shortOf(both, targets, "Holdout")], [{ ret: true, dd: false }, { ret: true, dd: true }]);
   assert.deepEqual(hr.shortfalls({ ...ddOnly, summary: { ...ddOnly.summary, meets_targets: null } }, targets), ["Holdout DD 19.00% > 15.00%"], "a part judged short shows while the verdict waits");
   assert.deepEqual(hr.shortfalls(row(5, [], { meets_targets: true }, { meets_targets: null, annual_return: 0.1, mark_max_drawdown: 0.3 }), targets), [], "an unjudged part names nothing");
   const far = row(3, [], {}, { annual_return: -0.1, mark_max_drawdown: 0.4 }), none = { ...row(4, []), summary: null };
