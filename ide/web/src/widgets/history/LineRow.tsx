@@ -48,17 +48,18 @@ const word = (r: HistoryRow): readonly [string, string] => (!r.summary ? ["No ve
   : r.summary.meets_targets === false ? ["Misses", "text-misses-fg"] : ["Undecided", "text-fg-muted"]);
 const PART = { veto: "Veto", holdout: "Holdout" } as const;
 
-/** One of the closest participant's readings, from the cell's left edge: its distance to the target leading in its
- *  colour ("−23.4 pts" amber, a tick and "holds" green) over the value, muted ("at −3.4%"); where the part has no such
- *  reading, what is missing over why. Two lines, like the answer and the closest one, so the column stays narrow. */
+/** One of the closest participant's readings, from the cell's left edge: whether it holds leading in its colour, a
+ *  cross and "miss" amber or a tick and "hold" green, the same icon box and word slot so they line up, over the value,
+ *  muted ("at −3.4%"); the gap in points in the tip and the screen-reader sentence. Where the part has no such reading,
+ *  what is missing over why. Two lines, like the answer and the closest one, so the column stays narrow. */
 function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: Part; kind: "return" | "DD"; first: boolean; why: string | null }) {
   const slot = `${part}-${kind}`, cell = `${CELL} flex-col items-start justify-center leading-tight tabular-nums ${first ? RULE : ""}`;
   if (!r) return <div className={cell}><span data-part={`${slot}-lead`} className="text-fg-muted">no {kind}</span>{why && <span className="text-fg-faint">{why}</span>}</div>;
   const words = r.ok === null ? null : `${PART[part]} ${kind} ${pctTo(r.value, 1)}: ${r.ok ? "holds" : `short of the target by ${points(r.gap!).replace(/^[+−]/, "")} pts`}`;
   return (
     <div className={cell}>
-      {r.ok !== null && <span data-part={`${slot}-lead`} aria-hidden className={`flex items-center gap-1 font-semibold ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>
-        {r.ok ? <><Icon name="check" size={12} />holds</> : `${points(r.gap!)} pts`}</span>}
+      {r.ok !== null && <Tip content={words}><span data-part={`${slot}-lead`} aria-hidden className={`flex items-center gap-1 font-semibold ${r.ok ? "text-meets-fg" : "text-misses-fg"}`}>
+        <Icon name={r.ok ? "check" : "close"} size={12} />{r.ok ? "hold" : "miss"}</span></Tip>}
       <Tip content={words}><span data-part={`${slot}-value`} aria-hidden className={r.ok === null ? "text-fg" : "text-fg-muted"}>{r.ok === null ? "" : "at "}{pctTo(r.value, 1)}</span></Tip>
       {words && <span className="sr-only">{words}</span>}
     </div>
