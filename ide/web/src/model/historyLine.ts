@@ -162,12 +162,12 @@ export function groupNote(group: Group): string {
   return `waiting on ${[...need].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(" · ")}`;
 }
 
-/** A column's invalid runs over the line's rows (a run with no contract to trade is not invalid), with their causes'
- *  words, most common first. */
+/** A column's invalid runs over the line's rows, as the line's replay count counts them, with their causes' words,
+ *  most common first; a run with no contract to trade yet reads "No warm-up", as its tile does. */
 export function invalidAt(line: HistoryLine, column: Column): { count: number; causes: [string, number][] } {
-  const cells = line.rows.map((r) => cellAt(r, column)).filter((c): c is HistoryCell => !!c && c.status === "invalid" && !c.untradable);
+  const cells = line.rows.map((r) => cellAt(r, column)).filter((c): c is HistoryCell => !!c && c.status === "invalid");
   const by = new Map<string, number>();
-  for (const c of cells) for (const w of causeNames(c.causes)) by.set(w, (by.get(w) ?? 0) + 1);
+  for (const c of cells) for (const w of c.untradable ? ["No warm-up"] : causeNames(c.causes)) by.set(w, (by.get(w) ?? 0) + 1);
   return { count: cells.length, causes: [...by].sort((a, b) => b[1] - a[1]) };
 }
 

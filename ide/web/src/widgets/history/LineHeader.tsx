@@ -94,6 +94,7 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
   const waits = near?.summary && near.summary.meets_targets === null ? needWords(near.summary.missing) : [];
   const name = near ? (near.candidate ?? near.source_sha256.slice(0, 12)) : null, short = name && prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
   const invalid = cols.map((col) => (col.kind === "holdout_year" || col.none ? null : invalidAt(line, col)));
+  const placed = invalid.reduce((a, x) => a + (x?.count ?? 0), 0);
   return (
     <div className="grid w-max pb-3" style={{ gridTemplateColumns: widths(cols, narrow, fill).map((w) => `${w}px`).join(" ") }}>
       <div className={`${CARD} sticky left-0 z-10 mr-3 flex flex-col gap-2`} style={{ gridColumn: "1 / span 2" }}>
@@ -124,7 +125,8 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
         <div className="flex min-w-0 items-end gap-3" style={{ gridColumn: `1 / span ${cols.length}` }}>
           <Stat label="Segments replayed" value={p ? <>{p.with_run}<span className="text-fg-faint"> / {p.segments}</span></> : MISSING} />
           {p && <span className="mb-2"><ProgressBar line={line} width={160} /></span>}
-          {p && <span className="mb-1.5 truncate text-small text-fg-faint">{p.invalid ? <span className="text-fail-fg">{p.invalid} invalid</span> : "none invalid"}</span>}</div>
+          {p && (p.invalid === 0 ? <span className="mb-1.5 text-small text-fg-faint">none invalid</span>
+            : placed !== p.invalid && <span className="mb-1.5 truncate text-small text-fail-fg">{p.invalid - placed} invalid elsewhere</span>)}</div>
         {cols.map((col, i) => {
           const x = invalid[i];
           return <div key={col.id} className="flex min-w-0 flex-col items-center gap-0.5 text-small" style={{ gridColumn: i + 1, gridRow: 2 }}>

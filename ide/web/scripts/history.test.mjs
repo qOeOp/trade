@@ -279,7 +279,7 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   const l = line([row(1, [bad(["UNPROTECTED_POSITION"])]), row(2, [bad(["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME"])]), row(3, [cell("holdout", "holdout")]),
                   row(4, [cell("holdout", "holdout", 0, 0, { status: "invalid", untradable: true, measures: undefined })])]);
   const [, holdout] = hl.lineColumns(l);
-  assert.deepEqual(hl.invalidAt(l, holdout), { count: 2, causes: [["No stop", 2], ["Fill > volume", 1]] }, "a run with nothing to trade is not invalid");
+  assert.deepEqual(hl.invalidAt(l, holdout), { count: 3, causes: [["No stop", 2], ["Fill > volume", 1], ["No warm-up", 1]] }, "a run with nothing to trade yet counts as the replay count does, by its tile's word");
   assert.deepEqual(hl.unjudged(l.rows[1], "holdout"), { word: "invalid", causes: ["No stop", "Fill > volume"] });
   assert.equal(hl.unjudged(row(5, [cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })]), "holdout").word, "not run yet");
   assert.equal(hl.unjudged(row(6, []), "holdout").word, "not replayed yet");

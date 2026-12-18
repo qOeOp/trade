@@ -49,16 +49,16 @@ function OverviewRow({ line, off }: { line: HistoryLine; off: (r: HistoryRow) =>
 
 /** A legend entry: its sample in a fixed box, so the words of every entry start on one edge, then what it means. */
 const Key = ({ sample, children }: { sample: ReactNode; children: ReactNode }) =>
-  <div className="flex min-w-0 items-center gap-3"><span className="flex w-14 shrink-0 justify-center">{sample}</span><span className="min-w-0 truncate">{children}</span></div>;
+  <div className="flex min-w-0 items-center gap-3"><span className="flex w-14 shrink-0 justify-center">{sample}</span><span className="min-w-0">{children}</span></div>;
 
 /** What the marks mean, once for the page, as a grid. */
 function Legend({ shortDays }: { shortDays: number }) {
   return (
-    <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-6 gap-y-2 text-small text-fg-faint">
+    <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(296px,1fr))] gap-x-6 gap-y-2 text-small text-fg-faint">
       <Key sample={<span className="relative inline-block h-1.5 w-10 rounded-xs bg-grid"><span className="absolute -inset-y-[3px] left-1/2 w-px bg-fg-muted" /></span>}>the target, at mid-track</Key>
-      <Key sample={<span className="h-1.5 w-10 rounded-xs bg-meets" />}>holds: a return past it, a DD short of it</Key>
+      <Key sample={<span className="h-1.5 w-10 rounded-xs bg-meets" />}>holds: return past it, DD under it</Key>
       <Key sample={<span className="h-1.5 w-10 rounded-xs bg-misses" />}>short of the target</Key>
-      <Key sample={<span>★</span>}>a segment a verdict reads meets both</Key>
+      <Key sample={<span>★</span>}>a read segment meeting both</Key>
       <Key sample={<HistoryTile small step={2} quiet={false} short={false} meets={false} partial>part</HistoryTile>}>part of a year</Key>
       <Key sample={<HistoryTile small step={null} quiet={false} short meets={false} partial={false}>short</HistoryTile>}>under {shortDays} days, not counted</Key>
       <Key sample={<HistoryTile small step={null} quiet invalid short={false} meets={false} partial={false}>Invalid</HistoryTile>}>invalid run, its cause under</Key>
