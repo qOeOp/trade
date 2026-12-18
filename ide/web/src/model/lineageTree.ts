@@ -167,9 +167,12 @@ export function compactLineage(
   for (const seg of segments) {
     if (seg.kind === "node") { place(seg.node); continue; }
     const parentId = nearestKept(seg.nodes[0]!.id) ?? null;
-    // A bar with no shown parent sits at its own versions' first trial, where they were tried.
-    const parentX = (parentId ? xById.get(parentId) : earliest(seg.nodes)) ?? lastX;
-    foldBars.push({ id: seg.id, parentId, row, x: parentX + 0.35, expanded: seg.isOpen, nodes: seg.nodes,
+    // A bar takes a version's slot: at its own versions' first trial, where they were tried, and at least one
+    // trial right of a shown parent, so its edge leaves the parent's line and enters the bar's left edge as a
+    // child's does, never running down the bar's side.
+    const own = earliest(seg.nodes), parentX = parentId ? xById.get(parentId) : undefined;
+    const x = parentX == null ? own ?? lastX : Math.max(parentX + 1, own ?? 0);
+    foldBars.push({ id: seg.id, parentId, row, x, expanded: seg.isOpen, nodes: seg.nodes,
       ...summarizeFold(seg.nodes, retired.filter((r) => seg.nodes.some((n) => n.id === r.by)).length) });
     rows.push({ id: seg.id, row: row++ });
     if (seg.isOpen) for (const n of seg.nodes) place(n);
