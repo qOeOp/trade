@@ -46,7 +46,7 @@ function LineCard({ line, off }: { line: HistoryLine; off: (r: HistoryRow) => bo
   );
   return (
     <div {...activates(() => document.getElementById(sectionId(line.line))?.scrollIntoView({ block: "start" }))}
-         className={`${BOX} min-w-0 cursor-pointer transition-colors outline-none hover:border-line-strong focus-visible:border-focus`}>
+         className={`${BOX} min-w-0 flex-1 basis-[480px] cursor-pointer transition-colors outline-none hover:border-line-strong focus-visible:border-focus`}>
       <div className={`${BAR} h-10`}><span className="truncate text-ui font-semibold">{line.line}</span><Pill>{line.closed ? "Closed" : "Closing"}</Pill></div>
       <div className="space-y-2 p-3">
         <div className={`truncate font-semibold ${a.tone}`}>{a.text}</div>
@@ -88,12 +88,12 @@ function Legend({ shortDays }: { shortDays: number }) {
   );
 }
 
-/** "Does any participant meet the targets?": one card per line, as many to a row as the pane holds, then the legend. */
+/** "Does any participant meet the targets?": one card per line, as many to a row as the pane holds, a short last row widening its cards to the edge, then the legend. */
 export function Overview({ lines, shortDays, off }: { lines: readonly HistoryLine[]; shortDays: number; off: (r: HistoryRow) => boolean }) {
   return (
     <section className="sticky left-0 w-[100cqw] px-3 pt-3 pb-6">
       <h3 className="mb-3 text-ui font-semibold">Does any participant meet the targets?</h3>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(480px,1fr))] gap-3">{lines.map((l) => <LineCard key={l.line} line={l} off={off} />)}</div>
+      <div className="flex flex-wrap gap-3">{lines.map((l) => <LineCard key={l.line} line={l} off={off} />)}</div>
       <Legend shortDays={shortDays} />
     </section>
   );

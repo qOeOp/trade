@@ -24,8 +24,8 @@ export type Column = { id: string; kind: "veto" | "development" | "holdout" | "h
  *  equally, each at least its own width and at most TILE_MAX. */
 /** The widest a segment slot grows, and the most a reading column (the meters, the years, the DSR) grows past its own
  *  width once the slots are at their widest; past both the table stops short of the pane, the slack at its right edge. */
-const SLOT_MIN = 84, SLOT_MAX = 168, READING_MORE = 64;
-const FIXED = [208, 136, 160, 136, 160, 96] as const, NARROW = [160, 128, 144, 120, 144, 88] as const;
+const SLOT_MIN = 80, SLOT_MAX = 168, READING_MORE = 64;
+const FIXED = [208, 136, 160, 152, 160, 96] as const, NARROW = [160, 128, 144, 136, 144, 88] as const;
 /** The columns' widths: the fixed ones, then one width for every segment slot, the same on every line of the page
  *  since every line has the page's slots (`slots`): what the fixed columns leave of `fill`, shared equally. */
 export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {

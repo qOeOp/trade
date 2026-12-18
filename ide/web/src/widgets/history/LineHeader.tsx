@@ -102,19 +102,22 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
           <Tip content={line.image ? `Every segment is replayed on a corrected runtime image (${line.image.split("@").pop()?.slice(0, 19)}); the runs before the move are not read` : null}>
             <h2 className="text-h1 font-bold">{line.line}</h2></Tip>
           <Pill>{line.closed ? "Closed" : "Closing"}</Pill>
-          <span className="text-fg-faint">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")} · </span>
-          <Tip content={<PriorTip line={line} />}><span className="text-fg-faint">{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>
-          <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="text-fg-faint">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip>
         </div>
       </div>
-      <div className={`${cell} sticky left-0 z-10 flex flex-wrap content-start gap-2 bg-island`} style={{ gridColumn: "1 / span 2" }}>
-        <Chip value={c.meets} unit="meet" tone="text-meets-fg" /><Chip value={c.misses} unit="miss" tone="text-misses-fg" /><Chip value={c.undecided} unit="undecided" tone="text-fg-muted" />
+      <div className={`${cell} sticky left-0 z-10 flex flex-col gap-2 bg-island`} style={{ gridColumn: "1 / span 2" }}>
+        <div className="flex flex-wrap gap-2">
+          <Chip value={c.meets} unit="meet" tone="text-meets-fg" /><Chip value={c.misses} unit="miss" tone="text-misses-fg" /><Chip value={c.undecided} unit="undecided" tone="text-fg-muted" /></div>
+        <div className="min-w-0 text-small text-fg-faint">
+          <div className="truncate">{plural(line.participants, "participant")} · {plural(line.research_trials, "research trial")}</div>
+          <div className="flex min-w-0 gap-1 whitespace-nowrap">
+            <Tip content={<PriorTip line={line} />}><span>{n == null ? "holdout searches unknown" : `${n} holdout search${n === 1 ? "" : "es"}`}</span></Tip>
+            <Tip content={left.length ? <LeftOut left={left} /> : null}><span className="truncate">· {line.without_economic_evidence === undefined ? "left out unknown" : `${left.length || "none"} left out`}</span></Tip></div></div>
       </div>
       <div className={`${cell} grid grid-cols-subgrid content-start gap-y-2 border-l border-l-line`} style={{ gridColumn: "3 / span 4" }}>
-        <div className="col-span-4 flex min-w-0 items-center gap-3 whitespace-nowrap"><VerdictBadge line={line} />
+        <div className="col-span-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap"><VerdictBadge line={line} />
           {near ? <><NearMark className="h-3 shrink-0" /><span className="text-fg-faint">Closest</span>
             <Tip content={name}><span className="font-semibold">{short}</span></Tip>
-            {waits.length > 0 && <span className="truncate text-fg-faint">· waits on {waits.join(", ")}</span>}</>
+            {waits.length > 0 && <span className="text-fg-faint">waits on {waits.join(", ")}</span>}</>
             : <span className="text-fg-faint">{line.targets ? "No participant has a reading yet" : "Set the line's targets to judge its participants"}</span>}</div>
         {near && <>
           <div className="col-span-2 min-w-0 pr-3"><PartStats row={near} line={line} part="veto" /></div>
@@ -129,7 +132,7 @@ export function LineHeader({ line, cols, near, prefix }: { line: HistoryLine; co
         {cols.map((col, i) => {
           const x = invalid[i];
           return <div key={col.id} className="flex min-w-0 flex-col items-center gap-0.5 text-small" style={{ gridColumn: i + 1, gridRow: 2 }}>
-            {x && x.count > 0 && <><Tip content={`${plural(x.count, "invalid run")} in ${col.label}`}><span className="max-w-full truncate rounded-full border border-fail px-1 font-semibold whitespace-nowrap text-fail-fg">{x.count} invalid</span></Tip>
+            {x && x.count > 0 && <><Tip content={`${plural(x.count, "invalid run")} in ${col.label}`}><span className="rounded-full border border-fail px-1 font-semibold whitespace-nowrap text-fail-fg">{x.count} invalid</span></Tip>
               {x.causes.slice(0, 2).map(([w, k]) => <span key={w} className="max-w-full truncate text-fail-fg">{tileWord(w)}{x.causes.length > 1 && <span className="text-fg-faint"> {k}</span>}</span>)}</>}
           </div>;
         })}
