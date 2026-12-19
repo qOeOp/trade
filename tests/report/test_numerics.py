@@ -598,6 +598,27 @@ class DeflatedSharpeTests(unittest.TestCase):
                                                        * sharpe ** 2) * serial)
         self.assertAlmostEqual(one, NormalDist().cdf(z), msg="N = 1 leaves the probability that SR exceeds 0")
 
+    def test_a_strongly_negatively_autocorrelated_year_reads_a_bartlett_factor(self):
+        # #5521's probe: phi = -0.8 over 365 days leaves 1 + 2 sum rho_k <= 0; the Bartlett-weighted sum is positive.
+        rng = np.random.default_rng(5521)
+        x = np.zeros(565)
+        for t in range(1, 565):
+            x[t] = -0.8 * x[t - 1] + rng.standard_normal()
+        returns = (x[200:] * 0.01 + 0.001).tolist()
+        lags = measures.lag_selection(365)
+        rho = measures.autocorrelations(returns, lags)
+        self.assertLessEqual(1 + 2 * sum(rho), 0)
+        bartlett = 1 + 2 * sum((1 - k / (lags + 1)) * value for k, value in enumerate(rho, 1))
+        self.assertEqual(measures.serial_factor(returns), bartlett)
+        self.assertTrue(math.isfinite(measures.deflated_sharpe(returns, 6, 0.0001)))
+
+    def test_a_positive_factor_is_the_plain_sum(self):
+        rng = np.random.default_rng(7)
+        returns = (rng.standard_normal(400) * 0.01).tolist()
+        plain = 1 + 2 * sum(measures.autocorrelations(returns, measures.lag_selection(400)))
+        self.assertGreater(plain, 0)
+        self.assertEqual(measures.serial_factor(returns), plain)
+
     def test_nothing_without_counts_days_or_variation(self):
         self.assertIsNone(measures.deflated_sharpe([0.01, 0.02, 0.0], None, 0.01))
         self.assertIsNone(measures.deflated_sharpe([0.01, 0.02, 0.0], 10, None))

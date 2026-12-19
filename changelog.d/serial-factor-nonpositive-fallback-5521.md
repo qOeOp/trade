@@ -1,0 +1,1 @@
+- Report (fix): the deflated Sharpe ratio of a strongly negatively autocorrelated series is no longer missing; when `1 + 2 sum rho_k` is not positive, `serial_factor()` takes the Bartlett-weighted sum, and every series with a positive factor keeps exactly its current value (#5521).
