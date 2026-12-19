@@ -56,7 +56,7 @@ class NativeRuntimeImportTests(unittest.TestCase):
                     self.assertEqual(os.environ["PYTHONPATH"], "original")
                     self.assertEqual(os.environ["PYTHONSAFEPATH"], "0")
 
-    def preimports(self, kind, foreign=None):
+    def preimports(self, kind, foreign=None, written="", decided=""):
         observed = []
         def module(name):
             self.assertNotIn("/validation", sys.path)
@@ -67,7 +67,11 @@ class NativeRuntimeImportTests(unittest.TestCase):
             return SimpleNamespace(__file__=f"{root}/{name.replace('.', '/')}/__init__.py")
         def tests(*_, **__):
             raise ReachedTests
+        read = Path.read_text
+        def pair(path, *args, **kwargs):  # the service image's replay pair (deploy/Dockerfile)
+            return written if str(path) == "/etc/trade/replay-runtime" else read(path, *args, **kwargs)
         with patch.object(sys, "argv", [str(SCRIPT), kind, "amd64"]), \
+                patch.object(Path, "read_text", pair), \
                 patch.object(sys, "path", [p for p in sys.path if p != "/validation"]), \
                 patch.object(CHECK["platform"], "machine", return_value="x86_64"), \
                 patch.object(importlib, "import_module", side_effect=module), \
@@ -75,7 +79,8 @@ class NativeRuntimeImportTests(unittest.TestCase):
                 patch.dict(sys.modules, {"research_graph.render": SimpleNamespace(built_page=tests)}), \
                 patch.object(unittest.defaultTestLoader, "discover", side_effect=tests), \
                 patch.object(unittest.defaultTestLoader, "loadTestsFromNames", side_effect=tests):
-            with self.assertRaises(AssertionError if foreign else ReachedTests):
+            with patch.dict(os.environ, {"TRADE_REPLAY_RUNTIME": decided}), \
+                    self.assertRaises(AssertionError if foreign or written != decided else ReachedTests):
                 CHECK["main"]()
         return observed
 
@@ -90,6 +95,13 @@ class NativeRuntimeImportTests(unittest.TestCase):
                 for foreign in ("deploy", "deploy.live_configuration"):
                     with self.subTest(foreign=foreign):
                         self.assertEqual(self.preimports(kind, foreign)[-1], foreign)
+
+    def test_a_service_image_holding_another_replay_pair_than_ci_decided_fails(self):
+        pair = "ghcr.io/o/trade-runtime@sha256:" + "a" * 64
+        self.preimports("service", written=pair, decided=pair)
+        self.preimports("service", written="", decided="")
+        self.preimports("service", written=pair, decided="")
+        self.preimports("service", written="", decided=pair)
 
     def test_the_runtime_check_runs_each_live_loopback_test_that_skips_without_redis(self):
         root = SCRIPT.parents[2]
