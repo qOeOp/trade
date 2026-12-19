@@ -652,9 +652,9 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
         "WHERE r.status = 'passed' AND r.trial_id IN ()", trials, dicts=True) if row["image_digest"] != current_image)
     sources = sorted(set(stale.values()))
     explores: list[tuple[int, str]] = []  # (trial, source) of the explores on the current image that can reproduce one
-    explores += conn.rows_in("SELECT trial_id, source_sha256 FROM trial WHERE purpose = 'explore' AND "
-                             "SUBSTRING_INDEX(image_ref, '@', -1) = %s AND source_sha256 IN ()", sources,
-                             before=(current_image,))
+    explores += [(row["trial_id"], row["source_sha256"]) for row in conn.rows_in(
+        f"SELECT trial_id, source_sha256, {db.IMAGE_DIGEST} FROM trial WHERE purpose = 'explore' AND source_sha256 IN ()",
+        sources, dicts=True) if row["image_digest"] == current_image]
     matches = reproduction.matcher(conn, [*stale, *(later for later, _ in explores)])
     return [trial_id for trial_id in trials if trial_id in stale
             and not any(source == stale[trial_id] and later > trial_id and matches(later, trial_id)
@@ -773,7 +773,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         market = _unresolved_market(record)
         gates += market
         steps += [MARKET_STEP] if market else []
-        behind = _behind(pinned, on_line["trials"], current_image and current_image.rsplit("@", 1)[-1])
+        behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "targets": in_force, "open_lines": open_lines,
             **{kind: (judged[kind][-1] if judged[kind] else None) for kind in SINGLE_KINDS},
