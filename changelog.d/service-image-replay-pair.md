@@ -1,1 +1,0 @@
-- Service image: a main build records the replay runtime it pairs with in `/etc/trade/replay-runtime`, a `trade-runtime@sha256:` reference decided before the build once the replay build of the same replay inputs has published, or empty for none. Release records keep their four fields.

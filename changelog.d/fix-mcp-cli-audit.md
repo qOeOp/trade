@@ -1,3 +1,0 @@
-- MCP service: a path more than 64 directories deep in the workspace is refused before any directory is made, a walk holds two descriptors at most, and the parent directories an output makes count against the call's file limit. Tool descriptions state the command's contract once.
-- `market bars --output` makes the output's parent directory, as `candidate export` does.
-- IDE chat: `research_state` passes `--without-image`, so a read pulls no runtime image.
