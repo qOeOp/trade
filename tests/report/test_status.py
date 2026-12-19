@@ -483,8 +483,8 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual(found["gap"], {"reference_trial": ids[0], "worst_year_shortfall": 0.0, "drawdown_shortfall": 0.0,
                                         "runs_without_narrowing": 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
-                               "Change of approach. The fixture's bottleneck, chosen by the Agent.",
-                               subjects=[{"trial_id": ids[1]}])
+                               "The fixture's bottleneck, chosen by the Agent.",
+                               subjects=[{"trial_id": ids[1]}], decision="approach_change")
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["approach_changed_through"], found["gap"]["runs_without_narrowing"]), (ids[1], 0),
                          "a change of approach answers the runs it names")

@@ -130,8 +130,8 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   handoff files or another agent's message): to switch now, or to replace this line when a stop
   above leaves it unable to continue; poor results are no stop (research-round). Then `line select` your top-ranked start from a source that
   has never run, never another open line (it may be another session's), with the old line's
-  targets. Before any registration write a priority judgment on the new line whose body begins
-  `Line decision.`: the old line and its stop (or the user's switch), the starts weighed, the pick
+  targets. Before any registration write a priority judgment on the new line with `--decision
+  line_decision` whose body gives the old line and its stop (or the user's switch), the starts weighed, the pick
   and why, and that the user delegated it (date and scope, never a quote), with the start as
   subject. Tell the user once, asking nothing about closing the old line or choosing another, and
   continue. One stop brings one replacement.

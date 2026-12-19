@@ -199,7 +199,8 @@ def judgment_add(args):
     except UnicodeDecodeError as exc:
         raise refuse("JUDGMENT_BODY_UNREADABLE", f"{args.body} is not UTF-8", missing=(args.body,)) from exc
     return judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
-                                  [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id)
+                                  [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id,
+                                  args.variants, args.decision)
 
 
 COMMANDS = [
@@ -260,15 +261,17 @@ COMMANDS = [
     command(judgment_add, "judgment", "add", "append one judgment", (
         "one judgment row and its subject rows; the same content again is a replay",
         "judgment_id, ledger_commit, replayed"), LEDGER,
-         option("--kind", required=True,
-                help="recommendation, priority, interpretation or search_exposure (whose body's first line is "
-                     "`Evaluated variants: K`)"),
+         option("--kind", required=True, help="recommendation, priority, interpretation or search_exposure"),
          option("--line", required=True, help="research line name (its slug)"),
          option("--based-on", required=True,
                 help="the ledger commit the judgment reads: an ancestor of the head, not before the line"),
          option("--body", required=True, help="UTF-8 regular text file of at most 65,535 bytes, not blank"),
          option("--subject", action="append", dest="subjects", default=[],
                 help=f"{SUBJECT_FORM} (repeatable; {SUBJECT_ROLES_HELP})"),
+         option("--variants", type=int, help="search_exposure only, and required there: the rule or parameter "
+                "variants assessed against the line's data without a replay (0 or more)"),
+         option("--decision", choices=judgments.DECISIONS, help="priority only: the decision made for the user it "
+                "records; required when the body's first line names one"),
          option("--supersedes", type=int,
                 help="the judgment ID this one replaces: of the same kind and line, not already superseded"), OP_ID,
          epilog="A judgment binds to a line, its subjects and the --based-on commit and is never edited. --supersedes "

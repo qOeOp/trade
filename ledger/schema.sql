@@ -361,6 +361,9 @@ CREATE TABLE judgment (
   line_id INT NOT NULL,
   based_on_commit CHAR(32) NOT NULL,
   body TEXT NOT NULL,
+  -- the variants a search_exposure assessed without a replay; a priority's decision made for the user
+  variants INT NULL,
+  decision ENUM('approach_change', 'line_decision') NULL,
   supersedes BIGINT NULL UNIQUE,
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
@@ -369,6 +372,9 @@ CREATE TABLE judgment (
   FOREIGN KEY (line_id) REFERENCES research_line (line_id),
   FOREIGN KEY (supersedes, line_id) REFERENCES judgment (judgment_id, line_id),
   CHECK (supersedes IS NULL OR supersedes < judgment_id),
+  CHECK (variants IS NULL OR kind = 'search_exposure' AND variants >= 0),
+  CHECK (variants IS NOT NULL OR kind <> 'search_exposure'),
+  CHECK (decision IS NULL OR kind = 'priority'),
   CHECK (LENGTH(based_on_commit) = 32)
 );
 
