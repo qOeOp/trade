@@ -169,7 +169,9 @@ LEDGER = option("--ledger", help="ledger profile file or name (default: the acti
 PAPER = option("--ledger", help="Paper database profile file or name (default: the one Paper database profile)")
 MARKET = option("--market", help="market profile file or name (default: the active market profile in the profile "
                                  "directory)")
-AT = option("--at", help="ledger commit or branch (default: the head)")
+# db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179): said once, here.
+AT = option("--at", help="ledger commit or branch (default: the head); refused INVALID_REF when malformed, "
+                         "UNKNOWN_REF when not found")
 OUTPUT = option("--output", required=True, help="new directory under the temporary root")
 OP_ID = option("--op-id", help="operation ID; the same ID and content again is a replay (default: derived from the "
                                "content)")
