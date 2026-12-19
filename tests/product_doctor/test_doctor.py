@@ -288,6 +288,8 @@ class DoctorTests(unittest.TestCase):
         record.write_text(json.dumps([  # newest first, as gh lists them
             {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
             {"createdAt": today, "body": "Source / lens: doctor (gates/empty)\n"},  # ITEM/SCENARIO counts its item
+            {"createdAt": today, "body": "- Cost paid: none. Source / lens: doctor (gates)\n"},  # inside a line
+            {"createdAt": today, "body": "Source / lens: doctor (releases)\n"},  # no item lenses.md lists
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": today, "body": "# An audit\n```doctor-coverage\n{}\n```"},  # a record, no finding
@@ -304,6 +306,8 @@ class DoctorTests(unittest.TestCase):
             return json.loads(out.getvalue())
 
         found = scan()
+        with mock.patch.object(doctor, "ISSUES", len(json.loads(record.read_text()))):
+            self.assertRegex(scan().get("records"), r"^unread: 9 issues reach the limit")
         gh.write_text("#!/bin/sh\necho 'no network' >&2\nexit 1\n")
         unread = scan()
         self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01", today[:10]])
@@ -314,7 +318,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
-        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 1})
+        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 2})
         self.assertEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
@@ -435,6 +439,7 @@ class DoctorTests(unittest.TestCase):
                     time.sleep(0.1)
 
     def test_everything_recorded_is_a_full_audit(self):
+        self.assertEqual(len(doctor.items()), doctor.LENSES.read_text().count("\n- **"))  # a scenario name may hold a -
         for item, subjects in doctor.items().items():
             for subject in ["shop:x"] if subjects == ["any"] else [f"shop+tests:{scenario}" for scenario in subjects]:
                 doctor.keep(self.evidence, {"kind": "run", "item": item, "subject": subject, "command": ["true"],
@@ -568,6 +573,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual((quadratic["verdict"], round(quadratic["exponent"])), ("measured", 2))
         cold_start = doctor.read_cost({3: [0.19, 0.04, 0.05, 0.04], 6: [0.04, 0.04, 0.05, 0.04], 12: [.04, .04, .05, .04]})
         self.assertEqual((cold_start["verdict"], cold_start["exponent"]), ("noisy", None))
+        later = doctor.read_cost({1: [9, 1, 1.01, 1.02], 2: [9, 4, 4.04, 4.08], 4: [9, 4.05, 4.1, 4.2]})
+        self.assertEqual(later["verdict"], "noisy")  # the overlap of the last two sizes
         steep = doctor.read_cost({1: [1, .172, .190, .172], 8: [1, 1.238, 1.267, 1.237], 64: [1, 13.894, 15.133, 12.91]})
         self.assertEqual((steep["verdict"], steep["exponent"]), ("measured", 1.06))
 
@@ -643,6 +650,12 @@ class DoctorTests(unittest.TestCase):
                               "web/total.test.mjs": test.replace("total(2)", "total({})").replace("4)", "NaN)")})
         self.call("recheck", repair, "--tree", "HEAD")
         self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "undecided")
+        # A package whose lock no checkout's install holds says so.
+        self.commit({"web/package-lock.json": json.dumps({"packages": {"node_modules/widgets": {"version": "1.0.0"}}}),
+                     "web/total.mjs": "export const total = (n) => n;\n"})
+        repair = self.commit({"web/total.mjs": "export const total = (n) => n * 2;\n", "web/total.test.mjs": test})
+        self.call("recheck", repair, "--tree", "HEAD")
+        self.assertTrue(doctor.rows(self.evidence)[-1]["outcomes"]["fixed"]["why"].startswith("no install of web at its lock"))
         # A test that never ends: at the timeout node:test's process for its file goes too.
         mark = f"hang{os.getpid()}"
         hung = self.commit({"web/total.mjs": "export const total = (n) => n * 3;\n",

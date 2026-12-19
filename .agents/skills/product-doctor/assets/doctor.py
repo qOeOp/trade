@@ -45,7 +45,7 @@ from urllib.parse import unquote, urlsplit
 
 SKILL = Path(__file__).resolve().parents[1]
 LENSES = SKILL / "references/lenses.md"
-ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z ]+)\]:", re.MULTILINE)
+ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z -]+)\]:", re.MULTILINE)
 ANY = "any"
 ROOT = "."  # no path of a tree has this name
 SPLIT, ALONE = 0.1, 0.01  # shares of the tree's lines: above the first an object splits, above the second a part stands alone
@@ -65,6 +65,7 @@ KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class c
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
 SHOWN = 400  # characters of a value kept
+ISSUES = 20000  # findings read at most; reaching it reads none
 
 # Runs in a child process: argv is (tree, result file, probe file, function, size or "").
 CHILD = r'''
@@ -448,8 +449,8 @@ def groups() -> dict[str, str]:
 
 
 # record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses
-# it, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item.
-SOURCE = re.compile(r"(?m)^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?")
+# it and wherever in a line it stands, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item.
+SOURCE = re.compile(r"\bSource / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?")
 
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
@@ -457,12 +458,15 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
     one whose body names them otherwise; or why they could not be read."""
     try:
         done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
-                               "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
+                               "--limit", str(ISSUES), "--json", "createdAt,body"], capture_output=True, text=True,
+                              timeout=300)
         issues = json.loads(done.stdout) if not done.returncode else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return f"unread: {error}"
     if issues is None:
         return f"unread: {(done.stderr.strip().splitlines() or ['gh failed'])[-1]}"
+    if len(issues) >= ISSUES:  # gh stops at its limit without saying so: the oldest records would be missing
+        return f"unread: {len(issues)} issues reach the limit of {ISSUES} read"
     found, named = [], []
     for issue in issues:
         said = SOURCE.search(issue.get("body") or "")
@@ -684,8 +688,9 @@ def scan(args: argparse.Namespace) -> None:
         audits, lenses = history(table, tops, rev, read[0])
         since = (datetime.now(UTC) - timedelta(days=args.days)).date().isoformat()  # gh's days are UTC
         window = [(source, item) for day, source, item in read[1] if day >= since]
+        listed = items()  # a name lenses.md does not list is no item
         sources = {**Counter(source or "unread" for source, _ in window), "items": dict(Counter(
-            item for source, item in window if item))}
+            item for source, item in window if item in listed))}
     print(json.dumps({"tree": rev, "doctor": own(rev), "days": args.days, "records": audits, "lenses": lenses,
                       "sources": sources, "objects": table, "fixed_files": dict(most)},
                      indent=1))
@@ -1053,10 +1058,13 @@ def recheck(args: argparse.Namespace) -> None:
             there = [path for path in scripts if (root / path).exists()]
             more, why = child(root, NODE_TESTS, ["OUT", *there], args.timeout, node=True) if there else ({}, "")
             result, tail = (result, tail) if result is None else (None, why) if more is None else ({**result, **more}, tail)
+            # A package no checkout holds an install of at this tree's lock has no packages here: its tests error.
+            bare = sorted({str(folder) for path in there for folder in Path(path).parents
+                           if (root / folder / "package-lock.json").exists() and not (root / folder / "node_modules").exists()})
         found.append(result or {})
         notes[name] = {state: list((result or {}).values()).count(state) for state in ("ok", "fail", "error", "skip")}
-        if result is None:
-            notes[name]["why"] = tail
+        if result is None or bare:
+            notes[name]["why"] = (f"no install of {', '.join(bare)} at its lock; " if bare else "") + tail
     decided, tests = judge(*found)
     keep(args.directory, {**row, "verdict": decided, "tests": tests, "outcomes": notes})
 
