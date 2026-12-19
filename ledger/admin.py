@@ -144,7 +144,13 @@ def _backup_lock(target: Path):
     """One sync of `target` at a time (`ledger export` and the service's rounds both sync the research ledger's): two
     first backups would remove each other's `.partial` copy. An flock beside it, waited for; it reaches only the
     processes of one kernel (a Docker Desktop bind mount does not carry it to the host, as for Dolt's own lock)."""
-    with open(target.with_name(f".{target.name}.lock"), "a+b") as lock:
+    try:
+        lock = open(target.with_name(f".{target.name}.lock"), "a+b")  # noqa: SIM115 (closed below)
+    except OSError as exc:  # an unwritable backup directory, which a sync could not write either
+        raise refuse("DOLT_BACKUP", f"dolt_backup sync to {target} failed: the backup directory {target.parent} "
+                                    f"cannot be written ({(exc.strerror or str(exc)).lower()})",
+                     missing=(str(target),)) from exc
+    with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             yield
