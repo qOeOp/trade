@@ -96,6 +96,25 @@ class BackupLockTests(unittest.TestCase):
         thread.join(10)
         self.assertEqual(order, ["first", "second"])
 
+    def test_a_sync_held_too_long_elsewhere_is_refused_not_waited_on_for_good(self):
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        inside, done = threading.Event(), threading.Event()
+
+        def hold():
+            with admin._backup_lock(root / "backup"):
+                inside.set()
+                done.wait(10)
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        inside.wait(10)
+        with patch.object(admin, "LOCK_SECONDS", 0.2), patch.object(admin, "LOCK_POLL", 0.05), \
+                self.assertRaises(Refusal) as caught, admin._backup_lock(root / "backup"):
+            pass
+        done.set()
+        thread.join(10)
+        self.assertEqual(caught.exception.code, "DOLT_BACKUP")
+
     @unittest.skipIf(os.geteuid() == 0, "root writes any directory")
     def test_a_backup_directory_it_cannot_write_is_a_backup_refusal(self):
         root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())

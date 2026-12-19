@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import overload
 
 import pymysql
@@ -139,6 +140,9 @@ def _check_destination(profile: db.LedgerProfile, destination: Path) -> Path:
     return destination
 
 
+LOCK_SECONDS, LOCK_POLL = 900, 1.0  # how long a sync waits for another sync of its backup, and how often it looks
+
+
 @contextmanager
 def _backup_lock(target: Path):
     """One sync of `target` at a time (`ledger export` and the service's rounds both sync the research ledger's): two
@@ -151,7 +155,16 @@ def _backup_lock(target: Path):
                                     f"cannot be written ({(exc.strerror or str(exc)).lower()})",
                      missing=(str(target),)) from exc
     with lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:  # a sync hung elsewhere must not hold the service's round for good
+                    raise refuse("DOLT_BACKUP", f"another sync of {target} has held it for over {LOCK_SECONDS} s; "
+                                                "nothing was synced", missing=(str(target),)) from None
+                time.sleep(LOCK_POLL)
         try:
             yield
         finally:
