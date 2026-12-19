@@ -90,7 +90,7 @@ CI 发布渠道（`main-ready`、`deploy-ready` 分支上的 `release.json`）�
 
 | 字段 | 消费者 | 独立事实 | 为何不能派生 | 授权 |
 |---|---|---|---|---|
-| `main-ready` 记录的 `replay`：回放运行时 index 的 digest 引用，或 null（`.github/scripts/release-ready.cjs`；`deploy-ready` 不带，直到所有主机都能读，`deploy/source.py` 已接受它）（#5507） | `deploy/images.py` 的 `replay_of` 写成 `TRADE_REPLAY_IMAGE`，compose 交给 `mcp`，`runtime/pairing.py` 让服务镜像里的新研究只跑在它上面（#5584）；`deploy-ready` 的版本取 `main-ready` 同一提交的记录 | 该版本发布时 `trade-runtime:main` 为它的回放内容所指的 index：本次构建自己的，或 #4582 下 `main` 保留的首个同内容 index；`main` 已是别的内容时为 null。由决定标签的 `publish-platform-image.sh` 写下，不构建回放镜像的提交由 `replay-record.py` 按比较过的提交写下 | 它是对可变标签的一次观察。并发构建的完成顺序（较早的提交后完成时配不上）、不可逐字节复现的重跑（`main` 留着旧 index，之后它没有标签，匿名读列不出）和事后前移的 `main`、`main-built`，都让部署端从 Git 历史与注册表标签推不出同一 digest；能推的普通情形也要在部署端再写一份 CI 的选择与打标签逻辑，违背配对计划的唯一比较实现。执行运行时 `runtime` 由别的输入构建，代替不了它。原方案写进服务镜像同样是存一份，还要让服务镜像等回放构建 | 2026-12-18 用户选「记在发布记录里」；2026-12-19 用户选「补走流程」，独立审阅同日；批准待用户 |
+| `main-ready` 记录的 `replay`：回放运行时 index 的 digest 引用，或 null（`.github/scripts/release-ready.cjs`；`deploy-ready` 不带，直到所有主机都能读，`deploy/source.py` 已接受它）（#5507） | `deploy/images.py` 的 `replay_of` 写成 `TRADE_REPLAY_IMAGE`，compose 交给 `mcp`，`runtime/pairing.py` 让服务镜像里的新研究只跑在它上面（#5584）；`deploy-ready` 的版本取 `main-ready` 同一提交的记录 | 该版本发布时 `trade-runtime:main` 为它的回放内容所指的 index：本次构建自己的，或 #4582 下 `main` 保留的首个同内容 index；`main` 已是别的内容时为 null。由决定标签的 `publish-platform-image.sh` 写下，不构建回放镜像的提交由 `replay-record.py` 按比较过的提交写下 | 它是对可变标签的一次观察。并发构建的完成顺序（较早的提交后完成时配不上）、不可逐字节复现的重跑（`main` 留着旧 index，之后它没有标签，匿名读列不出）和事后前移的 `main`、`main-built`，都让部署端从 Git 历史与注册表标签推不出同一 digest；能推的普通情形也要在部署端再写一份 CI 的选择与打标签逻辑，违背配对计划的唯一比较实现。执行运行时 `runtime` 由别的输入构建，代替不了它。原方案写进服务镜像同样是存一份，还要让服务镜像等回放构建 | 2026-12-18 用户选「记在发布记录里」；2026-12-19 用户选「补走流程」，独立审阅同日，用户读过审阅后「批准」（2026-12-19） |
 
 ## 审阅过、决定不存
 
