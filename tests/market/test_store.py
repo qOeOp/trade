@@ -1464,6 +1464,23 @@ class EpisodeExportTests(unittest.TestCase):
         self.assertEqual(found, {"first-day": (2, True, "0.01"), "both-days": (2, True, "0.01"),
                                  "after-the-off-minute": (2, False, "0.10")})
 
+    def test_volumes_finer_than_todays_size_step_are_written_at_the_instruments_size_precision(self):
+        """#5613: Nautilus's matching engine skips every bar whose volume precision differs from its instrument's,
+        so ICPUSDT's 2021 minutes (volumes in hundredths, today's step 1) could never fill."""
+        from nautilus_trader.persistence import ParquetDataCatalog
+        start = day_ms(JAN)
+        stored = bars_of(start + np.arange(1440, dtype=np.int64) * MINUTE)
+        stored[("BTCUSDT", "LAST")]["volume"] = np.full(1440, 45_439_200, dtype=np.int64)  # 4543.92
+        market_day = seed(self.profile, month="2025-01", through="2025-02-01",
+                          terms=[("BTCUSDT", {"price_increment": "0.01", "size_increment": "1"})], bars=stored,
+                          funding={"BTCUSDT": [(start + EIGHT_HOURS * i, Decimal("0.0001")) for i in range(3)]},
+                          members=[(JAN, "BTCUSDT")])
+        self.export(market_day, start, start + DAY, "coarse")
+        catalog = ParquetDataCatalog(str(Path(self.temp) / "coarse"))
+        made, = catalog.instruments()
+        minutes = catalog.query_bars(["BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"])
+        self.assertEqual({(str(bar.volume), bar.volume.precision) for bar in minutes}, {("4544", made.size_precision)})
+
 
 class PlaceholderTests(unittest.TestCase):
     """#5096: a minute most liquid contracts' archives hold flat with zero volume is an incident's placeholder."""

@@ -75,13 +75,13 @@ metadata failure is reported by `/api/lines` without blocking a valid graph.
 ## 4. The page reads nothing but the view model. research_graph/r…
 
 ````markdown
-The page reads nothing but the view model. `research_graph/render.py` builds the page (index.html and the hashed files under `assets/` it names, kept for good by the browser) from [`web/`](web/) (React, React Flow, Tailwind, Radix
+The page reads nothing but the view model. `research_graph/render.py` builds the page (index.html and the hashed files under `assets/` it names, kept for good by the browser) from [`web/`](../../ide/web/) (React, React Flow, Tailwind, Radix
 primitives, TanStack Table, visx, cmdk, CodeMirror; PP Supply Mono from `web/fonts/` for every Latin letter and digit, Inter's Latin subset for the few symbols it lacks,
 HarmonyOS Sans SC for Chinese, whose unicode-range slices load from jsDelivr only for the characters on screen
 (offline, Chinese falls back to the system face); its own npm
 toolchain), laid out like an IntelliJ IDE with the Islands theme: regions are rounded islands 4px apart on the
 window frame, following the design rules in
-[`docs/plans/research-graph-design-spec.zh.md`](../docs/plans/research-graph-design-spec.zh.md): warm low-chroma
+[`docs/plans/research-graph-design-spec.zh.md`](research-graph-design-spec.zh.md): warm low-chroma
 OKLCH neutrals, two heading sizes (18px for the version name, 16px for card groups) in weight 600, one monospace face (Supply) for
 letters and digits alike, so a reading's digits, point and % share a height, one shadow for popups, a blue ring for
 keyboard focus, and short ease-out motion on hover and tooltips only. The lineage is one figure on the trial axis at a fixed scale: a
@@ -208,5 +208,5 @@ Square and the announcements of Binance, Bybit, OKX and Bithumb, and for the who
 DefiLlama's stablecoins, Coinbase, Binance spot, Kraken, Upbit and Deribit; it keeps everything in memory, and answers
 `/api/overview/health`, `/api/overview/snapshot`, `/api/overview/coin?symbol=` and `/api/overview/news`.
 `npm test` and `npm run check` in `overview/`. Design:
-[`docs/plans/ide-market-overview.zh.md`](../docs/plans/ide-market-overview.zh.md).
+[`docs/plans/ide-market-overview.zh.md`](ide-market-overview.zh.md).
 ````

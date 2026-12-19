@@ -1,6 +1,6 @@
 # Database｜数据库
 
-研究账本是一个 Dolt 数据库，模式按代编号。每一代都从空账本开始，不迁移旧数据：1.0 之前，模式一变就开新账本（AGENTS.md）；同一代内口径变了，读数层（`run_reading`）由重封按新代码重算。
+研究账本是一个 Dolt 数据库，模式按代编号。每一代都从空账本开始，不迁移旧数据：1.0 之前，模式一变就开新账本（AGENTS.md）；同一代内口径变了，已存的读数也不改：要新口径就 `replay reproduce` 复现到 `/tmp`，用当前代码读那份复现。
 
 本页按记录职责说明每样东西为什么存、守哪些不变式；各表的列以模式文件为准，这里不逐列复述。
 
@@ -19,7 +19,7 @@
 
 CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不一样：写账号能在会话里关掉外键检查，所以外键挡的是产品代码的错误，`ledger review` 事后对新提交逐个外键查对不上的行（CONSTRAINT_VIOLATED）。
 
-<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design ||--o{ research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
+<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design |o--|| research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
 
 ## 候选与源码审查
 
@@ -98,7 +98,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 运行：一次封存的结论。通过的运行存原生报告的指纹，无效的运行逐条列原因；两者恰有其一。指纹让原生报告只当缓存：重新回放到 `/tmp`，按指纹做语义比较。
 
-- 运行行、首份读数、逐日收益和持仓周期同一提交写入。
+- 运行行、读数、逐日收益和持仓周期同一提交写入。
 - 研究或历史回放的捕获截断后仍超限，就写一次无效运行，原因是 `EXECUTION_CAPTURE_LIMIT`，不存工作目录里的任何材料，试验就此用掉，这次尝试也留在账本上（用户选定，2026-12-16，ceremony audit C2）。
 - 封存时记下当时的 `ledger_head.seq`，不读 Dolt 历史就能给运行排序。
 

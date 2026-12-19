@@ -365,3 +365,7 @@ R_ni − R_cur 的配对差，括号内为 95% 区间：
 ## 11. 同时报告：`AGENTS.md` 与方法文件不一致
 
 `AGENTS.md`"Changing the research process"写的是"no criterion lost, at least one strictly gained"。方法文件写的是：每一格以及校准总体上 U 都要严格提高，每一格 P 的区间下端 ≥ 0。#5521 的实验按前者判，本实验按后者实现现行规则。两者对同一结果可能给出不同的判决，需要所有者决定以哪一份为准，然后再把另一份改成一致。
+
+## 12. 之后（2026-12-19）
+
+第 10、11 节照原样保留。之后所有者凭自己的决定权采用了规则 A（「开会话 按上面方案改吧」，见[方法文件](research-process-change-method-20261214.zh.md)"通过规则的来历"）；`AGENTS.md` 改为只指向方法文件（#5577），第 11 节的不一致因此不再存在；#5521 按补丁后的规则 A 重判，见[回退实验第 9 节](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)。

@@ -1,0 +1,6 @@
+{"id": "thin-minutes", "origin": "cs-funding-carry-v07",
+ "defect": "Entries fill in many small parts; a source that replaces its stop on every part sends more orders than the venue takes, and the venue denies a stop.",
+ "generator": "thin_minutes", "params": {"minutes": 120}, "anchor": "the minute of the first entry fill; every contract then trades 1-5 units a minute for 120 minutes",
+ "counted": ["UNPROTECTED_POSITION", "INTEGRITY_REPORTED_FAILED", "DENIED_REJECTED_COUNT_MISMATCH"],
+ "applies_if": ["entries"],
+ "retired": "2026-12-19: the replay's venue now grows a working reduce-only stop with each partial fill and a limit meets only its own minute's trades (#5317), so no source replaces stops often enough to be denied (0 of 28 measured sources caught); the denial itself is the denied case"}

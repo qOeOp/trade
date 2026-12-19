@@ -378,7 +378,10 @@ spans exports them as numbered pieces (`SYMBOL-E<n>-PERP.BINANCE`), each but the
 starting its klines with its own span; a window that meets one keeps the contract's name. After such a halt
 entries wait for the next UTC month (`engine.load.episode_membership`). `market bars` and the replay a Paper or Live
 run is compared with (`split_halts=False`) keep stored bars unsplit, as the run traded them. A non-ASCII coin is spelled by its UTF-8 bytes in the native ID. MARK updates are
-written at the precision their prices need (Binance mark prices carry 8 decimals).
+written at the precision their prices need (Binance mark prices carry 8 decimals). LAST bar and kline volumes are
+written at the instrument's size precision, rounded half up: Nautilus's matching engine skips every bar whose
+volume precision differs from its instrument's, so a contract whose history traded finer than today's size step (ICPUSDT's
+first episode, to June 2022) could never fill (#5613).
 
 Input preparation follows the declared execution environment: bars infers no quotes; quotes infers
 best bid/ask from the stored aggTrades (Quotes, above). Every file actually exported still
