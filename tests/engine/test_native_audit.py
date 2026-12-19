@@ -780,7 +780,49 @@ def filled(identity, at, side, quantity, position_id="P"):
     return event("OrderFilled", identity, at, order_side=side, last_qty=quantity, position_id=position_id)
 
 
+def interleavings(*sequences):
+    """Every merge of the sequences that keeps each one's own order (one order's events within a nanosecond)."""
+    sequences = [sequence for sequence in sequences if sequence]
+    if not sequences:
+        yield []
+    for index, sequence in enumerate(sequences):
+        for rest in interleavings(*sequences[:index], sequence[1:], *sequences[index + 1:]):
+            yield [sequence[0], *rest]
+
+
 class UncoveredIntervalTests(unittest.TestCase):
+    def test_fills_of_one_position_in_one_nanosecond_are_applied_together(self):
+        """#5477: the event file groups a nanosecond's events by order ID, so a reducing stop may come first."""
+        for name, before, now, end in (
+                ("an entry grows and its stop closes the position",
+                 [*placed("entry", 0, "BUY", "LIMIT", "2", False), filled("entry", 0, "BUY", "1"),
+                  *placed("a-stop", 0, "SELL", "STOP_MARKET", "2", True)],
+                 [[filled("entry", 10, "BUY", "1")], [filled("a-stop", 10, "SELL", "2")]], 10 + 2 * BAR_NS),
+                ("a new position opens and its stop reduces it",
+                 [*placed("entry", 0, "BUY", "LIMIT", "2", False), *placed("a-stop", 0, "SELL", "STOP_MARKET", "1", True),
+                  *placed("c-stop", 0, "SELL", "STOP_MARKET", "1", True)],
+                 [[filled("entry", 10, "BUY", "2")], [filled("a-stop", 10, "SELL", "1")]], 10 + 2 * BAR_NS)):
+            for order in interleavings(*now):
+                with self.subTest(name=name, order=[item["client_order_id"] for item in order]):
+                    self.assertEqual(uncovered_intervals(before + order, end), [])
+        with self.assertRaisesRegex(ValueError, "below zero"):
+            uncovered_intervals([*placed("entry", 0, "BUY", "MARKET", "1", False), filled("entry", 0, "BUY", "1"),
+                                 *placed("a-stop", 0, "SELL", "STOP_MARKET", "2", True),
+                                 filled("a-stop", 10, "SELL", "2")], 10 + 2 * BAR_NS)
+
+    def test_an_uncovered_position_stays_uncovered_in_every_same_nanosecond_order(self):
+        opening = [[*placed("entry", 0, "BUY", "MARKET", "2", False), filled("entry", 0, "BUY", "2")],
+                   placed("a-stop", 0, "SELL", "STOP_MARKET", "1", True)]
+        growing = [[*placed("b-add", 10, "BUY", "MARKET", "1", False), filled("b-add", 10, "BUY", "1")],
+                   [filled("a-stop", 10, "SELL", "1")]]
+        found = set()
+        for first in interleavings(*opening):
+            for second in interleavings(*growing):
+                interval, = uncovered_intervals(first + second, 10 + 2 * BAR_NS)
+                found.add((interval["start_ns"], interval["open_at_end"], interval["position_quantity"],
+                           interval["stop_quantity"], tuple(interval["position_order_ids"])))
+        self.assertEqual(found, {(0, True, "2", "1", ("entry",))})
+
     def test_partial_entry_after_expired_parent_and_canceled_child(self):
         events = [*placed("entry", 0, "BUY", "LIMIT", "16.339", False),
                   event("OrderInitialized", "stop", 0, order_side="SELL", order_type="STOP_MARKET",
