@@ -19,6 +19,12 @@ revision 标签、Git tree 的 path/mode/blob 已经提供事实。输入投影�
 不可变提交缓存。输入投影只由发布器使用（`deploy/runtime_inputs.py`）。
 这修复发布信任边界，不接管 Nautilus 的订单、账户或执行状态。
 
+执行运行时的配对仍不新增存储字段。回放运行时是例外：`main-ready` 记录的 `replay` 记下该版本发布时
+`trade-runtime:main` 为它的回放内容所指的 index digest，由 `.github/scripts/publish-platform-image.sh`
+在决定标签的同一处写下，没有构建回放镜像的提交由 `.github/scripts/replay-record.py` 按比较过的提交写下；
+`deploy-ready` 暂不带这个键，直到所有主机都能读（`deploy/source.py`）。它是对可变标签的一次观察，部署端
+从 Git 历史和注册表标签推不出同一 digest，审阅见 `docs/plans/stored-fields.zh.md`“发布记录”。
+
 投影读取完整 Git tree，不使用可能截断的提交差异。CI 拒绝 truncated tree，并将读取的
 Dockerfile 原始内容重新计算 Git blob identity。投影包括：
 
