@@ -325,7 +325,7 @@ def unchanged_since(profile, line: str, since: str, at: str | None = None) -> di
 
 def _changed(conn, line: str, since: str, commit: str) -> str | None:
     """What keeps a line's graph from being the same at `commit` as at `since`, or None. Rows are only ever added to
-    what a graph reads, so one deleted or modified answers at once (a run's reading replaced by a reseal among them);
+    what a graph reads, so one deleted or modified answers at once;
     otherwise the question is what an added row reaches:
     - a candidate connected to the line's versions, or sharing a source with them;
     - a trial of a source of those versions or of the controls their registrations name;

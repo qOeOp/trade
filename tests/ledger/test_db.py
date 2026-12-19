@@ -242,7 +242,8 @@ class LedgerBaseTests(unittest.TestCase):
                           "DROP TABLE run", "UPDATE ledger_schema SET version = 2", "DELETE FROM ledger_head",
                           "CALL DOLT_RESET('--hard', 'HEAD~1')", "CALL DOLT_TAG('x')", "CALL DOLT_BRANCH('x')",
                           "CALL DOLT_CHECKOUT('-b', 'y')", "ALTER TABLE run ADD COLUMN x INT",
-                          "DELETE FROM dolt_branch_control"):
+                          "DELETE FROM dolt_branch_control",
+                          "UPDATE run_reading SET product_commit = REPEAT('e', 40)"):  # a reading is a commitment (#5523)
             with self.subTest(statement=statement):
                 self.assertEqual(refused(lambda: writer.rows(statement)).code, "LEDGER_PERMISSION")
         reader = db.connect(self.profile, "reader")
@@ -371,7 +372,7 @@ class LedgerBaseTests(unittest.TestCase):
         start = self.seq()
         with db.connect(self.profile, "writer") as writer:
             written = db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
-            # a row an UPDATE wrote the op_id to, as a reseal of run_reading does, names its commit too (#4984)
+            # a row an UPDATE wrote the op_id to names its commit too (#4984)
             self.assertEqual(db._commit_of(writer, "ledger_head", written["op_id"]), written["commit"])
         self.assertEqual(self.seq(), start + 1)
         (created,), = self.service.sql(self.profile, "SELECT created_at FROM evidence_bundle WHERE bundle = 'once'")
