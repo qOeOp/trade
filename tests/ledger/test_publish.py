@@ -56,17 +56,18 @@ class PublishTests(unittest.TestCase):
             return publish.state(conn)
 
     def clone(self) -> tuple[Path, dict]:
-        home = tempdir(self.addCleanup, prefix="cl-", dir="/tmp")
-        environment = {**os.environ, "DOLT_ROOT_PATH": str(home)}
-        server.dolt_home(home, {"user.name": "elsewhere", "user.email": "elsewhere@example.invalid"})
-        subprocess.run([BINARY, "clone", "--branch", db.BRANCH, self.url, str(home / "c")], env=environment, check=True,
-                       capture_output=True)
-        return home / "c", environment
+        """A clone of the remote in a new directory, which is also the clone's working directory: Dolt makes and then
+        removes `.dolt/tmp` in its working directory, so clones sharing one (the checkout) fail each other (#5543)."""
+        work = tempdir(self.addCleanup, prefix="cl-", dir="/tmp")
+        environment = {**os.environ, "DOLT_ROOT_PATH": str(work / "home")}
+        server.dolt_home(work / "home", {"user.name": "elsewhere", "user.email": "elsewhere@example.invalid"})
+        publish.dolt_cli(BINARY, work, environment, "clone", "--branch", db.BRANCH, self.url, str(work / "c"))
+        return work / "c", environment
 
     def remote_head(self) -> str:
         copy, environment = self.clone()
-        return subprocess.run([BINARY, "sql", "-r", "csv", "-q", f"SELECT hash FROM dolt_branches WHERE name = '{db.BRANCH}'"],
-                              cwd=copy, env=environment, check=True, capture_output=True, text=True).stdout.split()[-1]
+        return publish.dolt_cli(BINARY, copy, environment, "sql", "-r", "csv", "-q",
+                                f"SELECT hash FROM dolt_branches WHERE name = '{db.BRANCH}'").split()[-1]
 
     def command(self, *argv) -> dict:
         out = io.StringIO()

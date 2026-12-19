@@ -361,7 +361,8 @@ class RunTests(unittest.TestCase):
         environment = {**os.environ, "DOLT_ROOT_PATH": str(self.root / "reader"), "DOLT_DISABLE_EVENT_FLUSH": "true"}
         server.dolt_home(self.root / "reader", {"user.name": "reader", "user.email": "reader@example.invalid"})
         copy = self.root / f"read-{len(list(self.root.glob('read-*')))}"
-        subprocess.run([BINARY, "clone", origin.as_uri(), str(copy)], env=environment, check=True, capture_output=True)
+        subprocess.run([BINARY, "clone", origin.as_uri(), str(copy)], cwd=self.root, env=environment, check=True,
+                       capture_output=True)
 
         def rows(statement: str) -> dict:
             found = subprocess.run([BINARY, "sql", "-r", "csv", "-q", statement], cwd=copy, env=environment,
@@ -510,7 +511,8 @@ class RunTests(unittest.TestCase):
         environment = {**os.environ, "DOLT_ROOT_PATH": str(self.root / "pusher"), "DOLT_DISABLE_EVENT_FLUSH": "true"}
         server.dolt_home(self.root / "pusher", {"user.name": "pusher", "user.email": "pusher@example.invalid"})
         work = self.root / "pusher-copy"
-        subprocess.run([BINARY, "clone", origin.as_uri(), str(work)], env=environment, check=True, capture_output=True)
+        subprocess.run([BINARY, "clone", origin.as_uri(), str(work)], cwd=self.root, env=environment, check=True,
+                       capture_output=True)
         old_line = publish.line(publish.product_version())
         subprocess.run([BINARY, "push", "origin", f"{self.other}:{old_line}"], cwd=work, env=environment, check=True,
                        capture_output=True)
@@ -691,8 +693,8 @@ class RunTests(unittest.TestCase):
         work = self.root / "copy"
         environment = {**os.environ, "DOLT_ROOT_PATH": str(self.root / "copy-home")}
         server.dolt_home(self.root / "copy-home", {"user.name": "elsewhere", "user.email": "elsewhere@example.invalid"})
-        subprocess.run([BINARY, "clone", "--branch", "main", self.origin, str(work)], env=environment, check=True,
-                       capture_output=True)
+        subprocess.run([BINARY, "clone", "--branch", "main", self.origin, str(work)], cwd=self.root, env=environment,
+                       check=True, capture_output=True)
         subprocess.run([BINARY, "sql", "-q", "UPDATE ledger_schema SET version = 99"], cwd=work, env=environment,
                        check=True, capture_output=True)
         subprocess.run([BINARY, "commit", "-Am", "future", "--skip-verification"], cwd=work, env=environment,
