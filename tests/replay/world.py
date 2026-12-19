@@ -7,7 +7,8 @@ active ledger.
 The stand-in runner writes a small native report set for its --symbols: one closed long cycle on the
 first symbol (buy 1 at 100, sell at 110, 0.1 commission each side), daily returns compounding to the
 final equity (`scenario["returns"]` sets the trade-window days, cycling), an empty exposure table
-(flat at every bar close) and order events. `scenario` bends it.
+(flat at every bar close; `scenario["held_notional"]` holds the cycle open over that many daily bar
+closes at those gross notionals) and order events. `scenario` bends it.
 """
 
 from __future__ import annotations
@@ -83,7 +84,8 @@ if scenario.get("skip_reports"):
     sys.exit(scenario.get("native_exit", 1))
 first, t0 = symbols[0], ns(trade_start)
 iid = first + "-PERP.BINANCE"
-buy, sell = t0 + 3600 * 10**9, t0 + 7200 * 10**9
+held = scenario.get("held_notional", [])  # gross notional at each daily bar close the position stays open over
+buy, sell = t0 + 3600 * 10**9, t0 + len(held) * 86400 * 10**9 + 7200 * 10**9
 tag = repr(["plan:%s-1" % iid])
 orders = [
     {"client_order_id": "O-1", "instrument_id": iid, "side": "BUY", "type": "LIMIT", "status": "FILLED", "filled_qty": "1",
@@ -128,7 +130,9 @@ table("fill_volumes.csv", [{"event_id": event, "instrument_id": iid, "ts_event_n
                             "bar_volume": ""} for event, at in (("E-1", buy), ("E-2", sell))])
 (out / "returns_series.csv").write_text("ts_event_ns,native_return\n" + "".join(f"{ts},{value!r}\n" for ts, value in returns))
 (out / "exposures.csv.gz").write_bytes(b"not gzip" if scenario.get("corrupt_exposures") else
-                                       gzip.compress(b"ts_event_ns,position_id,notional_value,unrealized_pnl\n"))
+                                       gzip.compress(("ts_event_ns,position_id,notional_value,unrealized_pnl\n" + "".join(
+                                           f"{t0 + (k + 1) * day - 10**6},{iid}-P,{value} USDT,0 USDT\n"
+                                           for k, value in enumerate(held))).encode()))
 (out / "order_events.jsonl.gz").write_bytes(gzip.compress(b"".join(
     json.dumps({"client_order_id": o["client_order_id"], "type": "OrderInitialized"}).encode() + b"\n" for o in orders)))
 summary = {"source_sha256": option("--strategy-sha256"), "integrity_passed": True, "integrity_findings": [],
@@ -200,7 +204,8 @@ class ReplayWorld(World):
             # A stand-in CI build: tests/replay/test_entry.py checks explorations and prechecks with the real check.
             self._inspect = registration_seams.use(
                 resolve_runtime=lambda reference: {**IDENTITY, "build_revision": BUILD_REVISION},
-                inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION)
+                inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION,
+                declared_warmup=lambda identity, source, entry_class: {})
             self._inspect.__enter__()
             self._replay = seams.use(container_command=self.command, stop=self.stopped.append)
             self._replay.__enter__()

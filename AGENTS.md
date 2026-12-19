@@ -43,20 +43,24 @@ Stop and ask, naming what is refused now and what the change allows, before:
 
 ## Changing the research process
 
-Gates, thresholds, targets, progress statistics, stop rules and skill rules that steer research
+Every change is classed first by product-doctor's change classes
+(`.agents/skills/product-doctor/references/change-classes.md`), which also fix each class's
+acceptance. Selection rules (its class S: closing and acceptance rules, data
+partitions, statistics and stop rules a decision reads, skill rules and budgets that steer choice)
 change only after a preregistered, paired experiment beats the current process: objective, cells,
 pass rule and smallest detectable improvement fixed before the run; any simulation calibrated to
 the ledger's history and containing the effect sought; the pass rule is the one stated in
-`docs/plans/research-process-change-method-20261214.zh.md`, the only place it is written. An
+product-doctor's `references/experiment-acceptance.md`, the only place it is written. An
 underpowered result is inconclusive: no change, issue stays open. A failed change is not made;
 record it on its issue and under `docs/plans/`. Trading methods inside a strategy are research
 content, not covered here.
 
 ## Where things go
 
-- Persistent research data: the Dolt ledger (with `dolt_backup` and DoltHub copies) and the market
-  directory (raw Binance data, rebuilt by its code). The ledger is public and holds only what a
-  replay cannot give back, each fact once, nothing derived or proof-only (receipts, hashes);
+- Persistent research data: the Dolt ledger (with `dolt_backup` and, once the user connects one, DoltHub
+  copies) and the market directory (raw Binance data, rebuilt by its code). Treat the ledger as public:
+  it is once it has a DoltHub copy, and one kept on the user's computer only can be published later with
+  its whole history. It holds only what a replay cannot give back, each fact once, nothing derived or proof-only (receipts, hashes);
   of a third-party video only its identity, hashes and quoted excerpts; `docs/rd/design-ledger.zh.mdx`
   lists the kinds. Everything else is a `/tmp` working copy.
 - Paper and Live execution records never reach the ledger, DoltHub or Git; nor do strategy bodies

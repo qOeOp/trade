@@ -159,7 +159,7 @@ def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, a
     removed on exit."""
     identity = validate_identity(identity)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
-                [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY])
+                [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY])
 
 
 # Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
@@ -171,7 +171,7 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
     mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
             "-c", DECLARED_SOURCE_PATHS]
 
 
@@ -194,7 +194,7 @@ def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, 
     if any(not isinstance(value, str) for value in (entry_class, source_sha256)):
         raise _invalid("every container argument must be a string")
     return [*_docker_run(identity, [(source_dir, SOURCE_MOUNT, True)], False,
-                         [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
+                         [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
             "-c", DECLARED_WARMUP, f"{SOURCE_MOUNT}/strategy.py", entry_class, source_sha256]
 
 
@@ -209,7 +209,7 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's engine/*.py hashes (EXECUTION_SOURCES), isolated as the probe
     is, with no mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY]),
             "-c", EXECUTION_SOURCES]
 
 
