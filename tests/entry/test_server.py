@@ -27,10 +27,11 @@ TOOLS = [{"name": "research_status", "description": "Research status.", "writes"
           "input_schema": {"type": "object", "properties": {}}}]
 
 
-def services(version: str, calls: list) -> Server:
-    """Stand-in services: answer every tool with its name and arguments."""
+def services(version: str, calls: list, delay: float = 0) -> Server:
+    """Stand-in services: answer every tool with its name and arguments, after `delay` seconds."""
     async def call_tool(context, params):
         calls.append((params.name, dict(params.arguments or {})))
+        await anyio.sleep(delay)
         value = {"tool": params.name, "arguments": dict(params.arguments or {})}
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(value))],
                                     structured_content=value)
@@ -83,7 +84,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(self.calls, [])
 
     def test_registration_runs_on_the_newest_release_of_its_line_only(self):
-        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "ahead of the list": ([(0, 8, 9)], None),
+        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_LIST_UNREADABLE"),
                  "a newer patch": ([(0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED"),
                  # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
                  "a newer line only": ([(0, 10, 0), (0, 9, 0)], None),
@@ -101,6 +102,19 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         # A read is not checked: research_status reaches the services without the release list.
         self.assertFalse(self.call(self.entry(released=offline), "research_status")[0])
+
+    def test_a_version_ahead_of_the_listed_patches_of_its_line_passes(self):
+        error, answer = self.call(self.entry("0.9.2", own="0.9.2", released=lambda: [(0, 9, 1), (0, 10, 0)]),
+                                  "registration_add")
+        self.assertFalse(error, answer)
+
+    def test_a_call_the_services_do_not_answer_in_time_is_refused(self):
+        self.calls = []
+        slow = services("0.9.0", self.calls, delay=5)
+        built = entry.Entry("0.9.0", TOOLS, service=lambda: slow, join=lambda: None, listed=lambda: [(0, 9, 0)])
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, answer = self.call(built, "research_status")
+        self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
 
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]

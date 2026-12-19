@@ -44,7 +44,7 @@ RELEASES = "https://api.github.com/repos/qOeOp/trade/releases?per_page=100"
 RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
-CALL_SECONDS = 55  # a forwarded call answers within the Agent's own limit (Codex waits 60 s); long work is a task
+CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
 INSTRUCTIONS = ("Research tools of trade-research, forwarded to the local services, and `status`, which reports this "
                 "plugin's version, the services' and the newest release. A refusal (code, message, next_actions) "
@@ -97,7 +97,7 @@ def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: s
         connection.close()
     if response.status == 200 or (response.status == 403 and "already exists" in body):
         return
-    if response.status == 404 and "network" in body.lower():
+    if response.status == 404 and f"network {network}" in body:
         raise Refused(refusal("SERVICES_NOT_READY", f"the services' network {network} does not exist yet",
                               "Start or set up the services, then call `status`."))
     raise Refused(refusal("SERVICES_UNREACHABLE", f"Docker refused to join {network}: {response.status} {body[:300]}",
@@ -143,8 +143,10 @@ class Entry:
         found = self.released()
         own = line(parse(self.version))
         same = [version for version in found if line(version) == own]
+        if not same:  # a list that names nothing of this line cannot say this version is its newest
+            raise ValueError(f"the release list names no release of this version's line ({self.version})")
         text = lambda version: ".".join(map(str, version))  # noqa: E731
-        return (text(max(same)) if same else self.version), text(max(found))
+        return text(max(same)), text(max(found))
 
 
 def _version_refusal(own: str, services: str) -> dict | None:
@@ -257,9 +259,14 @@ def build(entry: Entry) -> Server:
         if params.name not in research:
             return _answer(refusal("USAGE_ERROR", f"no tool {params.name}", "Call one of the listed tools."), True)
         try:
-            return await _forward(entry, params.name, dict(params.arguments or {}))
+            with anyio.fail_after(CALL_SECONDS):
+                return await _forward(entry, params.name, dict(params.arguments or {}))
         except Refused as refused:
             return _answer(refused.answer, True)
+        except TimeoutError:
+            return _answer(refusal("SERVICES_FAILED", f"{params.name} did not answer within {CALL_SECONDS} s",
+                                   "Call `status`; read the result with the matching read tool before repeating a "
+                                   "write."), True)
 
     return Server("trade-research", version=entry.version, instructions=INSTRUCTIONS,
                   on_list_tools=list_tools, on_call_tool=call_tool)
