@@ -76,6 +76,8 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                                                       trial["trade_end"])
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
     from runtime import pairing
+    if pairing.in_image():
+        pairing.paired()  # no research from an image whose build paired none (RUNTIME_UNPAIRED), own image or not
     # In the image a reproduction runs on the pair or on the run's own image; by default the run's own, never a
     # pair an earlier release reached it on.
     default = trial["image_ref"] if pairing.in_image() or not reached else reached[-1]["image_ref"]

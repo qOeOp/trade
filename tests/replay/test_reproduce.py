@@ -22,6 +22,7 @@ from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.replay.test_precheck_cache import ARGV
 from tests.helpers import refused
+from tests.runtime.test_pairing import in_image
 
 
 FINGERPRINT = {"fills": {"rows": 2, "sha256": "1" * 64}}
@@ -179,9 +180,9 @@ class AnotherImageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.world = world = ReplayWorld("reproduce-image")
         cls.addClassCleanup(world.close)
-        registration_id, refs = registered_grid(world, ["a1", "a2", "a3", "a4", "a5"])
+        registration_id, refs = registered_grid(world, ["a1", "a2", "a3", "a4", "a5", "a6"])
         world.fingerprint = ALL_TABLES
-        cls.moved, cls.other, cls.unbuilt, cls.third, cls.explored = (
+        cls.moved, cls.other, cls.unbuilt, cls.third, cls.explored, cls.home = (
             entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV,
                       registration=registration_id)["trial_id"] for ref in refs)
 
@@ -220,6 +221,20 @@ class AnotherImageTests(unittest.TestCase):
         self.resolved.clear()
         self.replay(self.moved, "moved-again", image=None)
         self.assertEqual(self.resolved, [NEW_IMAGE["image_ref"]], "later replays use the newest image the run reached")
+
+    def test_in_the_image_a_run_reproduces_by_default_on_its_own_image_and_an_unpaired_image_refuses(self):
+        """In the service image the default is the run's own image, never the newer one an earlier release reached it
+        on, and an image whose build paired no runtime runs nothing, even on the run's own image."""
+        self.world.fingerprint = ALL_TABLES
+        self.replay(self.home, "home-moved")
+        self.resolved.clear()
+        with in_image(NEW_IMAGE["image_ref"]):
+            self.replay(self.home, "home-in-image", image=None)
+        self.assertEqual(self.resolved, [RUNTIME["image_ref"]], "the run's own image, not the one it reached")
+        self.resolved.clear()
+        with in_image(None):
+            self.assertEqual(refused(self.replay, self.home, "home-unpaired", image=None).code, "RUNTIME_UNPAIRED")
+        self.assertEqual(self.resolved, [], "refused before any runtime is resolved")
 
     def test_a_changed_result_table_refuses_and_adds_no_identity(self):
         for table in ("fills", "positions", "exposures", "returns_series"):

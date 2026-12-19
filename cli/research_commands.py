@@ -285,7 +285,7 @@ COMMANDS = [
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
-        "LINE_UNKNOWN, LINE_ENDED; HISTORY_RUNNING (another line history of the line runs); MARKET_DAY_UNRESOLVED; "
+        "LINE_UNKNOWN, LINE_ENDED; in the service image RUNTIME_UNPAIRED (its build paired no runtime); HISTORY_RUNNING (another line history of the line runs); MARKET_DAY_UNRESOLVED; "
         "HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
         "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no history run "
         "is invalid for the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
@@ -339,7 +339,7 @@ COMMANDS = [
         "grid candidate's declared WARMUP leaves untraded, trade_from null, or under 90 days, from dates alone: a "
         "warning, no refusal)",
         "STALE_CHECKOUT (HEAD is not the fetched origin/main, or a tracked file has an uncommitted change; "
-        "checked before anything else); "
+        "checked before anything else; in the service image RUNTIME_UNPAIRED, RUNTIME_NOT_PAIRED in its place); "
         "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); REGISTRATION_UNKNOWN (retry_of); LINEAGE_MISMATCH (the grid "
         "candidates do not share one parent, or their difference is not the first grid candidate's); "
         "RESEARCH_LINE_REQUIRED (no "

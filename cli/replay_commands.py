@@ -118,7 +118,8 @@ COMMANDS = [
         "EXECUTION_MISMATCH (window, instruments, image, config or inputs differ from the registration); "
         "SOURCE_MISMATCH (the candidate is not in the grid); SOURCE_PRECHECK_REQUIRED, SOURCE_PRECHECK_FAILED; "
         "GRID_ALREADY_ATTEMPTED; STALE_CHECKOUT (HEAD is not the fetched "
-        "origin/main or a tracked file has an uncommitted change); LINE_ENDED (the registration's line is closed, or its "
+        "origin/main or a tracked file has an uncommitted change; in the service image RUNTIME_UNPAIRED, RUNTIME_NOT_PAIRED in "
+        "its place); LINE_ENDED (the registration's line is closed, or its "
         "closing has begun: it has a history trial); "
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
