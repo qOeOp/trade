@@ -304,11 +304,11 @@ def research_graph(profile, line: str | None = None, at: str | None = None, *, s
 # Tables by how a row added between two commits can reach one line's graph (unchanged_since). A table not named here
 # means the graph changed: a new table, or one a change of this module started reading, can only cost a draw.
 _UNREAD = frozenset({"ledger_head"})
-# A registration's grid points and comparison design are read only through a trial that names it, and the trial is
-# added after them: added rows of these reach nothing by themselves. A registration itself is also read by its line's
-# gates (register.require_line_records reads retry_of), so _changed looks at it.
-_BY_REGISTRATION = ("registration_grid_point", "comparison_design")
-_BY_TRIAL = ("run", "run_cycle", "run_return", "run_reading", "trial_capture", "trial_file", "trial_instrument")
+# A registration's grid points are read only through a trial that names it, and the trial is added after them: added
+# rows of these reach nothing by themselves. A registration itself is also read by its line's gates
+# (register.require_line_records reads retry_of), so _changed looks at it.
+_BY_REGISTRATION = ("registration_grid_point",)
+_BY_TRIAL = ("run", "run_cycle", "run_return", "trial_capture", "trial_file", "trial_instrument")
 
 
 def unchanged_since(profile, line: str, since: str, at: str | None = None) -> dict:

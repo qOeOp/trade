@@ -1,4 +1,4 @@
--- Paper database schema, generation 2 (ledger.db.PAPER_SCHEMA_VERSION). Applied once by `ledger.init`
+-- Paper database schema, generation 3 (ledger.db.PAPER_SCHEMA_VERSION). Applied once by `ledger.init`
 -- for a profile that holds "paper". Paper runs are execution records, not research: this database is
 -- never the research ledger, never published, and its runs add no trial count or exposure
 -- (ledger/paper.py).
@@ -25,12 +25,11 @@ CREATE TABLE ledger_head (
 );
 
 -- A published candidate's source as `paper start` copied it from the research ledger: the bytes and
--- the entry class the runner loads.
+-- the entry class the runner loads. The copy's operation ID is the source's hash.
 CREATE TABLE paper_source (
   source_sha256 CHAR(64) AS (SHA2(source, 256)) STORED NOT NULL PRIMARY KEY,
   source LONGBLOB NOT NULL,
-  entry_class VARCHAR(100) NOT NULL,
-  op_id VARCHAR(160) NOT NULL UNIQUE
+  entry_class VARCHAR(100) NOT NULL
 );
 
 -- A paper run's declaration, written before its container starts: the source, the runtime image, the

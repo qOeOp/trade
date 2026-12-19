@@ -173,16 +173,16 @@ def capture(conn, trial_id: int, source_bytes: bytes, purpose: str = "precheck",
 
     def insert(c, op):
         c.rows("INSERT INTO trial_capture (trial_id, native_state, native_exit_code, audit_state, audit_exit_code, "
-               "fingerprint_state, fingerprint_exit_code, outcome_kind, outcome_detail, op_id) "
-               "VALUES (%s, 'exited', %s, %s, %s, %s, %s, %s, NULL, %s)",
-               (trial_id, native_exit, *audit, *printed, outcome, op))
+               "fingerprint_state, fingerprint_exit_code, outcome_kind, outcome_detail) "
+               "VALUES (%s, 'exited', %s, %s, %s, %s, %s, %s, NULL)",
+               (trial_id, native_exit, *audit, *printed, outcome))
         c.many("INSERT INTO trial_file (trial_id, path, status, sha256, length) VALUES (%s, %s, %s, %s, %s)",
                sorted(rows, key=lambda row: row[1]))
         if stored:
             evidence.write_files(c, bundle, stored, kind="capture", trial_id=trial_id)
         return {"bundle": bundle}
 
-    db.write(conn, "seal_fixture", {"trial_id": trial_id}, "trial_capture", insert)
+    db.write(conn, "seal_fixture", {"trial_id": trial_id}, "trial_capture", insert, op_id=str(trial_id), key="trial_id")
     return bundle
 
 
@@ -328,15 +328,15 @@ class World:
             binder or register.Binder(registration_id, sha(data)))["trial_id"]
 
     def seal_run(self, trial_id: int, status: str = "passed", fills: int | None = None) -> int:
-        """A run row; `fills` also seals a reading whose real_fills fact counts that many fills."""
+        """A run row; a passed one's reading is empty, or with `fills` holds a real_fills fact counting that many."""
         def insert(conn, op):
             passed = status == "passed"
-            conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, %s, %s)",
-                      (trial_id, None if passed else '[{"code": "AUDIT"}]', '{}' if passed else None, op))
-            if fills is not None:
-                fact = {"passed": fills > 0, "code": None if fills else "NO_FILLS", "count": fills}
-                conn.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
-                          (trial_id, json.dumps({"activity": {"real_fills": fact}}), "f" * 40))
+            fact = None if fills is None else {"passed": fills > 0, "code": None if fills else "NO_FILLS", "count": fills}
+            report = json.dumps({"activity": {"real_fills": fact}} if fact else {}) if passed else None
+            conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+                      "VALUES (%s, %s, %s, %s, %s, %s)",
+                      (trial_id, None if passed else '[{"code": "AUDIT"}]', '{}' if passed else None, report,
+                       "f" * 40 if passed else None, op))
             return {"trial_id": trial_id}
         return db.write(self.conn, "ingest_fixture", {"trial_id": trial_id}, "run", insert)["record"]["trial_id"]
 

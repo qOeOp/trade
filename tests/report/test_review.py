@@ -13,6 +13,7 @@ from unittest.mock import patch
 from ledger import admin, db, execution
 from shared import paths
 from replay import entry
+from registration import register
 from report import review
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -64,7 +65,7 @@ class TamperTests(unittest.TestCase):
             found = review.review_all(conn)
         self.assertEqual(found["history"]["status"], "no_backup")
         self.assertEqual(found["limitations"], [review.HISTORY_UNCHECKED])
-        self.assertEqual(codes(found), ["CAPTURE_MISSING", "SEALED_RESULT_MISSING"])
+        self.assertEqual(codes(found), ["CAPTURE_MISSING"])
         self.assertEqual((found["runs_checked"], found["registrations_checked"]), (1, 1))
         with db.connect(self.profile, "writer") as writer:
             self.assertEqual(refused(review.review_all, writer).code, "LEDGER_PERMISSION")
@@ -121,7 +122,7 @@ class TamperTests(unittest.TestCase):
     def test_4_a_registration_added_in_its_trials_own_commit_is_found(self):
         with self.reader() as conn:
             self.assertNotIn("REGISTRATION_AFTER_TRIAL", codes(review.review_all(conn)))  # the product's order
-        registration = ("line_id, retry_of, control_trial_id, comparison_design_id, image_ref, market_day, "
+        registration = (f"line_id, retry_of, control_trial_id, {', '.join(register.DESIGN_KEYS)}, image_ref, market_day, "
                         "universe_rule, lifecycle_bundle, export_sha256, comparable_config_sha256, body")
         trial = ("purpose, source_sha256, line_id, image_ref, platform, build_revision, market_day, "
                  "universe_rule, lifecycle_bundle, export_sha256, comparable_config_sha256, execution, "
@@ -249,11 +250,11 @@ class SealedTamperTests(unittest.TestCase):
 
     def test_5_a_replaced_reading_is_a_changed_row(self):
         trial_id = self.control["trial_id"]
-        self.admin_sql("UPDATE run_reading SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
+        self.admin_sql("UPDATE run SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: a reading')", params=(trial_id,))
         found = [(item["code"], item["table"], item["record_id"]) for item in self.review()["findings"]
-                 if item["table"] == "run_reading"]
-        self.assertEqual(found, [("ROW_CHANGED", "run_reading", str(trial_id))])
+                 if item["code"] == "ROW_CHANGED" and item["table"] == "run"]
+        self.assertEqual(found, [("ROW_CHANGED", "run", str(trial_id))])
 
     def test_6_a_capture_the_server_cannot_read_is_its_own_runs_finding(self):
         real, late = execution.read_captures, self.late["trial_id"]

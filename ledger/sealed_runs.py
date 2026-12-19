@@ -50,17 +50,17 @@ def load_runs(conn: db.LedgerConnection, trial_ids: Iterable[int], *, series: bo
     readings: dict[int, dict] = {}
     returns: dict[int, list] = {trial_id: [] for trial_id in ids}
     cycles: dict[int, list] = {trial_id: [] for trial_id in ids}
-    for row in conn.rows_in("SELECT trial_id, status, failure_reasons, fingerprints, sealed_seq, created_at FROM run "
-                            "WHERE trial_id IN ()", ids, dicts=True):
+    for row in conn.rows_in("SELECT trial_id, status, failure_reasons, fingerprints, report, product_commit, created_at "
+                            "FROM run WHERE trial_id IN ()", ids, dicts=True):
+        report, commit = row.pop("report"), row.pop("product_commit")
         runs[row["trial_id"]] = row
+        if report is not None:
+            readings[row["trial_id"]] = {**db.json_column(report), "product_commit": commit}
     for row in conn.rows_in(f"SELECT {TRIAL_COLUMNS} FROM trial WHERE trial_id IN ()", ids, dicts=True):
         trials[row["trial_id"]] = row
     for trial_id, symbol in conn.rows_in("SELECT trial_id, symbol FROM trial_instrument WHERE trial_id IN () "
                                          "ORDER BY trial_id, symbol", ids):
         trials[trial_id].setdefault("instruments", []).append(symbol)
-    for row in conn.rows_in("SELECT trial_id, report, product_commit FROM run_reading WHERE trial_id IN ()", ids,
-                            dicts=True):
-        readings[row["trial_id"]] = {**db.json_column(row["report"]), "product_commit": row["product_commit"]}
     if series:
         for trial_id, ts, value, mean in conn.rows_in(
                 "SELECT trial_id, ts_event_ns, native_return, mean_gross_notional FROM run_return WHERE trial_id IN () "

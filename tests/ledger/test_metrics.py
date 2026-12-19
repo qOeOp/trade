@@ -160,16 +160,18 @@ class SealedReportTests(unittest.TestCase):
                          error=native_reports.Unreconciled)
         self.assertEqual(caught.code, "FILL_VOLUME_MISSING")
 
-    def test_the_sealed_report_keeps_the_runners_limitations(self):
+    def test_the_sealed_report_keeps_only_the_limitations_it_adds(self):
+        """The runner's limitations stay in the captured summary, which reports read them from (#5608)."""
         listed = native()
         listed.summary["limitations"] = ["Liquidation is not modelled", "CURRENT_SNAPSHOT_APPROXIMATION: terms"]
-        self.assertEqual(report(listed)["limitations"], listed.summary["limitations"])
+        self.assertEqual(report(listed)["limitations"], [])
+        self.assertEqual(metrics.runner_limitations(listed.summary), listed.summary["limitations"])
         written = native()  # beside a limitation of the report's own
         written.summary["limitations"] = ["Liquidation is not modelled"]
         written.orders[3]["tags"] = "[]"
         found = report(written)["limitations"]
-        self.assertEqual(found[0], "Liquidation is not modelled")
-        self.assertTrue(found[1].startswith("PLAN_TAG_MISSING"))
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("PLAN_TAG_MISSING"))
 
     def test_a_sealed_exposure_file_is_read_twice_and_its_equity_path_built_once(self):
         """A seal's report, daily rows and cycle rows read the exposure file once at load and once for the drawdown's

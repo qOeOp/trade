@@ -1,7 +1,7 @@
 """The ledger review (`report.review_all`): with the reader account at one exact version, check the
 commitment layer of the commits after `since` (every commit without it): that `since` is still in the
 head's history, that no commitment row was changed or removed, that every added row matches its foreign
-keys (the writer can turn foreign key checks off); a run's reading is checked as a commitment. It also checks that the latest backup's head is still an ancestor of the research head
+keys (the writer can turn foreign key checks off); a run's reading is part of its run row. It also checks that the latest backup's head is still an ancestor of the research head
 (without a backup, says that this was not checked), recomputes what the stored cycles and daily series
 determine against each new passed run's reading, and checks captures and registration order. Every
 difference is a finding; nothing is written and no write transaction is opened.
@@ -10,7 +10,6 @@ difference is a finding; nothing is written and no write transaction is opened.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import json
 
 from ledger import admin, db, execution, metrics, sealed_runs
 from report import measures, profit
@@ -21,7 +20,6 @@ from shared.refusals import refuse
 
 # Not a commitment: the write coordination row.
 UNCHECKED = ("ledger_head",)
-READINGS = "run_reading"
 CAPTURES_CHUNK = 20  # runs whose captured bytes the review holds at once
 HISTORY_UNCHECKED = ("HISTORY_UNCHECKED: no readable backup, so whether a commit was rewritten (an amended last "
                      "commit) was not checked")
@@ -144,11 +142,8 @@ def _run_findings(conn: db.LedgerConnection, run: Mapping, commit: str,
         found.append(_finding("CAPTURE_MISSING", "run", trial_id, commit, capture.get("reason") or "missing"))
     if run["status"] != "passed":
         return found
-    reading = conn.one("SELECT report FROM run_reading WHERE trial_id = %s", (trial_id,))
-    if reading is None:
-        found.append(_finding("SEALED_RESULT_MISSING", READINGS, trial_id, commit, "no reading"))
-        return found
-    report = reading["report"] if isinstance(reading["report"], Mapping) else json.loads(reading["report"])
+    (report,), = conn.rows("SELECT report FROM run WHERE trial_id = %s", (trial_id,))
+    report = db.json_column(report)  # a passed run has its reading (a CHECK of run)
     trial = conn.one("SELECT starting_balance, trade_start, trade_end FROM trial WHERE trial_id = %s", (trial_id,))
     assert trial is not None  # run.trial_id is a foreign key to trial
     found += _sealed_rows_findings(conn, trial_id, commit, report, trial, profit.native_economics(capture))
@@ -254,10 +249,9 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                                           lambda commit: _after(conn.profile, commit))
         findings += found
         limitations += unread
-        changed = ("SELECT to_trial_id FROM dolt_diff_run WHERE diff_type = 'added'" + new
-                   + f" UNION SELECT to_trial_id FROM dolt_diff_{READINGS} WHERE diff_type <> 'removed'" + new)
+        changed = "SELECT to_trial_id FROM dolt_diff_run WHERE diff_type <> 'removed'" + new
         runs = pinned.dicts(f"SELECT trial_id, status FROM run WHERE trial_id IN ({changed}) ORDER BY trial_id",
-                            args + args)
+                            args)
         for start_run in range(0, len(runs), CAPTURES_CHUNK):
             chunk = runs[start_run:start_run + CAPTURES_CHUNK]
             captures = _captures(pinned, [row["trial_id"] for row in chunk])

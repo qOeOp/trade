@@ -112,6 +112,21 @@ class CaptureTests(LedgerCase):
         self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, EXITED, DONE)),
                          "BUNDLE_EXISTS")
 
+    def test_a_clean_capture_hashes_the_native_log_and_a_failed_one_keeps_it(self):
+        """A replay gives a clean capture's native log back; a failed or interrupted one's may not recur (#5608)."""
+        clean = {stage: {"state": "exited", "exit_code": 0} for stage in execution.STAGES}
+        for stages, outcome, status in ((clean, DONE, "hashed"), ({**clean, "fingerprint": {"state": "exited",
+                                                                                             "exit_code": 1}},
+                                                                   DONE, "captured"),
+                                        (clean, {"kind": "interrupted", "detail": "stopped"}, "captured")):
+            with self.subTest(stages=stages, outcome=outcome):
+                workdir = self.workdir({"native.stdout.txt": b"ran\n"})
+                trial_id = self.trial(workdir)
+                self.seal(trial_id, workdir, stages, outcome)
+                read = execution.read_capture(self.conn, trial_id)
+                self.assertEqual((read["statuses"]["native.stdout.txt"], read["listed"]["native.stdout.txt"]["sha256"],
+                                  "native.stdout.txt" in read["files"]), (status, sha(b"ran\n"), status == "captured"))
+
     def test_a_capture_sealed_without_table_hashes_is_no_replay_of_one_with_them(self):
         workdir = self.workdir({"native.stdout.txt": b"ran\n", problems.FINGERPRINT_RESULT: b'{"fills": "a"}'})
         trial_id = self.trial(workdir)
@@ -169,9 +184,9 @@ class CaptureTests(LedgerCase):
     def test_a_reproduction_check_reads_only_the_listed_bytes_and_a_content_read_still_refuses(self):
         exited = {stage: {"state": "exited", "exit_code": 0} for stage in execution.STAGES}
         sealed = []
-        for purpose, output in (("precheck", b"anchor ran\n"), ("explore", b"explore ran\n")):
+        for purpose, output in (("precheck", b"anchor warned\n"), ("explore", b"explore warned\n")):
             workdir = self.workdir({problems.AUDIT_RESULT: b'{"passed": true}',
-                                    problems.FINGERPRINT_RESULT: b'{"fills": 1}', "native.stdout.txt": output})
+                                    problems.FINGERPRINT_RESULT: b'{"fills": 1}', "native.stderr.txt": output})
             sealed.append(self.trial(workdir, purpose))
             self.seal(sealed[-1], workdir, exited)
         anchor, explore = sealed
@@ -181,7 +196,7 @@ class CaptureTests(LedgerCase):
             with admin.cursor() as cursor:
                 cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
                 cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
-                               (b"rewritten anchor\n", sha(b"anchor ran\n")))
+                               (b"rewritten anchor\n", sha(b"anchor warned\n")))
                 cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
         finally:
             admin.close()

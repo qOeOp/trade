@@ -23,8 +23,8 @@ from shared.refusals import refuse
 
 BUNDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}\Z")
 RESERVED = re.compile(r"(trial-[0-9]+-.*|lifecycle-.*)\Z")
-KINDS = ("start", "capture", "recovery", "lifecycle", "source", "agent")
-TRIAL_KINDS = ("start", "capture", "recovery")
+KINDS = ("start", "capture", "lifecycle", "source", "agent")
+TRIAL_KINDS = ("start", "capture")
 PATH_LIMIT = 512
 MAX_FILE_BYTES = 64 * 1024 * 1024  # uncalibrated example value
 FILES_FROM = "evidence e JOIN evidence_content c ON c.sha256 = e.sha256"  # e.bundle, e.path, e.sha256, c.content

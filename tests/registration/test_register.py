@@ -775,7 +775,9 @@ class LineRecordTests(unittest.TestCase):
         world.qualification.unavailable.clear()
         registered = world.register(self.derived(control_trial_id=trial_id))
         self.assertFalse(registered["replayed"])
-        self.assertEqual(world.plan(registered["registration_id"])["control_trial_id"], trial_id)
+        plan = world.plan(registered["registration_id"])
+        self.assertEqual((plan["control_trial_id"], plan["comparison"]), (trial_id, DESIGN),
+                         "the stored registration gives its comparison design back")
 
     def test_a_control_that_failed_or_is_no_run_is_refused(self):
         world = self.world

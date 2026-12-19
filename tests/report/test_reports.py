@@ -128,6 +128,14 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((exc.code, exc.missing[0]), ("ECONOMIC_EVIDENCE_UNAVAILABLE", str(self.bare["trial_id"])))
         self.assertEqual(exc.missing[1:], tuple(bare["reasons"]))
 
+    def test_a_runs_limitations_are_the_runners_from_its_captured_summary_then_its_readings(self):
+        summary = json.dumps({"limitations": ["Liquidation is not modelled", "PLAN_TAG_MISSING: x"]}).encode()
+        capture = {"statuses": {"reports/summary.json": "captured"}, "files": {"reports/summary.json": summary}}
+        facts = {"capture": capture, "sealed": {"limitations": ["PLAN_TAG_MISSING: x", "RETURN_SERIES_INVALID: y"]}}
+        self.assertEqual(runs.sealed_limitations(facts),
+                         ["Liquidation is not modelled", "PLAN_TAG_MISSING: x", "RETURN_SERIES_INVALID: y"])
+        self.assertEqual(runs.sealed_limitations({"capture": {"status": "missing"}, "sealed": None}), [])
+
     def test_native_reasons_name_failing_and_unrecorded_facts(self):
         report = {"activity": {"real_fills": {"passed": False, "code": "NO_FILLS"}}}
         found = availability.native_reasons(report)

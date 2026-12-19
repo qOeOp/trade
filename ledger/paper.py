@@ -41,16 +41,13 @@ def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candid
         return prior
 
     def insert(conn, op):
-        prior = conn.one("SELECT * FROM paper_source WHERE source_sha256 = %s", (found["source_sha256"],))
-        if prior is not None:
-            return same(conn, prior)
-        conn.rows("INSERT INTO paper_source (source, entry_class, op_id) VALUES (%s, %s, %s)",
-                  (found["source"], found["entry_class"], op))
-        return conn.one("SELECT * FROM paper_source WHERE op_id = %s", (op,))
+        conn.rows("INSERT INTO paper_source (source, entry_class) VALUES (%s, %s)",
+                  (found["source"], found["entry_class"]))
+        return conn.one("SELECT * FROM paper_source WHERE source_sha256 = %s", (op,))
 
     with db.connect(profile, "writer") as conn:
         db.write(conn, "paper_source", {"source_sha256": found["source_sha256"]}, "paper_source", insert, same,
-                 op_id=f"paper-source:{found['source_sha256']}", attempts=db.WRITE_ATTEMPTS)
+                 op_id=found["source_sha256"], key="source_sha256", attempts=db.WRITE_ATTEMPTS)
     return found
 
 
@@ -73,8 +70,8 @@ def open_paper_run(conn: db.LedgerConnection, source_sha256: str, image_ref: str
                "market_day": market_day, "config": config}
 
     def insert(c, op):
-        c.rows("INSERT INTO paper_run (source_sha256, image_ref, symbols, market_day, config, op_id, created_at) "
-               "VALUES (%s, %s, %s, %s, %s, %s, UTC_TIMESTAMP(6))",
+        c.rows("INSERT INTO paper_run (source_sha256, image_ref, symbols, market_day, config, op_id) "
+               "VALUES (%s, %s, %s, %s, %s, %s)",
                (source_sha256, image_ref, json.dumps(list(symbols)), market_day,
                 json.dumps(config, sort_keys=True), op))
         return c.one("SELECT * FROM paper_run WHERE op_id = %s", (op,))

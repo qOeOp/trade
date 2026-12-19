@@ -147,8 +147,9 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     if not isinstance(source, bytes) or hashlib.sha256(source).hexdigest() != source_sha256:
         raise refuse("EXECUTION_IDENTITY", "the source bytes differ from the source hash", missing=("source_sha256",))
     argv = list(start_context.get("argv") or ())
-    if any(not isinstance(item, str) for item in argv):
-        raise refuse("TRIAL_INPUT_INCOMPLETE", "the runner argv is not a list of strings", missing=("argv",))
+    if any(not isinstance(item, str) for item in argv) or execution.stored_argv(argv, columns["instruments"]) is None:
+        raise refuse("TRIAL_INPUT_INCOMPLETE", "the runner argv is not a list of strings, or gives --symbols no "
+                                               "contract", missing=("argv",))
     payload = {"purpose": purpose, "source_sha256": source_sha256, "image_ref": identity["image_ref"],
                "window": {field: window[field] for field in WINDOW_FIELDS}, "argv": argv,
                # hashed, never stored: a rerun in another working directory is another trial
@@ -173,7 +174,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
         if set(bound) - BOUND_COLUMNS:
             raise ValueError(f"a binder gives only {sorted(BOUND_COLUMNS)}")
         stored = {**{key: value for key, value in row.items() if key != "image_digest"}, **bound,
-                  "runner_argv": db.canonical_json(argv), "op_id": op_id}
+                  "runner_argv": db.canonical_json(execution.stored_argv(argv, columns["instruments"])), "op_id": op_id}
         c.rows(f"INSERT INTO trial ({', '.join(stored)}) VALUES ({', '.join(['%s'] * len(stored))})",
                tuple(stored.values()))
         (trial_id,), = c.rows("SELECT LAST_INSERT_ID()")
@@ -349,12 +350,13 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
 
     def insert(c, op_id):
         _run_trial(c, trial_id, require_new=True)
-        c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, %s, %s)",
+        passed = status == "passed"
+        c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+               "VALUES (%s, %s, %s, %s, %s, %s)",
                (trial_id, db.canonical_json(reasons) if reasons else None,
-                db.canonical_json(fingerprints) if fingerprints is not None else None, op_id))
-        if status == "passed":
-            c.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
-                   (trial_id, db.canonical_json(report), revision))
+                db.canonical_json(fingerprints) if fingerprints is not None else None,
+                db.canonical_json(report) if passed else None, revision if passed else None, op_id))
+        if passed:
             if daily:
                 c.many("INSERT INTO run_return (trial_id, ts_event_ns, native_return, mean_gross_notional) "
                        "VALUES (%s, %s, %s, %s)", [(trial_id, ts, value, mean) for ts, value, mean in daily])

@@ -25,13 +25,13 @@ def forge_capture(conn, trial_id: int, listed: list[tuple], stored: dict[str, by
     capture bundle holds `stored`, as no product write would pair them."""
     def insert(c, op):
         c.rows("INSERT INTO trial_capture (trial_id, native_state, native_exit_code, audit_state, audit_exit_code, "
-               "outcome_kind, op_id) VALUES (%s, 'exited', 0, 'exited', 0, 'completed', %s)", (trial_id, op))
+               "outcome_kind) VALUES (%s, 'exited', 0, 'exited', 0, 'completed')", (trial_id,))
         c.many("INSERT INTO trial_file (trial_id, path, status, sha256, length) VALUES (%s, %s, %s, %s, %s)",
                [(trial_id, *row) for row in listed])
         if stored:
             evidence.write_files(c, f"trial-{trial_id}-capture", stored, kind="capture", trial_id=trial_id)
         return {"trial_id": trial_id}
-    db.write(conn, "forged_capture", {"trial_id": trial_id}, "trial_capture", insert)
+    db.write(conn, "forged_capture", {"trial_id": trial_id}, "trial_capture", insert, op_id=str(trial_id), key="trial_id")
 
 
 @unittest.skipUnless(BINARY, SKIP)
