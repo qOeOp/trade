@@ -50,9 +50,9 @@ timeout. `paper seal` captures a run that ended by itself. How a run ended is a 
 `STOPPED:<code>` for a refusal the runner journaled such as `PAPER_CACHE_UNAVAILABLE`, below, and
 `PAPER_JOURNAL_WRITE_FAILED`) and leaves the status `complete`; only evidence that cannot be trusted
 (`SOURCE_MISMATCH`, `LEVERAGE_MISMATCH`, `EGRESS_DENIED`, or a runner that started and left no journal) seals
-`invalid` (`crosscheck.run_journal.verdict`). The daemon resumes a run that paused (SIGTERM or SIGINT and a clean
-checkpoint, which only the pause of a `PAPER_RECOVERY` source or of a held one leaves) or was interrupted before its
-summary other than by a kill at its memory limit, and seals every other end (a runner refused before its node ran
+`invalid` (`crosscheck.run_journal.verdict`). The daemon resumes a run that paused (SIGTERM or SIGINT) or was
+interrupted before its summary, other than by a kill at its memory limit, when it left a clean checkpoint (which only a
+`PAPER_RECOVERY` source or a held one cuts, and which `resume` needs), and seals every other end (a runner refused before its node ran
 journals the refusal and writes no summary; a declared run whose containers never ran is an orphan): a signal that
 ended a flat source without the recovery protocol is an ordinary end, and so is `HELD_FLAT`. The seal stores the run's
 files (`paper_file`): the journal by UTC day, the summary, the egress and runner logs and `seal.json`, whose readings
@@ -64,8 +64,7 @@ A write the disk refuses (a full disk) stops the run the same way instead of lea
 failed write of the journal, `state.json`, the recovery marker or the failure receipts is latched and the run stops
 (`PAPER_JOURNAL_WRITE_FAILED`). The runner then ends with exit status 3, which the seal reads
 (`PAPER_JOURNAL_WRITE_FAILED`, `RUNNER_EXIT_NONZERO`, and `STOPPED:PAPER_JOURNAL_WRITE_FAILED` when the summary could
-still be written); the daemon seals a run that has a summary and tries to resume one that has none, which a dirty
-checkpoint refuses, so that run waits for `paper seal`. The journal ends at the gap; what the run did after it is not
+still be written); the daemon seals it, summary or not: its checkpoint is dirty, so it cannot resume. The journal ends at the gap; what the run did after it is not
 recorded.
 
 Paper recovery keeps the same unsealed run, pinned image and inputs. Each runner owns a loopback-only native Redis

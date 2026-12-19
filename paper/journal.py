@@ -29,14 +29,9 @@ def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
         return
     with stream:
         stream.seek(offset)
-        carried = b""
-        while data := stream.read(CHUNK_BYTES):
-            data = carried + data
-            end = data.rfind(b"\n") + 1
-            carried = data[end:]
-            if end:
-                offset += end
-                yield offset, data[:end]
+        for data in run_journal.line_blocks(stream.read, CHUNK_BYTES, cut=False):
+            offset += len(data)
+            yield offset, data
 
 
 NOT_LISTED = ("bar", KLINE_EVENTS)  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed

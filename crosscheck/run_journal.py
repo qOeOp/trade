@@ -73,7 +73,7 @@ def sealed_blocks(files: Mapping[str, bytes]) -> Iterator[bytes]:
     journal_blocks reads a file. The one decoder of the sealed stream and the reconciliation (CF-24)."""
     for name in sorted(name for name in files if name.startswith("events/")):
         with gzip.GzipFile(fileobj=io.BytesIO(files[name])) as stream:
-            yield from _blocks(stream.read)
+            yield from line_blocks(stream.read)
 
 
 def journal_lines(data: bytes) -> tuple[list[dict], int]:
@@ -98,18 +98,20 @@ def journal_blocks(path: Path) -> Iterator[bytes]:
     if not path.is_file() or path.is_symlink():
         return
     with path.open("rb") as stream:
-        yield from _blocks(stream.read)
+        yield from line_blocks(stream.read)
 
 
-def _blocks(read: Callable[[int], bytes]) -> Iterator[bytes]:
+def line_blocks(read: Callable[[int], bytes], size: int | None = None, cut: bool = True) -> Iterator[bytes]:
+    """What `read` gives in blocks of whole lines of about `size` bytes (JOURNAL_BLOCK_BYTES), then any cut last line
+    (`cut`; a running journal's line still being written is read next time)."""
     rest = b""
-    while chunk := read(JOURNAL_BLOCK_BYTES):
+    while chunk := read(size or JOURNAL_BLOCK_BYTES):
         data = rest + chunk
         end = data.rfind(b"\n") + 1
         if end:
             yield data[:end]
         rest = data[end:]
-    if rest:
+    if rest and cut:
         yield rest
 
 
