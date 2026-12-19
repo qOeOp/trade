@@ -276,3 +276,19 @@ class SealedTamperTests(unittest.TestCase):
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: captured bytes')", params=(bundle,))
         found = [item["record_id"] for item in self.review()["findings"] if item["code"] == "CAPTURE_UNREADABLE"]
         self.assertIn(str(self.late["trial_id"]), found)
+
+    def test_8_a_passed_run_emptied_of_its_reading_past_the_schema_is_found(self):
+        trial_id, conn = self.control["trial_id"], self.world.service.admin(self.world.profile)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT constraint_name FROM information_schema.check_constraints WHERE "
+                               "constraint_schema = DATABASE() AND check_clause LIKE '%report%'")
+                names = [name for (name,) in cursor.fetchall()]
+        finally:
+            conn.close()
+        self.assertTrue(names)
+        self.admin_sql(*(f"ALTER TABLE run DROP CHECK `{name}`" for name in names),
+                       "UPDATE run SET report = NULL, product_commit = NULL WHERE trial_id = %s",
+                       "CALL DOLT_COMMIT('-a', '-m', 'tamper: a reading emptied')", params=(trial_id,))
+        found = [item["record_id"] for item in self.review()["findings"] if item["code"] == "SEALED_RESULT_MISSING"]
+        self.assertEqual(found, [str(trial_id)])
