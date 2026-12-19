@@ -454,8 +454,933 @@ f_k = min(B / 开发期 MARK 最大回撤_k, 3 / 开发期峰值名义敞口与�
 
 ## 11. 结果
 
-（运行后追加。）
+所有者批准运行（原话，2026-12-19，经协调会话转达）：「按三臂设计跑实验吧」。
+
+### 11.1 第 0 步：历史数字复现（通过）
+
+本机没有同 head 的归档，所以从 DoltHub 浅克隆了 `v0.4`、`v0.5`。两个 head 与第 9A 节记录的相同：`rah0i0u9ehq2besq95isujpun0lkqerm`、`fdui41v1djgecbfhd02k46me8knl99qr`。只运行了第 9A 节的 `SELECT` 语句，以及同样只读的峰值敞口与 `search_exposure` 读取。
+
+| 量 | 第 9A 节 | 重测 |
+|---|---|---|
+| 每线计数运行 | v0.4 37/28/44，v0.5 62/34/83（中位/最小/最大） | 44、37、28；34、83、62 |
+| 开发期达标 | 45、96 | 45、96 |
+| 开发期达标者中留出期同时达标 | 0、0（v0.5 另有 1 个非达标者两项都达标） | 0、0（任意运行：0、1） |
+| 开发期波动中位 | 13.6%、14.5% | 13.6%、14.5% |
+| 达标运行年化中位：开发 → 留出 | 35.7% → −0.5%；28.1% → −1.5% | 35.7% → -0.5%；28.1% → -1.5% |
+| 达标运行夏普中位：开发 → 留出 | 2.26 → −0.01；1.86 → −0.13 | 2.26 → -0.01；1.86 → -0.13 |
+| 斜率：合并（截距，r）；线内（r） | 0.30（−0.46，0.52）；0.40（0.65） | 0.3（-0.46，0.52）；0.4（0.65） |
+| 每线斜率 | 0.11、0.40、0.09；0.47、0.22、0.66 | 0.11、0.4、0.09；0.47、0.22、0.66 |
+| 开发期最佳者的留出期分位 | 0.82、0.54、0.18、0.88、0.92、0.18 | 按"严格低于者所占比例"：0.82、0.54、0.18、0.88、0.92、0.18 |
+| 平均两两相关 | 0.35、0.52、0.69、0.64、0.79、0.75 | 0.35、0.52、0.69、0.64、0.79、0.75 |
+| 只改常数占比 | 36.8%、47.7% | 36.8%、47.7% |
+
+全部计数逐项复现；所有比例都在末位舍入之内。分位一项：用"小于或等于者所占比例"会得到 0.84、0.57、0.21、0.91、0.93、0.19，每个都正好多出 1/n。所以第 9A 节用的是"严格低于"，本实验第 4.3 节第 4 组也用这个定义。
+
+第 0 步另测的量（第 4.1 节）：
+
+| 量 | v0.4 | v0.5 |
+|---|---|---|
+| 各线开发期天数 | 1,096、366、366 | 1,096、1,004、1,004 |
+| 各线整年否决年数 | 1、3、3 | 1、2、0 |
+| 开发期达标者中否决年达到目标的比例 | 11.1%（45 个） | 12.0%（83 个） |
+| research_trials / 重叠的全部用途试验 / 扫描变体 / trials_with_sweeps | 109 / 561 / 22 / 583（r_sweep 5.349） | 179 / 677 / 15 / 692（r_sweep 3.866） |
+| mean_squared_correlation / effective_trials / daily_sharpe_variance | 0.1186 / 7.89 / 0.003869 | 0.2463 / 3.99 / 0.002968 |
+| 开发期达标者紧缩夏普，`effective_trials` 端：中位 / 最大 / ≥ 0.5 / ≥ 0.95 | 0.704 / 0.854 / 38 / 0（共 45） | 0.857 / 0.958 / 95 / 6（共 96） |
+| 同上，`trials_with_sweeps` 端：中位 / 最大 | 0.076 / 0.221 | 0.025 / 0.096 |
+| 峰值名义敞口 / 起始权益 / 年化波动，各线中位 | 28.0、8.6、10.2 | 19.0、15.2、12.9 |
+| 残差池 | 254570 个，峰度 44.66，SHA-256 `6999a260eb5f87b0af6f2e229fa00ec98846a3098f868d7f43bd6bc68858f80b` | |
+
+两点值得注意：
+
+- 在 v0.4/v0.5 上，开发期达标者在宽松端的紧缩夏普中位是 0.70 和 0.86，141 个里有 133 个 ≥ 0.5；≥ 0.95 的只有 6 个。所以 A1 宽松端 θ = 0.5 在历史上几乎不拦人。
+- 现行账本（第 1.1 节）的读数比这低得多。
+
+### 11.2 执行中按预注册意图作出的说明（拟合前写下）
+
+- **开发期天数**：第 4.2 节写的是"开发期 1,096 天……（与 v0.4/v0.5 一致）"。实测六条线的开发期并不都是 1,096 天，所以按括号里的意图，每条线用实测天数（上表）。留出期 730 天、每个否决年 365 天不变。
+- **峰值敞口与权益之比**：用峰值名义敞口除以运行的起始权益。每线取"该比值除以开发期年化波动"的中位作 c，取它的对数标准差作离散度。所得 c = 8.6–28.0，与变体 K 记录的 8.4–23.7 同一量级。
+- **"代"的读数**：各代的 `all_purpose_trials` 按产品口径数——与本代任一开发窗口重叠、且不是 invalid 的研究、预检、探索与历史试验。扫描变体是各 `search_exposure` 判断声明的 `Evaluated variants` 之和。
+- **拟合目标的汇总方式**：第 1–4、6 组在一个向量的全部线上合并计算，与第 9A 节的历史数字口径相同。第 5 组按代的类型（v0.4 型、v0.5 型）分别与该代的测量值比较。
+- **"推荐纯噪声的概率"**：纯噪声路线中被推荐的比例。
+- **校准总体每向量的线数**：取 max(360, 让总数 ≥ 40,000 的最小 6 的倍数)。
+- **敏感性总体**：在每个向量中，把 10% 的代换成真优势线。
+  - 第一个敏感性总体用该代类型的实测波动。
+  - 爬开发期夏普的敏感性只在校准总体上运行。
+- **种子**：第 9 节的种子作 `numpy.random.SeedSequence` 的第一个元素，后面接向量或批次编号以及代的类型。
+- **紧缩夏普的计算**：一个运行的每日夏普低于 SR0 时，产品函数给出的紧缩夏普必然 < 0.5（Φ 的自变量为负），所以不调用产品函数，直接记为不满足。这对 θ ≥ 0.5 的每个设置都是精确的。冒烟检查确认，调用时的读数与产品函数相同。
+- **冒烟检查**：
+  - 两项一致：产品函数与脚本算出的每日夏普相同；缩放前后夏普相同。
+  - Sobol 序列的前几个点与标准序列相同。
+  - 耗时：10 个 v0.5 型代的模拟约 0.2 秒，三臂判定约 0.7 秒。按此估计，拟合 8,000 个向量约 3–5 小时（2 个进程），比较约 5 小时，都在第 9 节的上限之内。
 
 ## 12. 实验脚本
 
-（第 9 节第 2 步写成后、拟合运行前追加并提交。）
+运行目录是一个 `/tmp` 工作目录 W；每个脚本都在仓库根目录用 `uv run --frozen python` 运行。脚本的 SHA-256（提交时）：
+
+- `extract.sh`：`a09c944db061910acf0b36bfacf05fb1db08e8a1701842f1a1ba36b785af5803`
+- `measure.py`：`a2ad662a63deff4b811211c5f0a8a10de857d5222815440ad8b410458623893d`
+- `measure_dsr.py`：`0432102c4e54c0e7a72e135fa3cd41bbd054939b253d1928ff25f0e880b7b6ef`
+- `exp3arm.py`：`be607471e5b2c37653934572e7eb83bd276e890d7bd412f3db26613ff6154770`
+
+### extract.sh
+
+```sh
+#!/bin/zsh
+# Read-only SELECTs of §9A "historical measurement" plus peak notional, per clone.
+set -e
+W=${0:A:h}
+for g in v04 v05; do
+  cd $W/clones/c_$g
+  q() { dolt sql -r json -q "$2" > $W/data/$g-$1.json }
+  q lines "SELECT l.line_id, l.name, l.dev_start, l.dev_end, l.universe_rule, l.created_at, (SELECT MIN(c.created_at) FROM line_close c WHERE c.line_id = l.line_id) AS closed_at FROM research_line l ORDER BY l.line_id"
+  q targets "SELECT target_id, line_id, scope_key, root_scope, annual_return, max_drawdown, supersedes, created_at FROM line_target ORDER BY target_id"
+  q trials "SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256, t.trade_start, t.trade_end, t.created_at, t.starting_balance, r.status, r.failure_reasons FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') ORDER BY t.trial_id"
+  q readings "SELECT rr.trial_id, JSON_EXTRACT(rr.report, '$.drawdown.mark_max_drawdown.value') AS mark_max_drawdown, JSON_EXTRACT(rr.report, '$.drawdown.years.value') AS dd_years, JSON_EXTRACT(rr.report, '$.capital.peak_gross_notional.value') AS peak_notional FROM run_reading rr JOIN trial t ON t.trial_id = rr.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history')"
+  q returns "SELECT rt.trial_id, rt.ts_event_ns, rt.native_return FROM run_return rt JOIN trial t ON t.trial_id = rt.trial_id JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY rt.trial_id, rt.ts_event_ns"
+  q candidates "SELECT source_sha256, strategy_id, revision, parent_source_sha256, TO_BASE64(source) AS source_b64, created_at FROM candidate"
+  q counted "SELECT t.trial_id, t.line_id, t.purpose, t.trade_start, t.trade_end, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id ORDER BY t.trial_id"
+  q judgments "SELECT j.judgment_id, j.kind, j.line_id, j.body, j.created_at FROM judgment j ORDER BY j.judgment_id"
+done
+```
+
+### measure.py
+
+```python
+"""Step 0: re-measure the §9A historical table on the v0.4/v0.5 clones (read-only SELECT outputs in data/)."""
+import base64, json, math, statistics as st, sys, hashlib
+from collections import defaultdict
+from datetime import datetime, timezone
+import numpy as np
+from report import measures, correlation, iteration
+
+W = sys.argv[1]
+T20, D15 = 0.20, 0.15
+
+
+def rows(g, name):
+    return json.load(open(f"{W}/data/{g}-{name}.json"))["rows"]
+
+
+def ns(s):
+    return int(datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp() * 1e9)
+
+
+def annual(r):
+    return float(np.prod(1 + np.asarray(r)) ** (365 / len(r)) - 1)
+
+
+def sharpe(r):
+    r = np.asarray(r); s = r.std(ddof=1)
+    return float(r.mean() / s * math.sqrt(365)) if s > 0 else None
+
+
+def close_dd(r):
+    eq = np.cumprod(1 + np.asarray(r)); peak = np.maximum.accumulate(np.concatenate([[1.0], eq]))[1:]
+    return float((1 - eq / peak).max())
+
+
+out = {}
+for g in ("v04", "v05"):
+    lines = {l["line_id"]: l for l in rows(g, "lines")}
+    trials = rows(g, "trials")
+    read = {r["trial_id"]: r for r in rows(g, "readings")}
+    rets = defaultdict(list)
+    for r in rows(g, "returns"):
+        rets[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
+    cands = {c["source_sha256"]: c for c in rows(g, "candidates")}
+    gen = {}
+    for lid, line in lines.items():
+        ds, de = ns(line["dev_start"] + "T00:00:00"), ns(line["dev_end"] + "T00:00:00")
+        ho_end = ns(str(int(line["dev_end"][:4]) + 2) + line["dev_end"][4:] + "T00:00:00")
+        mine = [t for t in trials if t["line_id"] == lid]
+        research = [t for t in mine if t["purpose"] == "research" and t["status"] == "passed"]
+        def series(t):
+            a, b = ns(t["trade_start"]), ns(t["trade_end"])
+            return [v for ts, v in rets[t["trial_id"]] if a <= ts < b]
+        def mdd(t):
+            v = read.get(t["trial_id"], {}).get("mark_max_drawdown")
+            return None if v is None else float(v)
+        runs = []
+        for t in research:
+            r = series(t)
+            hist = [h for h in mine if h["purpose"] == "history" and h["source_sha256"] == t["source_sha256"] and h["status"] == "passed"]
+            hold = [h for h in hist if ns(h["trade_start"]) >= de and ns(h["trade_end"]) <= ho_end + 86400e9 * 2]
+            veto = [h for h in hist if ns(h["trade_end"]) <= ds]
+            hold = max(hold, key=lambda h: (ns(h["trade_end"]) - ns(h["trade_start"]), h["trial_id"])) if hold else None
+            hr = series(hold) if hold else None
+            vy = []
+            for v in sorted(veto, key=lambda h: h["trial_id"]):
+                vr = series(v)
+                if len(vr) >= 300:
+                    vy.append({"days": len(vr), "annual": annual(vr), "mdd": mdd(v), "sharpe": sharpe(vr), "start": v["trade_start"]})
+            # keep the latest run per veto start
+            byst = {}
+            for v in vy: byst[v["start"]] = v
+            vy = list(byst.values())
+            c = cands.get(t["source_sha256"]); parent = cands.get(c["parent_source_sha256"]) if c and c.get("parent_source_sha256") else None
+            retune = None
+            if c and parent:
+                try:
+                    retune = iteration.rules_of(base64.b64decode(c["source_b64"])) == iteration.rules_of(base64.b64decode(parent["source_b64"]))
+                except SyntaxError:
+                    retune = None
+            peak = read.get(t["trial_id"], {}).get("peak_notional")
+            runs.append({"trial_id": t["trial_id"], "r": r, "days": len(r), "annual": annual(r), "mdd": mdd(t), "sharpe": sharpe(r),
+                         "vol": float(np.std(r, ddof=1) * math.sqrt(365)), "hold": hr, "hold_annual": annual(hr) if hr else None,
+                         "hold_mdd": mdd(hold) if hold else None, "hold_sharpe": sharpe(hr) if hr else None, "veto": vy,
+                         "retune": retune, "peak_ratio": float(peak) / float(t["starting_balance"]) if peak else None})
+        gen[lid] = {"name": line["name"], "runs": runs, "dev_days": (de - ds) / 86400e9}
+    out[g] = gen
+
+# ---- the §9A table
+summary = {}
+pool = []
+allx, ally, wx, wy = [], [], [], []
+for g, gen in out.items():
+    rs = [r for l in gen.values() for r in l["runs"]]
+    passers = [r for r in rs if r["annual"] >= T20 and r["mdd"] is not None and r["mdd"] <= D15]
+    both = [r for r in passers if r["hold_annual"] is not None and r["hold_annual"] >= T20 and r["hold_mdd"] <= D15]
+    anyboth = [r for r in rs if r["hold_annual"] is not None and r["hold_annual"] >= T20 and r["hold_mdd"] <= D15]
+    lines_s = {}
+    for lid, l in gen.items():
+        x = [r["sharpe"] for r in l["runs"] if r["hold_sharpe"] is not None]
+        y = [r["hold_sharpe"] for r in l["runs"] if r["hold_sharpe"] is not None]
+        allx += x; ally += y
+        mx, my = np.mean(x), np.mean(y); wx += [v - mx for v in x]; wy += [v - my for v in y]
+        slope = float(np.polyfit(x, y, 1)[0])
+        best = max((r for r in l["runs"] if r["hold_sharpe"] is not None), key=lambda r: r["sharpe"])
+        pct = float(np.mean([v <= best["hold_sharpe"] for v in y]))
+        dev = [r["r"] for r in l["runs"]]
+        n = min(len(v) for v in dev); M = np.array([v[:n] for v in dev])
+        C = np.corrcoef(M); iu = np.triu_indices(len(dev), 1)
+        lines_s[l["name"]] = {"runs": len(l["runs"]), "dev_days": l["dev_days"], "slope": round(slope, 2),
+                              "best_pct": round(pct, 2), "mean_pair_corr": round(float(C[iu].mean()), 2),
+                              "veto_years": max(len(r["veto"]) for r in l["runs"])}
+    rt = [r["retune"] for r in rs if r["retune"] is not None]
+    summary[g] = {"runs": len(rs), "per_line": [len(l["runs"]) for l in gen.values()],
+                  "dev_vol_median": round(st.median(r["vol"] for r in rs), 3), "dev_passers": len(passers),
+                  "passer_annual_median_dev": round(st.median(r["annual"] for r in passers), 3),
+                  "passer_annual_median_hold": round(st.median(r["hold_annual"] for r in passers if r["hold_annual"] is not None), 3),
+                  "passer_sharpe_median_dev": round(st.median(r["sharpe"] for r in passers), 2),
+                  "passer_sharpe_median_hold": round(st.median(r["hold_sharpe"] for r in passers if r["hold_sharpe"] is not None), 2),
+                  "passers_with_holdout": sum(r["hold_annual"] is not None for r in passers),
+                  "passers_holdout_pass": len(both), "any_run_holdout_pass": len(anyboth),
+                  "retune_share": round(sum(rt) / len(rt), 3) if rt else None, "retune_n": len(rt), "lines": lines_s}
+    # veto-year pass share among dev passers
+    vp = []
+    for r in passers:
+        if r["veto"]:
+            whole = [v for v in r["veto"]]
+            vp.append(all(v["mdd"] is not None and v["mdd"] <= D15 for v in whole) and st.median(v["annual"] for v in whole) >= T20)
+    summary[g]["veto_pass_share_passers"] = (round(sum(vp) / len(vp), 3) if vp else None, len(vp))
+    pk = [r["peak_ratio"] / r["vol"] for r in rs if r["peak_ratio"]]
+    summary[g]["peak_over_vol_median"] = round(st.median(pk), 1) if pk else None
+    for r in rs:
+        x = np.asarray(r["r"]); x = (x - x.mean()) / x.std()
+        phi = float(x[1:] @ x[:-1] / (x @ x)); e = x[1:] - phi * x[:-1]; pool.append(e / e.std())
+b = np.polyfit(allx, ally, 1)
+summary["pooled"] = {"slope": round(float(b[0]), 2), "intercept": round(float(b[1]), 2), "r": round(float(np.corrcoef(allx, ally)[0, 1]), 2),
+                     "within_slope": round(float(np.polyfit(wx, wy, 1)[0]), 2), "within_r": round(float(np.corrcoef(wx, wy)[0, 1]), 2), "n": len(allx)}
+pool = np.concatenate(pool)
+np.save(f"{W}/data/pool.npy", pool)
+summary["pool"] = {"n": int(len(pool)), "sha256": hashlib.sha256(pool.tobytes()).hexdigest(), "kurtosis": round(float((pool ** 4).mean()), 2)}
+json.dump(summary, open(f"{W}/data/step0.json", "w"), indent=1)
+import pickle; pickle.dump(out, open(f"{W}/data/runs.pkl", "wb"))
+print(json.dumps(summary, indent=1))
+```
+
+### measure_dsr.py
+
+```python
+"""Step 0, part 2: deflated-Sharpe quantities of each generation, the product's functions on the clones' data."""
+import json, math, pickle, re, statistics as st, sys
+from datetime import datetime, timezone
+import numpy as np
+from report import measures, correlation
+
+W = sys.argv[1]
+runs = pickle.load(open(f"{W}/data/runs.pkl", "rb"))
+ns = lambda s: int(datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp() * 1e9)
+res = {}
+for g, gen in runs.items():
+    lines = {l["line_id"]: l for l in json.load(open(f"{W}/data/{g}-lines.json"))["rows"]}
+    counted = json.load(open(f"{W}/data/{g}-counted.json"))["rows"]
+    judg = json.load(open(f"{W}/data/{g}-judgments.json"))["rows"]
+    lo = min(ns(l["dev_start"] + "T00:00:00") for l in lines.values()); hi = max(ns(l["dev_end"] + "T00:00:00") for l in lines.values())
+    allp = [c for c in counted if c.get("status") != "invalid" and ns(c["trade_start"]) < hi and ns(c["trade_end"]) > lo]
+    sweeps = sum(int(m.group(1)) for j in judg if j["kind"] == "search_exposure" for m in [re.match(r"Evaluated variants: (\d+)", j["body"])] if m)
+    rs = [r for l in gen.values() for r in l["runs"]]
+    research = len(rs)
+    # per-trial dict series by day index (all generations' series are UTC daily; key by position from each run's own start)
+    trial_rows = {t["trial_id"]: t for t in json.load(open(f"{W}/data/{g}-trials.json"))["rows"]}
+    rets = {}
+    for r in json.load(open(f"{W}/data/{g}-returns.json"))["rows"]:
+        rets.setdefault(int(r["trial_id"]), {})[int(r["ts_event_ns"])] = float(r["native_return"])
+    series = []
+    daily = []
+    for r in rs:
+        t = trial_rows[r["trial_id"]]; a, b = ns(t["trade_start"]), ns(t["trade_end"])
+        s = {k: v for k, v in rets[r["trial_id"]].items() if a <= k < b}
+        sh = measures.sharpe_365([s[k] for k in sorted(s)])
+        if sh is not None:
+            series.append(s); daily.append(sh / math.sqrt(365))
+    msc = correlation.mean_squared_correlation(series)
+    eff = correlation.effective_trials(msc, research)
+    V = st.variance(daily)
+    n_hi = len(allp) + sweeps
+    passers = [r for r in rs if r["annual"] >= 0.2 and r["mdd"] is not None and r["mdd"] <= 0.15]
+    d_lo = [measures.deflated_sharpe(r["r"], eff, V) for r in passers]
+    d_hi = [measures.deflated_sharpe(r["r"], n_hi, V) for r in passers]
+    d_lo = [x for x in d_lo if x is not None]; d_hi = [x for x in d_hi if x is not None]
+    res[g] = {"research_trials": research, "all_purpose_trials": len(allp), "sweep_variants": sweeps, "trials_with_sweeps": n_hi,
+              "r_sweep": n_hi / research, "mean_squared_correlation": msc, "effective_trials": eff, "daily_sharpe_variance": V,
+              "passer_dsr_eff_median": st.median(d_lo), "passer_dsr_eff_max": max(d_lo), "passer_dsr_eff_ge_0.5": sum(x >= 0.5 for x in d_lo),
+              "passer_dsr_eff_ge_0.95": sum(x >= 0.95 for x in d_lo),
+              "passer_dsr_sweeps_median": st.median(d_hi), "passer_dsr_sweeps_max": max(d_hi), "passers": len(passers)}
+json.dump(res, open(f"{W}/data/step0_dsr.json", "w"), indent=1)
+print(json.dumps(res, indent=1))
+```
+
+### exp3arm.py
+
+```python
+"""Three-arm closing-rule experiment: A0 (current), A1 (current + development deflated-Sharpe gate), A2 (institutional:
+runs scaled to a drawdown budget, deflated-Sharpe selection, no return target).
+Preregistration: docs/plans/dsr-closing-gate-experiment-20261219.zh.md (sections 2-6 are the specification).
+
+Usage (repository root, uv run --frozen python exp3arm.py CMD W):
+  prepare W   fixed quantities from step 0 (W/data/step0.json, step0_dsr.json, runs.pkl, pool.npy) -> W/fixed.json
+  smoke W     one generation per type: product readings agree, scaling keeps Sharpe, timing
+  fit W       8,000 Sobol vectors (FIT_VECTORS), two seeds, groups 1-6 -> W/fit.json
+  compare W   calibrated population, 45 cells, sensitivity populations -> W/compare.json
+"""
+import json, math, pickle, statistics as st, sys, time
+from multiprocessing import Pool
+import numpy as np
+from report import measures, correlation
+
+W = sys.argv[2] if len(sys.argv) > 2 else "."
+WORKERS = 2
+FIT_VECTORS = int(sys.argv[3]) if len(sys.argv) > 3 else 8000
+FIT_LINES = 360            # per vector and seed (120 generations, 60 of each type)
+SEED_FIT, SEED_FIT2, SEED_POP, SEED_CELL = 20261219, 20261220, 20261221, 20261222
+T_ANNUAL, T_DD, BUDGET, CAP = 0.20, 0.15, 0.15, 3.0   # CAP: engine/order_rules.py ENTRY_EQUITY_MULTIPLE
+HOLD = 730
+DELTA = 0.02
+NAMES = ("pi0", "S", "tau", "pf", "a", "kappa", "d", "me")
+LOWER = np.array([0.0, 0.5, 0.05, 0.0, 0.0, 0.05, 0.0, -1.0])
+UPPER = np.array([0.5, 3.0, 1.0, 1.0, 2.0, 1.0, 1.0, 0.2])
+A1 = [("A1", e, th) for e in ("effective_trials", "trials_with_sweeps") for th in (0.5, 0.9, 0.95)]
+A2 = [("A2", td, th) for td in (None, 0.5, 0.95) for th in (0.5, 0.95)]
+ARMS = [("A0",)] + A1 + A2
+CELLS = [(s, d, v) for s in (0.0, 1.0, 1.5, 2.0, 2.5) for d in (0.3, 0.6, 1.0) for v in (0.15, 0.20, 0.25)]
+CELL_LINES = 20000
+POP_MIN_LINES = 40000
+
+
+# ---------------------------------------------------------------- Sobol (Joe & Kuo direction numbers, 8 dimensions)
+
+JOE_KUO = [(1, 0, [1]), (2, 1, [1, 3]), (3, 1, [1, 3, 1]), (3, 2, [1, 1, 1]), (4, 1, [1, 1, 3, 3]),
+           (4, 4, [1, 3, 5, 13]), (5, 2, [1, 1, 5, 5, 17])]
+
+
+def sobol(n, dims=8, bits=32):
+    """The first n points of the unscrambled Sobol sequence, the all-zero first point skipped."""
+    v = np.zeros((dims, bits + 1), dtype=np.uint64)
+    v[0, 1:] = [1 << (bits - i) for i in range(1, bits + 1)]
+    for d in range(1, dims):
+        s, a, m = JOE_KUO[d - 1]
+        for i in range(1, s + 1):
+            v[d, i] = m[i - 1] << (bits - i)
+        for i in range(s + 1, bits + 1):
+            x = int(v[d, i - s]) ^ (int(v[d, i - s]) >> s)
+            for k in range(1, s):
+                x ^= ((a >> (s - 1 - k)) & 1) * int(v[d, i - k])
+            v[d, i] = x
+    out = np.zeros((n + 1, dims))
+    x = np.zeros(dims, dtype=np.uint64)
+    for i in range(1, n + 1):
+        c = ((~(i - 1)) & i).bit_length()   # 1-based position of the rightmost zero bit of i - 1
+        x ^= v[:, c]
+        out[i] = x / 2.0 ** bits
+    return out[1:]
+
+
+# ---------------------------------------------------------------- fixed quantities (step 0)
+
+def prepare():
+    s0 = json.load(open(f"{W}/data/step0.json")); sd = json.load(open(f"{W}/data/step0_dsr.json"))
+    runs = pickle.load(open(f"{W}/data/runs.pkl", "rb"))
+    fixed = {}
+    for g in ("v04", "v05"):
+        lines = []
+        for l in runs[g].values():
+            pr = [r["peak_ratio"] / r["vol"] for r in l["runs"] if r["peak_ratio"]]
+            info = s0[g]["lines"][l["name"]]
+            lines.append({"n": info["runs"], "D": int(info["dev_days"]), "Y": info["veto_years"], "c": info["mean_pair_corr"],
+                          "peak_c": float(st.median(pr)), "peak_sd": float(np.std(np.log(pr), ddof=1))})
+        # cross-line correlation c_X that makes the generation's mean squared correlation the measured one
+        pairs = sum(l["n"] * (l["n"] - 1) / 2 for l in lines)
+        within = sum(l["n"] * (l["n"] - 1) / 2 * l["c"] ** 2 for l in lines)
+        total = sum(l["n"] for l in lines); allpairs = total * (total - 1) / 2
+        cx2 = (sd[g]["mean_squared_correlation"] * allpairs - within) / (allpairs - pairs)
+        fixed[g] = {"lines": lines, "sigma": s0[g]["dev_vol_median"], "retune": s0[g]["retune_share"],
+                    "cX": math.sqrt(max(cx2, 0.0)), "r_sweep": sd[g]["r_sweep"], "dsr": sd[g]}
+    fixed["veto_pass_share"] = ((s0["v04"]["veto_pass_share_passers"][0] * s0["v04"]["veto_pass_share_passers"][1]
+                                 + s0["v05"]["veto_pass_share_passers"][0] * s0["v05"]["veto_pass_share_passers"][1])
+                                / (s0["v04"]["veto_pass_share_passers"][1] + s0["v05"]["veto_pass_share_passers"][1]))
+    json.dump(fixed, open(f"{W}/fixed.json", "w"), indent=1)
+    print(json.dumps(fixed, indent=1))
+
+
+FIXED = None
+POOL = None
+
+
+def load():
+    global FIXED, POOL
+    if FIXED is None:
+        FIXED = json.load(open(f"{W}/fixed.json"))
+        POOL = np.load(f"{W}/data/pool.npy")
+
+
+# ---------------------------------------------------------------- simulation of one batch of generations of one type
+
+def log_equity(r):
+    return np.cumsum(np.log1p(np.maximum(r, -0.999)), axis=-1)
+
+
+def annual(r):
+    return np.expm1(log_equity(r)[..., -1] * 365 / r.shape[-1])
+
+
+def max_dd(r):
+    le = log_equity(r)
+    peak = np.maximum.accumulate(np.maximum(le, 0.0), axis=-1)
+    return 1 - np.exp((le - peak).min(axis=-1))
+
+
+def sharpe(r):
+    s = r.std(axis=-1, ddof=1)
+    return np.where(s > 0, r.mean(axis=-1) / np.where(s > 0, s, 1) * math.sqrt(365), 0.0)
+
+
+def worst_year(r):
+    n = r.shape[-1] // 365
+    if n < 2:
+        return annual(r)
+    return np.min(np.stack([annual(r[..., 365 * i:365 * (i + 1)]) for i in range(n)]), axis=0)
+
+
+def simulate(gtype, P, rng, climb="gap", sigma=None, edge=None):
+    """G generations of type gtype. P: dict of per-generation parameter arrays (G,). edge: per-generation line cap s
+    (cells; None = drawn from U(0, S) with noise probability pi0). Returns per-slot dicts of per-run arrays (G, n)."""
+    fx = FIXED[gtype]
+    G = len(P["tau"])
+    sig = np.full(G, fx["sigma"]) if sigma is None else np.full(G, sigma)
+    span = max(l["D"] + 365 * l["Y"] for l in fx["lines"]) + HOLD
+    common = POOL[rng.integers(0, len(POOL), (G, span))]
+    cX = fx["cX"]
+    slots = []
+    for l in fx["lines"]:
+        n, D, Y, c = l["n"], l["D"], l["Y"], l["c"]
+        local = POOL[rng.integers(0, len(POOL), (G, span))]
+        if edge is None:
+            noise = rng.random(G) < P["pi0"]
+            cap = np.where(noise, 0.0, rng.random(G) * P["S"])
+        else:
+            cap = np.full(G, edge)
+        start = span - HOLD - D - 365 * Y
+        base = math.sqrt(cX) * common[:, start:] + math.sqrt(max(c - cX, 0.0)) * local[:, start:]
+        theta = np.zeros((G, n)); out = {k: np.zeros((G, n)) for k in (
+            "dev_sharpe", "dev_annual", "dev_mdd", "ho_annual", "ho_sharpe", "ho_mdd", "f", "dev_mdd_s", "ho_mdd_s",
+            "veto_sharpe", "gap")}
+        veto_a0 = np.ones((G, n), bool); veto_s = np.ones((G, n), bool)
+        dev_series = np.zeros((G, n, D)); ho_series = np.zeros((G, n, HOLD))
+        best = np.zeros(G, int); best_score = np.full(G, np.inf)
+        peak = np.asarray(l["peak_c"]) * sig[:, None] * np.exp(l["peak_sd"] * rng.standard_normal((G, n)))
+        for k in range(n):
+            if k == 0:
+                th = rng.random(G) * cap
+            else:
+                rule = rng.random(G) < (1 - fx["retune"])
+                stepped = np.clip(theta[np.arange(G), best] + P["tau"] * rng.standard_normal(G), 0.0, cap)
+                th = np.where(rule, stepped, theta[np.arange(G), best])
+            theta[:, k] = th
+            idio = POOL[rng.integers(0, len(POOL), (G, base.shape[1]))]
+            eps = base + math.sqrt(1 - c) * idio
+            vol = (sig / math.sqrt(365))[:, None]
+            oos = (P["d"] * th + P["me"])[:, None] * (sig / 365)[:, None]
+            r_all = oos + vol * eps
+            dv = slice(365 * Y, 365 * Y + D)
+            fitted = rng.random(G) < P["pf"]
+            mask = rng.random((G, D)) < P["kappa"][:, None]
+            fit = np.where(fitted, P["a"], 0.0)[:, None] * (sig / 365)[:, None] * mask / P["kappa"][:, None]
+            dev = (th[:, None] * (sig / 365)[:, None]) + vol * eps[:, dv] + fit
+            ho = r_all[:, 365 * Y + D:]
+            dev_series[:, k] = dev; ho_series[:, k] = ho
+            out["dev_sharpe"][:, k] = sharpe(dev); out["dev_annual"][:, k] = annual(dev); out["dev_mdd"][:, k] = dd = max_dd(dev)
+            out["ho_annual"][:, k] = annual(ho); out["ho_sharpe"][:, k] = sharpe(ho); out["ho_mdd"][:, k] = max_dd(ho)
+            f = np.minimum(BUDGET / np.maximum(dd, 1e-9), CAP / peak[:, k])
+            out["f"][:, k] = f
+            out["dev_mdd_s"][:, k] = max_dd(dev * f[:, None]); out["ho_mdd_s"][:, k] = max_dd(ho * f[:, None])
+            if Y:
+                years = [r_all[:, 365 * y:365 * (y + 1)] for y in range(Y)]
+                ann = np.stack([annual(y) for y in years]); mdd = np.stack([max_dd(y) for y in years])
+                mdd_s = np.stack([max_dd(y * f[:, None]) for y in years])
+                veto_a0[:, k] = (mdd <= T_DD).all(0) & (np.median(ann, 0) >= T_ANNUAL)
+                out["veto_sharpe"][:, k] = sharpe(r_all[:, :365 * Y])
+                veto_s[:, k] = (mdd_s <= BUDGET).all(0) & (out["veto_sharpe"][:, k] >= 0)
+            gap = np.maximum(0, T_ANNUAL - worst_year(dev)) + np.maximum(0, dd - T_DD)
+            out["gap"][:, k] = gap
+            score = gap if climb == "gap" else -out["dev_sharpe"][:, k]
+            better = score <= best_score
+            best = np.where(better, k, best); best_score = np.where(better, score, best_score)
+        out.update(theta=theta, oos=P["d"][:, None] * theta + P["me"][:, None], noise=(cap == 0), veto_a0=veto_a0,
+                   veto_s=veto_s, dev_series=dev_series, ho_series=ho_series, D=D, Y=Y, n=n,
+                   start=span - HOLD - D)
+        slots.append(out)
+    return slots
+
+
+# ---------------------------------------------------------------- product readings
+
+def generation_testing(gtype, slots, g):
+    """multiple_testing of generation g, the product's functions: research_trials, effective_trials,
+    trials_with_sweeps, daily_sharpe_variance."""
+    series, daily = [], []
+    for sl in slots:
+        for k in range(sl["n"]):
+            r = sl["dev_series"][g, k]
+            series.append(dict(zip(range(sl["start"], sl["start"] + sl["D"]), r.tolist())))
+            sh = measures.sharpe_365(r.tolist())
+            if sh is not None:
+                daily.append(sh / math.sqrt(365))
+    research = sum(sl["n"] for sl in slots)
+    msc = correlation.mean_squared_correlation(series)
+    return {"research_trials": research, "mean_squared_correlation": msc,
+            "effective_trials": correlation.effective_trials(msc, research),
+            "trials_with_sweeps": research * FIXED[gtype]["r_sweep"],
+            "daily_sharpe_variance": st.variance(daily)}
+
+
+def sr0(trials, variance):
+    """Per-day SR0 of deflated_sharpe_of: a run whose per-day Sharpe is below it has a deflated Sharpe below 0.5."""
+    if trials is None or trials <= 1:
+        return 0.0
+    nd = st.NormalDist()
+    return max(0.0, math.sqrt(variance) * ((1 - measures.EULER_GAMMA) * nd.inv_cdf(1 - 1 / trials)
+                                           + measures.EULER_GAMMA * nd.inv_cdf(1 - 1 / (trials * math.e))))
+
+
+def dsr(series, trials, variance, floor):
+    """The product's deflated Sharpe, called only when the run's per-day Sharpe reaches SR0 (exact for bars >= 0.5)."""
+    s = np.std(series, ddof=1)
+    if s == 0 or series.mean() / s < floor:
+        return 0.0
+    v = measures.deflated_sharpe(series.tolist(), trials, variance)
+    return -1.0 if v is None else v
+
+
+# ---------------------------------------------------------------- arms
+
+def decisions(gtype, slots, climb_label="gap"):
+    """Recommended run index per arm, line and generation: dict arm -> list over slots of (G,) int arrays (-1 none)."""
+    G = slots[0]["theta"].shape[0]
+    rec = {arm: [np.full(G, -1) for _ in slots] for arm in ARMS}
+    for g in range(G):
+        lazy = {}
+        def testing():
+            # the generation's multiple_testing, read only when a run reaches a development deflated-Sharpe check
+            if not lazy:
+                lazy["mt"] = mt = generation_testing(gtype, slots, g)
+                lazy["floors"] = {e: sr0(mt[e], mt["daily_sharpe_variance"]) for e in ("effective_trials", "trials_with_sweeps")}
+            return lazy["mt"], lazy["floors"]
+        for j, sl in enumerate(slots):
+            n = sl["n"]
+            dev_ok = (sl["dev_annual"][g] >= T_ANNUAL) & (sl["dev_mdd"][g] <= T_DD)
+            ho_ok = (sl["ho_annual"][g] >= T_ANNUAL) & (sl["ho_mdd"][g] <= T_DD)
+            a0 = dev_ok & ho_ok & sl["veto_a0"][g]
+            idx = np.flatnonzero(a0)
+            rec[("A0",)][j][g] = idx[-1] if len(idx) else -1
+            cache = {}
+            def dev_dsr(k, e):
+                if (k, e) not in cache:
+                    mt, floors = testing()
+                    cache[(k, e)] = dsr(sl["dev_series"][g, k], mt[e], mt["daily_sharpe_variance"], floors[e])
+                return cache[(k, e)]
+            for arm in A1:
+                _, e, th = arm
+                pick = -1
+                for k in idx[::-1]:
+                    if dev_dsr(k, e) >= th:
+                        pick = k; break
+                rec[arm][j][g] = pick
+            # A2: holdout deflated Sharpe at the participant count, variance of participants' per-day holdout Sharpe
+            ho = sl["ho_series"][g]
+            hs = ho.mean(1) / ho.std(1, ddof=1)
+            Vh = float(np.var(hs, ddof=1))
+            fh = sr0(n, Vh)
+            base = sl["veto_s"][g] & (sl["ho_mdd_s"][g] <= BUDGET)
+            hcache = {}
+            for arm in A2:
+                _, td, th = arm
+                pick = -1
+                for k in np.flatnonzero(base)[::-1]:
+                    if k not in hcache:
+                        hcache[k] = dsr(ho[k], n, Vh, fh)
+                    if hcache[k] < th:
+                        continue
+                    if td is not None and dev_dsr(k, "effective_trials") < td:
+                        continue
+                    pick = k; break
+                rec[arm][j][g] = pick
+    return rec
+
+
+def score(slots, rec_slots, hurdle=0.5):
+    """Per generation sums of U and P, and per line counts, for one arm."""
+    G = slots[0]["theta"].shape[0]
+    U = np.zeros(G); Pv = np.zeros(G); R = np.zeros(G); noise_rec = np.zeros(G); noise_n = np.zeros(G); bad = np.zeros(G)
+    for sl, rec in zip(slots, rec_slots):
+        has = rec >= 0
+        o = np.where(has, sl["oos"][np.arange(G), np.maximum(rec, 0)], 0.0)
+        U += np.where(has, o - hurdle, 0.0); Pv += has & (o >= 1.0); R += has
+        noise_rec += has & sl["noise"]; noise_n += sl["noise"]; bad += has & (o <= 0)
+    return {"U": U, "P": Pv, "R": R, "noise_rec": noise_rec, "noise_n": noise_n, "bad": bad}
+
+
+# ---------------------------------------------------------------- calibration groups
+
+def vector_params(x, G):
+    return {k: np.full(G, v) for k, v in zip(NAMES, x)}
+
+
+def fit_metrics(sims):
+    """Groups 1-4 and 6 over a vector's lines (sims: list of slot lists), and A0-without-veto readings for section 4.4."""
+    dev_pass = ho_pass = runs = 0
+    pa_dev, pa_ho, xs, ys, wx, wy, pct, above, veto = [], [], [], [], [], [], [], [], []
+    U = R = noise_rec = noise_n = bad = 0.0
+    lines = 0
+    for slots in sims:
+        G = slots[0]["theta"].shape[0]
+        for sl in slots:
+            dp = (sl["dev_annual"] >= T_ANNUAL) & (sl["dev_mdd"] <= T_DD)
+            hp = (sl["ho_annual"] >= T_ANNUAL) & (sl["ho_mdd"] <= T_DD)
+            runs += dp.size; dev_pass += dp.sum(); ho_pass += (dp & hp).sum()
+            pa_dev += sl["dev_annual"][dp].tolist(); pa_ho += sl["ho_annual"][dp].tolist()
+            xs += sl["dev_sharpe"].ravel().tolist(); ys += sl["ho_sharpe"].ravel().tolist()
+            wx += (sl["dev_sharpe"] - sl["dev_sharpe"].mean(1, keepdims=True)).ravel().tolist()
+            wy += (sl["ho_sharpe"] - sl["ho_sharpe"].mean(1, keepdims=True)).ravel().tolist()
+            b = sl["dev_sharpe"].argmax(1)
+            hb = sl["ho_sharpe"][np.arange(G), b]
+            pct += ((sl["ho_sharpe"] < hb[:, None]).mean(1)).tolist()
+            above += (hb > np.median(sl["ho_sharpe"], 1)).tolist()
+            if sl["Y"]:
+                veto += sl["veto_a0"][dp].tolist()
+            a0 = dp & hp
+            last = np.where(a0.any(1), sl["n"] - 1 - np.argmax(a0[:, ::-1], 1), -1)
+            has = last >= 0
+            o = np.where(has, sl["oos"][np.arange(G), np.maximum(last, 0)], 0)
+            U += np.where(has, o - 0.5, 0).sum(); R += has.sum(); noise_rec += (has & sl["noise"]).sum()
+            noise_n += sl["noise"].sum(); bad += (has & (o <= 0)).sum(); lines += G
+    slope, icpt = np.polyfit(xs, ys, 1)
+    return {"dev_pass_share": dev_pass / runs, "ho_pass_given_dev": ho_pass / max(dev_pass, 1),
+            "dev_annual_median": float(np.median(pa_dev)) if pa_dev else None,
+            "ho_annual_median": float(np.median(pa_ho)) if pa_ho else None,
+            "slope": float(slope), "intercept": float(icpt), "within_slope": float(np.polyfit(wx, wy, 1)[0]),
+            "best_pct_median": float(np.median(pct)), "best_above_median": float(np.mean(above)),
+            "veto_pass_share": float(np.mean(veto)) if veto else None,
+            "a0_rec_rate": R / lines, "a0_noise_rec": noise_rec / max(noise_n, 1), "a0_bad_share": bad / max(R, 1),
+            "a0_U": U / lines}
+
+
+def groups_1_4(m):
+    return (0.39 <= m["dev_pass_share"] <= 0.59 and m["ho_pass_given_dev"] <= 0.021
+            and m["dev_annual_median"] is not None and 0.25 <= m["dev_annual_median"] <= 0.40
+            and -0.08 <= m["ho_annual_median"] <= 0.05
+            and 0.15 <= m["slope"] <= 0.45 and -0.8 <= m["intercept"] <= -0.15 and 0.25 <= m["within_slope"] <= 0.55
+            and 0.45 <= m["best_pct_median"] <= 0.85 and 0.40 <= m["best_above_median"] <= 0.65)
+
+
+def group_6(m):
+    y = FIXED["veto_pass_share"]
+    return m["veto_pass_share"] is not None and y - 0.10 <= m["veto_pass_share"] <= y + 0.10
+
+
+def group_5(sims_by_type):
+    """Per generation type: medians of the generations' msc, variance and effective trials within 0.67-1.5x of the
+    measured; dev passers' deflated Sharpe medians at both ends within +-0.15 (strict end below 0.05 when x < 0.01)."""
+    got = {}
+    for gtype, sims in sims_by_type.items():
+        x = FIXED[gtype]["dsr"]
+        msc, V, eff, lo, hi = [], [], [], [], []
+        for slots in sims:
+            for g in range(slots[0]["theta"].shape[0]):
+                mt = generation_testing(gtype, slots, g)
+                msc.append(mt["mean_squared_correlation"]); V.append(mt["daily_sharpe_variance"]); eff.append(mt["effective_trials"])
+                for sl in slots:
+                    for k in np.flatnonzero((sl["dev_annual"][g] >= T_ANNUAL) & (sl["dev_mdd"][g] <= T_DD)):
+                        a = measures.deflated_sharpe(sl["dev_series"][g, k].tolist(), mt["effective_trials"], mt["daily_sharpe_variance"])
+                        b = measures.deflated_sharpe(sl["dev_series"][g, k].tolist(), mt["trials_with_sweeps"], mt["daily_sharpe_variance"])
+                        if a is not None: lo.append(a)
+                        if b is not None: hi.append(b)
+        r = {"msc": float(np.median(msc)), "V": float(np.median(V)), "eff": float(np.median(eff)),
+             "dsr_eff": float(np.median(lo)) if lo else None, "dsr_sweeps": float(np.median(hi)) if hi else None}
+        ok = all(0.67 * x[k2] <= r[k1] <= 1.5 * x[k2] for k1, k2 in (("msc", "mean_squared_correlation"),
+                                                                     ("V", "daily_sharpe_variance"), ("eff", "effective_trials")))
+        ok &= r["dsr_eff"] is not None and abs(r["dsr_eff"] - x["passer_dsr_eff_median"]) <= 0.15
+        xs = x["passer_dsr_sweeps_median"]
+        ok &= r["dsr_sweeps"] is not None and (r["dsr_sweeps"] < 0.05 if xs < 0.01 else abs(r["dsr_sweeps"] - xs) <= 0.15)
+        r["ok"] = bool(ok); got[gtype] = r
+    return got
+
+
+def fit_one(args):
+    v, x = args
+    load()
+    res = {"v": v, "x": x.tolist()}
+    for label, seed in (("s1", SEED_FIT), ("s2", SEED_FIT2)):
+        rng = np.random.default_rng(np.random.SeedSequence([seed, v]))
+        G = FIT_LINES // 6
+        sims = {t: [simulate(t, vector_params(x, G), rng)] for t in ("v04", "v05")}
+        m = fit_metrics(sims["v04"] + sims["v05"])
+        m["g14"] = bool(groups_1_4(m)); m["g6"] = bool(group_6(m))
+        if m["g14"] and m["g6"]:
+            m["g5"] = group_5(sims)
+        res[label] = m
+        if not m["g14"]:
+            break   # a vector fails on seed 1 before seed 2 is read; the accepted sets need both seeds
+    return res
+
+
+def fit():
+    load()
+    X = LOWER + sobol(FIT_VECTORS) * (UPPER - LOWER)
+    t = time.time(); out = []
+    with Pool(WORKERS) as p:
+        for i, r in enumerate(p.imap_unordered(fit_one, list(enumerate(X)), chunksize=4)):
+            out.append(r)
+            if i % 200 == 0:
+                print(i, round(time.time() - t), flush=True)
+                json.dump(out, open(f"{W}/fit.json", "w"))
+    json.dump(out, open(f"{W}/fit.json", "w"))
+
+
+def accepted(fitres, with56):
+    keep = []
+    for r in fitres:
+        ok = all(s in r and r[s]["g14"] for s in ("s1", "s2"))
+        if with56:
+            ok = ok and all(r[s]["g6"] and r[s].get("g5") and all(g["ok"] for g in r[s]["g5"].values()) for s in ("s1", "s2"))
+        if ok:
+            keep.append(r)
+    return keep
+
+
+def reproduction(fitres):
+    """Section 4.4 on the groups 1-4 accepted set."""
+    acc = accepted(fitres, False)
+    X = np.array([r["x"] for r in acc]) if acc else np.zeros((0, 8))
+    round4 = {"pi0": (0, 0.30), "S": (1.05, 1.85), "d": (0.37, 0.58), "me": (-0.52, -0.28), "a": (0.55, 1.08)}
+    ranges = {}
+    overlap = True
+    for k, (lo, hi) in round4.items():
+        i = NAMES.index(k)
+        q = (float(np.quantile(X[:, i], 0.1)), float(np.quantile(X[:, i], 0.9))) if len(acc) else (None, None)
+        ranges[k] = q
+        overlap &= len(acc) > 0 and q[0] <= hi and q[1] >= lo
+    med = lambda key: float(np.median([r["s1"][key] for r in acc])) if acc else None
+    maxoos = [r["x"][NAMES.index("d")] * r["x"][NAMES.index("S")] + r["x"][NAMES.index("me")] for r in acc]
+    checks = {"parameter_overlap": bool(overlap), "rec_rate": med("a0_rec_rate"), "noise_rec": med("a0_noise_rec"),
+              "bad_share": med("a0_bad_share"), "U": med("a0_U"),
+              "share_max_oos_below_0.5": float(np.mean([m < 0.5 for m in maxoos])) if acc else None, "accepted": len(acc),
+              "ranges_10_90": ranges}
+    ok = (overlap and acc and 0.02 <= checks["rec_rate"] <= 0.08 and checks["noise_rec"] <= 0.005
+          and 0.10 <= checks["bad_share"] <= 0.35 and -0.04 <= checks["U"] <= 0
+          and checks["share_max_oos_below_0.5"] >= 0.90 and len(acc) >= 50)
+    checks["pass"] = bool(ok)
+    return checks
+
+
+# ---------------------------------------------------------------- comparison
+
+def compare_job(job):
+    """One batch: (label, gtype, params dict of arrays, seed tuple, sigma, edge, climb). Returns per-arm generation sums."""
+    label, gtype, P, seed, sigma, edge, climb = job
+    load()
+    rng = np.random.default_rng(np.random.SeedSequence(list(seed)))
+    slots = simulate(gtype, P, rng, climb=climb, sigma=sigma, edge=edge)
+    rec = decisions(gtype, slots)
+    out = {"label": label, "arms": {}}
+    for arm in ARMS:
+        s = score(slots, rec[arm])
+        out["arms"][json.dumps(arm)] = {k: v.tolist() for k, v in s.items()}
+        out["arms"][json.dumps(arm)]["U3"] = score(slots, rec[arm], 0.3)["U"].tolist()
+        out["arms"][json.dumps(arm)]["U8"] = score(slots, rec[arm], 0.8)["U"].tolist()
+        # arms that differ from A0 on a line
+        out["arms"][json.dumps(arm)]["differs"] = sum((rec[arm][j] != rec[("A0",)][j]).astype(int) for j in range(len(slots))).tolist()
+    f = np.concatenate([sl["f"].ravel() for sl in slots])
+    out["f"] = [float(np.median(f)), float(np.mean(f >= 0.999 * f.max()))]
+    return out
+
+
+def jobs_for_population(acc, label, seed_base, edge_kind=None):
+    per = max(360, math.ceil(POP_MIN_LINES / max(len(acc), 1) / 6) * 6)
+    G = per // 6
+    jobs = []
+    for v, r in enumerate(acc):
+        x = np.array(r["x"])
+        for t in ("v04", "v05"):
+            Ge = max(1, math.ceil(G * 0.1)) if edge_kind else 0
+            P = vector_params(x, G - Ge)   # a sensitivity population: 10% of the generations replaced by edge lines
+            jobs.append((label, t, P, (seed_base, v, 0 if t == "v04" else 1), None, None, "gap"))
+            if edge_kind:
+                s, d, sigma = edge_kind
+                Pe = vector_params(x, Ge); Pe["d"] = np.full(Ge, d)
+                jobs.append((label + "_edge", t, Pe, (seed_base, v, 10 + (0 if t == "v04" else 1)), sigma, s, "gap"))
+    return jobs
+
+
+def jobs_for_cell(acc, i, cell):
+    s, d, sigma = cell
+    rng = np.random.default_rng(SEED_CELL + 1_000_000 * i)
+    G = CELL_LINES // 6
+    jobs = []
+    B = 100
+    for b0 in range(0, G, B):
+        Gb = min(B, G - b0)
+        for t in ("v04", "v05"):
+            pick = rng.integers(0, len(acc), Gb)
+            X = np.array([acc[p]["x"] for p in pick])
+            P = {k: X[:, NAMES.index(k)].copy() for k in NAMES}
+            P["d"] = np.full(Gb, d)
+            jobs.append((f"cell{i}", t, P, (SEED_CELL + 1_000_000 * i, b0, 0 if t == "v04" else 1), sigma, s, "gap"))
+    return jobs
+
+
+def compare():
+    load()
+    fitres = json.load(open(f"{W}/fit.json"))
+    acc = accepted(fitres, True)
+    jobs = jobs_for_population(acc, "pop", SEED_POP)
+    jobs += jobs_for_population(acc, "sensA", SEED_POP + 7, (1.5, 0.6, None))
+    jobs += jobs_for_population(acc, "sensB", SEED_POP + 8, (1.5, 1.0, 0.25))
+    per = max(360, math.ceil(POP_MIN_LINES / max(len(acc), 1) / 6) * 6)
+    jobs += [(lbl, t, P, seed, sg, e, "sharpe") for (lbl, t, P, seed, sg, e, c) in jobs_for_population(acc, "popSharpeClimb", SEED_POP)]
+    for i, cell in enumerate(CELLS):
+        jobs += jobs_for_cell(acc, i, cell)
+    t = time.time(); results = []
+    with Pool(WORKERS) as p:
+        for i, r in enumerate(p.imap_unordered(compare_job, jobs)):
+            results.append(r)
+            if i % 50 == 0:
+                print(i, len(jobs), round(time.time() - t), flush=True)
+    pickle.dump(results, open(f"{W}/compare.pkl", "wb"))
+
+
+# ---------------------------------------------------------------- judging (section 3)
+
+def interval(dsum_by_gen, lines_per_gen=3):
+    """Mean per line of a paired difference and its 95% half-width, clustered by generation."""
+    d = np.asarray(dsum_by_gen, float)
+    m = d.mean() / lines_per_gen
+    hw = 1.96 * d.std(ddof=1) / math.sqrt(len(d)) / lines_per_gen
+    return m, hw
+
+
+def collect(results, label):
+    by = {}
+    for r in results:
+        if r["label"] != label:
+            continue
+        for arm, s in r["arms"].items():
+            a = by.setdefault(arm, {k: [] for k in s})
+            for k, v in s.items():
+                a[k] += v
+    return by
+
+
+def merged(results, label):
+    a, b = collect(results, label), collect(results, label + "_edge")
+    return {arm: {k: a[arm][k] + b.get(arm, {}).get(k, []) for k in a[arm]} for arm in a}
+
+
+def judge(results, population="pop"):
+    pop = merged(results, population)
+    cells = {i: collect(results, f"cell{i}") for i in range(len(CELLS))}
+    a0 = json.dumps(["A0"])
+    verdicts = {}
+    for arm in ARMS[1:]:
+        key = json.dumps(list(arm))
+        rows = {}
+        def diff(blk, k):
+            return np.asarray(blk[key][k]) - np.asarray(blk[a0][k])
+        mu, hu = interval(diff(pop, "U")); mp, hp = interval(diff(pop, "P"))
+        identical = int(np.sum(pop[key]["differs"])) == 0
+        rows["pop"] = {"dU": mu, "hwU": hu, "dP": mp, "hwP": hp, "identical": identical}
+        clauses = []   # (name, satisfied, half-width)
+        if not identical:
+            clauses.append(("pop_U_strict", mu - hu > 0, hu))
+            clauses.append(("pop_P", mp >= 0 and mp - hp >= -DELTA, hp))
+        cell_rows = []
+        for i, blk in cells.items():
+            cu, chu = interval(diff(blk, "U")); cp, chp = interval(diff(blk, "P"))
+            cell_rows.append({"cell": CELLS[i], "dU": cu, "hwU": chu, "dP": cp, "hwP": chp,
+                              "differs": int(np.sum(blk[key]["differs"]))})
+            if identical:
+                clauses.append((f"cell{i}_P", cp >= 0 and cp - chp >= -DELTA, chp))
+            else:
+                clauses.append((f"cell{i}_U", cu - chu >= -DELTA, chu))
+                clauses.append((f"cell{i}_P", cp - chp >= -DELTA, chp))
+        if identical:
+            ok_strict = any(c["differs"] > 0 and c["dU"] - c["hwU"] > 0 for c in cell_rows)
+            clauses.append(("exception_cell_U_strict", ok_strict, 0.0))
+        failed = [c for c in clauses if not c[1]]
+        verdict = "pass" if not failed else ("inconclusive" if all(c[2] > DELTA for c in failed) else "fail")
+        verdicts[key] = {"verdict": verdict, "failed": [(c[0], round(c[2], 4)) for c in failed], "pop": rows["pop"],
+                         "cells": cell_rows}
+    return verdicts
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1]
+    if cmd == "prepare":
+        prepare()
+    elif cmd == "smoke":
+        load()
+        rng = np.random.default_rng(1)
+        x = (LOWER + UPPER) / 2
+        t = time.time()
+        sims = simulate("v05", vector_params(x, 10), rng)
+        t_sim = time.time() - t
+        t = time.time(); rec = decisions("v05", sims); t_dec = time.time() - t
+        sl = sims[0]
+        r = sl["dev_series"][0, 0]
+        own = measures.sharpe_365(r.tolist()) / math.sqrt(365)
+        print("sharpe agrees", abs(own - r.mean() / r.std(ddof=1)) < 1e-12,
+              "scaled sharpe equal", abs(measures.sharpe_365((2.3 * r).tolist()) - measures.sharpe_365(r.tolist())) < 1e-9)
+        mt = generation_testing("v05", sims, 0)
+        print("testing", mt)
+        print("dsr(own floor path) == product", dsr(r, mt["effective_trials"], mt["daily_sharpe_variance"], -1e9),
+              measures.deflated_sharpe(r.tolist(), mt["effective_trials"], mt["daily_sharpe_variance"]))
+        print("seconds: simulate 10 v05 generations", round(t_sim, 2), "decisions", round(t_dec, 2))
+        print("sobol first 3 (dims 1-3)", sobol(3)[:, :3].tolist())
+    elif cmd == "fit":
+        fit()
+    elif cmd == "reproduce":
+        load()
+        fr = json.load(open(f"{W}/fit.json"))
+        rep = reproduction(fr)
+        rep["accepted_with_groups_5_6"] = len(accepted(fr, True))
+        print(json.dumps(rep, indent=1))
+        json.dump(rep, open(f"{W}/reproduction.json", "w"), indent=1)
+    elif cmd == "compare":
+        compare()
+    elif cmd == "judge":
+        res = pickle.load(open(f"{W}/compare.pkl", "rb"))
+        v = judge(res)
+        json.dump(v, open(f"{W}/verdicts.json", "w"), indent=1, default=float)
+        for k, r in v.items():
+            print(k, r["verdict"], r["pop"], r["failed"][:6])
+```
