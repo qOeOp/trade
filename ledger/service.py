@@ -336,6 +336,22 @@ def write_controllers(controllers: Path, service_root: Path, backup_root: Path, 
         PAPER, PAPER, service_root, kind="isolated", backup_root=backup_root / PAPER, holds="paper").as_json())
 
 
+def apart(service_root: Path, **directories: Path | None) -> None:
+    """USAGE_ERROR unless each service file directory given (`--readers`, `--controllers`, `--researchers`) is neither
+    the service directory, whose service.json it would replace, nor the same as or inside another."""
+    named: dict[Path, str] = {}
+    for name, directory in directories.items():
+        if directory is None:
+            continue
+        option, resolved = f"--{name}", Path(directory).absolute().resolve()
+        if resolved == Path(service_root).absolute().resolve():
+            raise refuse("USAGE_ERROR", f"{option} names the service directory: its service.json is not replaced")
+        for other, given in named.items():  # whoever mounts the outer one would read the inner one's accounts
+            if other == resolved or other in resolved.parents or resolved in other.parents:
+                raise refuse("USAGE_ERROR", f"{given} and {option} name the same directory or one inside the other")
+        named[resolved] = option
+
+
 def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
           port: int = PORT, binary: str | None = None, kind: str | None = "active", log=None,
           readers: Path | None = None, say: Callable[[str], None] = first_run.log,
@@ -346,17 +362,7 @@ def start(service_root: Path, data_dir: Path, backup_root: Path, credentials: Pa
     research writer's (write_researchers)."""
     service_root, data_dir = Path(service_root).absolute(), Path(data_dir).absolute()
     backup_root = Path(backup_root).absolute()
-    named: dict[Path, str] = {}
-    for option, directory in (("--readers", readers), ("--controllers", controllers), ("--researchers", researchers)):
-        if directory is None:
-            continue
-        resolved = Path(directory).absolute().resolve()
-        if resolved == service_root.resolve():
-            raise refuse("USAGE_ERROR", f"{option} names the service directory: its service.json is not replaced")
-        for other, given in named.items():  # whoever mounts the outer one would read the inner one's accounts
-            if other == resolved or other in resolved.parents or resolved in other.parents:
-                raise refuse("USAGE_ERROR", f"{given} and {option} name the same directory or one inside the other")
-        named[resolved] = option
+    apart(service_root, readers=readers, controllers=controllers, researchers=researchers)
     if controllers is not None and kind is None:
         raise refuse("USAGE_ERROR", "--controllers needs a writable service, which holds the Paper database")
     if researchers is not None and kind is None:
