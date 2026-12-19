@@ -85,7 +85,7 @@ def validate_lifecycle(body: Mapping, market_day: str, files: Mapping[str, bytes
     if not isinstance(episodes, list) or not episodes:
         raise _invalid("the manifest lists no episodes")
     grouped: dict[str, list[dict]] = {}
-    ended: set[str] = set()
+    claimed: set[str] = set()  # an instrument ID names one episode of one symbol
     for episode in episodes:
         if not isinstance(episode, Mapping) or set(episode) != set(EPISODE_FIELDS):
             raise _invalid(f"an episode does not hold exactly {', '.join(EPISODE_FIELDS)}")
@@ -100,8 +100,9 @@ def validate_lifecycle(body: Mapping, market_day: str, files: Mapping[str, bytes
             if (not isinstance(source, str) or PurePosixPath(source).is_absolute()
                     or ".." in PurePosixPath(source).parts or source not in files):
                 raise _invalid(f"{symbol}: source {source!r} is not a relative path held by the bundle")
-        if instrument_id in ended:
-            raise _invalid(f"{instrument_id} terminated and cannot be reused by a later episode")
+        if instrument_id in claimed:
+            raise _invalid(f"{instrument_id} is claimed by another episode")
+        claimed.add(instrument_id)
         previous = grouped.get(symbol, [])
         if previous and (previous[-1]["instrument_id"] == instrument_id or start == previous[-1]["start_ns"]
                          or (ended_at := termination(previous[-1])) is None or start < ended_at):
@@ -119,8 +120,6 @@ def validate_lifecycle(body: Mapping, market_day: str, files: Mapping[str, bytes
             if terminated is None and (event["type"] == "InstrumentClose" or built.action.name == "CLOSE"):
                 terminated = built.ts_event
         _require_close_status(episode, symbol)
-        if terminated is not None:
-            ended.add(instrument_id)
         grouped.setdefault(symbol, []).append({key: episode[key] for key in EPISODE_FIELDS})
     return grouped
 

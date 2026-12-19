@@ -93,6 +93,12 @@ class Daily(unittest.TestCase):
         self.assertIsNone(self.day())  # done for the day: not compared again
         self.assertEqual(len(self.calls), 2)
 
+    def test_a_start_without_a_replayed_equity_change_leaves_the_combined_replay_and_difference_unknown(self):
+        unreplayed = measures(equity=("5", "0"))
+        unreplayed["equity_change"] |= {"replay": None, "difference": None}
+        self.assertEqual(daily.combine([measures(equity=("1", "2")), unreplayed])["equity_change"],
+                         {"run": "6", "replay": None, "difference": None})
+
     def test_the_record_is_replaced_durably(self):
         record = daily.compare_run(self.root, {}, self.pack.run_id, clock.day_ns(date.fromisoformat(TODAY)), self.root / "out")
         assert_durable_replace(self, self.root / "runs" / self.pack.run_id / daily.RECORD,

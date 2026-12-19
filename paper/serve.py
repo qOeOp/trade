@@ -572,8 +572,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body of at most 64 KiB")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 found = STREAM.fullmatch(urlsplit(self.path).path)
-                if self.path == f"{PREFIX}/runs" and isinstance(body, dict):
-                    self.json(200, daemon.start(body))
+                if self.path == f"{PREFIX}/runs":  # a body that is no object names no candidate
+                    self.json(200, daemon.start(body if isinstance(body, dict) else {}))
                 elif found and found[2] == "stop":
                     self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":
