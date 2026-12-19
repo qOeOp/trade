@@ -3,10 +3,11 @@
 A judgment is the Agent's text (recommendation, priority, interpretation or search exposure; the
 judgment.kind ENUM) on a research line, based on an exact ledger commit, about named candidates, trials or
 research registrations. It cites records and never copies their facts; it is appended, and a
-newer judgment of the same kind on the same line supersedes it at most once. A search_exposure body
-starts with `Evaluated variants: K`, the variants it assessed without a replay, which the line's
-multiple-testing reading adds to its trial count (report.status.sweeps). The review cadence is
-the product's (registration.REVIEW_EVERY), never a judgment.
+newer judgment of the same kind on the same line supersedes it at most once. A search_exposure judgment
+stores `variants`, the variants it assessed without a replay, which the line's multiple-testing reading
+adds to its trial count (report.status.sweeps); a priority judgment recording a decision made for the
+user stores `decision` (approach_change or line_decision). Code stores the body and never reads it. The
+review cadence is the product's (registration.REVIEW_EVERY), never a judgment.
 """
 
 from __future__ import annotations
@@ -19,12 +20,10 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-VARIANTS_LINE = re.compile(r"Evaluated variants: (0|[1-9][0-9]*)")
-# A priority body opening with one of these records a decision made for the user (research-round feedback.md,
-# research-start): readers match them exactly, so `judgment add` refuses near misses.
-DECISION_OPENINGS = ("Change of approach.", "Line decision.")
-# On a priority's first line a decision named anywhere else (`Next priority (change of approach): ...`) is one too.
-DECISION_NAMED = re.compile(r"\b(?:" + "|".join(re.escape(o.rstrip(".").casefold()) for o in DECISION_OPENINGS) + r")\b")
+DECISIONS = ("approach_change", "line_decision")  # the judgment.decision ENUM, on priority judgments only
+# A priority's first line naming a decision (`Change of approach.`, `Next priority (line decision): ...`), or another
+# kind's opening with one, is refused without --decision: readers read judgment.decision, never the prose.
+DECISION_NAMED = re.compile(r"\b(?:change of approach|line decision)\b")
 CANDIDATE_ROLES = ("recommended", "parent", "control")  # with `about`, the judgment_subject.role ENUM
 TARGETS = ("candidate", "trial_id", "registration_id")
 
@@ -82,25 +81,21 @@ def _check_subject(conn: db.LedgerConnection, subject: dict, line_id: int) -> tu
     return subject["role"], None, None, registration
 
 
-def declared_variants(body: str) -> int:
-    """K of a search_exposure body's first line `Evaluated variants: K`; refused without that line."""
-    found = VARIANTS_LINE.fullmatch(body.split("\n", 1)[0].rstrip("\r"))
-    if found is None:
-        raise refuse("SEARCH_EXPOSURE_VARIANTS_MISSING", "the body's first line is not `Evaluated variants: K`",
-                     expected="Evaluated variants: K")
-    return int(found.group(1))
-
-
-def check_decision_opening(kind: str, body: str) -> None:
-    """Refuse a first line that reads as a decision opening but is not one exactly on a priority judgment."""
-    first = body.split("\n", 1)[0]
-    near = " ".join(first.split()).casefold()
-    if (not any(near.startswith(opening.rstrip(".").casefold()) for opening in DECISION_OPENINGS)
-            and (kind != "priority" or DECISION_NAMED.search(near.replace("-", " ")) is None)):
-        return
-    if kind != "priority" or not first.startswith(DECISION_OPENINGS):
-        raise refuse("DECISION_OPENING_INVALID", f"{first[:60]!r} is no exact decision opening on a priority judgment",
-                     expected=" or ".join(f"`{opening}`" for opening in DECISION_OPENINGS) + " on kind priority")
+def check_typed(kind: str, body: str, variants: int | None, decision: str | None) -> None:
+    """Refuse a variants count off search_exposure or missing on it, and a decision off priority or one a
+    first line names without --decision (DECISION_NAMED)."""
+    if (kind == "search_exposure") != (variants is not None) or (
+            variants is not None and (isinstance(variants, bool) or not isinstance(variants, int) or variants < 0)):
+        raise refuse("SEARCH_EXPOSURE_VARIANTS_MISSING", f"variants {variants!r} on a {kind} judgment",
+                     expected="--variants K (K >= 0) on kind search_exposure only")
+    if decision is not None and (kind != "priority" or decision not in DECISIONS):
+        raise refuse("DECISION_OPENING_INVALID", f"decision {decision!r} on a {kind} judgment",
+                     expected=" or ".join(DECISIONS) + " on kind priority only")
+    first = " ".join(body.split("\n", 1)[0].split()).casefold().replace("-", " ")
+    if decision is None and (first.startswith(("change of approach", "line decision"))
+                             or kind == "priority" and DECISION_NAMED.search(first) is not None):
+        raise refuse("DECISION_OPENING_INVALID", f"{first[:60]!r} names a decision the judgment does not record",
+                     expected="--decision " + " | ".join(DECISIONS) + " on a priority, or a first line naming none")
 
 
 def _is_ancestor(conn: db.LedgerConnection, ancestor: str, descendant: str) -> bool:
@@ -109,13 +104,12 @@ def _is_ancestor(conn: db.LedgerConnection, ancestor: str, descendant: str) -> b
 
 
 def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on_commit: str, body: str,
-                 subjects: list[dict] | None = None, supersedes: int | None = None, op_id: str | None = None) -> dict:
+                 subjects: list[dict] | None = None, supersedes: int | None = None, op_id: str | None = None,
+                 variants: int | None = None, decision: str | None = None) -> dict:
     """Append one judgment and its subjects in one write; the same payload again is a replay."""
     if not body.strip():
         raise refuse("JUDGMENT_BODY_EMPTY", "the judgment body is empty or only blank space", missing=("body",))
-    if kind == "search_exposure":
-        declared_variants(body)
-    check_decision_opening(kind, body)
+    check_typed(kind, body, variants, decision)
     normalized = _subjects(subjects, kind)
     with db.connect(profile, "writer") as conn:
         try:
@@ -126,7 +120,7 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
         record = lines.read_line(conn, line)  # its name or its line_id
         line_id, name = record["line_id"], record["name"]
         payload = {"kind": kind, "line": name, "based_on_commit": commit, "body": body,
-                   "subjects": normalized, "supersedes": supersedes}
+                   "subjects": normalized, "supersedes": supersedes, "variants": variants, "decision": decision}
 
         def checked_subjects(c):
             if not _is_ancestor(c, commit, "HEAD"):
@@ -145,8 +139,9 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
                         or c.rows("SELECT 1 FROM judgment WHERE supersedes = %s", (supersedes,))):
                     raise refuse("SUPERSEDES_INVALID", f"judgment {supersedes} cannot be superseded by this one",
                                  missing=(str(supersedes),))
-            c.rows("INSERT INTO judgment (kind, line_id, based_on_commit, body, supersedes, op_id) "
-                   "VALUES (%s, %s, %s, %s, %s, %s)", (kind, line_id, commit, body, supersedes, op))
+            c.rows("INSERT INTO judgment (kind, line_id, based_on_commit, body, variants, decision, supersedes, op_id) "
+                   "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                   (kind, line_id, commit, body, variants, decision, supersedes, op))
             (judgment_id,), = c.rows("SELECT LAST_INSERT_ID()")
             if rows:
                 c.many("INSERT INTO judgment_subject (judgment_id, seq, role, source_sha256, trial_id, "
@@ -164,7 +159,8 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
                 {"registration_id": item["research_registration_id"]})} for item in stored]
             original = {"kind": row["kind"], "line": lines.read_line(c, row["line_id"])["name"],
                         "based_on_commit": row["based_on_commit"], "body": row["body"],
-                        "subjects": stored_subjects, "supersedes": row["supersedes"]}
+                        "subjects": stored_subjects, "supersedes": row["supersedes"],
+                        "variants": row["variants"], "decision": row["decision"]}
             if original != payload:
                 raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another judgment",
                              missing=(row["op_id"],))

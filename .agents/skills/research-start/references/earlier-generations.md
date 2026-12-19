@@ -9,7 +9,8 @@ never a record, figure or source of this ledger. Read no more than below, and re
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
   old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
-  its research registrations' bodies and the judgments (`judgment`) created before its first
+  its research registrations' bodies and the judgments (`judgment`; up to `v0.8` a body's first line holds
+  `Evaluated variants: K`, `Change of approach.` or `Line decision.`) created before its first
   `history` trial. Never its `line_close` summary (`line list --full`), history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
   What this session already saw counts as read (research-start's "Read the ledger first").
@@ -24,7 +25,7 @@ never a record, figure or source of this ledger. Read no more than below, and re
   with the same contracts and inputs, is decided. It is registered again only for a named reason
   since: a changed universe rule, a fixed replay defect its result depended on (`CHANGELOG.md`), or
   inputs or months newly available. A decided change excludes only itself, not its direction. A
-  re-test or fusion first records those earlier trials as a search_exposure judgment (`Evaluated variants:
+  re-test or fusion first records those earlier trials as a search_exposure judgment (`--variants
   K`, K those trials), so `research status` counts them.
 
 Before the line's first registration, write a priority judgment on it whose body begins `Earlier

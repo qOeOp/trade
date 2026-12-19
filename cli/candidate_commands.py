@@ -199,7 +199,8 @@ def judgment_add(args):
     except UnicodeDecodeError as exc:
         raise refuse("JUDGMENT_BODY_UNREADABLE", f"{args.body} is not UTF-8", missing=(args.body,)) from exc
     return judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
-                                  [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id)
+                                  [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id,
+                                  args.variants, args.decision)
 
 
 COMMANDS = [
@@ -277,7 +278,8 @@ COMMANDS = [
         "judgment_id, ledger_commit, replayed",
         "JUDGMENT_BODY_EMPTY (a blank body); LINE_UNKNOWN; COMMIT_NOT_ANCESTOR (--based-on is not an ancestor of the "
         "head); COMMIT_BEFORE_LINE; SUPERSEDES_INVALID (missing, another kind or line, or already superseded); "
-        "SEARCH_EXPOSURE_VARIANTS_MISSING (a search_exposure body whose first line is not `Evaluated variants: K`); "
+        "SEARCH_EXPOSURE_VARIANTS_MISSING (search_exposure without --variants, or --variants on another kind); "
+        "DECISION_OPENING_INVALID (--decision off a priority, or a first line naming a decision without it); "
         "SUBJECT_UNKNOWN, SUBJECT_ROLE_MISMATCH"), LEDGER,
          option("--kind", required=True, help="recommendation, priority, interpretation or search_exposure"),
          option("--line", required=True, help="research line name (its slug)"),
@@ -285,7 +287,11 @@ COMMANDS = [
          option("--body", required=True, help="UTF-8 text file of at most 65,535 bytes"),
          option("--subject", action="append", dest="subjects", default=[],
                 help=f"{SUBJECT_FORM} (repeatable; {SUBJECT_ROLES_HELP})"),
-         option("--supersedes", type=int, help="the judgment ID this one replaces"), OP_ID,
+         option("--supersedes", type=int, help="the judgment ID this one replaces"),
+         option("--variants", type=int, metavar="K",
+                help="search_exposure only (required there): variants assessed without a replay"),
+         option("--decision", choices=judgments.DECISIONS,
+                help="priority only: a decision made for the user (a change of approach, or of line)"), OP_ID,
          epilog="A judgment binds to a line, its subjects and the --based-on commit and is never edited. --supersedes "
                 "corrects the same conclusion; an independent conclusion is a new judgment, and both stay readable "
                 "(research state --history)."),

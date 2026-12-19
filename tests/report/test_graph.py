@@ -54,13 +54,11 @@ class ComparisonIntervalTests(unittest.TestCase):
 
 
 class DecisionEventTests(unittest.TestCase):
-    def test_only_a_priority_opening_exactly_with_a_decision_is_that_decision(self):
-        kinds = [graph._event_kind(kind, body) for kind, body in [
-            ("priority", "Change of approach. Chosen by the Agent."), ("priority", "Line decision. Delegated."),
-            ("priority", "Next: widen the stop."), ("priority", " Change of approach."), ("priority", "change of approach."),
-            ("interpretation", "Line decision."), ("search_exposure", "Evaluated variants: 3")]]
-        self.assertEqual(kinds, ["approach_change", "line_decision", "priority", "priority", "priority",
-                                 "interpretation", "other"])
+    def test_a_stored_decision_is_the_event_kind(self):
+        kinds = [graph._event_kind(kind, decision) for kind, decision in [
+            ("priority", "approach_change"), ("priority", "line_decision"), ("priority", None),
+            ("interpretation", None), ("search_exposure", None)]]
+        self.assertEqual(kinds, ["approach_change", "line_decision", "priority", "interpretation", "other"])
 
 
 class RecommendationHoldTests(unittest.TestCase):

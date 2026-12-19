@@ -13,7 +13,6 @@ import dataclasses
 import multiprocessing
 
 from ledger import db, lines, sealed_runs
-from ledger.judgments import DECISION_OPENINGS
 from ledger.trials import RUN_PURPOSES
 from ledger import targets as line_targets
 from shared.errors import Refusal
@@ -29,18 +28,11 @@ MEASURE_KEYS = {"annual_return": "annual_return", "mark_max_drawdown": "max_draw
                 "plan_win_rate": "plan_win_rate"}
 EVENT_KINDS = {"recommendation": "recommendation", "priority": "priority", "interpretation": "interpretation",
                "search_exposure": "other"}
-# A priority judgment recording a decision made for the user opens with one of these exactly (`judgment add` refuses
-# any other near miss); its event takes the kind beside it, so a reader never parses the judgment's prose.
-DECISION_KINDS = dict(zip(DECISION_OPENINGS, ("approach_change", "line_decision"), strict=True))
 
 
-def _event_kind(kind: str, body: str) -> str:
-    """A judgment's event kind: a priority opening with a decision opening is that decision."""
-    if kind == "priority":
-        found = next((event for opening, event in DECISION_KINDS.items() if body.startswith(opening)), None)
-        if found:
-            return found
-    return EVENT_KINDS.get(kind, "other")
+def _event_kind(kind: str, decision: str | None) -> str:
+    """A judgment's event kind: a priority recording a decision made for the user is that decision."""
+    return decision or EVENT_KINDS.get(kind, "other")
 
 
 def _iso(value) -> str | None:
@@ -446,7 +438,8 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         records = precheck.review_records(conn)
         attempts = dict(conn.rows("SELECT trial_id, research_registration_id FROM trial WHERE research_registration_id "
                                   "IS NOT NULL"))
-        judged = conn.dicts("SELECT judgment_id, kind, body, created_at, supersedes FROM judgment WHERE line_id = %s "
+        judged = conn.dicts("SELECT judgment_id, kind, decision, body, created_at, supersedes FROM judgment "
+                            "WHERE line_id = %s "
                             "ORDER BY judgment_id", (record["line_id"],))
         subjects = status.line_subjects(conn, record["line_id"])
         replaced = {row["supersedes"] for row in judged if row["supersedes"] is not None}
@@ -578,7 +571,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
     for row in judged:
         recommended = next((f"{s['strategy_id']}@{s['revision']}" for s in subjects.get(row["judgment_id"], [])
                             if s["role"] == "recommended" and s["strategy_id"] is not None), None)
-        events.append({"at": _iso(row["created_at"]), "kind": _event_kind(row["kind"], row["body"]),
+        events.append({"at": _iso(row["created_at"]), "kind": _event_kind(row["kind"], row["decision"]),
                        "ref": f"judgment {row['judgment_id']}", "text": row["body"].split("\n", 1)[0][:300],
                        "recommends": recommended if recommended in keys else None})
     events.append({"at": _iso(record["created_at"]), "kind": "line_change", "ref": line,

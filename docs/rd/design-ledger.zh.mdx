@@ -159,8 +159,10 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 ### `judgment` [#def-table-judgment]
 
-Agent 判断：一条线上的推荐、优先级、解读或搜索暴露，基于一个确切的账本提交。判断是回放给不回来的决定，所以存，且只追加；更正取代同线同类的旧判断。
+Agent 判断：一条线上的推荐、优先级、解读或搜索暴露，基于一个确切的账本提交。判断是回放给不回来的决定，所以存，且只追加；更正取代同线同类的旧判断。代码只存正文、不读它；读者要的两项事实各存一列。
 
+- `variants`：搜索暴露判断离线评估过、没有登记回放的变体个数，只在 `search_exposure` 上有值且不小于零（CHECK）；多重检验把它加进试验数。缺了或给了别的种类，写入拒绝（`SEARCH_EXPOSURE_VARIANTS_MISSING`）。
+- `decision`：priority 判断记下的替你做的决定，`approach_change`（换思路）或 `line_decision`（换线），只在 `priority` 上（CHECK）；换思路计数和研究图的决定事件读它。给了别的种类，或 priority 首行点名了决定却没给它，写入拒绝（`DECISION_OPENING_INVALID`）。
 - 完成的研究试验没有解读时，下一次登记拒绝（`INTERPRETATION_REQUIRED`）。
 
 ### `judgment_subject` [#def-table-judgment_subject]
