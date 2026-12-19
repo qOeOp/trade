@@ -384,9 +384,8 @@ class Daemon:
     def seal_found(self) -> None:
         """Seal every end but a pause. An interruption continues the same unsealed run, or remains stopped.
 
-        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI
-        serializes resume/stop/seal and counts actual attempts, including failures before journalling.
-        """
+        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI serializes
+        resume/stop/seal and counts actual attempts, including failures before journalling."""
         if not self.active():
             return
         found = self.runs()
