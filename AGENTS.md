@@ -58,9 +58,10 @@ here.
 
 ## Where things go
 
-- Persistent research data: the Dolt ledger (with `dolt_backup` and DoltHub copies) and the market
-  directory (raw Binance data, rebuilt by its code). The ledger is public and holds only what a
-  replay cannot give back, each fact once, nothing derived or proof-only (receipts, hashes);
+- Persistent research data: the Dolt ledger (with `dolt_backup` and, once the user connects one, DoltHub
+  copies) and the market directory (raw Binance data, rebuilt by its code). Treat the ledger as public:
+  it is once it has a DoltHub copy, and one kept on the user's computer only can be published later with
+  its whole history. It holds only what a replay cannot give back, each fact once, nothing derived or proof-only (receipts, hashes);
   of a third-party video only its identity, hashes and quoted excerpts; `docs/rd/design-ledger.zh.mdx`
   lists the kinds. Everything else is a `/tmp` working copy.
 - Paper and Live execution records never reach the ledger, DoltHub or Git; nor do strategy bodies

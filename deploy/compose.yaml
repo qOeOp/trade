@@ -57,7 +57,8 @@ services:
     logging: *logging
 
   # The Dolt service of the research ledger. On first start it bootstraps from the DoltHub repository
-  # TRADE_RESEARCH_ORIGIN or the IDE's page names (an empty one starts a new ledger; later starts do not read it),
+  # TRADE_RESEARCH_ORIGIN or the IDE's page names (an empty one starts a new ledger; later starts do not read it), or
+  # with TRADE_RESEARCH_ORIGIN=local, or the page's choice, makes a new ledger kept on this computer only,
   # waiting on that page for what it lacks, so `up -d` waits until it is healthy before starting paper. The setup
   # port is reached by ide, and by mcp on research when it runs: like the page's Host check, that bounds a
   # mistake, not a caller set on misuse. Dolt's memory grows with what it serves,
