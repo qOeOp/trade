@@ -27,7 +27,7 @@ import textwrap
 
 from cli import (candidate_commands, ledger_commands, live_commands, market_commands, paper_commands,
                  replay_commands, research_commands)
-from cli.common import RUNNER_EPILOG, Parser, _print, refusal_json
+from cli.common import RUNNER_EPILOG, Parser, _print
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from shared.version import product_version
@@ -91,13 +91,13 @@ def main(argv: list[str] | None = None) -> int:
                                                   separated)
         result, code = _dispatch(args, runner_argv)
     except Refusal as exc:
-        shown = refusal_json(exc)
+        shown = exc.as_dict()
         if exc.code == "USAGE_ERROR" and exc.expected is None:  # the handler's own check; the parser's carries its own
             shown["expected"] = args.command_parser.usage_error(exc.message).expected
         _print(sys.stderr, shown)
         return 1
     except LiveRefusal as exc:
-        _print(sys.stderr, refusal_json(Refusal(exc.code, exc.message)))
+        _print(sys.stderr, Refusal(exc.code, exc.message).as_dict())
         return 1
     try:
         _print(sys.stdout, result)

@@ -36,6 +36,48 @@ def literal_codes(names: tuple[str, ...]) -> dict[str, list[str]]:
     return found
 
 
+def _given(call: ast.Call, position: int, parameter: str):
+    return call.args[position] if len(call.args) > position else next(
+        (keyword.value for keyword in call.keywords if keyword.arg == parameter), None)
+
+
+def refused_codes() -> set[str]:
+    """Every code a refuse(...) or Refusal(...) call in the packages can be given: a literal there, a literal given to
+    (or the default of) a parameter that reaches such a call, followed to a fixed point. A same-named string anywhere
+    else is no refusal (#3941)."""
+    trees = [ast.parse(path.read_text(encoding="utf-8")) for package in PACKAGES
+             for path in sorted((ROOT / package).glob("*.py"))]
+    functions = [node for tree in trees for node in ast.walk(tree)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    calls = [node for tree in trees for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    feeds, codes = {("refuse", 0, "code"), ("Refusal", 0, "code")}, set()  # (function, position, parameter)
+    while True:
+        before = (len(feeds), len(codes))
+        for call in calls:
+            for name, position, parameter in tuple(feeds):
+                given = _given(call, position, parameter) if _call_name(call) == name else None
+                if isinstance(given, ast.Constant) and isinstance(given.value, str):
+                    codes.add(given.value)
+        for function in functions:
+            positional = [*function.args.posonlyargs, *function.args.args]
+            params = [arg.arg for arg in positional]
+            defaults = dict(zip(params[len(params) - len(function.args.defaults):], function.args.defaults, strict=True))
+            for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
+                for name, position, parameter in tuple(feeds):
+                    given = _given(call, position, parameter) if _call_name(call) == name else None
+                    if isinstance(given, ast.Name) and given.id in params:
+                        feeds.add((function.name, params.index(given.id) - (params[:1] in (["self"], ["cls"])), given.id))
+                        default = defaults.get(given.id)
+                        codes.update([default.value] if isinstance(default, ast.Constant) else [])
+        if (len(feeds), len(codes)) == before:
+            return codes
+
+
+def _call_name(call: ast.Call) -> str | None:
+    return call.func.id if isinstance(call.func, ast.Name) else (
+        call.func.attr if isinstance(call.func, ast.Attribute) else None)
+
+
 def _refused_in_a_worker(code: str) -> None:
     raise refuse(code, "refused in a worker", missing=("x",), expected="y")
 
@@ -48,6 +90,10 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(code=code, sites=sites):
                 self.assertIn(code, CATALOGUE)
                 self.assertTrue(CATALOGUE[code] and all(action.strip() for action in CATALOGUE[code]))
+
+    def test_every_catalogued_code_is_one_a_package_refuses_with(self):
+        """The other way: an entry nothing refuses with is a repair no one prints (#5408, #3941, #5624)."""
+        self.assertEqual(sorted(set(CATALOGUE) - refused_codes()), [])
 
     def test_every_failure_reason_given_is_catalogued(self):
         codes = literal_codes(("reason",))

@@ -24,7 +24,7 @@ import zlib
 from research_graph import cli, serve
 from research_graph import product as graph_product
 from research_graph.hub import CACHED, Job, ViewKey
-from cli.common import _print, refusal_json
+from cli.common import _print
 from shared.errors import Refusal
 from tests.research_graph.test_research_graph import GRAPH
 from tests.helpers import refused
@@ -979,7 +979,7 @@ class ProductReadsTests(unittest.TestCase):
         self.assertGreater(graph_product.container_memory(cgroup)[0], 0)
 
     def test_a_read_the_kernel_kills_is_out_of_memory_a_refusal_keeps_its_code_and_any_other_failure_is_product_failed(self):
-        _print(printed := io.StringIO(), refusal_json(Refusal("LEDGER_UNAVAILABLE", "the ledger service is not answering")))
+        _print(printed := io.StringIO(), Refusal("LEDGER_UNAVAILABLE", "the ledger service is not answering").as_dict())
         (self.marks / "refusal").write_text(printed.getvalue())
         product = serve.Product(self.root, "copy")
         for what, code in (("killed", "OUT_OF_MEMORY"), ("refuse", "LEDGER_UNAVAILABLE"), ("crash", "PRODUCT_FAILED")):

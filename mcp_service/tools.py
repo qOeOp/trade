@@ -36,7 +36,7 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import Command, _count, refusal_json
+from cli.common import Command, _count
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -377,7 +377,7 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
         try:
             return _call(tool, arguments, workspace, service, Staging(Path(private)))
         except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
-            return refusal_json(refuse("TOOL_FAILED", f"{tool.name}: {failed}")), True
+            return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
 
 
 def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None,
@@ -385,20 +385,20 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
     try:
         line = argv(tool, arguments, service, workspace, staging)
     except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
-        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
-                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+        return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
     except jsonschema.ValidationError as invalid:
-        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
-                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+        return refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
+                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
     except Refusal as refusal:
-        return refusal_json(refusal), True
+        return refusal.as_dict(), True
     try:
         done = _run(command(line), staging.root if tool.writes else None)
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
-        return refusal_json(refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
-                                   expected=", ".join(tool.schema["properties"]) or "no arguments")), True
+        return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
+                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
     except Refusal as refusal:
-        return refusal_json(refusal), True
+        return refusal.as_dict(), True
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
             printed = json.loads(stream)
@@ -409,9 +409,9 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                 staging.copy_out(workspace)
             return _inline(tool.name, staging.rename(printed), workspace), error
         except Refusal as refusal:
-            return refusal_json(refusal), True
-    return refusal_json(refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
-                                              f"{done.stderr[-2000:]}")), True
+            return refusal.as_dict(), True
+    return refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
+                                 f"{done.stderr[-2000:]}").as_dict(), True
 
 
 def _run(argv: list[str], temporary: Path | None = None) -> subprocess.CompletedProcess[str]:
