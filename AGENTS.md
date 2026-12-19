@@ -43,8 +43,8 @@ Stop and ask, naming what is refused now and what the change allows, before:
 
 ## Changing the research process
 
-Every change is classed first by `docs/plans/research-change-classes-20261219.zh.md`, which also
-fixes each class's acceptance. Selection rules (its class S: closing and acceptance rules, data
+Every change is classed first by product-doctor's change classes
+(`.agents/skills/product-doctor/references/change-classes.md`), which also fix each class's acceptance. Selection rules (its class S: closing and acceptance rules, data
 partitions, statistics and stop rules a decision reads, skill rules and budgets that steer choice)
 change only after a preregistered, paired experiment beats the current process: objective, cells,
 pass rule and smallest detectable improvement fixed before the run; any simulation calibrated to

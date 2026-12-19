@@ -1,6 +1,6 @@
 # 研究流程变更的验收方法（2026-12-14）
 
-状态：现行方法，从 research-acceptance-without-user-targets-20261212 第 9A 节抽出。那份计划的机制部分已结束、不实现；本文只写它留下的比较方法。各轮实验的设计、校准数据与结果见[原计划第 9A 节](research-acceptance-without-user-targets-20261212.zh.md#9a-研究能力不下降强制执行前的验收门)。哪些改动要走这套方法，以 [`AGENTS.md`](../../AGENTS.md#changing-the-research-process) 和[改动分类](research-change-classes-20261219.zh.md)为准：只有 S 类（左右研究选择的规则）走本文；R 类按它要符合的规则验收，不用 U。通过规则只在本文写定。
+状态：现行方法，从 research-acceptance-without-user-targets-20261212 第 9A 节抽出。那份计划的机制部分已结束、不实现；本文只写它留下的比较方法。各轮实验的设计、校准数据与结果见[原计划第 9A 节](research-acceptance-without-user-targets-20261212.zh.md#9a-研究能力不下降强制执行前的验收门)。哪些改动要走这套方法，以 [`AGENTS.md`](../../AGENTS.md#changing-the-research-process) 和[改动分类](../../.agents/skills/product-doctor/references/change-classes.md)为准：只有 S 类（左右研究选择的规则）走本文；R 类按它要符合的规则验收，不用 U。通过规则只在本文写定。
 
 ## 方法所依据的所有者决定（原话）
 
