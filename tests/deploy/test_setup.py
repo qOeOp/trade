@@ -51,7 +51,7 @@ class Engine:
         if args[0] == "compose" and "config" in args:
             return "".join(f"{name} {self.hash}\n" for name in (*setup.FIRST, setup.MARKET_IMPORT))
         if args[0] == "compose" and "up" in args:
-            for name in args[args.index("1800") + 1:]:
+            for name in (arg for arg in args[args.index("up") + 1:] if not arg.startswith("-") and arg != "1800"):
                 self.containers[name] = {"state": "running", "env": str(self.env.resolve()), "hash": self.hash}
         if args[:2] == ("inspect", "--format"):
             return f"{self.health}\n"
@@ -65,6 +65,16 @@ class Stale(Engine):
         out = super().__call__(*args, check=check)
         if args[0] == "compose" and "up" in args:
             self.containers["paper"]["hash"] = "old"
+        return out
+
+
+class Missing(Engine):
+    """A definition whose hashes leave out mcp."""
+
+    def __call__(self, *args: str, check: bool = True) -> str:
+        out = super().__call__(*args, check=check)
+        if args[0] == "compose" and "config" in args:
+            return "".join(line for line in out.splitlines(keepends=True) if not line.startswith("mcp "))
         return out
 
 
@@ -104,6 +114,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(values["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
         for name in setup.DIRECTORIES:
             self.assertTrue((self.data / name).is_dir(), name)
+        self.assertIn("workspace", setup.DIRECTORIES, "mcp's, which dockerd would otherwise make as root")
         (up,) = self.ups()
         self.assertEqual(up[-len(setup.FIRST):], setup.FIRST)
         self.assertNotIn(setup.MARKET_IMPORT, up)
@@ -119,14 +130,29 @@ class SetupTests(unittest.TestCase):
         self.prepare()
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "https://doltremoteapi.dolthub.com/o/r")
 
-    def test_the_same_release_again_starts_what_stopped_and_moves_nothing_else(self):
+    def test_the_same_release_again_starts_what_stopped_even_the_ledger_and_while_paper_runs(self):
         self.prepare()
-        self.docker.containers["paper"]["state"] = "exited"
-        with patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
+        self.docker.containers["ledger"]["state"] = "exited"
+        with patch.object(setup, "Cutover") as cutover, \
+                patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
             code, state = self.prepare(task="t2")
         self.assertEqual((code, state["message"]), (0, "same"))
+        cutover.assert_not_called()
         self.assertEqual(len(self.ups()), 2)
+
+    def test_an_update_needs_the_ledger_running_to_compare_its_line(self):
+        self.prepare()
+        self.docker.containers["ledger"]["state"] = "exited"
+        _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual(state["code"], "LEDGER_STOPPED")
+
+    def test_a_first_install_that_failed_after_writing_its_release_is_resumed(self):
+        self.docker = Stale(self.env)
+        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
+        self.docker.__class__ = Engine
+        code, state = self.prepare(task="t2")
+        self.assertEqual((code, state["message"]), (0, "first"))
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
     def test_an_update_within_the_line_moves_every_service_and_market_import_once_it_exists(self):
         self.prepare()
@@ -137,7 +163,9 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.assess.return_value = ({}, "same")
             code, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(self.ups()[-1][-1], setup.MARKET_IMPORT)
+        waited, later = self.ups()[-2:]
+        self.assertNotIn(setup.MARKET_IMPORT, waited)
+        self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "its health may take hours: no wait")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
     def test_nothing_moves_backwards_or_across_a_line(self):
@@ -171,7 +199,7 @@ class SetupTests(unittest.TestCase):
     def test_a_move_waits_while_paper_or_a_replay_works(self):
         self.prepare()
         with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
-            _, state = self.prepare(task="t2")
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual(state["code"], "BUSY")
         self.assertEqual(len(self.ups()), 1)
 
@@ -187,6 +215,23 @@ class SetupTests(unittest.TestCase):
         code, state = self.prepare()
         self.assertEqual((code, state["code"]), (2, "SERVICES_FAILED"))
         self.assertFalse((self.data / "deploy" / "current").exists())
+
+    def test_a_service_the_definition_does_not_name_or_that_is_not_running_is_not_ready(self):
+        self.docker = Missing(self.env)
+        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
+        self.assertFalse((self.data / "deploy" / "current").exists())
+
+    def test_an_unreadable_release_still_says_why_in_its_task_file(self):
+        image = self.data.parent / f"broken-{self.id().rsplit('.', 1)[1]}"
+        image.mkdir()
+        self.addCleanup(lambda: [path.unlink() for path in image.iterdir()] and image.rmdir())
+        (image / setup.RELEASE).write_text("{}")
+        (image / "compose.yaml").write_text("services: {}\n")
+        with redirect_stdout(io.StringIO()):
+            code = setup.main(["prepare", "--data", str(self.data), "--task", "t1", "--release",
+                               str(image / setup.RELEASE), "--definition", str(image / "compose.yaml")], self.docker)
+        state = json.loads((self.data / "deploy" / "setup" / "t1.json").read_text())
+        self.assertEqual((code, state["state"], state["code"]), (2, "refused", "RELEASE_UNREADABLE"))
 
     def test_an_engine_the_images_are_not_built_for_is_refused(self):
         self.docker.architecture = "armv7l"

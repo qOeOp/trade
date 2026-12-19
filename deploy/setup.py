@@ -17,14 +17,18 @@ the definition are the ones the image was built with, and `deploy.update`'s rule
 - Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
 - A first install starts every service but market-import (§4.3: it has no range yet and would restart failing), with
   the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local, ledger/service.py LOCAL); an update moves those and
-  market-import when it exists.
+  market-import when it exists, without waiting on market-import's health (a long first round, or Binance refusing
+  this host, keeps it starting for hours). A first install that failed after writing its release is resumed.
+- The same release again only starts what stopped: nothing it runs changes, so nothing is checked for idleness.
 
 Each step is a line of JSON on stdout and the whole task's state in `$TRADE_DATA/deploy/setup/<task>.json`
 (`Progress`), which outlives the container, written whole each time: the entry container answers from it.
-`check` runs the checks and changes nothing. Standard library only, like the rest of deploy/.
+`check` runs the checks and changes nothing; it leaves out the ledger's own line, which needs the version's image
+pulled (deploy.update Cutover), so a move still checks it. Standard library only, like the rest of deploy/.
 """
 
 import argparse
+from contextlib import redirect_stdout
 from datetime import datetime, UTC
 import json
 import os
@@ -45,7 +49,8 @@ TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
 FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # market-import waits for a range (§4.3)
 MARKET_IMPORT = "market-import"
 PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
-DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp")  # README.md here
+# README.md here; mcp's workspace too (compose.yaml), which dockerd would otherwise make as root.
+DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace")
 WAIT_SECONDS = 1800
 
 
@@ -190,14 +195,19 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     running = manager(docker, env)
     before = installed(data)
     how = direction(before, release)
-    if before is None and running:
+    if before is None and running and not any((data / "deploy").glob(f"*/{RELEASE}")):
+        # Containers from this env file with no release written: not a first install of this code's that failed.
         raise Refused("NOT_MANAGED_HERE", f"{PROJECT} has containers but {data / 'deploy' / 'current'} names no release")
-    if how != "first":
+    if how == "update":
         idle(docker, running)
-        if running.get("ledger"):
+        if running.get("ledger", {}).get("state") not in (None, "running"):
+            raise Refused("LEDGER_STOPPED", "the ledger is not running, so its line cannot be compared with the "
+                                            "version's; prepare again to start it as it is, then update")
+        if running.get("ledger") and not check:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
-            _, placed = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"]).assess(
-                running, check)
+            with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
+                _, placed = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"]).assess(
+                    running)
             if placed == "cutover":
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
                                                 "moving to it is the user's to confirm in the IDE")
@@ -215,13 +225,17 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, values)
     base = [*compose(env, target / "compose.yaml"), *PROFILE]
-    names = [*FIRST, *([MARKET_IMPORT] if MARKET_IMPORT in running else [])]
+    later = [MARKET_IMPORT] if MARKET_IMPORT in running else []
+    names = [*FIRST, *later]
     progress.step("pull", services=names)
     docker(*base, "pull", "--quiet", *names)
     progress.step("start", services=names)
-    docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *names)
+    docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
+    if later:
+        docker(*base, "up", "-d", "--no-deps", *later)
     after, wanted = services(docker), hashes(docker, base)
-    stale = [name for name in names if after.get(name, {}).get("hash") != wanted.get(name)]
+    stale = [name for name in names if name not in wanted or after.get(name, {}).get("hash") != wanted[name]
+             or after[name]["state"] != "running"]
     if stale:
         raise Refused("SERVICES_FAILED", f"{', '.join(stale)} did not take the definition {target / 'compose.yaml'}")
     health = docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", LEDGER).strip()
@@ -247,7 +261,12 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     data = args.data.resolve()
     if not data.is_dir():
         raise SystemExit(f"{data} is not a directory")
-    release = release_of(args.release)
+    try:
+        release = release_of(args.release)
+    except Refused as refused:  # the entry container reads the file: it says why too
+        unreadable = Progress(data, args.task, args.action, "unknown")
+        unreadable.end("refused", refused.code, str(refused))
+        return 2
     progress = Progress(data, args.task, args.action, release["version"])
     progress.write()
     try:
