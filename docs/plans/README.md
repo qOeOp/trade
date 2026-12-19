@@ -91,6 +91,8 @@
 - [REVIEW_DUE 经济红队按规则 A 重跑（2026-12-19，不通过）](economic-red-team-review-due-rerun-20261219.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
 - [liq-funding-dislocation 复盘后的四个改进方向（2026-12-15，提案）](liq-funding-retro-improvements-20261215.zh.md)
+- [改动的分类与各类的验收（2026-12-19，决定记录）](research-change-classes-20261219.zh.md)
+- [人造行情错题本预检：只读测量（2026-12-19，测量记录）](scenario-library-preflight-measure-20261219.zh.md)
 - [提议新路线时排除未关闭路线的机制族（2026-12-19，不定）](new-starts-exclude-open-line-families-20261219.zh.md)
 - [紧缩夏普序列相关因子改用 Bartlett 权重（#5521，2026-12-19，不通过）](serial-factor-bartlett-experiment-20261219.zh.md)
 - [紧缩夏普序列相关因子只在 q ≤ 0 时改用 Bartlett 权重（#5521，2026-12-19，按补丁后的规则 A 通过）](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)
