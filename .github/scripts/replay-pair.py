@@ -7,8 +7,8 @@ resolves it (runtime/image.py resolve). A replay image is rebuilt only when a re
 inputs: the revision `main-built` names once those builds have published. `main` then holds that content when it
 moved to that build, or kept an index equal to it in all but the revision label (publish-platform-image.sh, #4582).
 
-So this first waits while a runtime-image push build of this commit or an ancestor still runs, or, when this commit
-changed a replay input, while its own build has yet to appear; then it reads `main-built` and `main`. Anything else
+So this first waits while a runtime-image push run of this commit or an ancestor can still publish a replay image,
+or, when this commit changed a replay input, while its own run has yet to appear; then it reads `main-built` and `main`. Anything else
 pairs with none: `main-built` names a revision with other replay inputs (a build failed, or a later one published),
 `main` holds another content, or the registry or the Actions API cannot be read in time. A service image without a
 pair runs no research from it, and nothing else it serves needs one, so no read failure here fails the build: a
@@ -18,6 +18,7 @@ Writes `replay=<image>@sha256:...` or an empty `replay=` to GITHUB_OUTPUT.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 import hashlib
 import importlib.util
 import json
@@ -43,6 +44,7 @@ WORKFLOW = "runtime-image.yml"
 READS = 5  # reads of a tag ghcr may serve late, 3 s apart
 WAIT = 35 * 60  # the longest wait for running runtime builds; the job's timeout is longer
 POLL = 30
+START = timedelta(minutes=15)  # a run GitHub created gets its first job well within this
 READ_ERRORS = (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError)
 
 
@@ -106,14 +108,41 @@ def same_inputs(base: str) -> bool:
     return not selector.differs(base, selector.replay_paths())
 
 
-def building(repository: str, head: str) -> bool:
-    """Whether a runtime-image push build of HEAD or an ancestor still runs, or HEAD changed a replay input and its
-    own build is not listed yet (GitHub creates the runs of one push a moment apart)."""
-    listed = subprocess.run(
-        ["gh", "api", f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch=main&per_page=100"],
-        check=True, capture_output=True, text=True).stdout
-    runs = json.loads(listed)["workflow_runs"]
-    if any(run["status"] != "completed" and ancestor(run["head_sha"], head) for run in runs):
+def api(path: str) -> dict:
+    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+
+
+def replaying(repository: str, run: dict, now: datetime) -> bool:
+    """Whether an unfinished runtime-image run can still move `main`: its `changes` job has yet to finish, or it
+    builds the replay image and has yet to publish it. A run that builds only the execution image cannot, nor one
+    that has no job START after GitHub created it: such a run never started (one stayed queued for weeks)."""
+    jobs = api(f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    if not jobs:
+        return now - datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) < START
+    named: dict[str, list[dict]] = {}
+    for job in jobs:  # a matrix job is named `replay-image (arm64, ...)`, a skipped one `replay-image`
+        named.setdefault(job["name"].split(" (", 1)[0], []).append(job)
+    def done(name: str) -> bool:
+        return bool(named.get(name)) and all(job["status"] == "completed" for job in named[name])
+    def passed(name: str) -> bool:
+        return done(name) and all(job["conclusion"] == "success" for job in named[name])
+    if not done("changes"):
+        return True
+    if not passed("changes"):
+        return False
+    if not done("replay-image"):
+        return True  # listed a moment after `changes` finished, or still building
+    return passed("replay-image") and not done("replay-manifest")
+
+
+def building(repository: str, head: str, now: datetime | None = None) -> bool:
+    """Whether a runtime-image push run of HEAD or an ancestor can still move `main`, or HEAD changed a replay input
+    and its own run is not listed yet (GitHub creates the runs of one push a moment apart)."""
+    now = now or datetime.now(UTC)
+    runs = api(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch=main&per_page=100")[
+        "workflow_runs"]
+    if any(run["status"] != "completed" and ancestor(run["head_sha"], head) and replaying(repository, run, now)
+           for run in runs):
         return True
     parent = git("rev-parse", "--verify", "--quiet", f"{head}^").stdout.strip()
     changed = not parent or not same_inputs(parent)

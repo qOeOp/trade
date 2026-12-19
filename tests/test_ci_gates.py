@@ -1,5 +1,6 @@
 """Exercise the actual path selector and gate commands at their failure boundaries."""
 
+import datetime
 import hashlib
 import importlib.util
 import itertools
@@ -594,16 +595,33 @@ class ReplayPairTests(unittest.TestCase):
         self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
         return self.git("rev-parse", "HEAD")
 
+    BUILDING = [("changes", "completed", "success"), ("replay-image (amd64, ubuntu-24.04)", "in_progress", None)]
+
     def runs(self, *listings):
-        """The fake gh answers each call with the next listing ((head, status) pairs; None fails the call)."""
+        """The fake gh answers each listing call with the next listing (None fails the call), and each jobs call with
+        that run's jobs in the last listing. A run is (head, status[, jobs[, minutes since GitHub created it]]); an
+        unfinished run is by default still building its replay image."""
+        for path in self.bin.glob("*"):
+            if path.name != "gh":
+                path.unlink()
+        now = datetime.datetime.now(datetime.UTC)
         for number, listing in enumerate(listings):
-            body = "" if listing is None else json.dumps(
-                {"workflow_runs": [{"head_sha": head, "status": status} for head, status in listing]})
-            (self.bin / f"runs-{number}").write_text(body)
+            found = []
+            for id_, (head, status, *rest) in enumerate(listing or []):
+                jobs = rest[0] if rest else self.BUILDING
+                created = (now - datetime.timedelta(minutes=rest[1] if len(rest) > 1 else 1)).isoformat()
+                found.append({"id": id_, "head_sha": head, "status": status, "created_at": created})
+                (self.bin / f"jobs-{number}-{id_}").write_text(json.dumps({"jobs": [
+                    {"name": name, "status": state, "conclusion": conclusion} for name, state, conclusion in jobs]}))
+            (self.bin / f"runs-{number}").write_text("" if listing is None else json.dumps({"workflow_runs": found}))
         (self.bin / "gh").write_text(textwrap.dedent(f"""\
             #!/usr/bin/env bash
             echo "$*" >> "{self.bin}/calls"
-            n=$(cat "{self.bin}/count" 2>/dev/null || echo 0); echo $((n + 1)) > "{self.bin}/count"
+            n=$(cat "{self.bin}/count" 2>/dev/null || echo 0)
+            case "$2" in
+              */jobs*) id="${{2%/jobs*}}"; cat "{self.bin}/jobs-$((n - 1))-${{id##*/}}"; exit;;
+            esac
+            echo $((n + 1)) > "{self.bin}/count"
             last=$(( {len(listings)} - 1 )); [ "$n" -gt "$last" ] && n=$last
             [ -s "{self.bin}/runs-$n" ] || exit 1
             cat "{self.bin}/runs-$n"
@@ -649,6 +667,33 @@ class ReplayPairTests(unittest.TestCase):
                                    "main": (self.digest("a"), self.built, "C")})
         self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
         self.assertEqual(self.sleeps, [self.pair.POLL])
+
+    def test_only_an_unfinished_run_that_can_still_publish_a_replay_image_is_waited_for(self):
+        old = (self.built, "queued", [], 60 * 24 * 12)  # created 12 days ago and never given a job
+        execution = (self.built, "in_progress", [("changes", "completed", "success"), ("replay-image", "completed", "skipped"),
+                                                 ("image (amd64, ubuntu-24.04)", "in_progress", None)])
+        failed = (self.built, "in_progress", [("changes", "completed", "success"),
+                                              ("replay-image (amd64, ubuntu-24.04)", "completed", "failure")])
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
+                                   "main": (self.digest("a"), self.built, "C")})
+        for case, run in {"never started": old, "builds only the execution image": execution,
+                          "its replay build failed": failed}.items():
+            self.runs([run])
+            self.sleeps.clear()
+            with self.subTest(case):
+                self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+                self.assertEqual(self.sleeps, [])
+        for case, jobs in {
+            "just created": [],
+            "selecting its builds": [("changes", "in_progress", None)],
+            "publishing": [("changes", "completed", "success"), ("replay-image (amd64, x)", "completed", "success"),
+                           ("replay-image (arm64, x)", "completed", "success")],
+        }.items():
+            self.runs([(self.built, "in_progress", jobs)], [(self.built, "completed")])
+            self.sleeps.clear()
+            with self.subTest(case):
+                self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+                self.assertEqual(self.sleeps, [self.pair.POLL])
 
     def test_main_kept_for_the_same_content_is_the_pair_and_another_content_is_none(self):
         # #4582: a build equal to `main` in all but its revision label leaves `main` at the earlier index.
