@@ -369,7 +369,7 @@ class InputTests(unittest.TestCase):
                 mock.patch("market.files.open_market"), mock.patch("market.instrument.terms", return_value={}), \
                 mock.patch.object(rerun, "archive_warmup", return_value={}), \
                 mock.patch.object(compare.run_journal, "published_settlements", return_value={}), \
-                mock.patch.object(entry, "replay_unrecorded", side_effect=replayed), \
+                mock.patch.object(entry, "replay_unrecorded", side_effect=unrecorded if stage else replayed), \
                 mock.patch("paper.runs.ledger_key", return_value="k"), \
                 mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
                 mock.patch("replay.seams.current") as docker:
@@ -380,7 +380,6 @@ class InputTests(unittest.TestCase):
                           mock.patch.dict(export.__dict__)):
                 cut.enter_context(patch)
             if stage:  # the stages themselves (replay.entry), not the whole unrecorded replay
-                cut.enter_context(mock.patch.object(entry, "replay_unrecorded", unrecorded))
                 cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
             profile = object()
             self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
