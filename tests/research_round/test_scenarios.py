@@ -102,6 +102,10 @@ class ScenarioTests(unittest.TestCase):
             summary = json.loads((self.handled_work / case["id"] / "run" / "reports" / "summary.json").read_text())
             self.assertEqual((summary["denied_orders"], summary["rejected_orders"]), (0, 0), case["id"])
 
+    def test_an_unknown_case_id_is_refused(self):
+        with self.assertRaises(SystemExit):
+            scenarios.cases(["gap-k2"])
+
     def test_every_case_names_its_origin_defect_generator_and_counted_codes(self):
         every = [json.loads(path.read_text()) for path in sorted(scenarios.CASES.glob("*.json"))]
         self.assertEqual(len({case["id"] for case in every}), len(every))

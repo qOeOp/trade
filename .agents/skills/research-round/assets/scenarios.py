@@ -228,7 +228,7 @@ def ns_ms(text: str) -> int | None:
 
 def facts(reports: Path) -> dict:
     """What the calm pass did: positions (instrument, side, opened, closed ms), reduce-only stops (instrument, type,
-    trigger, submitted, ended ms, status), the first entry fill (ms) and how many stops each position had."""
+    trigger, submitted, ended ms, status), and the first entry fill (ms)."""
     ends = {}
     with gzip.open(reports / "order_events.jsonl.gz", "rt") as f:
         for line in f:
@@ -245,14 +245,10 @@ def facts(reports: Path) -> dict:
             if row["is_reduce_only"] == "True" and row["trigger_price"]:
                 stops.append({"instrument": row["instrument_id"], "type": row["type"], "trigger": float(row["trigger_price"]),
                               "submitted": int(row["ts_init"]) // 10**6, "ended": min(at) if at else None,
-                              "status": row["status"], "position": row.get("position_id")})
+                              "status": row["status"]})
             elif row["is_reduce_only"] == "False" and float(row["filled_qty"] or 0) > 0:
                 fills += [ms for kind, ms in ends.get(row["client_order_id"], []) if kind == "OrderFilled"]
-    per_position = {}
-    for stop in stops:
-        per_position[stop["position"]] = per_position.get(stop["position"], 0) + 1
-    return {"positions": positions, "stops": stops, "first_fill": min(fills) if fills else None,
-            "replaced": any(count > 1 for count in per_position.values())}
+    return {"positions": positions, "stops": stops, "first_fill": min(fills) if fills else None}
 
 
 def holds(found: dict, condition: str) -> bool:
@@ -260,8 +256,6 @@ def holds(found: dict, condition: str) -> bool:
     stops, positions = found["stops"], found["positions"]
     if condition == "stops":
         return bool(stops)
-    if condition == "stop_limit":
-        return any(stop["type"] == "STOP_LIMIT" for stop in stops)
     if condition == "positions_together":
         return any(sum(1 for p in positions if p[2] <= at < (p[3] or 2**62)) >= 2 for _, _, at, _ in positions)
     if condition == "entries":
@@ -342,6 +336,9 @@ def status(case, result, found=None) -> tuple[str, str | None]:
 def cases(ids=None) -> list[dict]:
     """The cases with these ids, or every one not retired."""
     every = [json.loads(path.read_text()) for path in sorted(CASES.glob("*.json"))]
+    unknown = set(ids or ()) - {case["id"] for case in every}
+    if unknown:
+        raise SystemExit(f"no case has the id {', '.join(sorted(unknown))}")
     return [case for case in every if (case["id"] in ids if ids else not case.get("retired"))]
 
 
