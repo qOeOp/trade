@@ -5,8 +5,8 @@
 Every finding, authority recommendation and open evidence gap is a GitHub issue labelled
 `agent-finding`, in English (title and body; a user's decision is quoted as said). The issue is the
 only place a finding's state lives and its number is its id. Before opening one, search open and closed
-issues; observations with one
-cause and remedy are one issue. The repository is public: no credential, and no Live or remote
+issues and open pull requests, drafts included; observations with one
+cause and remedy are one issue, and different causes, minor ones aside, are different issues. The repository is public: no credential, and no Live or remote
 Paper record. A finding in `SECURITY.md`'s scope takes no issue: write it with its proof to one file under
 `~/.local/share/trade/security/` (mode 600, outside the repository and the evidence directory, which step 8 removes),
 never to Git, the ledger or DoltHub, and give the user its path to report as `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
