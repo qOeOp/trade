@@ -452,24 +452,22 @@ class Notices(unittest.TestCase):
         self.assertEqual(self.call.texts(), ["The market-import service reports unhealthy: an import is stopped or "
                                              "lagging, or its status is a day old."])
 
-    def test_the_routed_web_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
+    def test_the_paper_controller_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
         """#5530: the v0.8.0 cutover stopped the ledger, and the same tick sent the Paper controller's health as an
-        outage. A Web fact sent before the cutover stays sent, and one still failing after it is named."""
+        outage. The Live control does not read the ledger: its outage is still named, as is Paper's after the cutover."""
         paper = {**HEALTHY, "/api/paper/health": {"status": 503}}
         journal = self.state / "generation.json"
         for phase in ("archiving", "archived"):
             journal.write_text(json.dumps({"phase": phase}))
             self.tick(web=paper)
         self.assertEqual(self.call.texts(), [])
-        journal.write_text(json.dumps({"phase": "started"}))
-        self.tick(web=paper)
+        self.tick(web={**paper, "/api/live": {"status": 503}})
         self.assertEqual(len(self.call.texts()), 1)
-        self.assertIn("/api/paper/health", self.call.texts()[0])
-        journal.write_text(json.dumps({"phase": "archiving"}))
-        self.tick(web=paper)
+        self.assertIn("The Live control does not answer healthy", self.call.texts()[0])
         journal.write_text(json.dumps({"phase": "started"}))
         self.tick(web=paper)
-        self.assertEqual(len(self.call.texts()), 1, "what was sent stays sent through the archive steps")
+        self.assertEqual(len(self.call.texts()), 2)
+        self.assertIn("/api/paper/health", self.call.texts()[1])
 
     def test_an_unhealthy_out_of_memory_or_restarted_service_is_named_and_restarts_only_as_they_double(self):
         ledger, market = "trade-ide-ledger-1", "trade-ide-market-import-1"
