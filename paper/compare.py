@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
+import gzip
 import json
 import os
 from pathlib import Path
@@ -142,19 +143,34 @@ def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int
     return found, symbols
 
 
+TRAIL = ("activation_price", "trailing_offset", "trailing_offset_type")
+
+
+def trails(native: bytes | None) -> dict[str, dict]:
+    """By client order ID, the trailing terms (TRAIL) of each trailing stop in a sealed run's native order events
+    (engine.report.write_order_events, Nautilus to_dict); Paper's journal records none (#5512)."""
+    found: dict[str, dict] = {}
+    for line in gzip.decompress(native).splitlines() if native else ():
+        event = json.loads(line)
+        if event.get("type") == "OrderInitialized" and event.get("trailing_offset") is not None:
+            found[event["client_order_id"]] = {key: event.get(key) for key in TRAIL}
+    return found
+
+
 def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
-          held: int | None = None) -> dict:
+          held: int | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
     each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused.
-    `lines` is read a few times over, never held (#4783)."""
+    An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read a few times over, never held (#4783)."""
     starts, events, taken = [], [], {}
     for line in lines:
         kind = line["kind"]
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
             starts.append(line["wall_ns"])
         elif kind == "order":
-            events.append(line)
+            known = (trailing or {}).get(line.get("client_order_id")) if line.get("type") == "OrderInitialized" else None
+            events.append({**line, **known} if known else line)
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
             taken[line["minute_ns"]] = line["wall_ns"]
     resumes, symbols = _held_resumes(lines, held) if held is not None else ([], set())
@@ -212,6 +228,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             if sealed is not None and until is not None:
                 raise refuse("USAGE_ERROR", f"paper run {paper_id} is sealed: it is compared to its stop, without --until")
             candidate = records.read_source(conn, row["source_sha256"])
+            # A run sealed without its native reports (a crash, reports_failed) and a running one have none.
+            native = records.paper_files(conn, paper_id, "reports/order_events.jsonl.gz") if until is None else {}
             lines = _journal(conn, paper_id) if until is None else Cut(runs.run_dir(profile, paper_id) / "out" /
                                                                         "events.jsonl", until)
         if until is not None:
@@ -240,7 +258,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             # Each contract's terms at the run's market day, and the account's one rate on each.
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
-            held_since(lines)))
+            held_since(lines), trails(native.get("reports/order_events.jsonl.gz"))))
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
             limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
