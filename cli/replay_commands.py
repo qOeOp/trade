@@ -181,18 +181,20 @@ COMMANDS = [
          "trial", (
         "the original trial, its run or precheck capture and the candidate (writer, head); the market at the "
         "recorded commit; --image, else the newest image the run reached, else its own (another image must be a "
-        "CI build of main); the runner arguments are rebuilt from the record",
+        "CI build of main; in the service image its own is the default and another must be the paired replay "
+        "runtime); the runner arguments are rebuilt from the record",
         "an explore trial with its start receipt and capture (committed before the fingerprint check); the new "
         "--output directory, kept on a mismatch",
         "directory, trial_id, fingerprints_match (true), reproduction_trial_id, image_ref, tables_differing",
         "TRIAL_NOT_FINGERPRINTED (the original run or precheck recorded no fingerprint), REPRODUCTION_IMAGE_DIFFERS (a precheck on another "
         "image), REPRODUCTION_CONFIG_DIFFERS: nothing written; REPRODUCTION_MISMATCH (fingerprints or sealed facts "
-        "differ): the trial is written; RUNTIME_NOT_MAIN; UNKNOWN_RUN, "
+        "differ): the trial is written; RUNTIME_NOT_MAIN; in the service image RUNTIME_UNPAIRED, RUNTIME_NOT_PAIRED; "
+        "UNKNOWN_RUN, "
         "UNKNOWN_CANDIDATE; NOT_TEMPORARY_PATH, "
         "PATH_EXISTS"), LEDGER, MARKET,
          option("--trial-id", required=True, type=int, help="original trial holding a result or precheck"), OUTPUT,
          option("--image", help="replay on this CI image of main instead (a run after a product update); default: "
-                                "the newest image the run reached, else its own"),
+                                "the newest image the run reached, else its own (in the service image: its own)"),
          epilog="Records an explore trial in the ledger. Hands over the directory only when its results equal the "
                 "recorded ones: every table on the run's own image; on another image fills, positions, exposures and "
                 "returns_series, with the other tables listed in tables_differing. A match lets the run count that "

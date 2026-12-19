@@ -51,8 +51,8 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
 
 
 def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None) -> dict:
-    """Replay a sealed run by its identity into `output` on `image` (default: the newest image it reached); refuse
-    unless the results match."""
+    """Replay a sealed run by its identity into `output` on `image` (default: the newest image it reached; in the
+    service image its own); refuse unless the results match."""
     output = paths.temporary_path(output)
     with db.connect(ledger, "writer") as conn:
         original = reproduction.trial_record(conn, trial_id)
