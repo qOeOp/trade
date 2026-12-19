@@ -1333,13 +1333,22 @@ def report(args: argparse.Namespace) -> None:
     doctor = own(rev)
     print(f"Doctor: {(doctor['commit'] or 'no checkout')[:9]}{' with changes' if doctor['changed'] else ''}, its skill "
           f"{'the one' if doctor['same_as_tree'] else 'not the one'} {rev[:9]} holds.\n")
-    print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
+    # An examined command is counted, not listed, so that the report fits one issue body: the block below names it.
+    # A cost, recheck or mutation keeps its row, which holds its reading.
+    passed = Counter(item for (item, _), entries in table.items()
+                     if any(said == "examined" and row["kind"] == "run" for row, said in entries))
+    print("Examined, by item (the `doctor-coverage` block names each, the evidence its commands): "
+          + (", ".join(f"{item} {passed[item]}" for item in order if passed[item]) or "none") + ".\n")
+    print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     for (item, subject), entries in sorted(table.items(), key=lambda pair: order.index(pair[0][0])):
-        # Every attempt that exercised it is printed; the others are only counted, and alone the last one speaks.
+        # Every failed attempt and every reading is printed; the others are only counted, and unexamined the last
+        # one speaks.
         other = [said for _, said in entries if said not in ("examined", "failed")]
         tried = ", ".join(f"{other.count(one)} {one}" for one in dict.fromkeys(other))
-        for row, said in [entry for entry in entries if entry[1] in ("examined", "failed")] or entries[-1:]:
+        for row, said in [(row, said) for row, said in entries if said == "failed" or said == "examined"
+                          and row["kind"] != "run"] or [
+                entry for entry in entries[-1:] if not any(said == "examined" for _, said in entries)]:
             evidence = (f"`{cell(' '.join(row['command']))}` exit {row['exit']}, {row['tree'][:9]}" if row["kind"] == "run"
                         else f"exponent {row.get('exponent')}, warm {row.get('warm_s')}" if row["kind"] == "cost"
                         else f"{row['killed']} of {len(row['mutants'])} mutants killed" if row["kind"] == "mutate"

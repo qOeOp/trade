@@ -216,6 +216,9 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(missing, text.splitlines()[2])
         self.assertNotIn("soak/loopback", text.splitlines()[2])
         self.assertIn("| soak | shop:loopback | failed |", text)
+        self.assertIn("Examined, by item (the `doctor-coverage` block names each, the evidence its commands): consumers 1.",
+                      text)
+        self.assertNotIn("| consumers | shop:cli |", text)  # counted, not listed: the report fits one issue body
 
     def test_the_report_names_the_files_no_function_of_which_ran_outside_tests(self):
         self.commit({"shop/tax.py": "RATE = 2\ndef rate(): return RATE\n", "shop/table.py": "ROWS = [1]\n",
@@ -365,7 +368,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual((self.repo / "shop/price.py").read_text().count("n * 2"), 1)  # the checkout is never touched
         report = self.call("report", "--tree", "HEAD")
         self.assertIn("Mutants: shop/price.py, 2 of 5 killed by 2 passing tests; survived line 6, 0 to 1", report)
-        self.assertIn("| checks | shop/price.py:mutants | examined | 2 of 5 mutants killed |", report)
+        self.assertIn("| checks | shop/price.py:mutants | examined | 2 of 5 mutants killed |", report)  # a reading stays
         self.assertNotIn("checks", report.splitlines()[2])  # mutants exercise the checks perspective
         self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--lines", "5-6")
         self.assertEqual({mutant["line"] for mutant in doctor.rows(self.evidence)[-1]["mutants"]}, {6})
@@ -578,6 +581,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(later["verdict"], "noisy")  # the overlap of the last two sizes
         steep = doctor.read_cost({1: [1, .172, .190, .172], 8: [1, 1.238, 1.267, 1.237], 64: [1, 13.894, 15.133, 12.91]})
         self.assertEqual((steep["verdict"], steep["exponent"]), ("measured", 1.06))
+        doctor.keep(self.evidence, {"kind": "cost", "item": "cost", "subject": "shop:replay", "tree": self.fixed, **steep})
+        self.assertIn("| cost | shop:replay | examined | exponent 1.06,", self.call("report"))  # its reading stays
 
     def test_a_repair_of_a_skill_script_is_rechecked(self):
         path = ".agents/skills/s/assets/tool.py"
