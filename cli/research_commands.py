@@ -514,7 +514,8 @@ COMMANDS = [
         "the gates `research state` reads before the next registration), candidates [{id, parent, "
         "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source); a "
         "comparison another refusal blocks is null, but an unreachable market is refused"),
-         LEDGER, option("--line", help="research line name (default: the only open line)"),
+         LEDGER, option("--line", help="research line name (default: the only open line; needed when several "
+                                       "are open)"),
          option("--since", help="ledger commit where the scope under study starts"),
          option("--workers", type=_count, default=min(8, os.cpu_count() or 1),
                 help="processes computing the comparisons (default: 8 or the CPU count if fewer; 1 runs "

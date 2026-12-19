@@ -214,7 +214,8 @@ COMMANDS = [
                                              "with LAST minutes that month)"), CACHE,
          epilog=f"{IMPORT_LOCK}. Reads Binance's monthly and daily kline archives of each interval (checksum-verified "
                 "under --cache-root) and public REST for what no archive holds. A kline over every minute must equal "
-                "those minutes in open, high, low and close, else public REST's is stored, and two sources that "
+                "those minutes in open, high, low and close, else public REST's is stored (without one the month refuses), "
+                "and two sources that "
                 "disagree refuse; a stored kline that differs from the sources now refuses, but for an archive kline "
                 "public REST settles when its minutes were restated. A refusal is the first refused contract's, naming "
                 "the contracts written."),
