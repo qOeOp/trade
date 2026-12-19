@@ -100,7 +100,7 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
                         and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
-        # The verb's epilog carries the command's contract (reads, writes, returns, refuses) and its notes.
+        # The verb's epilog carries the command's contract (writes, returns, refuses) and its notes.
         tools[name] = Tool(name, command.noun, command.verb, f"{command.help}.\n{verb.epilog}",
                            _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset())), actions,
                            profiles, writes)

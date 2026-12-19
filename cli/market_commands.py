@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import sys
 
-from cli.common import LEDGER, MARKET, MARKET_DAY, OP_ID, _count, _new_temporary, command, option, research_profile
+from cli.common import (LEDGER, MARKET, MARKET_DAY, OP_ID, Option, _count, _new_temporary, command, option,
+                        research_profile)
 from ledger import db
 from shared import profiles
 from shared.errors import Refusal
@@ -19,9 +20,13 @@ from shared.refusals import refuse
 
 
 NOUNS = {"market": "market data"}
-MONTH = option("--month", required=True, help="UTC month, YYYY-MM")
+def month(which: str) -> Option:
+    """--month of a month import: which months it takes."""
+    return option("--month", required=True, help=f"UTC month, YYYY-MM: {which}")
+
+
+IMPORT_LOCK = "Runs as the import role, holding the market's import lock (another import holding it is refused)"
 CACHE = option("--cache-root", help="download cache directory (default: trade-market-cache in the temporary directory)")
-UNIVERSE_SYMBOLS = option("--symbols", nargs="+", help="contracts (default: the month's universe members)")
 
 
 def _month_start(month: str) -> date:
@@ -146,22 +151,16 @@ def market_bars(args):
 
 COMMANDS = [
     command(market_init, "market", "init", "create an empty market directory and its profile", (
-        "the profile directory",
         "the market directory at --root with its lock alone (the first import writes the first file) and the profile "
         "file {name, holds: market, kind, root}",
-        "name, holds, kind, root, profile",
-        "PROFILE_EXISTS (a profile file of that name exists); MARKET_EXISTS (an active market exists, or --root is "
-        "not an empty directory); "
-        "ISOLATION_BREACH (an active market in the checkout or a temporary root, or another market in the active "
-        "one's directory); INVALID_NAME"),
-         option("--name", required=True, help="profile name"),
+        "name, holds, kind, root, profile"),
+         option("--name", required=True, help="profile name, new: no profile file of that name"),
          option("--kind", required=True, choices=profiles.KINDS,
-                help="active (needs the user's authority), isolated or temporary"),
-         option("--root", required=True, type=Path, help="the market directory (absent or empty)")),
+                help="active (needs the user's authority; only while no active market exists), isolated or temporary"),
+         option("--root", required=True, type=Path,
+                help="the market directory (absent or empty); an active one outside the checkout and the temporary "
+                     "root, any other outside the active one's directory")),
     command(_month_import("store", "workers"), "market", "import", "import one month of bars, funding and terms", (
-        "the stored bars, funding, terms and members (import role, holding the import lock); Binance public "
-        "data: exchangeInfo, monthly and daily 1m kline and mark price archives (checked against their "
-        "published CHECKSUM and cached under --cache-root), REST fill-ins and funding",
         "bars, funding, instrument terms and the month's universe members (a backfill also the members of the "
         "stored months whose look-back it completes), each table's whole file written and renamed into place after "
         "data_tests, bars last",
@@ -170,42 +169,37 @@ COMMANDS = [
         "archive's flat row: public REST answers nothing of them, e.g. a contract it no longer knows), per_symbol (each "
         "prepared contract: "
         "rows (new bars), bars (by price type), funding, source_rows), universe_filled (a backfill: the stored months it "
-        "gave members), rows (all contracts' new bars), market_day, seconds; progress lines on stderr",
-        "MONTH_INVALID (the first import takes any closed month; after that only the latest month, to extend "
-        "it, the month after it once it is complete, or the month just before the earliest (a backfill); a skipped "
-        "month; a month not begun; a first import with no closed UTC day; on the current month's first day the import "
-        "writes its members only); MONTH_EXISTS (the month is complete, a backfilled month already holds bars or other funding rows, or "
-        "stored rows no longer match the sources); EMPTY_SYMBOLS (--symbols is empty, repeats or malforms a contract); "
-        "UNIVERSE_CHANGED (members differ from the stored ones); CONCURRENT_IMPORT (the lock is held, or a file "
-        "changed under the import); CHECK_FAILED; DATA_TESTS_FAILED; CHECKSUM_MISMATCH, ARCHIVE_NOT_PUBLISHED, "
-        "SOURCE_UNREACHABLE"), MARKET, MONTH,
+        "gave members), rows (all contracts' new bars), market_day, seconds; progress lines on stderr"), MARKET,
+         month("the first import takes any closed month (the market needs a closed UTC day); after that only the "
+               "latest month, to extend it while it is not complete, the month after it once it is complete, or the "
+               "month just before the earliest (a backfill, while it holds no bars or other funding rows); never a "
+               "skipped month or one not begun; on the current month's first day the import writes its members only"),
          CACHE,
          option("--workers", type=_count, default=4, help="parallel import processes (default: 4)"),
-         option("--symbols", nargs="+", help="only these contracts (default: every eligible contract)")),
+         option("--symbols", nargs="+",
+                help="only these contracts, each once and well formed (default: every eligible contract)"),
+         epilog=f"{IMPORT_LOCK}; a file changed under the import is refused too. Reads Binance public data: "
+                "exchangeInfo, monthly and daily 1m kline and mark price archives (checked against their published "
+                "CHECKSUM and cached under --cache-root), REST fill-ins and funding. The month's members must equal "
+                "the stored ones, and stored rows the sources."),
     command(_month_import("tradeimport"), "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
          (
-        "one explicit ended month of one or more named contracts (import role, one worker process per contract written "
-        "at once while this one holds the import lock); official daily aggTrades ZIPs and the eve, checksum-verified "
-        "under --cache-root, downloaded and parsed in bounded chunks",
         "all eight source fields in agg_trade, one file per contract and month, placed in symbol order; a refused "
         "contract leaves the others' files in place; no change to bars or replay exports",
         "month, codec (binance-aggtrades-int64-scale8-v1: price and quantity exactly x1e8), per_symbol (each contract "
         "in symbol order: rows, seconds, and filled {day: breaks, fill_rows, omitted_rows (of them, those at no break), absent_run_inside, absent_run_elsewhere, "
         "quote_changes, timestamp_differences, excluded_single_aggregates} for a day whose break the raw trades "
         "archive filled into agg_trade_fill), rows (all contracts), market_day, seconds; a line per placed contract on "
-        "stderr",
-        "MONTH_INVALID (the month has not ended; any earlier month in any order); EMPTY_SYMBOLS (a repeated or malformed "
-        "symbol); the first refused contract's refusal, naming the contracts written; MARKET_EMPTY; MONTH_EXISTS; "
-        "SCALE_LOSS (any value is inexact or outside signed int64: refuse the whole month, no rounding or fallback); "
-        "SEQUENCE_GAP (within/between batches, days or eve, unless the day's raw trades archive fills it: the message "
-        "names the check that failed); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
-        "CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
-         option("--symbols", required=True, nargs="+", help="USD-M perpetual contracts, written at once"), CACHE),
+        "stderr"), MARKET, month("an ended month not yet held; any earlier month in any order"),
+         option("--symbols", required=True, nargs="+",
+                help="USD-M perpetual contracts, each once and well formed, written at once"), CACHE,
+         epilog=f"{IMPORT_LOCK}; one worker process per contract written at once. Reads Binance's official daily "
+                "aggTrades ZIPs and the eve, checksum-verified under --cache-root, downloaded and parsed in bounded "
+                "chunks. A refusal is the first refused contract's, naming the contracts written. No rounding or "
+                "fallback: a value inexact or outside signed int64 refuses the whole month; a sequence gap within or "
+                "between batches, days or the eve refuses unless the day's raw trades archive fills it."),
     command(_month_import("klines", "intervals"), "market", "import-klines", "import one month of Binance's own klines of longer "
          "intervals through the stored minutes, one file per contract", (
-        "one explicit month of the named contracts (default: every contract holding LAST minutes that month), their "
-        "stored LAST minutes and klines (import role, holding the import lock); Binance's monthly and daily kline "
-        "archives of each interval (checksum-verified under --cache-root) and public REST for what no archive holds",
         "each contract's month file in kline with the klines of the intervals whose close the stored minutes reach, "
         "added after the stored ones; a refused contract leaves the earlier ones' files; no change to bars or replay "
         "exports",
@@ -213,38 +207,34 @@ COMMANDS = [
         "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
         "(whole buckets of minutes without a kline), unlike_minutes (public REST's klines stored where the archive's "
         "differs from the minutes and REST's does too), source_rows)), rows (all contracts), market_day, seconds; a line per "
-        "contract on stderr",
-        "MONTH_INVALID (the month has not begun); USAGE_ERROR (an interval that is not 3m, 5m, 15m, 30m, 1h, 2h, "
-        "4h, 6h, 8h, 12h or 1d, or one named twice); EMPTY_SYMBOLS; BARS_NOT_HELD (no LAST minutes of the month, or of a "
-        "named contract); SOURCE_CONFLICT (a kline over every minute differs in open, high, low or close from those "
-        "minutes and public REST holds none, or two sources disagree); MONTH_EXISTS (a stored kline differs from the sources "
-        "now, but for an archive kline public REST settles now because its minutes were restated, #5122); SOURCE_SHAPE; "
-        "SCALE_LOSS; the first refused contract's refusal, naming the contracts written; MARKET_EMPTY; "
-        "CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
-         option("--intervals", required=True, nargs="+", help="Binance kline intervals: 3m 5m 15m 30m 1h 2h 4h 6h 8h "
-                                                               "12h 1d"),
-         option("--symbols", nargs="+", help="contracts (default: every contract with LAST minutes that month)"), CACHE),
+        "contract on stderr"), MARKET, month("a month that has begun"),
+         option("--intervals", required=True, nargs="+", help="Binance kline intervals, each once: 3m 5m 15m 30m 1h "
+                                                               "2h 4h 6h 8h 12h 1d"),
+         option("--symbols", nargs="+", help="contracts holding LAST minutes that month (default: every contract "
+                                             "with LAST minutes that month)"), CACHE,
+         epilog=f"{IMPORT_LOCK}. Reads Binance's monthly and daily kline archives of each interval (checksum-verified "
+                "under --cache-root) and public REST for what no archive holds. A kline over every minute must equal "
+                "those minutes in open, high, low and close, else public REST's is stored, and two sources that "
+                "disagree refuse; a stored kline that differs from the sources now refuses, but for an archive kline "
+                "public REST settles when its minutes were restated. A refusal is the first refused contract's, naming "
+                "the contracts written."),
     command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
          "held, one file per contract", (
-        "one explicit month of the named contracts (default: the month's universe members) and the days its file holds "
-        "(import role, holding the import lock); official daily metrics ZIPs, checksum-verified under --cache-root",
         "sum_open_interest and the three long/short ratios at each create_time in metrics: each contract's month file "
         "with the published days it lacks added, through the last closed UTC day; a refused contract leaves the earlier "
         "ones' files; no change to bars, quotes, trades or replay exports",
         "month, per_symbol (each contract in symbol order: from, through (exclusive end day), readings (daily rows, "
         "repeated_rows merged, empty ratios), unpublished (days without an archive), rows), rows (all contracts), "
-        "market_day, seconds; daily progress on stderr",
-        "MONTH_INVALID (no closed UTC day); EMPTY_SYMBOLS; UNIVERSE_UNKNOWN; MONTH_EXISTS (every closed day already "
-        "held); ARCHIVE_NOT_PUBLISHED (no day published); SOURCE_SHAPE (header, symbol, a create_time off the "
-        "five-minute grid of its day, no open interest, a negative or non-decimal value, two different rows at one "
-        "create_time; identical repeats are merged and counted); SCALE_LOSS (a value needs more than 16 decimals or 22 "
-        "integer digits: no rounding); the first refused contract's refusal, naming the contracts written; "
-        "MARKET_EMPTY; CHECKSUM_MISMATCH; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH, UNIVERSE_SYMBOLS, CACHE),
+        "market_day, seconds; daily progress on stderr"), MARKET,
+         month("a month with a closed UTC day not yet held (at least one day published)"),
+         option("--symbols", nargs="+", help="contracts (default: the month's universe members, which the market "
+                                             "must know)"), CACHE,
+         epilog=f"{IMPORT_LOCK}. Reads Binance's official daily metrics ZIPs, checksum-verified under --cache-root. "
+                "Identical repeated rows are merged and counted; any other malformed row refuses, and so does a value "
+                "of more than 16 decimals or 22 integer digits: no rounding. A refusal is the first refused contract's, "
+                "naming the contracts written."),
     command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
-        "each round: what the market directory holds, from its paths and footers (reader), the daily archives each "
-        "import reads downloaded into --cache-root (bars: the last closed day's klines of every contract; metrics; "
-        "aggTrades streamed, a month with its eve, outside the import lock)",
         "each round: market import of the bars' months from --bars-from through the last closed UTC day (--bar-symbols "
         "only; a day is sealed only once every contract's daily klines archive is out, or 3 days after it closed; a "
         "stored range after --bars-from is first extended back, month by month); per contract market import-metrics of "
@@ -266,14 +256,7 @@ COMMANDS = [
         "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
-        "day); import progress on stderr",
-        "EMPTY_SYMBOLS at start. Rounds never exit: ARCHIVE_NOT_PUBLISHED, CONCURRENT_IMPORT, "
-        "MARKET_UNREACHABLE, MARKET_EMPTY, SOURCE_UNREACHABLE, CHECKSUM_MISMATCH "
-        "and (but for bars) MONTH_EXISTS retry next round; an aggTrades SEQUENCE_GAP downloads "
-        "the month again once, then skips the month (a gap on the eve stops the contract's kind instead); "
-        "DATA_TESTS_FAILED stops "
-        "everything; any other refusal or error stops its contract's kind (for bars, the bars: a month missing between "
-        "the stored ones is MONTH_INVALID); stops last until the process restarts"), MARKET,
+        "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
          option("--bars-from", required=True, type=_month_arg, help="first month of the bars, YYYY-MM"),
          option("--symbols", nargs="+", default=[], help="contracts whose metrics and aggTrades to keep "
@@ -289,23 +272,29 @@ COMMANDS = [
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "
                 "market.follow.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "
-                "older than 26 hours; skipped months are not."),
+                "older than 26 hours; skipped months are not. Each round reads what the market directory holds from its "
+                "paths and footers, and downloads the daily archives each import reads into --cache-root (aggTrades "
+                "streamed outside the import lock). --symbols is checked at start; after that rounds never exit: "
+                "ARCHIVE_NOT_PUBLISHED, CONCURRENT_IMPORT, MARKET_UNREACHABLE, MARKET_EMPTY, SOURCE_UNREACHABLE, "
+                "CHECKSUM_MISMATCH and (but for bars) MONTH_EXISTS retry next round; an aggTrades SEQUENCE_GAP downloads "
+                "the month again once, then skips the month (a gap on the eve stops the contract's kind instead); "
+                "DATA_TESTS_FAILED stops everything; any other refusal or error stops its contract's kind (for bars, the "
+                "bars: a month missing between the stored ones is MONTH_INVALID); stops last until the process "
+                "restarts."),
     command(market_lifecycle, "market", "lifecycle", "write the lifecycle bundle of a market day from Binance notices", (
-        "the market day of --market-day and the halts of its stored trades (reader); the newest earlier lifecycle "
-        "bundle; each announcement it cites and each --notice-code, read from Binance's CMS API 3 s apart",
         "the ledger bundle lifecycle-<market day> (lifecycle.json and the notices it cites), nothing with --check; "
         "the same content again is a replay",
         "bundle, market_day, extends (the earlier bundle read), files {path: sha256}, episodes (count per contract), "
-        "uncovered {symbol: [{stop, resume, reason}]}, unused_notices, write_status, ledger_commit",
-        "LIFECYCLE_INPUT (not an announcement code, not a published announcement, no contract covered, or the "
-        "manifest does not fit the market day); SOURCE_UNREACHABLE (an announcement did not answer 200); "
-        "BUNDLE_EXISTS (different content; a correction belongs to a new market day); "
-        "OP_ID_CONFLICT (--op-id names another bundle or content); MARKET_DAY_UNRESOLVED"),
+        "uncovered {symbol: [{stop, resume, reason}]}, unused_notices, write_status, ledger_commit"),
          LEDGER, MARKET, MARKET_DAY,
          option("--notice-code", action="append", dest="notice_codes", default=[],
-                help="a Binance announcement code (32 hex digits) of a delisting or relaunch"),
+                help="a published Binance announcement code (32 hex digits) of a delisting or relaunch"),
          option("--check", action="store_true", help="build and validate the bundle, write nothing"), OP_ID,
-         epilog="""The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
+         epilog="""Reads the market day's stored trades (their halts), the newest earlier lifecycle bundle, and each
+announcement it cites and each --notice-code from Binance's CMS API, 3 s apart. The notices must cover a
+contract and the manifest fit the market day. A bundle of that name with different content is refused: a
+correction belongs to a new market day.
+The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
 delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
 of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
 since postponed); when the stored data ends (no trade after the stop) before a settlement the delisting notices state up
@@ -316,17 +305,13 @@ start and its end; a halt without such a clock is listed under uncovered and the
 InstrumentClose is written. Every bundle reads again each announcement of the newest earlier one, so a later market
 day needs only the announcements published since."""),
     command(market_coverage, "market", "coverage", "per-contract coverage facts at a market day", (
-        "bars, mark prices, funding, quotes, trades, metrics, instruments and universe members at --market-day "
-        "(reader); without --symbols, every member of the months [--start, --end) touches; with --lifecycle-bundle, "
-        "that ledger bundle",
         "nothing",
         "market_day, scope {symbols, start, end, expanded}, input_interval_ms, coverage [per contract], lifecycle, "
-        "lifecycle_missing, interpretation",
-        "INTERVAL_INVALID (not UTC whole minutes, or start not before end); EMPTY_SYMBOLS; UNKNOWN_SYMBOL; "
-        "MARKET_DAY_UNRESOLVED; LIFECYCLE_INPUT"), MARKET, MARKET_DAY,
+        "lifecycle_missing, interpretation"), MARKET, MARKET_DAY,
          option("--symbols", nargs="+", help="Binance symbols (default: every universe member in the window)"),
-         option("--start", required=True, help="input interval start, UTC ISO-8601 with Z"),
-         option("--end", required=True, help="input interval end, UTC ISO-8601 with Z"), LEDGER,
+         option("--start", required=True, help="input interval start, UTC ISO-8601 with Z, whole minutes, before "
+                                               "--end"),
+         option("--end", required=True, help="input interval end, UTC ISO-8601 with Z, whole minutes"), LEDGER,
          option("--lifecycle-bundle", help="lifecycle-<market_day> bundle to add lifecycle episodes (needs --ledger)"),
          epilog="""Facts only: it judges no contract, window or line.
 coverage[].funding: rows, first_ms, last_ms; spacing [{spacing_ms, from_ms, to_ms}], the runs of equal
@@ -349,21 +334,18 @@ price_increment, size_increment, min_quantity, max_quantity (LOT_SIZE), max_mark
 (MARKET_LOT_SIZE; null when not observed), min_notional, min_price,
 max_price (null for inferred terms)."""),
     command(market_bars, "market", "bars", "one contract's stored bars and funding at a market day", (
-        "bar, funding and instrument at --market-day (reader), through the exporter's own reads "
-        "(market.read_bars, market.stored_klines, market.read_funding)",
         "nothing in any database; with --output, one new file under the temporary root",
         "market_day, symbol, price_type, timeframe, interval {start, end, ms}, next_start, bars {columns, count, rows}, "
-        "funding {columns, count, rows}, output",
-        "INTERVAL_INVALID (not UTC whole minutes, start not before end; a kline interval: off its grid or MARK); "
-        "KLINE_INTERVAL_NOT_HELD (the market holds no klines of the interval for the contract); UNKNOWN_SYMBOL "
-        "(no such contract at the market day); MARKET_DAY_UNRESOLVED; NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"), MARKET, MARKET_DAY,
-         option("--symbol", required=True, help="one Binance symbol such as BTCUSDT"),
+        "funding {columns, count, rows}, output"), MARKET, MARKET_DAY,
+         option("--symbol", required=True, help="one Binance symbol such as BTCUSDT, a contract at the market day"),
          option("--price-type", choices=("LAST", "MARK"), default="LAST",
                 help="LAST trade bars or MARK price bars (default: LAST; a kline interval is LAST only)"),
          option("--timeframe", choices=("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"),
-                default="1m", help="1m stored minutes or Binance's own klines of a longer interval (default: 1m)"),
-         option("--start", required=True, help="interval start, UTC ISO-8601 with Z"),
-         option("--end", required=True, help="interval end (exclusive), UTC ISO-8601 with Z"),
+                default="1m", help="1m stored minutes or Binance's own klines of a longer interval the market holds for "
+                                  "the contract (default: 1m)"),
+         option("--start", required=True,
+                help="interval start, UTC ISO-8601 with Z, whole minutes (on a kline interval's grid), before --end"),
+         option("--end", required=True, help="interval end (exclusive), UTC ISO-8601 with Z, whole minutes"),
          option("--limit", type=_count, default=1440,
                 help="most bar periods returned inline (default: 1440, one day of minutes)"),
          option("--output", help="new JSON file under the temporary root for the whole interval"),
@@ -375,9 +357,10 @@ strategy whose WARMUP declares the period receives as its history. Funding rows 
 delivered at its funding_time_ms. Without --output at most --limit bar periods from --start are
 returned and next_start names where the rest begins (null when the interval is complete); with
 --output the whole interval goes to the file, rows included, and the printed result keeps only the
-counts. Lifecycle episodes are not applied (one contract as stored)."""),
+counts. Lifecycle episodes are not applied (one contract as stored). Read through the exporter's own reads
+(market.read_bars, market.stored_klines, market.read_funding)."""),
     command(market_state, "market", "state", "the newest market day and a digest of the data files", (
-        "the data files' paths, sizes and modification times, the bars' and followed metrics' last complete days "
-        "(reader)", "nothing", "market_day, files (sha256 of every data file's path, size and modification time)",
-        "MARKET_EMPTY"), MARKET),
+        "nothing",
+        "market_day (from the bars' and followed metrics' last complete days), files (sha256 of every data file's "
+        "path, size and modification time)"), MARKET),
 ]

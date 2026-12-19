@@ -14,8 +14,9 @@ when unknown) and next_actions, the commands that supply what is missing. A Live
 prints in the same shape, not_written with no next_actions: a `live` command refuses before it writes, and the
 Live page's own effects, keyed by request ID, answer the page instead. A command that changes the
 ledger commits it locally and returns without publishing: the ledger service under compose publishes what
-origin lacks every 5 minutes, and `ledger publish` publishes at once. Each command's --help lists what it
-reads, writes and returns and its main refusals.
+origin lacks every 5 minutes, and `ledger publish` publishes at once. Each command's --help states its
+arguments and their conditions, what it writes and what it returns; every refusal code and its repairs are in
+the catalogue (shared/refusals.py; a live command's: engine/live_errors.py).
 """
 
 from __future__ import annotations
@@ -40,11 +41,15 @@ NOUNS = {noun: text for group in GROUPS for noun, text in group.NOUNS.items()}
 COMMANDS = [command for group in GROUPS for command in group.COMMANDS]
 
 
-def _contract(reads: str, writes: str, returns: str, refuses: str) -> str:
-    """A command's contract in its --help: what it reads, writes and returns, and its main refusals."""
+# The same for every command: each code, its message and repairs come from the catalogue at run time.
+REFUSES = ("a coded refusal on stderr, exit 1 (code, message, missing, next_actions); every code and its repairs: "
+           "shared/refusals.py (a live command's: engine/live_errors.py)")
+
+
+def _contract(writes: str, returns: str) -> str:
+    """A command's contract in its --help: what it writes and returns, and how it refuses (REFUSES)."""
     return "\n".join(textwrap.fill(text, 100, initial_indent=f"{label:<9}", subsequent_indent=" " * 9)
-                     for label, text in (("reads", reads), ("writes", writes), ("returns", returns),
-                                         ("refuses", refuses)))
+                     for label, text in (("writes", writes), ("returns", returns), ("refuses", REFUSES)))
 
 
 def build_parser() -> Parser:

@@ -88,29 +88,29 @@ def ledger_publish(args):
 
 COMMANDS = [
     command(ledger_init, "ledger", "init", "initialize a new research ledger or Paper database profile", (
-        "the profile directory; a Dolt 2.7.2 binary (RESEARCH_DOLT_BINARY or PATH); ledger/schema.sql, or "
-        "ledger/paper.sql with --holds paper",
         "the database (--name with - as _), its writer and reader accounts and the schema commit; the Dolt "
         "service under --service-root, started and left running when new; the profile file",
-        "profile, name, database, kind, holds, service_root, accounts, branch_grant, schema_version, ledger_commit",
-        "PROFILE_EXISTS (a profile file of that name exists); LEDGER_EXISTS (active ledger or database exists); "
-        "ISOLATION_BREACH (--kind active without "
-        "--backup-root, or its service or backup in the checkout or a temporary root); LEDGER_KIND (--kind active "
-        "with --holds paper); INVALID_NAME; DOLT_BINARY; PATH_EXISTS (--service-root holds files but no "
-        "service); LEDGER_START"),
-         option("--name", required=True, help="profile name; the database is the name with - as _"),
-         option("--kind", required=True, choices=profiles.KINDS, help="active, isolated or temporary"),
+        "profile, name, database, kind, holds, service_root, accounts, branch_grant, schema_version, ledger_commit"),
+         option("--name", required=True,
+                help="profile name, new: no profile file or database of that name; the database is the name with "
+                     "- as _"),
+         option("--kind", required=True, choices=profiles.KINDS,
+                help="active (only while no active ledger exists; needs --backup-root), isolated or temporary"),
          option("--holds", choices=tuple(db.SCHEMAS), default="research",
                 help="research (ledger/schema.sql, the default) or paper (ledger/paper.sql: Paper's execution "
                      "records, never published, never active)"),
-         option("--service-root", required=True, type=Path, help="directory of the Dolt service"),
-         option("--backup-root", type=Path, help="dolt_backup directory (required for --kind active)")),
+         option("--service-root", required=True, type=Path,
+                help="directory of the Dolt service: an existing service, or one holding no files; for --kind active "
+                     "outside the checkout and the temporary root"),
+         option("--backup-root", type=Path,
+                help="dolt_backup directory (required for --kind active, outside the checkout and the temporary "
+                     "root)"),
+         epilog="Needs a Dolt 2.7.2 binary (RESEARCH_DOLT_BINARY or PATH)."),
     command(ledger_service, "ledger", "service", "start, stop or read the ledger's database service; run it under compose",
          (
-        "the service's service.json; start, status and check read the research branch head (reader); run reads its "
-        "arguments, the DoltHub key directory and the ledger's public copy",
         "start launches the Dolt service, stop stops it (every database on that service root); a service compose "
-        "runs (no socket in service.json) is only waited for by start; status and check write nothing; run (the "
+        "runs (no socket in service.json) is only waited for by start; a start whose ledger is not readable stops "
+        "the service again unless compose runs it; status and check write nothing; run (the "
         "compose service) serves in the foreground, on first start bootstrapping the service, the ledger cloned "
         "from its public copy, its accounts and profile; with --readers, at "
         "every start before serving, <readers>/service.json holding only the port and the reader accounts; with "
@@ -119,24 +119,21 @@ COMMANDS = [
         "ledger's writer and reader; with --setup, a first start that lacks or fails on the repository or the key waits on the IDE's page "
         "(a key is made in an empty key directory; a new ledger is published when that page or the configuration "
         "names an empty repository; the page, or --research-origin=local, can instead keep a new ledger on this computer "
-        "only, with no repository or key); run publishes every 5 minutes when origin is behind, or, with no origin, "
-        "syncs the research ledger's backup when its head moved; otherwise never publishes",
-        "action, running; start and status add pid, address, branch, ledger_commit (status gives running false "
+        "only, with no repository or key), and that start's refusals go to the page; run publishes every 5 minutes "
+        "when origin is behind, or, with no origin, syncs the research ledger's backup when its head moved; otherwise "
+        "never publishes",
+        "action, running; start and status add pid, address, branch, ledger_commit (read from the research branch "
+        "head; status gives running false "
         "when the ledger is not readable, and adds remote: where it is published, null when nowhere, and unpublished: "
         "whether that copy's last known head lacks a commit of the ledger's, behind_seconds: the age of the oldest "
         "commit it lacks, and diverged: its head is not an ancestor of the ledger's); check adds ledger_commit; "
-        "run adds server_exit",
-        "LEDGER_NOT_INITIALIZED (start: the service holds no such ledger); LEDGER_START; SERVICE_START_FAILED "
-        "(started but the ledger is not readable; stopped again unless compose runs it); SERVICE_MANAGED (stop: "
-        "compose runs it); run: BOOTSTRAP_REFUSED, BOOTSTRAP_FAILED, DOLTHUB_CREDENTIALS, SERVICE_CHECK_FAILED, "
-        "ISOLATION_BREACH, USAGE_ERROR (--readers, --controllers or --researchers is the service directory, or two of them name one directory or one inside the other; --setup without --credentials or not "
-        "host:port); with --setup a first start's refusals go to the page, with REMOTE_INVALID and PUBLISH_FAILED; "
-        "check: any refusal of reading either database"),
+        "run adds server_exit"),
          option("action", choices=("start", "stop", "status", "check", "run"),
-                help="start, stop or status; check (the ledger readable); run (the compose service)"),
-         LEDGER, option("--service-root", type=Path, help="run: the service directory"),
-         option("--data-dir", type=Path, help="run: the Dolt data directory (a volume under compose)"),
-         option("--backup-root", type=Path, help="run: the directory holding each database's backup"),
+                help="start (a ledger the service holds: ledger init), stop (not a service compose runs) or status; "
+                     "check (the ledger readable); run (the compose service)"),
+         LEDGER, option("--service-root", type=Path, help="run: the service directory (required)"),
+         option("--data-dir", type=Path, help="run: the Dolt data directory (a volume under compose; required)"),
+         option("--backup-root", type=Path, help="run: the directory holding each database's backup (required)"),
          option("--credentials", type=Path, help="run: a `dolt login` ~/.dolt holding the DoltHub key"),
          option("--research-origin", help="run: on first start, the DoltHub repository the ledger is cloned from, or, when it is empty, published to; its main is the ledger in use, and each earlier line's ledger is kept as the branch of its name (v0.<minor>, from 1.0 v<major>); local: a new ledger on this computer only, with no remote and no DoltHub key"),
          option("--port", type=int, help=f"run: the port to listen on (default: {SERVICE_PORT})"),
@@ -148,13 +145,14 @@ COMMANDS = [
          option("--researchers", type=Path, help="run: a directory for the service.json of the service that "
                 "writes research (the research ledger's writer and reader only)"),
          option("--setup", metavar="HOST:PORT", help="run: how the IDE reaches this service's first-start "
-                "port, opened only while there is no service.json")),
+                "port, as host:port, opened only while there is no service.json; needs --credentials"),
+         epilog="Each action takes only its own options: start, stop and status --ledger, check --ledger and "
+                "--controllers, run the run: ones. --readers, --controllers and --researchers each name a directory "
+                "of its own: not the service directory, and none inside another."),
     command(ledger_mirror, "ledger", "mirror", "serve a public research replica and a separate Paper execution database",
          (
-        "a public research origin and new service/data/profile directories, or an intact existing mirror",
         "serves a reader-only research mirror, a separate isolated Paper database and internal sync API; never publishes",
-        "action, server_exit",
-        "REPLICA_REQUIRED; REMOTE_MISMATCH; BOOTSTRAP_REFUSED; BOOTSTRAP_FAILED; SERVICE_CHECK_FAILED; USAGE_ERROR"),
+        "action, server_exit"),
          *(option(f"--{name}", required=True, type=Path, help=text) for name, text in (
              ("service-root", "directory of the Dolt service"),
              ("data-dir", "the Dolt data directory (a volume under compose)"),
@@ -163,62 +161,56 @@ COMMANDS = [
              ("controllers", "a private directory for the Paper controller's service and profile files"))),
          option("--research-origin", required=True,
                 help="the public DoltHub repository whose main, the ledger in use, the research mirror follows "
-                     "(file:// for isolated verification)"),
+                     "(file:// for isolated verification); an existing mirror's origin must be this one"),
          option("--port", type=int, default=13330, help="the Dolt port to listen on (default: 13330)"),
          option("--http-host", default="127.0.0.1", help="address of the internal sync API (default: 127.0.0.1)"),
          option("--http-port", type=int, default=8769, help="port of the internal sync API (default: 8769)"),
          option("--allow-host", action="append", default=[], dest="hosts",
                 help="Host header a sync request may carry (default: 127.0.0.1 and localhost at "
-                     "HTTP_PORT); repeatable")),
+                     "HTTP_PORT); repeatable"),
+         epilog="The service, data and profile directories are new, or hold an intact existing mirror."),
     command(ledger_sync, "ledger", "sync", "fetch and validate the configured public research replica", (
-        "the configured origin of a reader-only research replica; its administrator account",
         "fetches origin, validates the immutable research commit and fast-forwards the replica only; never publishes",
-        "database, origin, previous_commit, ledger_commit, changed",
-        "REPLICA_REQUIRED; REMOTE_UNSET; REPLICA_BUSY; DIRTY_WORKING_SET; REPLICA_INVALID; REPLICA_SYNC_FAILED"), LEDGER),
+        "database, origin, previous_commit, ledger_commit, changed"), LEDGER,
+         epilog="--ledger names a reader-only research replica (ledger mirror) with its origin configured and a "
+                "clean working set; it is read with its administrator account, one sync at a time."),
     command(ledger_temp, "ledger", "temp", "an isolated temporary ledger under the temporary root", (
-        "the temporary root",
         "a new directory (--root, default <tmp>/ledger-<hex>) holding a temporary ledger's profile file and its "
-        "running service, as ledger init; the service runs until `ledger service stop --ledger <profile>`",
-        "profile (pass it as --ledger to later commands), root, address, accounts, ledger_commit",
-        "NOT_TEMPORARY_PATH (--root outside the temporary root); PATH_EXISTS; DOLT_BINARY; LEDGER_START"),
+        "running service, as ledger init (a Dolt 2.7.2 binary); the service runs until "
+        "`ledger service stop --ledger <profile>`",
+        "profile (pass it as --ledger to later commands), root, address, accounts, ledger_commit"),
          option("--root", help="new directory under the temporary root (default: a fresh one)")),
     command(ledger_sql, "ledger", "sql", "one read-only query with the reader account", (
-        "the ledger at --at (default: the research branch head) with the reader account",
         "nothing",
-        "at, ledger_commit, columns, rows (binary values as {bytes: N})",
-        "WRITE_VIA_SQL (the first word is not a read keyword, or the statement names GET_LOCK); "
-        "SQL_STATEMENT_FAILED (the server's error)"), LEDGER,
-         option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement"), AT),
+        "at, ledger_commit, columns, rows (binary values as {bytes: N}); a statement the server refuses is refused "
+        "with its error"), LEDGER,
+         option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement (its first "
+                              "word), naming no GET_LOCK"), AT),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
-        "the ledger at --at (the reader account): the commits after --since (every commit "
-        "without it), their row changes, constraint checks, readings, runs and captures; the backup's "
-        "head, read through linked table files",
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "
-        "detail}] (a changed or removed commitment row or reading, "
+        "detail}] (over the commits' row changes, constraint checks, readings, runs and captures, and the backup's "
+        "head read through linked table files: a changed or removed commitment row or reading, "
         "a run whose stored facts differ from its capture; "
         "HISTORY_REWRITTEN when --since is no ancestor, and then every commit is checked), "
-        "limitations (HISTORY_UNCHECKED without a backup); exit 1 when not ok",
-        "LEDGER_PERMISSION (not the reader account); backup "
-        "problems are findings, not refusals"), LEDGER,
-         option("--since", help="the commit an earlier review checked (default: every commit)"), AT),
+        "limitations (HISTORY_UNCHECKED without a backup); backup problems are findings, not refusals; exit 1 when "
+        "not ok"), LEDGER,
+         option("--since", help="the commit an earlier review checked (default: every commit)"), AT,
+         epilog="Reads with the reader account."),
     command(ledger_export, "ledger", "export", "sync the full-history backup", (
-        "the ledger head (reader) and the profile's backup directory",
         "<backup directory>/backup: dolt_backup of the full history, synced to the head; no ledger write",
-        "ledger_commit, backup_path",
-        "BACKUP_TARGET_UNSET; EXPORT_PATH_INVALID (the backup directory is in the service directory, the checkout or "
-        "a Git work tree, or exists without a backup); BACKUP_DIVERGED; DOLT_BACKUP; LEDGER_UNAVAILABLE, "
-        "LEDGER_PERMISSION (the service administrator cannot connect, backup)"), LEDGER),
+        "ledger_commit, backup_path"), LEDGER,
+         epilog="Needs the profile's backup directory, outside the service directory, the checkout and any Git work "
+                "tree, new or holding this ledger's backup, and the service administrator's connection."),
     command(ledger_publish, "ledger", "publish", "push the ledger to its public DoltHub copy (administrator)", (
-        "the administrator connection from service.json (the service must be running); origin, branches",
         "with --remote: origin (DoltHub only for the active ledger, file:// for any); the research branch to "
         "origin; no ledger commit",
-        "database, remote, branch, head, previous_head, remote_set",
-        "REMOTE_UNSET; REMOTE_MISMATCH (origin points elsewhere); PUBLISH_FORBIDDEN (DoltHub for a non-active "
-        "ledger); DOLTHUB_CREDENTIALS; PUBLISH_REJECTED (remote changed elsewhere); PUBLISH_FAILED"), LEDGER,
+        "database, remote, branch, head, previous_head, remote_set"), LEDGER,
          option("--remote", help="the DoltHub repository URL, set once "
-                                 "(https://doltremoteapi.dolthub.com/<owner>/<repository>)"),
-         epilog="Pushes the research branch and checks the remote head by a fetch. Never forces: a remote changed "
+                                 "(https://doltremoteapi.dolthub.com/<owner>/<repository>); needed until origin is "
+                                 "set, and then the same origin"),
+         epilog="The service must be running: publishes with the administrator connection from its service.json. "
+                "Pushes the research branch and checks the remote head by a fetch. Never forces: a remote changed "
                 "elsewhere is PUBLISH_REJECTED. Commands that change the ledger only commit locally; the ledger service "
                 "under compose publishes every 5 minutes, and this publishes at once. --remote names origin once and "
                 "installs the `dolt login` key in the service's Dolt home."),
