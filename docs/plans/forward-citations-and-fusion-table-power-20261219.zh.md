@@ -1,6 +1,6 @@
 # 前向引用（research-sources）与换方法时的已关闭路线融合表：功效预注册（2026-12-19）
 
-状态：预注册，运行前写定。关联 [#5328](https://github.com/qOeOp/trade/issues/5328) A、[#5206](https://github.com/qOeOp/trade/issues/5206) 第 7 项、[#5352](https://github.com/qOeOp/trade/issues/5352)。通过规则见[研究流程变更的验收方法](research-process-change-method-20261214.zh.md)（规则 A）。只做实验，不改技能、产品代码、账本或用户目标。
+状态：两项都是**不定**（功效不足），不改技能（预注册在运行前写定并推送，提交 e963df27c）。关联 [#5328](https://github.com/qOeOp/trade/issues/5328) A、[#5206](https://github.com/qOeOp/trade/issues/5206) 第 7 项、[#5352](https://github.com/qOeOp/trade/issues/5352)。通过规则见[研究流程变更的验收方法](research-process-change-method-20261214.zh.md)（规则 A）。只做实验，不改技能、产品代码、账本或用户目标。
 
 两项实验先数清账本能提供多少相互独立的案例，再按要检出的最小改进算功效。案例数达不到时结论就是不定（方法文："功效不足即不定"），不跑评审，免得花了算力仍然无法下结论。
 
