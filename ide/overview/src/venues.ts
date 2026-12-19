@@ -74,9 +74,9 @@ export function gate(tickers: Rows, contracts: Rows): Map<string, Market> {
  *  open interest in coins (times the mark price) and its funding rate, which it pays every hour. Delisted
  *  ones are left out; a `k` before the coin (kPEPE) means a thousand of it. */
 export function hyperliquid(answer: unknown): Map<string, Market> {
-  const [meta, contexts] = Array.isArray(answer) ? answer as [{ universe?: Rows }, Rows] : [{}, []];
-  return byCoin((meta.universe ?? []).flatMap((u, i) => {
-    const c = contexts[i];
+  const [meta, contexts] = (Array.isArray(answer) ? answer : []) as [({ universe?: Rows } | null)?, (Rows | null)?];
+  return byCoin((meta?.universe ?? []).flatMap((u, i) => {
+    const c = contexts?.[i];
     if (typeof u.name !== "string" || u.isDelisted || !c) return [];
     return [[u.name.replace(/^k(?=[A-Z])/, ""), { oi: times(num(c.openInterest), num(c.markPx)), funding: num(c.funding), intervalHours: 1 }]];
   }));

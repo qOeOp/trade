@@ -68,6 +68,17 @@ test("a stored key never follows a new base URL or provider", async () => {
   assert.equal(renamed.status, 200, "the same URL keeps the stored key");
 });
 
+test("a change keeps every field it does not name and refuses a short key", async () => {
+  const { agents, call } = setup();
+  const agent = agents.create({ ...input, provider: "anthropic", baseURL: null });
+  assert.equal((await call(`/agents/${agent.id}`, { method: "PUT", body: JSON.stringify({ name: "Renamed" }) })).status, 200);
+  const kept = agents.get(agent.id)!;
+  assert.deepEqual([kept.name, kept.models, kept.defaultModel, kept.key], ["Renamed", ["m1"], "m1", input.key]);
+  const short = await call(`/agents/${agent.id}`, { method: "PUT", body: JSON.stringify({ key: "short" }) });
+  assert.equal(short.status, 400);
+  assert.equal(agents.get(agent.id)!.key, input.key);
+});
+
 test("a model that answers without calling the tool fails the test", async () => {
   const dir = dataDir();
   const agents = new AgentStore(dir);

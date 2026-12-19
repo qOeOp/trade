@@ -1,4 +1,4 @@
-import { allCredentials, type LiveRun, type LiveTradingActions } from "../../model/liveTrading";
+import { allCredentials, reconcileRefusal, type LiveRun, type LiveTradingActions } from "../../model/liveTrading";
 import { FormButton } from "../../ui/Field";
 import { dateTime, utcInstant } from "../../lib/time";
 import { refusalText } from "../../model/liveLaunch";
@@ -47,7 +47,7 @@ export function LiveRunDetails() {
   const unresolved = run.hostState === "unresolved";
   // The key version bound to the run at prepare, not the one selected now.
   const versions = allCredentials(view).filter((item) => item.runIds.includes(run.id)), bound = versions.length === 1 ? versions[0] : undefined;
-  const recovery = <Section title="Recovery" open={unresolved}><LiveRecovery runId={run.id} actions={actions} /></Section>;
+  const recovery = <Section title="Recovery" open={unresolved}><LiveRecovery run={run} actions={actions} /></Section>;
   return <div className="space-y-3 px-3 pb-4 text-dense">
     <div className="pt-3"><h2 className="break-words font-semibold">{run.candidate}</h2><p className="mt-1 text-small text-fg-faint">{run.symbols?.join(", ")}</p></div>
     {unresolved && recovery}
@@ -68,12 +68,14 @@ export function LiveRunDetails() {
   </div>;
 }
 
-function LiveRecovery({ runId, actions }: { runId: string; actions: LiveTradingActions }) {
-  const [open, setOpen] = useState(false), action = useLiveAction();
+/** Reconcile account…, off where Live would refuse it (model/liveTrading.ts reconcileRefusal), saying why. */
+function LiveRecovery({ run, actions }: { run: LiveRun; actions: LiveTradingActions }) {
+  const [open, setOpen] = useState(false), action = useLiveAction(), runId = run.id, refused = reconcileRefusal(run);
   return <div className="space-y-2">
     <div className="flex flex-wrap gap-2">
-      <FormButton disabled={!actions.reconcile || action.busy} onClick={() => setOpen(true)}>Reconcile account…</FormButton>
+      <FormButton disabled={!actions.reconcile || action.busy || refused !== null} onClick={() => setOpen(true)}>Reconcile account…</FormButton>
     </div>
+    {refused && <p className="text-small text-fg-faint">{refused}</p>}
     <p className="text-small text-fg-faint">Local cleanup is automatic; it checks retained host state and resources and does not contact the exchange.</p>
     <LiveActionFailure failed={action.failed} />
     <LiveDialogFrame open={open} close={() => setOpen(false)} narrow title="Reconcile this account"
