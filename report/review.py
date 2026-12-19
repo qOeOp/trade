@@ -143,9 +143,11 @@ def _run_findings(conn: db.LedgerConnection, run: Mapping, commit: str,
         found.append(_finding("CAPTURE_MISSING", "run", trial_id, commit, capture.get("reason") or "missing"))
     if run["status"] != "passed":
         return found
-    reading = conn.one("SELECT report FROM run WHERE trial_id = %s", (trial_id,))
-    assert reading is not None  # a passed run holds its reading (schema CHECK)
-    report = reading["report"] if isinstance(reading["report"], Mapping) else json.loads(reading["report"])
+    reading = conn.one("SELECT report FROM run WHERE trial_id = %s", (trial_id,))["report"]
+    if reading is None:  # the schema's CHECK refuses this row; a ledger without that CHECK does not
+        found.append(_finding("SEALED_RESULT_MISSING", "run", trial_id, commit, "no reading"))
+        return found
+    report = reading if isinstance(reading, Mapping) else json.loads(reading)
     trial = conn.one("SELECT starting_balance, trade_start, trade_end FROM trial WHERE trial_id = %s", (trial_id,))
     assert trial is not None  # run.trial_id is a foreign key to trial
     found += _sealed_rows_findings(conn, trial_id, commit, report, trial, profit.native_economics(capture))
@@ -251,7 +253,7 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                                           lambda commit: _after(conn.profile, commit))
         findings += found
         limitations += unread
-        changed = "SELECT to_trial_id FROM dolt_diff_run WHERE diff_type = 'added'" + new
+        changed = "SELECT to_trial_id FROM dolt_diff_run WHERE diff_type <> 'removed'" + new
         runs = pinned.dicts(f"SELECT trial_id, status FROM run WHERE trial_id IN ({changed}) ORDER BY trial_id", args)
         for start_run in range(0, len(runs), CAPTURES_CHUNK):
             chunk = runs[start_run:start_run + CAPTURES_CHUNK]
