@@ -1,1 +1,1 @@
-- Breaking (code layout): `ledger.run_journal` is now `crosscheck.run_journal`, beside the Paper and Live comparisons that read it; the ledger package no longer imports the market package. No alias is kept.
+- Breaking (code layout): `ledger.run_journal` is now `crosscheck.run_journal`, beside the run comparisons that read it; the ledger package no longer imports the market package. No alias is kept. A run journal's format is unchanged.
