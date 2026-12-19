@@ -65,6 +65,9 @@ WITHHELD = frozenset({"--ledger", "--market", "--review", "--directory", "--repr
                       "--reproduction-trial", "--lifecycle-bundle", "--workers"})
 # Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
 PROFILES = ("--ledger", "--market")
+# Options a tool needs although its command does not: replay report selects a trial or a directory, and with
+# --directory withheld the trial is the only selector left.
+REQUIRED = {("replay", "report"): frozenset({"trial_id"})}
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
@@ -99,7 +102,8 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         # The verb's epilog carries the command's contract (reads, writes, returns, refuses) and its notes.
         tools[name] = Tool(name, command.noun, command.verb, f"{command.help}.\n{verb.epilog}",
-                           _schema(actions), actions, profiles, writes)
+                           _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset())), actions,
+                           profiles, writes)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
@@ -112,7 +116,7 @@ def _verb_parser(parser: argparse.ArgumentParser, noun: str, verb: str) -> argpa
     return verbs.choices[verb]
 
 
-def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
+def _schema(actions: tuple[argparse.Action, ...], required: frozenset[str]) -> dict[str, Any]:
     properties: dict[str, Any] = {}
     for action in actions:
         if isinstance(action, argparse._StoreTrueAction):
@@ -127,8 +131,8 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
                 value["enum"] = list(action.choices)
             if action.nargs in ("+", "*"):
                 value = {"type": "array", "items": value, **({"minItems": 1} if action.nargs == "+" else {})}
-        if action.help:
-            value["description"] = action.help
+        if action.help:  # as --help prints it: %% is %, %(default)s the default
+            value["description"] = argparse.HelpFormatter("")._expand_help(action)
         if PATHS.intersection(action.option_strings):
             made = "" if INPUTS.intersection(action.option_strings) else (
                 "; the service makes it in a directory of its own, then copies it to this path")
@@ -139,7 +143,7 @@ def _schema(actions: tuple[argparse.Action, ...]) -> dict[str, Any]:
             value["description"] = value.get("description", "") + " (must not start with -)"
         properties[action.dest] = value
     return {"type": "object", "properties": properties, "additionalProperties": False,
-            "required": [action.dest for action in actions if action.required]}
+            "required": [action.dest for action in actions if action.required or action.dest in required]}
 
 
 def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None = None,

@@ -16,11 +16,11 @@ const STABLECOINS = new Set(["USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD"]);
 
 type ExchangeSymbol = {
   symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string;
-  underlyingType?: string; underlyingSubType?: string[];
+  underlyingType?: string; underlyingSubType?: string[] | null;
 };
 
-export function sectorOf(tags: readonly string[] = []): string {
-  const tag = tags.find((t) => !GENERIC.has(t));
+export function sectorOf(tags?: readonly string[] | null): string {
+  const tag = (tags ?? []).find((t) => !GENERIC.has(t));
   return (tag && GROUP[tag]) || "Other";
 }
 

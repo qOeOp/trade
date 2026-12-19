@@ -15,4 +15,5 @@ test("each coin is in one sector from its first specific tag, Other without one"
   assert.equal(sectorOf(["Crypto", "Storage"]), "Infrastructure");
   assert.equal(sectorOf(["Alpha", "Chinese"]), "Meme");
   assert.equal(sectorOf(["Crypto", "SomethingNew"]), "Other");
+  assert.equal(sectorOf(null), "Other");
 });

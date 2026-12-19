@@ -60,6 +60,20 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sorted(tool.schema["required"]),
                          sorted(action.dest for action in tool.actions if action.required))
 
+    def test_an_option_description_reads_as_help_prints_it(self) -> None:
+        tools_ = registry()
+        self.assertIn("(0.15 for 15%)", tools_["line_select"].schema["properties"]["max_drawdown"]["description"])
+        for tool in tools_.values():
+            for name, value in tool.schema["properties"].items():
+                self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
+                self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
+
+    def test_a_tool_requires_the_selector_withholding_leaves(self) -> None:
+        tool = registry()["replay_report"]
+        self.assertEqual(tool.schema["required"], ["trial_id"])
+        with self.assertRaises(tools.jsonschema.ValidationError):
+            tools.argv(tool, {"tables": True})
+
     def test_a_description_states_the_contract_once(self) -> None:
         for tool in registry().values():
             for label in ("reads", "writes", "returns", "refuses"):  # cli.main._contract's lines
@@ -74,7 +88,7 @@ class RegistryTests(unittest.TestCase):
 class ArgvTests(unittest.TestCase):
     def test_a_value_is_one_word(self) -> None:
         tool, option = next((tool, action) for tool in registry().values() for action in tool.actions
-                            if action.option_strings and action.type is int and not tool.schema["required"])
+                            if action.option_strings and action.type is int and tool.schema["required"] in ([], [action.dest]))
         line = tools.argv(tool, {option.dest: 3})
         self.assertEqual(line, [tool.noun, tool.verb, f"{option.option_strings[-1]}=3"])
 

@@ -18,7 +18,7 @@ const DAY_MS = 86_400_000;
 
 /** Bybit `allLiquidation.{symbol}`: `S` Buy is a long position liquidated, `v` coins at `p`. */
 export function fromBybit(message: unknown): Liquidation[] {
-  const m = message as { topic?: unknown; data?: Rows };
+  const m = (message ?? {}) as { topic?: unknown; data?: Rows };
   if (typeof m.topic !== "string" || !m.topic.startsWith("allLiquidation.") || !Array.isArray(m.data)) return [];
   return m.data.flatMap((d) => {
     const v = num(d.v), p = num(d.p), at = num(d.T);
@@ -30,8 +30,8 @@ export function fromBybit(message: unknown): Liquidation[] {
 
 /** Binance `!forceOrder@arr`: the liquidation's order, SELL closing a long, `z` coins filled at `ap`. */
 export function fromBinance(message: unknown): Liquidation[] {
-  const o = (message as { e?: unknown; o?: Record<string, unknown> }).o;
-  if ((message as { e?: unknown }).e !== "forceOrder" || !o) return [];
+  const { e, o } = (message ?? {}) as { e?: unknown; o?: Record<string, unknown> };
+  if (e !== "forceOrder" || !o) return [];
   const z = num(o.z), ap = num(o.ap), at = num(o.T);
   if (typeof o.s !== "string" || !o.s.endsWith("USDT") || !z || ap === null || at === null || (o.S !== "SELL" && o.S !== "BUY")) return [];
   return [{ venue: "Binance", market: o.s, coin: coinKey(o.s.slice(0, -4)), side: o.S === "SELL" ? "long" : "short", usd: z * ap, at, key: `${o.s}|${at}|${o.S}|${o.z}` }];
@@ -49,7 +49,7 @@ export function okxContractValues(body: { data?: Rows }): Map<string, number> {
  *  contract's liquidations, `sz` contracts at the bankruptcy price; `posSide` names the side closed, or
  *  in net mode a sell closes a long. A contract without a known size is left out. */
 export function fromOkx(body: unknown, values: ReadonlyMap<string, number>): Liquidation[] {
-  const rows = (body as { data?: unknown }).data;
+  const rows = (body as { data?: unknown } | null)?.data;
   if (!Array.isArray(rows)) return [];
   return (rows as Rows).flatMap((r) => {
     const value = typeof r.instId === "string" ? values.get(r.instId) : undefined;

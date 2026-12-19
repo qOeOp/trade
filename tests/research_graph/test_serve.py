@@ -1120,9 +1120,10 @@ class DevAssetsTests(unittest.TestCase):
                     self.wfile.write(self.rfile.read(4))  # echo one frame's worth of bytes
                     self.close_connection = True
                     return
-                body = b"<html><head><script src=/@vite/client></script></head></html>" if self.path == "/" else b"export {}"
+                page = not self.path.startswith("/src/")  # Vite answers any other path with its index.html
+                body = b"<html><head><script src=/@vite/client></script></head></html>" if page else b"export {}"
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html" if self.path == "/" else "text/javascript")
+                self.send_header("Content-Type", "text/html" if page else "text/javascript")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -1148,6 +1149,7 @@ class DevAssetsTests(unittest.TestCase):
         self.assertEqual(self.get("/api/nothing")[0], 404, "the API stays this service's")
         self.assertEqual(self.get("/src/main.tsx", Host="elsewhere:1")[0], 403)
         self.assertEqual(self.seen, [("/", self.vite_host), ("/src/main.tsx", self.vite_host)])
+        self.assertEqual(self.get("/nowhere")[0], 404, "Vite's page for an unknown path comes without the token")
 
     def test_the_hot_update_socket_reaches_vite(self):
         with socket.create_connection(self.server.server_address, timeout=5) as client:

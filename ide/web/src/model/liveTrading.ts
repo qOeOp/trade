@@ -150,6 +150,10 @@ export const LIVE_UNAVAILABLE: LiveTradingView = {
   credentials: { live: [], demo: [] }, planFields: [], runs: [], requests: [],
 };
 
+/** Why Live would refuse to reconcile `run` now (live/runs.py launch): its process still runs, or it ended; or null. */
+export const reconcileRefusal = (run: Pick<LiveRun, "running" | "ended">) =>
+  run.running ? "The run's process is still running; reconciliation opens once it ends."
+    : run.ended ? "This run has ended; there is nothing left to reconcile." : null;
 /** Every saved key version, of both environments (a run names its own by ID). */
 export const allCredentials = (view: LiveTradingView) => [...view.credentials.live, ...view.credentials.demo];
 
