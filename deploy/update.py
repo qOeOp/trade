@@ -306,11 +306,9 @@ class Cutover:
         user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
         self.docker("pull", "--quiet", self.service)
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN")
-        # Unnamed: the repository the ledger publishes to; named below once checked.
-        base = named or self.where(user).get("remote") or ""
-        if not base:
-            raise RuntimeError(f"{self.env} names no TRADE_RESEARCH_ORIGIN and the ledger publishes nowhere; name the "
-                               "DoltHub repository of the research ledger there and update again")
+        # Unnamed: the repository the ledger publishes to, or, with none, a ledger kept here (a first start leaves
+        # no other ledger without one: ledger/service.py); named below once checked.
+        base = named or self.where(user).get("remote") or generation.LOCAL
         self.wanted = generation.version(self.docker, self.service, base)
         found = {}
         for database in DATABASES:
@@ -415,19 +413,22 @@ class Cutover:
                         for database, expected in sorted(found.items()))
         print(f"Version {self.sha} publishes a ledger of line {line}{named}: it starts a new data generation",
               flush=True)
+        local = self.wanted["origin"] == generation.LOCAL
         if check:
-            print("An update would publish the old ledger, stop and seal its Paper runs, archive it under "
-                  f"{self.data / generation.ARCHIVE} and start the line's ledger")
+            print(("An update would" if local else "An update would publish the old ledger,") + " stop and seal its "
+                  f"Paper runs, archive it under {self.data / generation.ARCHIVE} and start the line's ledger")
             return None
-        if self.publish() is None:
+        if local:
+            print("The line's ledger: made here; the old line's ledger stays in the archive, which is kept", flush=True)
+        elif self.publish() is None:
             # The old line's public copy must hold all of it before its local copy is archived and, a generation
             # later, removed.
             raise RuntimeError("the old ledger's publish failed, so its public copy may lack what this ledger holds; "
                                "fix the publish (the ledger's log, `ledger publish`) and update again; nothing was "
                                "changed")
         origin = self.wanted["origin"]
-        state, held, main = generation.probe(origin, generation.MAIN, self.opener)
-        if state == "absent":
+        state, held, main = ("absent", None, None) if local else generation.probe(origin, generation.MAIN, self.opener)
+        if state == "absent" and not local:
             raise RuntimeError(f"the research repository {origin.removeprefix(generation.HOST)} does not exist on "
                                "DoltHub; create it once on dolthub.com (public), then update again; nothing was "
                                "changed")
@@ -441,10 +442,11 @@ class Cutover:
             raise RuntimeError(f"main of {origin} holds a ledger of line {main or 'unknown (no line tag)'}, neither "
                                f"this ledger's {self.line} nor the version's {line}; nothing was changed. Report it: "
                                "that branch is the owner's to look at")
-        print(f"The line's ledger on main of {origin}: "
-              + ("fetched (it is already there)" if main == line else
-                 f"made here; the ledger of line {main} on main goes to the branch {main} first" if state == "data"
-                 else "made and published here"), flush=True)
+        if not local:
+            print(f"The line's ledger on main of {origin}: "
+                  + ("fetched (it is already there)" if main == line else
+                     f"made here; the ledger of line {main} on main goes to the branch {main} first" if state == "data"
+                     else "made and published here"), flush=True)
         self.seal_paper()
         market = self.data / "ledgers" / "market.json"
         # Kept here: the archive is root's, which this user may not read.
@@ -480,15 +482,18 @@ class Cutover:
     def run(self, journal: dict, base: list[str]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption."""
         archive = self.data / generation.ARCHIVE / journal["archive"]
+        # A ledger kept here (assess named it in the env file before the journal was written) publishes nothing,
+        # and its archives are the only copy of its earlier lines.
+        local = read_env(self.env).get("TRADE_RESEARCH_ORIGIN") == generation.LOCAL
         if journal["phase"] == "archiving":
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) starts again to publish first.
             self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
             state = services(self.docker).get("ledger", {}).get("state")
-            if state is not None and state != "running":
+            if state is not None and state != "running" and not local:
                 self.healthy()
-            if state is not None and self.publish() is None:
+            if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and update again (the cutover resumes here)")
             self.docker(*base, "stop")
@@ -511,7 +516,7 @@ class Cutover:
         market = self.data / "ledgers" / "market.json"
         if journal["market"] is not None and not market.exists():
             write_file(market, journal["market"])
-        removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service)).strip()
+        removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, local)).strip()
         self.journal.unlink()
         print(f"New data generation started; old data in {archive}"
               + (f"; removed older archives {removed}" if removed else ""), flush=True)
