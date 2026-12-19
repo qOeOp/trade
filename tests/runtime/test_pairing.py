@@ -31,7 +31,9 @@ class PairingTests(unittest.TestCase):
         with in_image():
             self.assertTrue(pairing.in_image())
         dockerfile = (Path(__file__).resolve().parents[2] / "deploy/Dockerfile").read_text()
-        self.assertIn("TRADE_CODE=image", dockerfile)
+        product = dockerfile.split(" AS product\n", 1)[1].split("\nFROM ", 1)[0]  # the stage both images build on
+        self.assertIn("TRADE_CODE=image", product)
+        self.assertEqual(dockerfile.count("TRADE_CODE="), 1)
 
     def test_the_pair_is_an_exact_replay_runtime_digest_reference(self):
         with in_image():
@@ -47,6 +49,14 @@ class PairingTests(unittest.TestCase):
                              {"image_ref": PAIR, "build_revision": "main"}):
                 with self.subTest(identity=identity):
                     self.assertEqual(refused(pairing.require_paired, identity).code, "RUNTIME_NOT_PAIRED")
+
+
+    def test_an_early_check_refuses_only_in_the_image(self):
+        with mock.patch.dict(os.environ, {pairing.CODE: ""}):
+            pairing.check({"image_ref": OTHER})
+        with in_image():
+            pairing.check({"image_ref": PAIR, "build_revision": REVISION})
+            self.assertEqual(refused(pairing.check, {"image_ref": OTHER}).code, "RUNTIME_NOT_PAIRED")
 
 
 class SeamTests(unittest.TestCase):

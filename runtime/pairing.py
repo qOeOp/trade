@@ -5,7 +5,7 @@ runtime image CI built (`runtime.image.require_ci_build`, `require_main_build`).
 writable checkout: the code is the image, whose read-only `.git` names the commit a run records, and the replay
 runtime is the one this release pairs with, which the deployment passes as `TRADE_REPLAY_IMAGE` (deploy/images.py,
 from the release record). Whether the running image is the newest release is the entry container's check, not
-this module's: the service image reads no network.
+this module's: the service image reads no release list (it pulls the pair when research first needs it).
 """
 
 from __future__ import annotations
@@ -34,6 +34,13 @@ def paired() -> str:
         raise refuse("RUNTIME_UNPAIRED", f"this service image has no paired replay runtime ({PAIR} is "
                                          f"{value or 'unset'}): its release recorded none", missing=(PAIR,))
     return value
+
+
+def check(identity: dict) -> None:
+    """In the image, refuse a runtime other than the pair as soon as it is resolved, before any export or probe;
+    nothing in a checkout."""
+    if in_image():
+        require_paired(identity)
 
 
 def require_paired(identity: dict) -> str:

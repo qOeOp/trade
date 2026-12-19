@@ -115,6 +115,9 @@ class ResolveTests(unittest.TestCase):
         revision, values = resolve(source, registry, "arm64", None)
         self.assertEqual(revision, NEW)
         self.assertEqual(values["TRADE_RUNTIME_IMAGE"], f"ghcr.io/qoeop/trade-runtime@{ARM}")
+        self.assertEqual(values["TRADE_REPLAY_IMAGE"], "")  # the record, staged too, recorded no pair
+        admission["replay"] = f"ghcr.io/qoeop/trade-runtime@{OTHER}"  # the index digest, for every CPU
+        self.assertEqual(resolve(source, registry, "arm64", None)[1]["TRADE_REPLAY_IMAGE"], admission["replay"])
 
     def test_a_build_off_main_is_refused(self):
         class Source:
@@ -147,11 +150,15 @@ class ReplayTests(unittest.TestCase):
     PAIR = "ghcr.io/qoeop/trade-runtime@sha256:" + "9" * 64
 
     def source(self, *staged):
-        """A channel source whose main-ready holds `staged`, newest first."""
+        """A channel source whose main-ready holds `staged`, newest first; deploy-ready holds nothing."""
         source = Mock()
         commits = [f"c{index}" for index in range(len(staged))]
-        source.git.side_effect = lambda *args: (
-            "\n".join(commits) if args[0] == "log" else json.dumps(staged[commits.index(args[1].split(":")[0])]))
+
+        def git(*args):
+            if args[0] == "log":
+                return "\n".join(commits) if args[2] == "refs/heads/main-ready" else ""
+            return json.dumps(staged[commits.index(args[1].split(":")[0])])
+        source.git.side_effect = git
         return source
 
     def test_a_main_ready_record_names_its_own_pair_or_none(self):
