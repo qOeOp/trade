@@ -98,7 +98,7 @@ class CheckBundleTests(unittest.TestCase):
         (b / "asr/transcript.json").write_text(json.dumps({"language": "zh", "segments": [
             segment(1.0, 2.0, "price 52.8"), segment(2.0, 3.5, "在四小时图上"), segment(3.5, 3.9, "不会")]}, ensure_ascii=False))
         (b / "asr/run.json").write_text(json.dumps({
-            "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "detected_language": "zh", "versions": {"mlx-whisper": "0.4.3"},
+            "pcm_sha256": hashlib.sha256(pcm).hexdigest(), "detected_language": "zh", "versions": {"mlx-whisper": "0.4.3", "mlx": "0.32.3", "mlx-metal": "0.32.3"},
             "model": {"repo": MODEL.split("@")[0], "revision": MODEL.split("@")[1], "weights_sha256": "1" * 64}, "argv": ARGV}))
         frame = cls.bracket[1]  # t = 1.5 s
         claims = [{"quote": "52.8", "explicitness": "spoken", "evidence": {"segments": ["E001"], "frames": [
@@ -235,6 +235,8 @@ class CheckBundleTests(unittest.TestCase):
             "argv_is_recipe (abbreviated flag)": run_json(lambda d: d["argv"].extend(["--initial-p", "比特币十万", "--clip=0,30"])),
             "argv_is_recipe (output name)": run_json(lambda d: d["argv"].__setitem__(-3, "settings")),
             "engine_pinned": run_json(lambda d: d["versions"].update({"mlx-whisper": "0.4.4"})),
+            "engine_pinned (mlx)": run_json(lambda d: d["versions"].update({"mlx": "0.99.0"})),
+            "engine_pinned (mlx-metal missing)": run_json(lambda d: d["versions"].pop("mlx-metal")),
             "quote_in_segments (decimal shift)": claim(0, lambda c: c.update(quote="5.28", asr_only=True)),
             "quote_in_segments (sign and percent)": claim(0, lambda c: c.update(quote="price -52%8")),
             "quote_in_segments (splice)": claim(0, lambda c: c.update(quote="不会 price 52.8", evidence={"segments": ["E003", "E001"]}, asr_only=True)),
