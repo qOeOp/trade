@@ -73,6 +73,29 @@ service.start(Path(service_root), Path(data), Path(backups), Path(credentials), 
 """
 
 
+class BackupLockTests(unittest.TestCase):
+    def test_one_sync_of_a_backup_at_a_time(self):
+        """`ledger export` and the service's rounds both sync the research backup: two first backups would remove each
+        other's partial copy."""
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        target, order = root / "backup", []
+        inside = threading.Event()
+
+        def first():
+            with admin._backup_lock(target):
+                inside.set()
+                time.sleep(0.2)
+                order.append("first")
+
+        thread = threading.Thread(target=first)
+        thread.start()
+        inside.wait(10)
+        with admin._backup_lock(target):
+            order.append("second")
+        thread.join(10)
+        self.assertEqual(order, ["first", "second"])
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class RunTests(unittest.TestCase):
     @classmethod
@@ -607,7 +630,10 @@ class RunTests(unittest.TestCase):
     def test_a_ledger_with_a_remote_is_not_backed_up_in_the_rounds(self):
         self.start()
         profile = db.load_profile("research")
-        service._back_up(service.LEDGER, {}, "research")
+        with patch.object(admin, "sync_backup") as syncing, patch.object(service.first_run, "log") as logged:
+            service._back_up(service.LEDGER, {}, "research")
+        syncing.assert_not_called()
+        self.assertEqual(logged.call_args_list, [], "it returned before syncing, not on a failure")
         target = admin.backup_path(profile)
         assert target is not None
         self.assertFalse(target.exists(), "its public copy is its backup")
