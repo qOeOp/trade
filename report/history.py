@@ -65,7 +65,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-SHORT_DAYS = 90  # about three months
+SHORT_DAYS = lines.SHORT_DAYS
 FOLLOW_ON = frozenset({"AUDIT_EXIT_NONZERO", "NATIVE_EXIT_NONZERO", "AUDIT_NOT_RUN", "AUDIT_RESULT_MISSING"})
 MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "cycles", "plan_win_rate")
 

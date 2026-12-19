@@ -200,7 +200,8 @@ class ReplayWorld(World):
             # A stand-in CI build: tests/replay/test_entry.py checks explorations and prechecks with the real check.
             self._inspect = registration_seams.use(
                 resolve_runtime=lambda reference: {**IDENTITY, "build_revision": BUILD_REVISION},
-                inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION)
+                inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION,
+                declared_warmup=lambda identity, source, entry_class: {})
             self._inspect.__enter__()
             self._replay = seams.use(container_command=self.command, stop=self.stopped.append)
             self._replay.__enter__()
