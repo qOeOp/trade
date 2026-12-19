@@ -193,7 +193,7 @@ COMMANDS = [
         "head, read through linked table files",
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "
-        "detail}] (a changed or removed commitment row, a reading replaced outside a reseal commit, "
+        "detail}] (a changed or removed commitment row or reading, "
         "a run whose stored facts differ from its capture; "
         "HISTORY_REWRITTEN when --since is no ancestor, and then every commit is checked), "
         "limitations (HISTORY_UNCHECKED without a backup); exit 1 when not ok",

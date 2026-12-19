@@ -1,4 +1,4 @@
-"""replay: explore, precheck, run, report, reproduce and reseal."""
+"""replay: explore, precheck, run, report and reproduce."""
 
 from __future__ import annotations
 
@@ -54,12 +54,6 @@ def replay_reproduce(args):
     from replay import reproduce
     return reproduce.reproduce(args.trial_id, Path(args.output), ledger=db.profile(args.ledger),
                                market=profiles.market(args.market), image=args.image)
-
-
-def replay_reseal(args):
-    from replay import reproduce
-    return reproduce.reseal(args.trial_id, Path(args.output), ledger=db.profile(args.ledger),
-                            market=profiles.market(args.market), image=args.image)
 
 
 COMMANDS = [
@@ -205,19 +199,4 @@ COMMANDS = [
                 "image, configuration and inputs as its own too, and adds no exposure; so does identically "
                 "reproducing the precheck a registration cites. Any other exploration of a source counts as its "
                 "prior exposure."),
-    command(replay_reseal, "replay", "reseal", "replace a passed run's reading with what the current metrics code computes from a "
-         "reproduction equal to every fingerprint table", (
-        "the passed run, its reading and the candidate (writer, head); then as replay reproduce",
-        "replay reproduce's explore trial; then, when the current metrics code computes another reading, run_reading "
-        "updated (report, product_commit, op_id) in one reseal:<op_id> commit",
-        "trial_id, reproduction_trial_id, directory, product_commit, previous_product_commit, resealed (false when "
-        "the reading is unchanged), ledger_commit, op_id",
-        "RUN_NOT_PASSED (no passed run with a reading); REPRODUCTION_MISMATCH (any fingerprint table differs, also "
-        "on another image): the reproduction trial is written, the reading is not; REPORT_UNREADABLE (the current "
-        "metrics code cannot read the reproduction); replay reproduce's refusals"), LEDGER, MARKET,
-         option("--trial-id", required=True, type=int, help="the passed run whose reading to replace"), OUTPUT,
-         option("--image", help="as replay reproduce --image"),
-         epilog="Runs replay reproduce, which records an explore trial. Only when every native report equals the "
-                "run's fingerprints does the current metrics code compute the report again; the run, its returns and "
-                "cycles stay. The old reading stays in Dolt history and the public copy."),
 ]

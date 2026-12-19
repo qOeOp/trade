@@ -8,10 +8,6 @@ recorded one. A product update moves a run to a new image: replayed there, on a 
 give the same RESULT_TABLES (`reproduction.matches`), and later replays use the newest image it reached. The replay writes one trial (purpose explore: the trial table has no reproduce
 purpose) with its start receipt and execution capture; the directory itself is never stored. A run with no
 recorded fingerprint is refused before that trial, which would expose its source to no purpose.
-
-`reseal` replaces a passed run's one reading (L10): from a reproduction whose every fingerprint table equals the
-run's, the current metrics code computes the report again, and one `reseal:<op_id>` commit writes it with the
-product commit that computed it. The run, its returns and its cycles are commitments and stay as they are.
 """
 
 from __future__ import annotations
@@ -20,7 +16,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
-from ledger import db, execution, metrics, problems, sealed_runs, strategies, trials
+from ledger import db, execution, problems, sealed_runs, strategies, trials
 from shared import clock, paths
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, reproduction, seams as registration_seams
@@ -121,27 +117,3 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
             "reproduction_trial_id": reproduction_id, "image_ref": identity["image_ref"],
             "tables_differing": differing}
 
-
-def reseal(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None) -> dict:
-    """Reproduce a passed run into `output` (`reproduce`), require every fingerprint table to equal the run's, and
-    replace its reading with the report the current metrics code (the product checkout's HEAD, as a replay seals it)
-    computes from the reproduced files, in one `reseal:<op_id>` commit. A reading the current code computes alike is
-    left as it is."""
-    checkout = registration_seams.current.checkout()
-    metrics.product_commit(checkout)  # outside a checkout this raises before the reproduction's trial
-    with db.connect(ledger, "writer") as conn:
-        stored = sealed_runs.load_run(conn, trial_id)
-    if stored["run"]["status"] != "passed" or stored["sealed"] is None:
-        raise refuse("RUN_NOT_PASSED", f"trial {trial_id} has no passed run with a reading to reseal",
-                     missing=(str(trial_id),))
-    done = reproduce(trial_id, output, ledger=ledger, market=market, image=image)
-    if done["tables_differing"]:
-        raise refuse("REPRODUCTION_MISMATCH", f"run {trial_id} reproduces on {done['image_ref']} with other "
-                     f"{', '.join(done['tables_differing'])}; a reading is resealed only from native reports equal to "
-                     f"every fingerprint table (trial {done['reproduction_trial_id']}); the directory is kept",
-                     missing=tuple(done["tables_differing"]), write_status="written")
-    with db.connect(ledger, "writer") as conn:
-        written = trials.reseal_reading(conn, trial_id, done["reproduction_trial_id"], Path(done["directory"]),
-                                        stored["capture"], checkout)
-    return {"trial_id": trial_id, "reproduction_trial_id": done["reproduction_trial_id"],
-            "directory": done["directory"], **written}

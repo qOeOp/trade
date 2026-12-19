@@ -1,8 +1,7 @@
 """The ledger review (`report.review_all`): with the reader account at one exact version, check the
 commitment layer of the commits after `since` (every commit without it): that `since` is still in the
 head's history, that no commitment row was changed or removed, that every added row matches its foreign
-keys (the writer can turn foreign key checks off), and that every change of a reading is a reseal commit
-and nothing else. It also checks that the latest backup's head is still an ancestor of the research head
+keys (the writer can turn foreign key checks off); a run's reading is checked as a commitment. It also checks that the latest backup's head is still an ancestor of the research head
 (without a backup, says that this was not checked), recomputes what the stored cycles and daily series
 determine against each new passed run's reading, and checks captures and registration order. Every
 difference is a finding; nothing is written and no write transaction is opened.
@@ -13,15 +12,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import json
 
-from ledger import admin, db, execution, metrics, sealed_runs, trials
+from ledger import admin, db, execution, metrics, sealed_runs
 from report import measures, profit
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-# Not commitments: the write coordination row and the one replaceable reading per run (checked apart).
-UNCHECKED = ("ledger_head", "run_reading")
+# Not a commitment: the write coordination row.
+UNCHECKED = ("ledger_head",)
 READINGS = "run_reading"
 CAPTURES_CHUNK = 20  # runs whose captured bytes the review holds at once
 HISTORY_UNCHECKED = ("HISTORY_UNCHECKED: no readable backup, so whether a commit was rewritten (an amended last "
@@ -211,23 +210,6 @@ def _row_findings(conn: db.LedgerConnection, tables: list[str], new: str, since:
     return found
 
 
-def _reading_findings(conn: db.LedgerConnection, new: str, since: tuple) -> list[dict]:
-    """READING_REPLACED_OUTSIDE_RESEAL for a changed or removed reading whose commit is not `reseal:<its op_id>`, or
-    whose commit also changed a commitment table."""
-    found = []
-    for diff_type, to_commit, trial_id, op_id, message in conn.rows(
-            f"SELECT d.diff_type, d.to_commit, d.from_trial_id, d.to_op_id, l.message FROM dolt_diff_{READINGS} d "
-            f"LEFT JOIN dolt_log l ON l.commit_hash = d.to_commit WHERE d.diff_type <> 'added'{new.replace('to_commit', 'd.to_commit')}",
-            since):
-        others = [name for (name,) in conn.rows("SELECT table_name FROM dolt_diff WHERE commit_hash = %s AND "
-                                                "table_name NOT IN (%s, 'ledger_head')", (to_commit, READINGS))]
-        if diff_type != "modified" or op_id is None or message != f"{trials.RESEAL}:{op_id}" or others:
-            found.append(_finding("READING_REPLACED_OUTSIDE_RESEAL", READINGS, trial_id, to_commit,
-                                  f"the reading of run {trial_id} was {diff_type} by a commit with message "
-                                  f"{message!r}" + (f" that also changed {', '.join(sorted(others))}" if others else "")))
-    return found
-
-
 def _constraint_findings(conn: db.LedgerConnection, new: str, args: tuple) -> list[dict]:
     """A finding for each foreign key that a row the commits after the last review added or changed matches no row
     of: the writer can turn foreign key checks off in its session. (DOLT_VERIFY_CONSTRAINTS needs write permission on
@@ -266,7 +248,6 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                      else ("", ()))
         checked = _tables(pinned)
         findings += _row_findings(pinned, checked, new, args)
-        findings += _reading_findings(pinned, new, args)
         findings += _constraint_findings(pinned, new, args)
         head = db.resolve_commit(pinned, db.BRANCH)
         history, found, unread = _history(conn.profile, head, lambda commit: _in_branch(conn.profile, commit),
