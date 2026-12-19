@@ -120,6 +120,7 @@ export function Compare({ r, paperId, only, digits }: {
   r: Comparison | null; paperId: number; only: string | null; digits: ReadonlyMap<string, Precision>;
 }) {
   const [open, setOpen] = useState(false);
+  const zone = useTimeZone();
   if (!r || r.paper_id !== paperId || r.state === "comparing") {
     return (
       <div className="flex flex-col">
@@ -140,14 +141,26 @@ export function Compare({ r, paperId, only, digits }: {
       <NextSteps steps={r.error?.next_actions} className="mt-2 text-left" />
     </Prompt>;
   }
-  const { groups, inputs, replay } = r.result;
+  const { groups, inputs, replay, summary, equity } = r.result;
   const barsOf = (only ? [inputs[only]].filter(Boolean) : Object.values(inputs)).map((c) => c!.bars);
   const missing = barsOf.reduce((n, b) => n + b.missing_bars, 0), late = barsOf.reduce((n, b) => n + b.late_bars, 0);
   const early = barsOf.reduce((n, b) => n + b.early_bars, 0), unknown = barsOf.reduce((n, b) => n + b.unknown_bars, 0);
   const sideDown = barsOf.reduce((n, b) => n + b.side_down_bars, 0);
   const unlike = barsOf.reduce((n, b) => n + b.differing_bars, 0);
   const sentLate = barsOf.reduce((n, b) => n + b.published_late_bars, 0);
-  const barCounts = <span className="text-fg-faint">{plural(missing, "live bar")} missing, {late} late to the run, {early} early, {unlike} unlike the archive{sentLate ? `, ${sentLate} sent late by Binance` : ""}{unknown ? `, ${unknown} with no Binance send time (reason unknown)` : ""}{sideDown ? `, ${sideDown} with no Binance send time (send-time stream down)` : ""}</span>;
+  const lateAggregate = barsOf.reduce((n, b) => n + b.late_aggregate_bars, 0);
+  const barCounts = <span className="text-fg-faint">{plural(missing, "live bar")} missing, {late} late to the run, {early} early, {unlike} unlike the archive{lateAggregate ? `, ${plural(lateAggregate, "longer kline")} late to the source` : ""}{sentLate ? `, ${sentLate} sent late by Binance` : ""}{unknown ? `, ${unknown} with no Binance send time (reason unknown)` : ""}{sideDown ? `, ${sideDown} with no Binance send time (send-time stream down)` : ""}</span>;
+  const metricsOf = (only ? [inputs[only]].filter(Boolean) : Object.values(inputs)).flatMap((c) => (c!.metrics ? [c!.metrics] : []));
+  const metricsMissing = metricsOf.reduce((n, m) => n + m.missing_metrics, 0), metricsLate = metricsOf.reduce((n, m) => n + m.late_metrics, 0);
+  const metricsUnlike = metricsOf.reduce((n, m) => n + m.differing_metrics, 0);
+  const metricCounts = (metricsMissing || metricsLate || metricsUnlike) > 0
+    && <span className="text-misses-fg">metrics: {metricsMissing} missing, {metricsLate} late, {metricsUnlike} unlike the archive</span>;
+  // The account's equity, whichever contract is shown: a minute that differs for no known cause is a divergence.
+  const unexplained = summary.equity_unexplained_minutes, firstUnexplained = equity.differences.find((d) => d.cause === "unexplained");
+  const equityLine = unexplained > 0 && <p className="px-3 pb-2 text-dense tabular-nums text-fail-fg">
+    <Dot tone="bg-fail" />{plural(unexplained, "equity minute")} {unexplained === 1 ? "differs" : "differ"} for no known cause
+    {firstUnexplained && <span className="text-fg-muted">{" "}· first at {dateTime(utcInstant(firstUnexplained.minute), zone, "minute")}: paper {firstUnexplained.run}, replay {firstUnexplained.replay}</span>}
+  </p>;
   const invalid = replay.status === "invalid" && <p className="px-3 pb-2 text-dense text-fail-fg">The replay is invalid: {replay.problems.map((p) => p.code ?? p.message).join(", ")}</p>;
   const prelim = r.result.data_source === "rest" && <p className="px-3 pt-2 text-dense text-misses-fg">Preliminary: {r.result.preliminary?.market_day ? `market ${marketThrough(r.result.preliminary.market_day)}, later minutes` : "every minute"} from Binance REST, not the archive. Replay again once the archive covers the run.</p>;
   if (!groups) return (
@@ -156,7 +169,9 @@ export function Compare({ r, paperId, only, digits }: {
       <p className="flex flex-wrap gap-x-2 gap-y-1 px-3 py-2 text-dense tabular-nums text-fg-muted">
         <span className="text-fail-fg">The replay wrote no order events, so its orders cannot be compared</span>
         <span className="text-fg-faint">·</span>{barCounts}
+        {metricCounts && <><span className="text-fg-faint">·</span>{metricCounts}</>}
       </p>
+      {equityLine}
       {invalid}
     </div>
   );
@@ -179,8 +194,10 @@ export function Compare({ r, paperId, only, digits }: {
           <Count key="suspects" n={suspects} one="look-ahead suspect" tone="text-fail-fg" />,
           ...(following ? [<span key="following" className="text-fg-faint">{following} after an earlier difference</span>] : []),
           <span key="bars">{barCounts}</span>,
+          ...(metricCounts ? [<span key="metrics">{metricCounts}</span>] : []),
         ].flatMap((item, i) => (i ? [<span key={`sep-${i}`} className="text-fg-faint">·</span>, item] : [item]))}
       </p>
+      {equityLine}
       {invalid}
       {mine.length ? (
         <table className="w-full border-collapse text-dense tabular-nums">
