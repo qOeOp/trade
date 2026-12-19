@@ -34,6 +34,10 @@ AT_HELP = AT(argparse.ArgumentParser()).help
 
 
 class HelpTests(unittest.TestCase):
+    def test_the_at_option_names_its_refusals(self):
+        # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
+        self.assertTrue("INVALID_REF" in AT_HELP and "UNKNOWN_REF" in AT_HELP)
+
     def test_every_option_has_help(self):
         for noun, verb, command in _commands(main.build_parser()):
             for action in command._actions:
