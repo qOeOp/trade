@@ -1449,9 +1449,11 @@ class ConcurrentHistoryTests(unittest.TestCase):
         planned = lines.history_plan
 
         def behind(*args, **kwargs):
-            """Another `line history --runtime` moves the line once this one has checked and planned its own."""
+            """Another `line history --runtime` moves the line once this one has checked and planned its own (from
+            another kernel, which the line's lock does not reach)."""
             found = planned(*args, **kwargs)
-            with patch.object(lines, "history_plan", planned):
+            with (patch.object(lines, "history_plan", planned),
+                  patch.object(history, "_line_lock", lambda *_: contextlib.nullcontext())):
                 run("fixed", limit=1)
             return found
         with patch.object(lines, "history_plan", behind):
