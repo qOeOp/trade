@@ -100,10 +100,9 @@ def lock_closure(names: set[str], linux: bool = False) -> set[str]:
             continue
         found.add((name, extras))
         optional = packages[name].get("optional-dependencies", {})
-        for dependency in [*packages[name].get("dependencies", []), *(row for extra in extras
-                                                                       for row in optional.get(extra, []))]:
-            if not (linux and re.search(r"sys_platform == '(win32|emscripten|darwin)'", dependency.get("marker", ""))):
-                waiting.append((canonical(dependency["name"]), tuple(dependency.get("extra", ()))))
+        rows = [*packages[name].get("dependencies", []), *(row for extra in extras for row in optional.get(extra, []))]
+        waiting.extend((canonical(row["name"]), tuple(row.get("extra", ()))) for row in rows
+                       if not (linux and re.search(r"sys_platform == '(win32|emscripten|darwin)'", row.get("marker", ""))))
     return {name for name, _ in found}
 
 
