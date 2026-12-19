@@ -1,6 +1,7 @@
 """Fault injection uses stand-ins and temporary release state; no ledger or native run is modified."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -159,6 +160,33 @@ class PaperReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 host.stop(name)
         host.docker.assert_not_called()
+
+    def test_a_controller_stops_and_starts_only_when_it_exists_in_the_other_state(self):
+        """#5531: PaperHost's own stop() skipped DockerHost's exists() guard; it now inherits start() and stop()."""
+        name, calls = PAPER + A, []
+        state = {"listed": True, "running": True}
+
+        def docker(*args, **kwargs):
+            calls.append(args)
+            if args[0] == "inspect":
+                return json.dumps({"revision": A, "running": state["running"]})
+            if args[0] == "ps":
+                return name if state["listed"] else ""
+            return ""
+
+        host = PaperHost(Config())
+        host.docker = docker
+        host.stop(name)
+        self.assertIn(("stop", "--time", "30", name), calls)
+        state["listed"], calls[:] = False, []
+        host.stop(name)
+        self.assertEqual([call[0] for call in calls], ["inspect", "ps"], "a container gone is not stopped")
+        state.update(listed=True, running=False)
+        host.start(name)
+        self.assertIn(("start", name), calls)
+        state["running"], calls[:] = True, []
+        host.start(name)
+        self.assertEqual([call[0] for call in calls], ["inspect", "inspect"], "a running one is not started")
 
     def test_controllers_take_the_ledgers_numeric_user(self):
         host = PaperHost(Config())

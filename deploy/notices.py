@@ -85,9 +85,13 @@ class Notices:
         compose services' containers. `probe(path, routed=False)` is the active Web's facts at `path`, read through
         the router when `routed`; `condition(container)` is DockerHost.condition; `new_line()` says whether the
         admitted version is of another line than the routed one (generation.new_line), asked only of a diverged
-        ledger."""
+        ledger. While a cutover is at its archive steps (`archiving`) it stopped the ledger itself, so neither the
+        Paper controller's health nor the services are read."""
+        archiving = self.archiving()  # the cutover stopped the ledger itself: what it stopped is unknown this tick
         failing = {}
         for path, name in WEB_HEALTH:
+            if archiving and path == "/api/paper/health":
+                continue  # the Paper controller reads the ledger
             try:
                 value = probe(path, routed=True)
                 healthy = value["status"] == 200 and bool(value.get("ok", True))
@@ -102,8 +106,8 @@ class Notices:
                                           "and the active Web container's log."}
         self.observe("web", failing)
         try:
-            if self.archiving():
-                raise LookupError  # the cutover stopped both itself: unknown this tick, as an unreadable Docker
+            if archiving:
+                raise LookupError  # unknown this tick, as an unreadable Docker
             services = {}
             for service, container, _ in FOLLOWERS:
                 found = condition(container)

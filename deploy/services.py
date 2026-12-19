@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, UTC
 import io
 import json
+from pathlib import Path
 import re
 import subprocess
 import tarfile
@@ -184,12 +185,22 @@ def definitions(host: DockerHost, files: list[str], env: dict[str, str]) -> dict
 
 
 def follows(host: DockerHost, name: str, found: dict, wanted: dict) -> bool:
-    """Whether the running container `name` (`follower`'s facts) is what `wanted` (`definitions`) creates."""
+    """Whether the running container `name` (`follower`'s facts) is what `wanted` (`definitions`) creates. A file
+    config is compared by what its bind mount holds, not by its host path: each version's copy lies under its own
+    control/<revision>/ directory, so the path changes on every release while the file rarely does."""
     if found["image"] != wanted["image"] or found["hash"] != wanted["hash"]:
         return False
-    return all(found["mounts"].get(target) == config["file"] if "file" in config
+    return all(held(found["mounts"].get(target)) == held(config["file"]) is not None if "file" in config
                else content(host, name, target) == config["content"]
                for target, config in wanted["configs"].items())
+
+
+def held(path: str | None) -> bytes | None:
+    """The bytes of the host file `path`; None when there is none or it cannot be read."""
+    try:
+        return Path(path).read_bytes() if path is not None else None
+    except OSError:
+        return None
 
 
 def content(host: DockerHost, name: str, path: str) -> str | None:

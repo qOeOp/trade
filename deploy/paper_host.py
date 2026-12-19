@@ -210,6 +210,7 @@ class PaperHost(DockerHost):
     ROUTER = PAPER_ROUTER
     ROUTES = "paper-router"
     ROUTE_MODE = 0o644  # public routing metadata, read by the unprivileged controller
+    STOP_SECONDS = "30"
     route_config = staticmethod(route_config)
     route_name = staticmethod(route_name)
 
@@ -238,16 +239,6 @@ class PaperHost(DockerHost):
 
     def checked(self, name: str, prefix: str = PAPER) -> dict:
         return super().checked(name, prefix)
-
-    def start(self, name: str) -> None:
-        self.checked(name)
-        if not self.inspect(name)["running"]:
-            self.docker("start", name)
-
-    def stop(self, name: str) -> None:
-        self.checked(name)
-        if self.inspect(name)["running"]:
-            self.docker("stop", "--time", "30", name)
 
     def common(self) -> list[str]:
         # The service identity (TRADE_UID:TRADE_GID) the ledger runs as, which owns the execution records;
