@@ -579,7 +579,7 @@ class ReplayFunding(unittest.TestCase):
                 f'{position},"{adjustments if isinstance(adjustments, str) else repr(adjustments)}"'
                 for position, adjustments in rows.items()]
             (Path(tmp) / "positions.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return comparison.replay_funding(Path(tmp))
+            return equity.replay_funding(Path(tmp))
 
     def test_a_positions_funding_adjustments_sum_with_their_signs_and_nothing_else_counts(self):
         # Paid while long, received after the flip to short; the commission is not funding.
@@ -598,9 +598,9 @@ class ReplayFunding(unittest.TestCase):
     def test_no_position_or_no_funding_has_no_entry(self):
         self.assertEqual(self.funding({"P1": [], "P2": "", "P3": [{"adjustment_type": "COMMISSION",
                                                                    "pnl_change": "-0.5 USDT"}]}), {})
-        self.assertEqual(comparison.replay_funding(None), {})
+        self.assertEqual(equity.replay_funding(None), {})
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(comparison.replay_funding(Path(tmp)), {})
+            self.assertEqual(equity.replay_funding(Path(tmp)), {})
 
 
 class EquityOrdersDiffer(unittest.TestCase):

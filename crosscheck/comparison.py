@@ -52,8 +52,8 @@ change the attribution or a look-ahead suspect (user 2026-11-14, 2026-11-18).
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
-import ast
 from bisect import bisect_left, bisect_right
 from decimal import Decimal
 import itertools
@@ -65,7 +65,7 @@ from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_ti
 from ledger import native_reports
 from crosscheck.rows import Clock, Contracts, Sent, late_aggregates
 from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
-                           replay_equity)
+                           replay_equity, replay_funding, run_funding)
 
 
 FORMAT = "run-comparison@2026-11-29.1"
@@ -201,41 +201,31 @@ def _sent(item: Mapping) -> tuple:
 
 
 def _holders(opened: list[dict], exits: list[dict]) -> list[dict | None]:
-    """For each exit that never filled, the latest group (of `opened`, those with a filled entry) on its contract and
-    opposite side opened before it was sent that still held its quantity then (of those filled at one instant, the
-    last); None where none did. Both instants are the run's clock: the exit's decision and the fills as the run took
-    them (seen_ns), never a venue's fill time against the host's decision (#5513). One pass over the exits by
-    decision, holding the groups still open (#5513: a rescan of every closed group per exit was quadratic)."""
-    def seen(item: Mapping) -> int:
-        return item["filled"]["seen_ns"] or 0
-
-    closes: dict[int, tuple[list[int], list[Decimal]]] = {}  # per group, its exits' fills by when seen, summed
+    """Each never-filled exit's group: of `opened` (with a filled entry) the latest on its contract and opposite side,
+    opened before the exit was sent, that still held its quantity then (of those filled at one instant, the last);
+    else None. Both instants are the run's clock: its decision and the fills as the run took them (seen_ns), not
+    the venue's fill time (#5513). One sweep by decision, over the groups still open (#5513: not quadratic)."""
+    summed = {}  # per group, when the run took its exits' fills and the quantity they had closed by then
     for group in opened:
-        fills = sorted((seen(item), item["filled"]["qty"]) for item in group["exits"] if item["filled"])
-        closes[id(group)] = ([at for at, _ in fills], list(itertools.accumulate(qty for _, qty in fills)))
+        fills = sorted((item["filled"]["seen_ns"] or 0, item["filled"]["qty"]) for item in group["exits"] if item["filled"])
+        summed[id(group)] = [at for at, _ in fills], list(itertools.accumulate(qty for _, qty in fills))
 
     def held(group: Mapping, at: int) -> Decimal:
-        times, summed = closes[id(group)]
+        times, totals = summed[id(group)]
         count = bisect_right(times, at)
-        return group["entry"]["filled"]["qty"] - (summed[count - 1] if count else Decimal(0))
+        return group["entry"]["filled"]["qty"] - (totals[count - 1] if count else Decimal(0))
 
-    waiting = sorted(opened, key=lambda group: seen(group["entry"]))
+    waiting = deque(sorted(opened, key=lambda group: group["entry"]["filled"]["seen_ns"] or 0))
     open_: dict[tuple, list[dict]] = {}  # per contract and side, the groups opened so far that still hold some
     found: list[dict | None] = [None] * len(exits)
-    taken = 0
     for index in sorted(range(len(exits)), key=lambda index: exits[index]["init_ns"] or 0):
-        exit_ = exits[index]
-        at = exit_["init_ns"] or 0
-        while taken < len(waiting) and seen(waiting[taken]["entry"]) <= at:
-            group = waiting[taken]
-            open_.setdefault((group["instrument"], group["side"]), []).append(group)
-            taken += 1
+        exit_, at = exits[index], exits[index]["init_ns"] or 0
+        while waiting and (waiting[0]["entry"]["filled"]["seen_ns"] or 0) <= at:
+            open_.setdefault((waiting[0]["instrument"], waiting[0]["side"]), []).append(waiting.popleft())
         key = (exit_["instrument"], _opposite(exit_["side"]))
-        if key not in open_:
-            continue
-        open_[key] = [group for group in open_[key] if held(group, at) > 0]  # a closed group never opens again
-        found[index] = next((group for group in reversed(open_[key])
-                             if held(group, at) >= (exit_["qty"] or Decimal(0))), None)
+        open_[key] = [group for group in open_.get(key, ()) if held(group, at) > 0]  # a closed group stays closed
+        found[index] = next((group for group in reversed(open_[key]) if held(group, at) >= (exit_["qty"] or Decimal(0))),
+                            None)
     return found
 
 
@@ -688,37 +678,6 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         group |= {"cause": cause, "evidence": evidence,
                   "look_ahead_suspect": cause == "unexplained" and _alone(group, ("replay_only",))}
     return compared
-
-
-# Funding
-
-def run_funding(settled: Iterable[Mapping]) -> dict[str, Decimal]:
-    """Each position's funding from a run's settlements ({positions: {position ID: signed quantity}, rate, mark}), as
-    the replay settles each position (ledger.run_journal.settle)."""
-    from ledger.run_journal import settle
-    found: dict[str, Decimal] = {}
-    for item in settled:
-        if item.get("rate") is None or item.get("mark") is None:
-            continue
-        for position, quantity in (item.get("positions") or {}).items():
-            found[position] = found.get(position, Decimal(0)) + settle({position: quantity}, item["rate"], item["mark"])
-    return found
-
-
-def replay_funding(reports: Path | None) -> dict[str, Decimal]:
-    """Each replay position's funding: the FUNDING adjustments its positions.csv row lists."""
-    found: dict[str, Decimal] = {}
-    path = reports / "positions.csv" if reports else None
-    if path is None or not path.is_file():
-        return found
-    from engine.native_csv import dict_reader
-    with path.open(newline="", encoding="utf-8") as handle:
-        for row in dict_reader(handle):
-            for adjustment in ast.literal_eval(row.get("adjustments") or "[]"):
-                if adjustment.get("adjustment_type") == "FUNDING":
-                    found[row["position_id"]] = (found.get(row["position_id"], Decimal(0))
-                                                 + (amount(adjustment.get("pnl_change")) or Decimal(0)))
-    return found
 
 
 # The whole comparison
