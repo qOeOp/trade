@@ -1,11 +1,13 @@
 """If this fails, an audit can again claim what its own commands did not show (.agents/skills/product-doctor)."""
 
 from contextlib import redirect_stdout
+import fcntl
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -122,6 +124,7 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(row["verdict"], "broken")
 
     def test_a_probe_reads_the_named_tree_and_no_other(self):
+        self.bounded()
         self.commit({"shop/price.py": "def total(n): return 7\n"})
         text = "from shop import price\ndef probe(): return price.total(2), 4\n"
         self.assertEqual(self.probed(text, "--tree", self.broken)["main"]["observed"], "2")
@@ -164,6 +167,54 @@ class DoctorTests(unittest.TestCase):
                          [str(self.repo), str(busy)], "a killed doctor's tree goes with the next one")
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
+        # One killed inside its add is locked by git; one killed after its removal leaves its empty folder.
+        ended = subprocess.Popen(["true"])
+        ended.wait(timeout=30)
+        dead = ended.pid
+        def left(path: Path) -> None:  # an entry git itself locked, its folder gone
+            self.git("worktree", "add", "-q", "--detach", str(path), self.broken)
+            record = next(one.parent for one in (self.repo / ".git/worktrees").glob("*/gitdir")
+                          if one.read_text().strip() == f"{path}/.git")
+            (record / "locked").write_text("initializing")
+            shutil.rmtree(path)
+        locked, other = self.home / f"doctor-tree-{dead}-k/tree", self.home / "other/tree"
+        left(locked)
+        left(other)  # no doctor's
+        temp = self.home  # the temporary root here
+        names = [f"doctor-tree-{dead}-empty", f"doctor-tree-{os.getpid()}-live", f"doctor-tree-{dead}-held", "doctor-tree-old"]
+        for name in names:
+            (temp / name).mkdir()
+        (temp / f"doctor-tree-{dead}-held/tree").mkdir()
+        (temp / f"doctor-tree-{dead}-held/tree/.git").write_text("gitdir: elsewhere\n")  # another checkout's tree
+        with mock.patch.object(tempfile, "tempdir", str(temp)):
+            self.probed("def probe(): return 1, 1\n", "--tree", self.broken)
+        self.assertEqual([line.split()[0] for line in self.git("worktree", "list").splitlines()],
+                         [str(self.repo), str(busy), str(other)])
+        self.assertEqual(sorted(path.name for path in temp.glob("doctor-tree-*")), sorted([*names[1:], busy.parent.name]))
+
+    def bounded(self, seconds: int = 120) -> None:
+        def stop(*_):
+            raise TimeoutError(f"over {seconds}s")
+        previous = signal.signal(signal.SIGALRM, stop)
+        self.addCleanup(signal.signal, signal.SIGALRM, previous)
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(seconds)
+
+    def test_doctors_add_and_remove_their_trees_one_at_a_time(self):
+        self.bounded()
+        inside = self.home / "inside"
+        (self.home / "touch.py").write_text(
+            f"from pathlib import Path\ndef probe():\n    Path({str(inside)!r}).touch()\n    return 1, 1\n")
+        with open(self.repo / ".git/doctor-tree.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # as another doctor adding its tree
+            waiting = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "t",
+                                        self.home / "touch.py", "--tree", self.broken])
+            self.addCleanup(lambda: waiting.poll() is None and waiting.kill())
+            time.sleep(3)
+            self.assertFalse(inside.exists(), "a doctor makes its tree while another holds the worktrees")
+        self.assertEqual(waiting.wait(timeout=60), 0)
+        self.assertTrue(inside.exists())
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
 
     def test_a_repair_is_confirmed_only_by_its_own_test_failing_without_it(self):
         self.call("recheck", self.fixed, "--tree", self.fixed)

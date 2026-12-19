@@ -1,1 +1,0 @@
-- Research: `registration add` reports `closing_warmup`, the segments of the line's closing history test (veto years, control, holdout, forward) each grid candidate's declared `WARMUP` leaves untraded or under 90 days because its history starts before the market's data, read from dates alone before any run (#5437). A warning only; nothing is refused.

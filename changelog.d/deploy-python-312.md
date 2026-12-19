@@ -1,1 +1,0 @@
-- CI (release-plane): deploy/ and its tests are compiled, and the installed controller's tests run, with Python 3.12, the oldest version deploy/ supports; before, only the runner's newer system Python ran them.

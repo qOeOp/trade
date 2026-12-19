@@ -572,6 +572,52 @@ class RunTests(unittest.TestCase):
                                                 "DOLT_DISABLE_EVENT_FLUSH": "true", "NO_COLOR": "1"},
                                            capture_output=True, text=True, check=True).stdout)
 
+    def test_a_local_first_start_makes_a_ledger_with_no_remote_and_no_key(self):
+        """§12 row 12: research may stay on this computer; nothing is read from or published to a remote."""
+        before = sorted(path.name for path in self.remotes.iterdir())
+        self.start(origin=service.LOCAL, credentials=self.root / "no-key")
+        profile = db.load_profile("research")
+        self.assertEqual(profile.kind, "isolated")
+        self.assertIsNone(publish.where(profile)["remote"])
+        self.assertFalse(publish.unpublished(profile), "with no remote nothing is behind, so no round publishes")
+        self.assertEqual(sorted(path.name for path in self.remotes.iterdir()), before, "no remote was written")
+        installed = self.service_root / "home" / ".dolt" / "creds"
+        self.assertEqual(list(installed.glob("*.jwk")) if installed.exists() else [], [], "no key was installed")
+        named = self.service_root / "home" / ".dolt" / "config_global.json"
+        self.assertNotIn("user.creds", json.loads(named.read_text(encoding="utf-8")) if named.exists() else {})
+        self.assertEqual(refused(publish.publish, profile).code, "REMOTE_UNSET")
+
+    def test_a_ledger_with_no_remote_is_backed_up_in_the_service_s_rounds(self):
+        self.start(origin=service.LOCAL, credentials=self.root / "no-key")
+        profile = db.load_profile("research")
+        target = admin.backup_path(profile)
+        assert target is not None
+        synced: dict = {}
+
+        def head():
+            with db.read_as_of(profile) as conn:
+                return db.head_commit(conn)
+
+        service._back_up(service.LEDGER, synced, "research")
+        self.assertEqual(admin.backup_head(target), head())
+        strategies.publish_candidate(profile, source("local"), "local", "Fixture", "a commit on this computer only")
+        service._back_up(service.LEDGER, synced, "research")
+        self.assertEqual(admin.backup_head(target), head(), "the moved head is copied")
+
+    def test_a_ledger_with_a_remote_is_not_backed_up_in_the_rounds(self):
+        self.start()
+        profile = db.load_profile("research")
+        service._back_up(service.LEDGER, {}, "research")
+        target = admin.backup_path(profile)
+        assert target is not None
+        self.assertFalse(target.exists(), "its public copy is its backup")
+
+    def test_a_mirror_cannot_start_local(self):
+        caught = refused(service.start, self.service_root, self.data, self.backups, None, service.LOCAL, self.port,
+                         BINARY, None, self.log)
+        self.assertEqual(caught.code, "USAGE_ERROR")
+        self.assertFalse(self.service_root.exists() and any(self.service_root.iterdir()), "nothing was made")
+
     def test_a_running_service_publishes_what_origin_lacks_with_no_write_command(self):
         origin = self.remotes / f"behind-{self.port}"
         origin.mkdir()
@@ -605,7 +651,7 @@ class RunTests(unittest.TestCase):
             with db.read_as_of(execution) as conn:
                 return db.head_commit(conn)
 
-        service._back_up_paper(synced)
+        service._back_up(service.PAPER, synced, "paper")
         self.assertEqual(admin.backup_head(target), head())
         self.assertEqual(service.paper_backup_behind(), 0)
         conn = server.connect_root(config, database="paper")
@@ -618,10 +664,10 @@ class RunTests(unittest.TestCase):
         os.utime(target / "manifest", (time.time() - 7200,) * 2)
         self.assertAlmostEqual(service.paper_backup_behind(), 3600, delta=300)
         with patch.object(admin, "sync_backup", wraps=admin.sync_backup) as syncing:
-            service._back_up_paper(synced)
+            service._back_up(service.PAPER, synced, "paper")
             self.assertEqual(admin.backup_head(target), head(), "the moved head is copied")
             self.assertEqual(service.paper_backup_behind(), 0, "a sync writes the manifest anew")
-            service._back_up_paper(synced)
+            service._back_up(service.PAPER, synced, "paper")
         self.assertEqual(syncing.call_count, 1, "an unchanged head is not synced again")
 
     def test_a_first_paper_backup_that_failed_partway_is_made_again(self):

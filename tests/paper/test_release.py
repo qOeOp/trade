@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from deploy.paper_host import PAPER, route_config
 from paper import release
+from shared.errors import Refusal
 from tests.paper.test_serve import new_daemon, request, server
 from tests.ledger.dolt import BINARY, SKIP, Service
 
@@ -48,18 +49,21 @@ class ReleaseRoleTests(unittest.TestCase):
     def test_barrier_heartbeats_detect_a_lost_database_lock(self):
         import io
 
+        conn = SimpleNamespace(rows=Mock(side_effect=lambda sql, args=(): [(1,)] if "GET_LOCK" in sql else [(0,)]))
+
         @contextmanager
-        def held(_):
-            yield SimpleNamespace(rows=Mock(return_value=[(0,)]))
+        def connect(*_):
+            yield conn
 
         with (
-            patch.object(release.recovery, "operation", held),
+            patch.object(release.recovery.db, "connect", connect),
             patch("sys.stdin", io.StringIO("held\n")),
             patch.object(release.select, "select", return_value=([1], [], [])),
             patch("sys.stdout", io.StringIO()),
-            self.assertRaisesRegex(RuntimeError, "lock was lost"),
+            self.assertRaises(Refusal) as caught,
         ):
-            release.barrier(SimpleNamespace(database="isolated"))
+            release.barrier(SimpleNamespace(database="isolated", service_root=Path("/isolated")))
+        self.assertEqual(caught.exception.code, "PAPER_LIFECYCLE_BUSY")
 
 
 @unittest.skipUnless(BINARY, SKIP)

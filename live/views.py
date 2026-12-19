@@ -20,7 +20,7 @@ import time
 
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
-from ledger import native_reports
+from ledger import db, native_reports
 from live import daily, runs, state
 from live.compare import WITHDRAWING_REASONS
 from engine.config import SYMBOL
@@ -487,7 +487,7 @@ def _restarts(native, lifecycle):
 def _image(runtime) -> dict:
     runtime = runtime if isinstance(runtime, dict) else {}
     image = runtime.get("image_ref")
-    digest = image.rsplit("@", 1)[-1] if isinstance(image, str) else ""
+    digest = db.image_digest(image) if isinstance(image, str) else ""
     return {"digest": digest if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) else None,
             "build_revision": _text(runtime.get("build_revision"), re.compile(r"[0-9a-f]{40}\Z"))}
 

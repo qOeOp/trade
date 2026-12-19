@@ -1,0 +1,5 @@
+{"id": "denied", "origin": "cs-funding-carry-v07",
+ "defect": "The venue denies a stop (OrderDenied); a source that submits no new stop and does not close leaves the position without protection.",
+ "generator": "denied", "params": {"rate": "1/00:00:01"}, "anchor": "the calm market with the replay's submit limit lowered to one order a timestamp, so every order after the first at one timestamp is denied (RATE_LIMIT_EXCEEDED)",
+ "counted": ["UNPROTECTED_POSITION"],
+ "applies_if": ["stops"], "retired": null}

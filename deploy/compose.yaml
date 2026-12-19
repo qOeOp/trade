@@ -57,7 +57,8 @@ services:
     logging: *logging
 
   # The Dolt service of the research ledger. On first start it bootstraps from the DoltHub repository
-  # TRADE_RESEARCH_ORIGIN or the IDE's page names (an empty one starts a new ledger; later starts do not read it),
+  # TRADE_RESEARCH_ORIGIN or the IDE's page names (an empty one starts a new ledger; later starts do not read it), or
+  # with TRADE_RESEARCH_ORIGIN=local, or the page's choice, makes a new ledger kept on this computer only,
   # waiting on that page for what it lacks, so `up -d` waits until it is healthy before starting paper. The setup
   # port is reached by ide, and by mcp on research when it runs: like the page's Host check, that bounds a
   # mistake, not a caller set on misuse. Dolt's memory grows with what it serves,
@@ -230,7 +231,7 @@ services:
   docker-api:
     # The pin moves only by a pull request (README.md here, Updating); the release host's release passes it as
     # TRADE_DOCKER_API_IMAGE when it moves docker-api to a version (remote/README.md), which nothing else sets.
-    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:4c346c19cc64f706762c3d045f7d9f8a50233b29a53cc0a4d82a870dc6f03bad}
+    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:5ad97e3153c013769381c077182a5d0402907a241bc6394eb25364f43e9b1949}
     user: "0:0"  # the engine's socket is root's; the image has no user names
     read_only: true
     cap_drop: [ALL]
