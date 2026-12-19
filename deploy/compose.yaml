@@ -230,7 +230,7 @@ services:
   docker-api:
     # The pin moves only by a pull request (README.md here, Updating); the release host's release passes it as
     # TRADE_DOCKER_API_IMAGE when it moves docker-api to a version (remote/README.md), which nothing else sets.
-    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:4c346c19cc64f706762c3d045f7d9f8a50233b29a53cc0a4d82a870dc6f03bad}
+    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:5ad97e3153c013769381c077182a5d0402907a241bc6394eb25364f43e9b1949}
     user: "0:0"  # the engine's socket is root's; the image has no user names
     read_only: true
     cap_drop: [ALL]
