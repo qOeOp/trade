@@ -180,9 +180,9 @@ class AnotherImageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.world = world = ReplayWorld("reproduce-image")
         cls.addClassCleanup(world.close)
-        registration_id, refs = registered_grid(world, ["a1", "a2", "a3", "a4", "a5", "a6"])
+        registration_id, refs = registered_grid(world, ["a1", "a2", "a3", "a4", "a5"])
         world.fingerprint = ALL_TABLES
-        cls.moved, cls.other, cls.unbuilt, cls.third, cls.explored, cls.home = (
+        cls.moved, cls.other, cls.unbuilt, cls.third, cls.explored = (
             entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV,
                       registration=registration_id)["trial_id"] for ref in refs)
 
@@ -225,15 +225,15 @@ class AnotherImageTests(unittest.TestCase):
     def test_in_the_image_a_run_reproduces_by_default_on_its_own_image_and_an_unpaired_image_refuses(self):
         """In the service image the default is the run's own image, never the newer one an earlier release reached it
         on, and an image whose build paired no runtime runs nothing, even on the run's own image."""
-        self.world.fingerprint = ALL_TABLES
-        self.replay(self.home, "home-moved")
+        self.world.fingerprint = ALL_TABLES  # a grid holds five candidates: the one whose missing table refused
+        self.replay(self.third, "home-moved")
         self.resolved.clear()
         with in_image(NEW_IMAGE["image_ref"]):
-            self.replay(self.home, "home-in-image", image=None)
+            self.replay(self.third, "home-in-image", image=None)
         self.assertEqual(self.resolved, [RUNTIME["image_ref"]], "the run's own image, not the one it reached")
         self.resolved.clear()
         with in_image(None):
-            self.assertEqual(refused(self.replay, self.home, "home-unpaired", image=None).code, "RUNTIME_UNPAIRED")
+            self.assertEqual(refused(self.replay, self.third, "home-unpaired", image=None).code, "RUNTIME_UNPAIRED")
         self.assertEqual(self.resolved, [], "refused before any runtime is resolved")
 
     def test_a_changed_result_table_refuses_and_adds_no_identity(self):
