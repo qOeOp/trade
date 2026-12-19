@@ -147,9 +147,8 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     if not isinstance(source, bytes) or hashlib.sha256(source).hexdigest() != source_sha256:
         raise refuse("EXECUTION_IDENTITY", "the source bytes differ from the source hash", missing=("source_sha256",))
     argv = list(start_context.get("argv") or ())
-    if any(not isinstance(item, str) for item in argv) or execution.stored_argv(argv, columns["instruments"]) is None:
-        raise refuse("TRIAL_INPUT_INCOMPLETE", "the runner argv is not a list of strings, or gives --symbols no "
-                                               "contract", missing=("argv",))
+    if any(not isinstance(item, str) for item in argv):
+        raise refuse("TRIAL_INPUT_INCOMPLETE", "the runner argv is not a list of strings", missing=("argv",))
     payload = {"purpose": purpose, "source_sha256": source_sha256, "image_ref": identity["image_ref"],
                "window": {field: window[field] for field in WINDOW_FIELDS}, "argv": argv,
                # hashed, never stored: a rerun in another working directory is another trial
@@ -174,7 +173,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
         if set(bound) - BOUND_COLUMNS:
             raise ValueError(f"a binder gives only {sorted(BOUND_COLUMNS)}")
         stored = {**{key: value for key, value in row.items() if key != "image_digest"}, **bound,
-                  "runner_argv": db.canonical_json(execution.stored_argv(argv, columns["instruments"])), "op_id": op_id}
+                  "runner_argv": db.canonical_json(argv), "op_id": op_id}
         c.rows(f"INSERT INTO trial ({', '.join(stored)}) VALUES ({', '.join(['%s'] * len(stored))})",
                tuple(stored.values()))
         (trial_id,), = c.rows("SELECT LAST_INSERT_ID()")

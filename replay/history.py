@@ -305,9 +305,7 @@ def _moved_image(conn: db.LedgerConnection, record: dict, runtime: str) -> str:
         corrected = _corrected(effective)
         needed |= corrected != effective and item["source_sha256"] in struck
         (argv,), = conn.rows("SELECT runner_argv FROM trial WHERE trial_id = %s", (item["trial_id"],))
-        argv = execution.runner_argv(db.json_column(argv),
-                                     execution.trial_instruments(conn, (item["trial_id"],)).get(item["trial_id"], []))
-        probes.setdefault(trials.comparable_config_sha256(corrected), _unmounted(argv))
+        probes.setdefault(trials.comparable_config_sha256(corrected), _unmounted(db.json_column(argv)))
     if not needed:
         raise refuse("HISTORY_IMAGE_UNNEEDED", f"no history run of {record['name']} is invalid for the fill defect a "
                                                "move corrects (FILL_ABOVE_BAR_VOLUME)", missing=(image,))

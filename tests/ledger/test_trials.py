@@ -60,22 +60,6 @@ class OpenTrialTests(unittest.TestCase):
         """The binder and coverage receipt of the grid point of registration `index`."""
         return binder(self.line, self.registrations[index]), coverage(export_content_sha256=str(index + 1) * 64)
 
-    def test_a_symbols_list_equal_to_the_instruments_is_stored_as_its_flag_and_read_back_whole(self):
-        """#5608: the trial's instruments give the list back; another list, or none, is stored as given."""
-        listed = ["run", "--symbols", *sorted(SYMBOLS), "--strategy-file", "s.py"]
-        for argv, stored in ((listed, ["run", "--symbols", "--strategy-file", "s.py"]),
-                             (["run", "--symbols", *reversed(sorted(SYMBOLS))], None), (["run"], None)):
-            with self.subTest(argv=argv):
-                data = source(f"argv {argv}")
-                opened = self.open("explore", data=data, start_context={**context(data), "argv": argv})
-                (row,), = self.conn.rows("SELECT runner_argv FROM trial WHERE trial_id = %s", (opened["trial_id"],))
-                self.assertEqual(db.json_column(row), stored or argv)
-                self.assertEqual(execution.read_capture(self.conn, opened["trial_id"])["start"]["argv"], argv)
-        data = source("bare symbols flag")
-        self.assertEqual(self.code(purpose="explore", data=data,
-                                   start_context={**context(data), "argv": ["run", "--symbols", "--x"]}),
-                         "TRIAL_INPUT_INCOMPLETE")
-
     def test_an_exploration_writes_its_trial_instruments_and_start_bundle_in_one_commit(self):
         data = source("unpublished exploration")
         workdir = self.directory()

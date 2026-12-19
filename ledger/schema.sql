@@ -197,8 +197,6 @@ CREATE TABLE trial (
   input_start DATETIME(6) NOT NULL,
   trade_start DATETIME(6) NOT NULL,
   trade_end DATETIME(6) NOT NULL,
-  -- the runner's arguments; a --symbols list equal to the trial's instruments keeps only its flag
-  -- (ledger.execution.stored_argv)
   runner_argv JSON NOT NULL,
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,

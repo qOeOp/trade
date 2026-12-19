@@ -39,45 +39,6 @@ SOURCE = "strategy.py"
 WORKDIR_MARKER = "trial.json"  # {trial_id, op_id} of the start write; outside every container mount
 CAPTURED_SOURCE = "source/strategy.py"
 TRIAL_COLUMNS = "trial_id, purpose, source_sha256, image_ref, platform, build_revision, runner_argv, op_id"
-SYMBOLS = "--symbols"
-
-
-def _symbols_at(argv: list) -> tuple[int, int] | None:
-    """(start, end) of the values after the first --symbols flag, or None without one."""
-    if SYMBOLS not in argv:
-        return None
-    start = argv.index(SYMBOLS) + 1
-    return start, next((at for at in range(start, len(argv)) if argv[at].startswith("--")), len(argv))
-
-
-def stored_argv(argv: list[str], instruments: list[str]) -> list[str] | None:
-    """The runner argv as its trial row stores it: a --symbols list equal to the trial's instruments (trial_instrument,
-    sorted) keeps only its flag, which runner_argv fills again; None for an argv runner_argv could not give back (a
-    bare --symbols flag)."""
-    found = _symbols_at(argv)
-    if found is None:
-        return list(argv)
-    start, end = found
-    if start == end:
-        return None
-    return [*argv[:start], *argv[end:]] if argv[start:end] == sorted(instruments) else list(argv)
-
-
-def runner_argv(stored: list, instruments: list[str]) -> list:
-    """The runner argv of a trial from its stored row (stored_argv) and its instruments."""
-    found = _symbols_at(stored)
-    if found is None or found[0] != found[1]:
-        return list(stored)
-    return [*stored[:found[0]], *sorted(instruments), *stored[found[0]:]]
-
-
-def trial_instruments(conn: db.LedgerConnection, trial_ids: Iterable[int]) -> dict[int, list[str]]:
-    """The instruments of each trial, sorted."""
-    found: dict[int, list[str]] = {}
-    for trial_id, symbol in conn.rows_in("SELECT trial_id, symbol FROM trial_instrument WHERE trial_id IN ()",
-                                         list(trial_ids)):
-        found.setdefault(trial_id, []).append(symbol)
-    return {trial_id: sorted(symbols) for trial_id, symbols in found.items()}
 
 
 def runtime_identity(trial: Mapping) -> dict:
@@ -188,8 +149,6 @@ def read_captures(conn: db.LedgerConnection, trial_ids: Iterable[int], *,
     listed: dict[int, dict[str, dict]] = {}
     for row in conn.rows_in(f"SELECT {TRIAL_COLUMNS} FROM trial WHERE trial_id IN ()", ids, dicts=True):
         trials[row["trial_id"]] = row
-    for trial_id, symbols in trial_instruments(conn, ids).items():
-        trials[trial_id]["instruments"] = symbols
     for row in conn.rows_in("SELECT * FROM trial_capture WHERE trial_id IN ()", ids, dicts=True):
         captures[row["trial_id"]] = row
     for row in conn.rows_in("SELECT * FROM trial_file WHERE trial_id IN () ORDER BY trial_id, path", ids, dicts=True):
@@ -228,7 +187,7 @@ def _capture(trial_id: int, trial: dict | None, row: dict | None, rows: Mapping[
                      missing=(f"trial-{trial_id}-start/{problems.COVERAGE}",))
     coverage_bytes = start_files[problems.COVERAGE]
     coverage = _json(coverage_bytes)
-    argv = runner_argv(db.json_column(trial["runner_argv"]), trial.get("instruments", []))
+    argv = db.json_column(trial["runner_argv"])
     start = {"purpose": trial["purpose"], "runtime_identity": runtime_identity(trial), "argv": argv,
              "input_identity": coverage.get("input_identity") if isinstance(coverage, dict) else None}
     common = {"start": start, "input_coverage": coverage, "input_coverage_bytes": coverage_bytes}
@@ -478,8 +437,7 @@ def _start_of(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, bytes]:
     if trial is None or files is None or problems.COVERAGE not in files:
         raise refuse("EXECUTION_START_MISSING", f"trial {trial_id} has no trial row or no start bundle",
                      missing=(f"trial-{trial_id}-start",))
-    trial["runner_argv"] = runner_argv(db.json_column(trial["runner_argv"]),
-                                       trial_instruments(conn, (trial_id,)).get(trial_id, []))
+    trial["runner_argv"] = db.json_column(trial["runner_argv"])
     return trial, files[problems.COVERAGE]
 
 
