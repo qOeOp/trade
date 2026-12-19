@@ -32,6 +32,7 @@ on:
       - live/**
       - market/**
       - mcp_service/**
+      - entry/**
       - paper/**
       - registration/**
       - replay/**
@@ -46,6 +47,7 @@ on:
       - .github/scripts/replay-pair.py
       - .github/scripts/publish-platform-image.sh
       - .github/scripts/check-native-runtime.py
+      - .github/scripts/check-entry-image.py
       - .github/scripts/fresh-install.sh
       # The tests check-native-runtime.py runs in the built images (service and ide), and the test modules they import.
       - tests/__init__.py
@@ -309,6 +311,8 @@ jobs:
           SERVICE_TAGS: ${{ steps.names.outputs.service_tags }}
           DOCKER_API_IMAGE: ${{ steps.names.outputs.docker_api_image }}
           DOCKER_API_DIGEST: ${{ steps.docker_api.outputs.digest }}
+          ENTRY_IMAGE: ${{ steps.names.outputs.entry_image }}
+          ENTRY_DIGEST: ${{ steps.entry.outputs.digest }}
           REVISION: ${{ steps.names.outputs.revision }}
         run: |
           {
@@ -317,6 +321,8 @@ jobs:
             echo "service image: \`$SERVICE_IMAGE@$SERVICE_DIGEST\`"
             echo
             echo "Docker API proxy image: \`$DOCKER_API_IMAGE@$DOCKER_API_DIGEST\`"
+            echo
+            echo "entry image: \`$ENTRY_IMAGE@$ENTRY_DIGEST\`"
             echo
             echo "revision: \`$REVISION\`"
             echo
@@ -368,11 +374,13 @@ jobs:
           IDE: ${{ steps.names.outputs.image }}@${{ steps.build.outputs.digest }}
           SERVICE: ${{ steps.names.outputs.service_image }}@${{ steps.service.outputs.digest }}
           DOCKER_API: ${{ steps.names.outputs.docker_api_image }}@${{ steps.docker_api.outputs.digest }}
+          ENTRY: ${{ steps.names.outputs.entry_image }}@${{ steps.entry.outputs.digest }}
           ARCH: ${{ matrix.arch }}
         run: |
           echo "### Vulnerabilities ($ARCH, high and critical with a fix)" >> "$GITHUB_STEP_SUMMARY"
-          for kind in ide service docker_api; do
-            case "$kind" in ide) image="$IDE";; service) image="$SERVICE";; docker_api) image="$DOCKER_API";; esac
+          for kind in ide service docker_api entry; do
+            case "$kind" in ide) image="$IDE";; service) image="$SERVICE";; docker_api) image="$DOCKER_API";;
+              entry) image="$ENTRY";; esac
             "$SYFT" scan "registry:$image" -o "spdx-json=sbom-$kind.spdx.json" -q
             {
               echo "**$image**"; echo; echo '```'
@@ -401,6 +409,13 @@ jobs:
           subject-name: ${{ steps.names.outputs.docker_api_image }}
           subject-digest: ${{ steps.docker_api.outputs.digest }}
           sbom-path: sbom-docker_api.spdx.json
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sbom.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.entry_image }}
+          subject-digest: ${{ steps.entry.outputs.digest }}
+          sbom-path: sbom-entry.spdx.json
 
   manifest:
     needs: [changes, image]

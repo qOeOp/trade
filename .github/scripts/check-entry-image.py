@@ -3,11 +3,24 @@ answers within the Agent's start timeout, names its version, lists `status` and 
 research call plainly when it cannot reach the services."""
 
 import json
+from pathlib import Path
+import selectors
 import subprocess
 import sys
 import time
+import tomllib
 
 START_SECONDS = 10  # Codex waits 10 s for an MCP server to start, Claude Code 30 s
+ANSWER_SECONDS = 60  # any later answer; an image that never answers fails here, not at the job's timeout
+
+
+def line_within(stream, seconds: float) -> str:
+    """The next line of `stream`, or AssertionError after `seconds`."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        if not selector.select(timeout=seconds):
+            raise AssertionError(f"the entry image did not answer within {seconds:.0f} s")
+    return stream.readline()
 
 
 def main(image: str) -> None:
@@ -30,7 +43,8 @@ def main(image: str) -> None:
         if "id" not in request:
             continue
         while request["id"] not in answers:
-            line = process.stdout.readline()
+            left = START_SECONDS - (time.monotonic() - started) if request["id"] == 1 else ANSWER_SECONDS
+            line = line_within(process.stdout, max(left, 0.1))
             if not line:
                 raise AssertionError(f"the entry image closed before answering {request['method']}")
             message = json.loads(line)
@@ -42,6 +56,8 @@ def main(image: str) -> None:
     process.stdin.close()
     process.wait(timeout=30)
     version = answers[1]["result"]["serverInfo"]["version"]
+    expected = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]["version"]
+    assert version == expected, f"the entry image says version {version}, pyproject.toml {expected}"
     names = [tool["name"] for tool in answers[2]["result"]["tools"]]
     assert names[0] == "status" and "research_status" in names and len(names) > 10, names
     call = answers[3]["result"]
