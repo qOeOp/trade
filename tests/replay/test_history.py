@@ -1394,6 +1394,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         """In the service image a line that moved resumes on the image it moved to, whatever runtime the release now
         pairs with, and an image whose build paired none runs no segment."""
         world, line, refs, run = self.moved_world("history-pair-change")
+        run()  # every segment on the runs' own image first, so the control the moved test also replays there is read
         first = run("fixed", limit=1)["ran"]
         with in_image(None):
             self.assertEqual(refused(run).code, "RUNTIME_UNPAIRED")
