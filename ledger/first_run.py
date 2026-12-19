@@ -110,6 +110,7 @@ class _Page:
         self.changed = threading.Condition()
         self.origin = origin
         self.public_key: str | None = None
+        self.key_refusal: Refusal | None = None  # why no key could be made, when only a DoltHub choice needs one
         self.step: str | None = None
         self.refusal: dict | None = None
         self.state = "running" if origin else "waiting"  # waiting, running, done or blocked
@@ -129,6 +130,8 @@ class _Page:
         with self.changed:
             known = repository and repository.strip() in (self.origin, (self.origin or "").removeprefix(publish.HOST))
             origin = LOCAL if local else origin_of(repository) if repository and not known else None
+            if self.state == "waiting" and origin != LOCAL and self.public_key is None and self.key_refusal is not None:
+                raise self.key_refusal  # a DoltHub choice needs the key; keeping the ledger here still can start
             if self.state == "waiting":
                 if origin is None and self.origin is None:
                     raise refuse("REMOTE_INVALID", "no repository was named", missing=("repository",),
@@ -233,7 +236,7 @@ def leave(received, frame) -> None:
     raise SystemExit(0)
 
 
-def serve(address: str, origin: str | None, credentials: Path, binary: str, listen: str, check: Callable[[], None],
+def serve(address: str, origin: str | None, credentials: Path | None, binary: str, listen: str, check: Callable[[], None],
           start: Callable[[str, Callable[[str], None]], subprocess.Popen]) -> subprocess.Popen:
     """Wait for a repository and bootstrap it through `start`, until one comes up, and return its running
     server. `address` is how the IDE reaches this port (the only Host answered), `check` what would refuse any
@@ -243,10 +246,17 @@ def serve(address: str, origin: str | None, credentials: Path, binary: str, list
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, leave)
     page = _Page(origin)
+
+    def key() -> str:
+        if credentials is None:
+            raise refuse("USAGE_ERROR", "ledger service run --setup needs --credentials, the directory of the DoltHub "
+                                        "key, to publish to DoltHub")
+        return public_key(binary, credentials)
+
     try:
         check()
         if origin != LOCAL:  # a ledger kept here needs no key; one is made if the page is asked for DoltHub after all
-            page.public_key = public_key(binary, credentials)
+            page.public_key = key()
     except Refusal as exc:
         page.blocked(exc)
     http = _Server((listen, int(address.rpartition(":")[2])), _handler(page, address))
@@ -256,18 +266,21 @@ def serve(address: str, origin: str | None, credentials: Path, binary: str, list
         wanted = page.take()
         try:
             if publish.DOLTHUB.fullmatch(wanted):
+                assert credentials is not None  # a key was made from it before the page could name a repository
                 page.say("checking the DoltHub key")
                 check_key(binary, credentials)
             server = start(wanted, page.say)
-        except Refusal as exc:
-            page.failed(exc)
         except Exception as exc:  # the page is the only place this deployment's operator is looking
-            page.failed(refuse("BOOTSTRAP_FAILED", f"{type(exc).__name__}: {exc}"[:300], missing=(wanted,)))
+            refusal = exc if isinstance(exc, Refusal) else refuse(
+                "BOOTSTRAP_FAILED", f"{type(exc).__name__}: {exc}"[:300], missing=(wanted,))
+            if page.public_key is None and page.key_refusal is None:
+                # A failed local start: the page may now be asked for DoltHub, so its key is ready before the page
+                # waits; one that cannot be made refuses only that choice (_Page.ask).
+                try:
+                    page.public_key = key()
+                except Refusal as keyless:
+                    page.key_refusal = keyless
+            page.failed(refusal)
         else:
             page.finished()
             return server
-        if page.public_key is None:  # a failed local start: the page may now be asked for DoltHub
-            try:
-                page.public_key = public_key(binary, credentials)
-            except Refusal as exc:
-                page.blocked(exc)

@@ -146,8 +146,9 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
   const remember = () => { asked.current.add(text); };
   if (ask === "repository") {
     // With the key already accepted or not in question, nothing is left to ask after this.
-    const again = refusesRepository(setup.refusal) || (pressed && !refusesKey(setup.refusal));
-    const failure = local ?? (refusesRepository(setup.refusal) ? setup.refusal : null);
+    // A failed start that kept the ledger here added no key, so a repository named after it still asks for one.
+    const again = !setup.local && (refusesRepository(setup.refusal) || (pressed && !refusesKey(setup.refusal)));
+    const failure = local ?? (setup.local || refusesRepository(setup.refusal) ? setup.refusal : null);
     const go = () => { if (again) void start(repository); else { setChosen(repository.trim()); setChanging(false); setLocal(null); } };
     return page(
       <>

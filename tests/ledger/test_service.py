@@ -581,7 +581,8 @@ class RunTests(unittest.TestCase):
         self.assertIsNone(publish.where(profile)["remote"])
         self.assertFalse(publish.unpublished(profile), "with no remote nothing is behind, so no round publishes")
         self.assertEqual(sorted(path.name for path in self.remotes.iterdir()), before, "no remote was written")
-        self.assertFalse((self.service_root / "home" / ".dolt" / "creds").exists(), "no key was installed or made")
+        installed = self.service_root / "home" / ".dolt" / "creds"
+        self.assertEqual(list(installed.glob("*.jwk")) if installed.exists() else [], [], "no key was installed")
         self.assertEqual(refused(publish.publish, profile).code, "REMOTE_UNSET")
 
     def test_a_ledger_with_no_remote_is_backed_up_in_the_service_s_rounds(self):

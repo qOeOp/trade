@@ -169,8 +169,9 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         os.chmod(service_root, 0o700)
         environment = server.dolt_env(service_root / "home")
         server.dolt_home(service_root / "home", {**server.QUIET, **server.IDENTITY})
-        if kind is not None and credentials is not None and (credentials / "config_global.json").is_file():
-            publish.install_key(service_root, credentials)  # checked before any directory was created, unless local
+        if kind is not None and not local:
+            assert credentials is not None  # checked before any directory was created
+            publish.install_key(service_root, credentials)
         if local:
             new, replacing = True, False
         else:
@@ -439,11 +440,11 @@ def _first_start(service_root: Path, data_dir: Path, backup_root: Path, credenti
                  port: int, readers: Path | None, setup: str, controllers: Path | None = None,
                  researchers: Path | None = None) -> subprocess.Popen:
     """The server of a first start the IDE's page finishes (`ledger.first_run`)."""
-    if credentials is None:
+    if credentials is None and origin != LOCAL:
         raise refuse("USAGE_ERROR", "ledger service run --setup needs --credentials, the directory of the DoltHub key")
     binary = server.binary(None)
     return first_run.serve(
-        setup, origin or None, Path(credentials), binary, LISTEN,
+        setup, origin or None, None if credentials is None else Path(credentials), binary, LISTEN,
         lambda: _refuse_unless_empty(Path(service_root).absolute(), Path(data_dir).absolute()),
         lambda chosen, say: start(service_root, data_dir, backup_root, credentials, chosen, port, binary,
                                   readers=readers, say=say, controllers=controllers, researchers=researchers)[0])

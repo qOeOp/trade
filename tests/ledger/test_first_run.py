@@ -57,6 +57,23 @@ class RepositoryTests(unittest.TestCase):
             self.assertEqual(refused(first_run.origin_of, text).code, "REMOTE_INVALID", text)
 
 
+class PageTests(unittest.TestCase):
+    def test_a_key_that_cannot_be_made_refuses_only_a_dolthub_choice(self):
+        page = first_run._Page(None)
+        page.key_refusal = refuse("DOLTHUB_CREDENTIALS", "the key directory cannot be written")
+        self.assertEqual(refused(page.ask, "owner/name").code, "DOLTHUB_CREDENTIALS")
+        self.assertEqual(page.answer()["state"], "waiting", "nothing started")
+        answer = page.ask(None, local=True)
+        self.assertEqual((answer["state"], answer["local"], answer["repository"]), ("running", True, None))
+        self.assertEqual(page.take(), first_run.LOCAL)
+
+    def test_a_named_repository_reads_as_its_name_and_not_local(self):
+        page = first_run._Page(None)
+        page.public_key = "k"
+        answer = page.ask("owner/name")
+        self.assertEqual((answer["repository"], answer["local"]), ("owner/name", False))
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class FirstStartTests(unittest.TestCase):
     def setUp(self):
@@ -164,6 +181,9 @@ class FirstStartTests(unittest.TestCase):
         self.assertEqual(answers["asked"][0], 202)
         self.assertTrue(answers["done"]["local"])
         self.assertIsNone(publish.where(db.load_profile("research"))["remote"])
+        installed = self.service_root / "home" / ".dolt" / "creds"
+        self.assertEqual(list(installed.glob("*.jwk")) if installed.exists() else [], [],
+                         "the key the page made for DoltHub is not installed for a ledger kept here")
 
     def test_an_empty_copy_in_the_configuration_starts_at_once_and_the_page_learns_it_is_done(self):
         answers = {}
