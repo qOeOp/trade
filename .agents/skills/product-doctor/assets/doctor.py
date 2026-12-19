@@ -27,6 +27,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+import fcntl
 import hashlib
 import json
 import math
@@ -288,27 +289,58 @@ def copy(source: Path, target: Path) -> None:
         shutil.copytree(source, target, symlinks=True)
 
 
+def gone(pid: str) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass  # another user's live process
+    return False
+
+
+@contextmanager
+def trees_held() -> Iterator[Path]:
+    """This repository's git folder, held while a doctor adds or removes its trees: concurrent doctors share it."""
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip())
+    with open(common / "doctor-tree.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield common
+
+
+def sweep(common: Path) -> None:
+    """Remove what a doctor now gone left: its tree, and its folder under the temporary root. Each is named for its
+    doctor's pid; no other worktree or folder is touched."""
+    for left, pid in re.findall(r"^worktree (.+/doctor-tree-(\d+)-[^/]+/tree)$", git(
+            "worktree", "list", "--porcelain").decode(errors="replace"), re.MULTILINE):
+        if gone(pid):
+            with suppress(SystemExit):
+                git("worktree", "remove", "--force", "--force", left)  # twice: one killed in its add is locked
+            # Its folder gone too, no `remove`, `unlock` or `prune` takes such an entry: its own record goes.
+            for record in (common / "worktrees").glob("*/gitdir"):
+                if record.read_text().strip() == f"{left}/.git" and not Path(left).exists():
+                    shutil.rmtree(record.parent)
+            if not Path(left, ".git").exists():  # its folder, under whichever temporary root it had
+                shutil.rmtree(Path(left).parent, ignore_errors=True)
+    for folder in Path(tempfile.gettempdir()).glob("doctor-tree-*"):
+        named = re.fullmatch(r"doctor-tree-(\d+)-[^/]+", folder.name)
+        if named and gone(named[1]) and not (folder / "tree/.git").exists():  # one with a tree is another checkout's
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
-    # Each is named for its doctor's pid: one a killed doctor left goes before the next is made.
-    for left, pid in re.findall(r"^worktree (.+/doctor-tree-(\d+)-[^/]+/tree)$", git(
-            "worktree", "list", "--porcelain").decode(errors="replace"), re.MULTILINE):
-        try:
-            os.kill(int(pid), 0)
-        except ProcessLookupError:
-            with suppress(SystemExit):
-                git("worktree", "remove", "--force", left)
-            shutil.rmtree(Path(left).parent, ignore_errors=True)
-        except PermissionError:
-            pass  # another user's live process
+    with trees_held() as common:  # what a killed doctor left goes before the next is made
+        sweep(common)
     with tempfile.TemporaryDirectory(prefix=f"doctor-tree-{os.getpid()}-") as name:
         root = Path(name).resolve() / "tree"
         try:
             # A stop during the add would leave a worktree without its .git, which no `remove` takes: it waits.
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
             try:
-                git("worktree", "add", "--quiet", "--detach", str(root), rev)
+                with trees_held():
+                    git("worktree", "add", "--quiet", "--detach", str(root), rev)
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
             for path in reverted:
@@ -332,7 +364,7 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                         (root / package / "node_modules").symlink_to(found)
             yield root
         finally:
-            with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
+            with trees_held(), suppress(SystemExit):  # what is left the next doctor's sweep removes
                 git("worktree", "remove", "--force", str(root))
 
 

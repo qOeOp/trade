@@ -3,8 +3,10 @@
 Back to the [operator manual](README.md).
 
 **Is my research private?**
-No. The ledger publishes complete strategy source, results and judgments to your public DoltHub repository soon
-after every change ([how soon](../../README.md#the-ledger-and-the-market)), and that history cannot be withdrawn. There is no private mode.
+Only while the ledger has no DoltHub repository. A deployment's first start can keep it on this computer only; it is then
+published nowhere, and backed up on the same disk. Once you connect a DoltHub repository, the ledger publishes complete
+strategy source, results and judgments there soon after every change ([how soon](../../README.md#the-ledger-and-the-market)),
+its whole earlier history included, and that history cannot be withdrawn.
 
 **Can several people use one deployment?**
 It is built for one operator. The IDE on a workstation listens on 127.0.0.1 only; a server admits the members of one

@@ -7,7 +7,7 @@ window and frequency, and search only what it leaves uncovered (`research-source
 gap in the query log. A change the line's `Earlier generations.` judgment marks decided is
 registered again only as research-start's earlier-generations.md allows. Retain originals, excerpts and query logs through `evidence add` before
 citing them in a registration; of a third-party video retain only its identity, hashes and quoted
-excerpts, never the complete transcript, since the ledger is public. Distinguish external evidence, local diagnosis and conjecture in
+excerpts, never the complete transcript, since the ledger is or may become public. Distinguish external evidence, local diagnosis and conjecture in
 rationale.external/local/conjecture. rationale.external holds citations (DOI, arXiv id or URL)
 bearing on this change, else the named `research-sources` queries, indexes and result, absence
 worded as that skill reports it. `sources` names the bundles holding those originals or that search

@@ -9,6 +9,11 @@ repository's `main` to the branch named after the old line, checks it, and puts 
 place; the release host waits until `main` holds the new line's ledger and the old line's branch its mirror's head,
 then mirrors `main`. A schema change within a line is refused (the release workflow never lets one be released).
 
+A workstation's ledger may have no repository at all (TRADE_RESEARCH_ORIGIN=local, LOCAL; ledger/service.py): the owner
+lets research stay on the user's computer (docs/plans/product-distribution-20261208.zh.md §4.5, §12 row 12). Its line
+is its line tag as for any ledger; a new generation publishes nothing, and its archives are its only copy of the
+earlier lines, so they are never removed but for their market directory, which Binance gives back.
+
 What both deployments share lives here: the version's own line and generations (`version`), where the host's ledger
 publishes and which line it is on (`WHERE`, read in a container of the version's image), what to do about it
 (`place`), which ledger a branch of the repository holds and whether it holds a commit (`probe`, `contains`, through
@@ -18,7 +23,7 @@ itself. Archiving renames within `$TRADE_DATA` (one file system: `os.rename` onl
 `$TRADE_DATA/archive/<UTC time>-<revision>/`. Both keep the volume of Dolt's data as a tgz before they remove it: a
 workstation all of it (its writer ledger lives there), the release host all but the research mirror, which a fetch of
 the old line's branch gives back; the Paper database in that volume has no other copy but its backup. Only the newest
-archive stays: the others go once the new generation runs. The market directory (`$TRADE_DATA/market`) goes into
+archive stays whole: the others go once the new generation runs, but for a local ledger's (prune `keep_ledgers`). The market directory (`$TRADE_DATA/market`) goes into
 the same archive, but its lock, only when its members were recorded under another universe rule than the version's
 (market/universe.py RULE, raised only with a new line) or the version's line is the one whose import stores held months
 differently (market/files.py REBUILT_LINE): market import builds it anew from the deployment's range
@@ -89,6 +94,7 @@ ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger impor
                    "files.retired)")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
+LOCAL = "local"  # TRADE_RESEARCH_ORIGIN of a ledger kept on the user's computer, with no repository (ledger/service.py)
 
 
 class OriginUnreadable(RuntimeError):
@@ -120,8 +126,8 @@ def version(docker, service: str, base: str) -> dict:
     """The research repository `base` (TRADE_RESEARCH_ORIGIN), the line of the ledger the version of service image
     `service` publishes and its two schema generations, from its own code (`docker(*args)` returns what the command
     printed)."""
-    if not REPOSITORY.fullmatch(base):
-        raise RuntimeError("TRADE_RESEARCH_ORIGIN does not name a DoltHub repository")
+    if base != LOCAL and not REPOSITORY.fullmatch(base):
+        raise RuntimeError(f"TRADE_RESEARCH_ORIGIN does not name a DoltHub repository, or {LOCAL}")
     value = json.loads(docker("run", "--rm", "--network", "none", "--read-only", "--entrypoint", "python", service,
                               "-c", ORIGIN))
     if not isinstance(value.get("line"), str) or not LINE.fullmatch(value["line"]):
@@ -137,7 +143,12 @@ def place(where: dict, wanted: dict) -> str:
     remote, tracked, base, line = where.get("remote"), where.get("tracked"), wanted["origin"], wanted["line"]
     if not isinstance(tracked, list) or not all(isinstance(item, str) for item in tracked):
         raise RuntimeError("the ledger did not say which branches it tracks")
-    if remote != base:
+    if base == LOCAL and remote is not None:
+        raise RuntimeError(f"the ledger publishes to {remote}, but TRADE_RESEARCH_ORIGIN is {LOCAL}; name that "
+                           "repository there and update again; nothing was changed")
+    if base == LOCAL:
+        tracked = [MAIN]  # nothing to fetch: its line tag is its own
+    elif remote != base:
         raise RuntimeError(f"the ledger publishes to {remote}, not to {base} (TRADE_RESEARCH_ORIGIN); nothing was "
                            "changed. Report it: moving a ledger's public copy is the user's decision")
     if other := [branch for branch in tracked if branch != MAIN]:
@@ -258,12 +269,12 @@ def archive_data(docker, data: Path, name: str, service: str, skip: str | None =
     return printed
 
 
-def pruner(data: Path, name: str, service: str) -> list[str]:
-    """`docker` arguments that remove every archive but `name`."""
+def pruner(data: Path, name: str, service: str, keep_ledgers: bool = False) -> list[str]:
+    """`docker` arguments that remove every archive but `name` (with `keep_ledgers`, only their market directories)."""
     return ["run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
             "--security-opt", "no-new-privileges:true", "--mount", f"type=bind,src={data / ARCHIVE},dst={data / ARCHIVE}",
             "--workdir", "/opt/trade", "--entrypoint", "python", service, "-m", "deploy.generation", "prune", str(data),
-            name]
+            name, *(["ledgers"] if keep_ledgers else [])]
 
 
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
@@ -310,15 +321,23 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
     return moved.is_dir()
 
 
-def prune(data: Path, name: str) -> list[str]:
-    """Remove every archive this code named (ARCHIVE_NAME) but `name`; the names removed."""
+def prune(data: Path, name: str, keep_ledgers: bool = False) -> list[str]:
+    """Remove every archive this code named (ARCHIVE_NAME) but `name`; the names removed. With `keep_ledgers` (a
+    ledger with no repository, whose archives are the only copy of its earlier lines) only their market directories
+    go, which market import builds again from Binance, named `<archive>/<directory>`."""
     removed: list[str] = []
     if not (data / ARCHIVE).is_dir():
         return removed
     for path in sorted((data / ARCHIVE).iterdir()):
         if path.name != name and ARCHIVE_NAME.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-            removed.append(path.name)
+            if not keep_ledgers:
+                shutil.rmtree(path)
+                removed.append(path.name)
+                continue
+            for part in (MARKET, RETIRED):
+                if (path / part).is_dir() and not (path / part).is_symlink():
+                    shutil.rmtree(path / part)
+                    removed.append(f"{path.name}/{part}")
     return removed
 
 
@@ -388,7 +407,7 @@ class Generation:
         sha, service = target["revision"], target["service"]
         found = self.release.paper().host.generations(service)
         base = self.host.config.research_origin
-        if not base:
+        if not base or base == LOCAL:  # a mirror copies a repository; only a workstation keeps its ledger local
             if not found:
                 return False
             self.wait(sha, "origin", "/etc/trade/remote.env names no TRADE_RESEARCH_ORIGIN, the DoltHub repository "
@@ -576,17 +595,18 @@ def new_line(source, routed: str) -> bool:
 def main(argv: list[str], stale: Callable[[Path], bool] | None = None,
          retired: Callable[[Path], list[Path]] | None = None) -> None:
     """Inside the version's service image (archiver, pruner): `archive DATA NAME [VOLUME [SKIP]]` (the market directory
-    when `stale` says so, else what `retired` names in it: ARCHIVER_SCRIPT) or `prune DATA NAME`."""
+    when `stale` says so, else what `retired` names in it: ARCHIVER_SCRIPT) or `prune DATA NAME [ledgers]` (keep_ledgers)."""
     if len(argv) >= 3 and not ARCHIVE_NAME.fullmatch(argv[2]):
         raise SystemExit(f"{argv[2]} is not an archive name")
     if len(argv) in (3, 4, 5) and argv[0] == "archive":
         if archive(Path(argv[1]), argv[2], Path(argv[3]) if len(argv) > 3 else None,
                    argv[4] if len(argv) == 5 else None, stale, retired):
             print(MARKET)
-    elif len(argv) == 3 and argv[0] == "prune":
-        print(" ".join(prune(Path(argv[1]), argv[2])))
+    elif argv[:1] == ["prune"] and (len(argv) == 3 or (len(argv) == 4 and argv[3] == "ledgers")):
+        print(" ".join(prune(Path(argv[1]), argv[2], keep_ledgers=len(argv) == 4)))
     else:
-        raise SystemExit("usage: python -m deploy.generation archive DATA NAME [VOLUME [SKIP]] | prune DATA NAME")
+        raise SystemExit("usage: python -m deploy.generation archive DATA NAME [VOLUME [SKIP]] | prune DATA NAME "
+                         "[ledgers]")
 
 
 if __name__ == "__main__":

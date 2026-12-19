@@ -5,7 +5,8 @@ With no service.json, the service opens a small HTTP port instead of exiting on 
 The bootstrap runs on the main thread, one at a time, so a reload or a second tab changes nothing, and a signal
 reaches its cleanup. A failed one is reported on the page and waited past; one that cannot be retried from there
 (directories that are not empty, a key directory without a key) is only reported. Once the ledger is up a POST
-changes nothing and a GET says so, which is how an open page learns it is done.
+changes nothing and a GET says so, which is how an open page learns it is done. A POST with `"local": true` starts a
+ledger kept on this computer only (LOCAL: no repository, no key), as --research-origin=local does without the page.
 
 The DoltHub key is made here only when its directory holds nothing at all, so a directory holding someone's
 `dolt login` home is never written. Dolt only ever runs on a throwaway copy of the key. The page is given the public
@@ -31,6 +32,7 @@ from shared.http import body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.refusals import refuse
 
+LOCAL = "local"  # the origin of a ledger with no remote (docs/plans/product-distribution-20261208.zh.md §4.5)
 PATH = "/api/setup/"
 BODY = 4096
 ADDRESS = re.compile(r"[A-Za-z0-9.-]+:[0-9]+")
@@ -108,6 +110,7 @@ class _Page:
         self.changed = threading.Condition()
         self.origin = origin
         self.public_key: str | None = None
+        self.key_refusal: Refusal | None = None  # why no key could be made, when only a DoltHub choice needs one
         self.step: str | None = None
         self.refusal: dict | None = None
         self.state = "running" if origin else "waiting"  # waiting, running, done or blocked
@@ -116,14 +119,22 @@ class _Page:
 
     def answer(self) -> dict:
         with self.changed:
-            return {"state": self.state, "repository": (self.origin or "").removeprefix(publish.HOST) or None,
-                    "public_key": self.public_key, "step": self.step, "refusal": self.refusal}
+            local = self.origin == LOCAL
+            return {"state": self.state,
+                    "repository": None if local else (self.origin or "").removeprefix(publish.HOST) or None,
+                    "local": local, "public_key": self.public_key, "step": self.step, "refusal": self.refusal,
+                    "key_refusal": None if self.key_refusal is None else {"code": self.key_refusal.code,
+                                                                          "message": self.key_refusal.message}}
 
-    def ask(self, repository: str | None) -> dict:
-        """Start with `repository` (None: the one already known), unless one is running or nothing can start."""
+    def ask(self, repository: str | None, local: bool = False) -> dict:
+        """Start with `repository` (None: the one already known), or with no remote (`local`), unless one is running
+        or nothing can start."""
         with self.changed:
             known = repository and repository.strip() in (self.origin, (self.origin or "").removeprefix(publish.HOST))
-            origin = origin_of(repository) if repository and not known else None
+            origin = LOCAL if local else origin_of(repository) if repository and not known else None
+            if (self.state == "waiting" and (origin or self.origin) != LOCAL and self.public_key is None
+                    and self.key_refusal is not None):  # a DoltHub choice needs the key; keeping the ledger here still can
+                raise refuse(self.key_refusal.code, self.key_refusal.message, missing=self.key_refusal.missing)
             if self.state == "waiting":
                 if origin is None and self.origin is None:
                     raise refuse("REMOTE_INVALID", "no repository was named", missing=("repository",),
@@ -198,13 +209,16 @@ def _handler(page: _Page, host: str) -> type[BaseHTTPRequestHandler]:
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 repository = body.get("repository") if isinstance(body, dict) else None
+                local = body.get("local", False) if isinstance(body, dict) else False
                 if repository is not None and not isinstance(repository, str):
                     raise ValueError("repository is not a string")
+                if not isinstance(local, bool):
+                    raise ValueError("local is not true or false")
             except ValueError as exc:
                 self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
                 return
             try:
-                self.reply(202, page.ask(repository))
+                self.reply(202, page.ask(repository, local))
             except Refusal as exc:
                 self.reply(400, {"code": exc.code, "message": exc.message})
 
@@ -225,7 +239,7 @@ def leave(received, frame) -> None:
     raise SystemExit(0)
 
 
-def serve(address: str, origin: str | None, credentials: Path, binary: str, listen: str, check: Callable[[], None],
+def serve(address: str, origin: str | None, credentials: Path | None, binary: str, listen: str, check: Callable[[], None],
           start: Callable[[str, Callable[[str], None]], subprocess.Popen]) -> subprocess.Popen:
     """Wait for a repository and bootstrap it through `start`, until one comes up, and return its running
     server. `address` is how the IDE reaches this port (the only Host answered), `check` what would refuse any
@@ -235,9 +249,23 @@ def serve(address: str, origin: str | None, credentials: Path, binary: str, list
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, leave)
     page = _Page(origin)
+
+    def key() -> str:
+        if credentials is None:
+            raise refuse("USAGE_ERROR", "ledger service run --setup needs --credentials, the directory of the DoltHub "
+                                        "key, to publish to DoltHub")
+        try:
+            return public_key(binary, credentials)
+        except Refusal:
+            raise
+        except Exception as exc:  # a temporary directory or Dolt itself, which the page must outlive
+            raise refuse("DOLTHUB_CREDENTIALS", f"no key could be made: {type(exc).__name__}: {exc}"[:300],
+                         missing=(str(credentials),)) from exc
+
     try:
         check()
-        page.public_key = public_key(binary, credentials)
+        if origin != LOCAL:  # a ledger kept here needs no key; one is made if the page is asked for DoltHub after all
+            page.public_key = key()
     except Refusal as exc:
         page.blocked(exc)
     http = _Server((listen, int(address.rpartition(":")[2])), _handler(page, address))
@@ -247,13 +275,21 @@ def serve(address: str, origin: str | None, credentials: Path, binary: str, list
         wanted = page.take()
         try:
             if publish.DOLTHUB.fullmatch(wanted):
+                assert credentials is not None  # a key was made from it before the page could name a repository
                 page.say("checking the DoltHub key")
                 check_key(binary, credentials)
             server = start(wanted, page.say)
-        except Refusal as exc:
-            page.failed(exc)
         except Exception as exc:  # the page is the only place this deployment's operator is looking
-            page.failed(refuse("BOOTSTRAP_FAILED", f"{type(exc).__name__}: {exc}"[:300], missing=(wanted,)))
+            refusal = exc if isinstance(exc, Refusal) else refuse(
+                "BOOTSTRAP_FAILED", f"{type(exc).__name__}: {exc}"[:300], missing=(wanted,))
+            if page.public_key is None and page.key_refusal is None:
+                # A failed local start: the page may now be asked for DoltHub, so its key is ready before the page
+                # waits; one that cannot be made refuses only that choice (_Page.ask).
+                try:
+                    page.public_key = key()
+                except Refusal as keyless:
+                    page.key_refusal = keyless
+            page.failed(refusal)
         else:
             page.finished()
             return server

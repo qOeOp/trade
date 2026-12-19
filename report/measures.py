@@ -261,13 +261,17 @@ def autocorrelations(values: Sequence[float], lags: int) -> list[float]:
 def sharpe_lo(returns: Sequence[float]) -> dict | None:
     """Lo (2002)'s annual Sharpe ratio under serial correlation: the daily Sharpe ratio (mean over
     sample standard deviation of the simple returns) times eta(q) = q / sqrt(q + 2 sum_k (q - k) rho_k)
-    with q = 365; the autocorrelations beyond `lags` = lag_selection(T) are taken as zero. None when
-    the returns do not vary, the series is shorter than lags + 2, or the bracket is not positive."""
+    with q = 365; the autocorrelations beyond `lags` = lag_selection(T) are taken as zero. When that bracket is not
+    positive (strong negative autocorrelation), each rho_k is Bartlett-weighted by 1 - k/(lags+1) instead, as in
+    serial_factor (#5592). None when the returns do not vary, the series is shorter than lags + 2, or neither
+    bracket is positive."""
     lags = lag_selection(len(returns))
     if len(returns) < lags + 2 or lags < 1 or statistics.stdev(returns) == 0:
         return None
     rho = autocorrelations(returns, lags)
     bracket = ANNUAL_DAYS + 2 * sum((ANNUAL_DAYS - k) * value for k, value in enumerate(rho, 1))
+    if bracket <= 0:
+        bracket = ANNUAL_DAYS + 2 * sum((ANNUAL_DAYS - k) * (1 - k / (lags + 1)) * value for k, value in enumerate(rho, 1))
     if bracket <= 0:
         return None
     eta = ANNUAL_DAYS / math.sqrt(bracket)

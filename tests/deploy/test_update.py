@@ -425,10 +425,63 @@ class CutoverTests(unittest.TestCase):
             current.write_text("services: {}\n")
         with self.assertRaisesRegex(RuntimeError, "not running"):
             self.cutover.assess({"ledger": {"state": "exited"}})
+
+    def test_a_ledger_with_no_repository_is_one_kept_here_named_once(self):
+        """A first start leaves no ledger without a remote but one kept on this computer (ledger/service.py LOCAL)."""
         self.env.write_text(f"TRADE_DATA={self.data}\n")
-        self.docker.stored = None
-        with self.assertRaisesRegex(RuntimeError, "names no TRADE_RESEARCH_ORIGIN and the ledger publishes nowhere"):
+        self.docker.stored, self.docker.tracked, self.docker.line = None, [], "v0.5"
+        self.assertEqual(self.cutover.assess(self.running, check=True), ({}, "same"))
+        self.assertNotIn("TRADE_RESEARCH_ORIGIN", read_env(self.env), "--check changes nothing")
+        self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
+        self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], generation.LOCAL)
+        self.assertNotIn(PUBLISH, self.docker.calls, "nothing to publish to")
+        self.docker.stored = BASE  # connected later, but .env still says local
+        with self.assertRaisesRegex(RuntimeError, "publishes to .*but TRADE_RESEARCH_ORIGIN is local"):
             self.cutover.assess(self.running)
+
+    def test_a_ledger_kept_here_starts_a_new_line_publishing_nothing_and_keeps_its_archives(self):
+        older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
+        for part in ("dolt", generation.MARKET, generation.RETIRED):
+            (older / part).mkdir(parents=True)
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        self.docker.stored, self.docker.tracked = None, []
+        self.assertEqual(self.cutover.assess(self.running), ({}, "cutover"))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            journal = self.cutover.begin({}, check=False)
+        self.assertIn("the old line's ledger stays in the archive", output.getvalue())
+        self.assertEqual(self.hub.requests, [], "no repository is read")
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(output):
+            self.cutover.run(journal, ["compose", "-p", "trade-ide"])
+        self.assertNotIn(PUBLISH, self.docker.calls, "nothing is published, before or after the other services stop")
+        archive = self.data / generation.ARCHIVE / journal["archive"]
+        self.assertTrue((archive / "dolt/service.json").is_file())
+        self.assertTrue((older / "dolt").is_dir(), "an earlier line's ledger is kept: it has no other copy")
+        self.assertFalse((older / generation.MARKET).exists() or (older / generation.RETIRED).exists(),
+                         "its market data goes, as Binance gives it back")
+        self.assertFalse(self.cutover.journal.exists())
+
+    def test_a_local_cutover_resumes_from_its_journal_and_an_env_file_changed_meanwhile_is_refused(self):
+        older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
+        (older / "dolt").mkdir(parents=True)
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        self.docker.stored, self.docker.tracked = None, []
+        self.cutover.assess(self.running)
+        with redirect_stdout(io.StringIO()):
+            journal = self.cutover.begin({}, check=False)
+        self.assertEqual(journal["origin"], generation.LOCAL)
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")  # edited mid-cutover
+        with self.assertRaisesRegex(RuntimeError, "pending for TRADE_RESEARCH_ORIGIN=local, but .* now names"):
+            self.cutover.pending()
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        resumed = self.cutover.pending()
+        assert resumed is not None
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
+            self.cutover.run(resumed, ["compose", "-p", "trade-ide"])
+        self.assertNotIn(PUBLISH, self.docker.calls)
+        self.assertTrue((older / "dolt").is_dir(), "kept on resume too")
+        prunes = [call for call in self.docker.calls if "prune" in call]
+        self.assertEqual([call[-1] for call in prunes], ["ledgers"])
 
     def test_an_unnamed_repository_is_the_one_the_ledger_publishes_to_named_once_checked(self):
         self.env.write_text(f"TRADE_DATA={self.data}\n")

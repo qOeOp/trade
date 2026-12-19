@@ -1,7 +1,7 @@
 """A new data generation on the release host and its shared parts (deploy/generation.py), with Docker, DoltHub, Paper
 and Live faked; the archive itself runs on temporary directories. Never a real ledger, volume or DoltHub repository."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
 import os
@@ -671,9 +671,10 @@ class VersionTests(unittest.TestCase):
         docker = Mock(return_value=json.dumps({"line": "v0.5", "research": 2, "paper": 1}))
         self.assertEqual(generation.version(docker, SERVICE, BASE),
                          {"line": "v0.5", "research": 2, "paper": 1, "origin": BASE})
-        for base in ("file:///tmp/r", BASE + "/x"):
+        for base in ("file:///tmp/r", BASE + "/x", "Local", ""):
             with self.subTest(base=base), self.assertRaisesRegex(RuntimeError, "DoltHub repository"):
                 generation.version(docker, SERVICE, base)
+        self.assertEqual(generation.version(docker, SERVICE, generation.LOCAL)["origin"], generation.LOCAL)
         for line in (None, "main", "v0", "v01"):
             docker.return_value = json.dumps({"line": line, "research": 2, "paper": 1})
             with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "names no version line"):
@@ -693,6 +694,16 @@ class VersionTests(unittest.TestCase):
             with self.subTest(where=where), self.assertRaisesRegex(RuntimeError, text):
                 generation.place(where, wanted)
 
+    def test_a_ledger_kept_here_is_placed_by_its_own_line_tag(self):
+        wanted = {"origin": generation.LOCAL, "line": "v0.6"}
+        here = {"remote": None, "tracked": [], "head": HEAD}
+        self.assertEqual(generation.place({**here, "line": "v0.6"}, wanted), "same")
+        self.assertEqual(generation.place({**here, "line": "v0.5"}, wanted), "cutover", "never 'unpublished'")
+        for where, text in (({**here, "line": "v0.7"}, "does not go back"), ({**here, "line": None}, "no line tag"),
+                            ({**here, "line": "v0.6", "remote": BASE}, "TRADE_RESEARCH_ORIGIN is local")):
+            with self.subTest(where=where), self.assertRaisesRegex(RuntimeError, text):
+                generation.place(where, wanted)
+
 
 class ArchiveTests(unittest.TestCase):
     def test_archive_and_prune_names_are_checked(self):
@@ -700,6 +711,24 @@ class ArchiveTests(unittest.TestCase):
             generation.main(["archive", "/tmp/x", "../escape"])
         with self.assertRaises(SystemExit):
             generation.main(["prune", "/tmp/x", "name"])
+        with self.assertRaises(SystemExit):
+            generation.main(["prune", "/tmp/x", "20261123T000000Z-" + B[:12], "everything"])
+
+    def test_a_local_ledger_s_older_archives_lose_only_their_market_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            kept, older = ("20261123T000000Z-" + B[:12]), ("20261101T000000Z-" + B[:12])
+            for name in (kept, older):
+                for part in ("dolt", generation.MARKET, generation.RETIRED):
+                    (data / ARCHIVE / name / part).mkdir(parents=True)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                generation.main(["prune", str(data), kept, "ledgers"])
+            self.assertEqual(out.getvalue().split(), [f"{older}/{generation.MARKET}", f"{older}/{generation.RETIRED}"])
+            self.assertEqual(sorted(path.name for path in (data / ARCHIVE / older).iterdir()), ["dolt"])
+            self.assertEqual(len(list((data / ARCHIVE / kept).iterdir())), 3, "the newest stays whole")
+            generation.main(["prune", str(data), kept])
+            self.assertEqual([path.name for path in (data / ARCHIVE).iterdir()], [kept])
 
     def test_a_partial_tgz_is_written_again(self):
         with tempfile.TemporaryDirectory() as directory:
