@@ -4,7 +4,7 @@ point in the trial's own transaction, and the line-record gates before the next 
 from __future__ import annotations
 
 import copy
-from datetime import date
+from datetime import date, timedelta
 import threading
 import unittest
 from unittest.mock import patch
@@ -114,6 +114,9 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual([(item["label"], item["trade_from"], item["days"]) for item in warned(
             {"1-DAY": 90, "FUNDING": 3})[0]["segments"]],
             [("2025-01", None, 0), ("development", "2026-01-30T00:00:00", 2)], "untradable, or two days left")
+        self.assertEqual(lines.warmup_reach(date(2024, 1, 1), date(2025, 1, 1), date(2022, 1, 1), date(2025, 1, 1),
+                                            date(2023, 6, 1), timedelta(days=1), {}), [],
+                         "a veto year before the inputs' coverage has no window to replay, so it is not named")
         self.assertEqual(warned(Refusal("RUNTIME_PROBE_INVALID", "no WARMUP")),
                          [{"candidate": "rsi@1", "unread": "RUNTIME_PROBE_INVALID"}], "an unread WARMUP refuses nothing")
 

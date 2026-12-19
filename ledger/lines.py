@@ -468,16 +468,17 @@ def warmup_reach(dev_start: date, dev_end: date, first_day: date, after_last: da
     its history starts before the market's data or the window's input, by dates alone (#5437): each window as
     history_plan plans it (trade_window from the inputs' coverage start `covered`, else `first_day`, plus the run's
     `warmup`), traded from declared_holds there. Each {kind, label, start, end, trade_from (None when nothing is
-    left), days}; a segment the calendar or the run's coverage and warm-up alone leave short but trading is not
-    named. A report, refusing nothing: `line history` marks such a veto year untradable or reads it on its drawdown
+    left), days}; a segment the calendar or the run's coverage and warm-up alone leave short, or without a window,
+    is not named. A report, refusing nothing: `line history` marks such a veto year untradable or reads it on its drawdown
     alone."""
     data_start = datetime.combine(max(first_day, covered or first_day), time())
     found = []
     for segment in history_segments(dev_start, dev_end, first_day, after_last):
         window = trade_window(segment, data_start + warmup, warmup)
-        held = None if window is None else max(window["trade_start"],
-                                                declared_holds(window["input_start"], data_start, declared))
-        trade_from = held if held is not None and held < window["trade_end"] else None
+        if window is None:  # no segment to replay (history_plan), whatever the source declares
+            continue
+        held = max(window["trade_start"], declared_holds(window["input_start"], data_start, declared))
+        trade_from = held if held < window["trade_end"] else None
         days = 0 if trade_from is None else (window["trade_end"] - trade_from).days
         if days < SHORT_DAYS and (trade_from is None or trade_from > window["trade_start"]):
             found.append({"kind": segment["kind"], "label": segment["label"], "start": segment["start"].isoformat(),
