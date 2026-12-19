@@ -273,6 +273,21 @@ class Compare(unittest.TestCase):
                 self.assertEqual(given["end"], START + 12 * MINUTE)
                 self.assertEqual((result["summary"]["same"], result["summary"]["differs"]), (1, 0))
 
+    def test_a_decision_on_the_windows_last_bar_is_compared_though_it_reached_the_run_after_its_close(self):
+        """The window ends at the last bar's close; Live decides on that bar when it arrives, after the close, the
+        replay at it. Its fill up to the next close counts with it, an earlier order's after the window does not."""
+        pack = Pack(self.root)
+        last = close_of(pack.minutes - 1)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        decided = [order("L2-E", "ENTRY", "BUY", last + 150 * 10**6), fill("L2-E", last + 400 * 10**6, "100.0", "BUY", "P-2",
+                                                                       "0.00004")]
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *decided])
+        replay = [*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", last),
+                  fill("R2-E", last, "100.0", "BUY", "R-2", "0.00004")]
+        _, result = self.compared(pack, replay_events=replay)
+        self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
+
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},
                   {"event": "entry_cancel_requested", "client_order_id": "O-2", "reason": "disconnected"},
