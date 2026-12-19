@@ -1,0 +1,1 @@
+- `ledger export` and the ledger service's 5-minute round no longer sync the same backup at once: two first backups could remove each other's partial copy.

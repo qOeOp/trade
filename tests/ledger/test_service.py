@@ -30,6 +30,7 @@ import pymysql
 
 from ledger import admin, db, publish, server, service, strategies
 from shared import profiles
+from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
 from tests.helpers import refused, scratch, tempdir
 
@@ -71,6 +72,58 @@ def writing(path, value):
 publish._push, profiles.private_write = pushing, writing
 service.start(Path(service_root), Path(data), Path(backups), Path(credentials), origin, int(port), binary, "isolated")
 """
+
+
+class BackupLockTests(unittest.TestCase):
+    def test_one_sync_of_a_backup_at_a_time(self):
+        """`ledger export` and the service's rounds both sync the research backup: two first backups would remove each
+        other's partial copy."""
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        target, order = root / "backup", []
+        inside = threading.Event()
+
+        def first():
+            with admin._backup_lock(target):
+                inside.set()
+                time.sleep(0.2)
+                order.append("first")
+
+        thread = threading.Thread(target=first)
+        thread.start()
+        inside.wait(10)
+        with admin._backup_lock(target):
+            order.append("second")
+        thread.join(10)
+        self.assertEqual(order, ["first", "second"])
+
+    def test_a_sync_held_too_long_elsewhere_is_refused_not_waited_on_for_good(self):
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        inside, done = threading.Event(), threading.Event()
+
+        def hold():
+            with admin._backup_lock(root / "backup"):
+                inside.set()
+                done.wait(10)
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        inside.wait(10)
+        with patch.object(admin, "LOCK_SECONDS", 0.2), patch.object(admin, "LOCK_POLL", 0.05), \
+                self.assertRaises(Refusal) as caught, admin._backup_lock(root / "backup"):
+            pass
+        done.set()
+        thread.join(10)
+        self.assertEqual(caught.exception.code, "DOLT_BACKUP")
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any directory")
+    def test_a_backup_directory_it_cannot_write_is_a_backup_refusal(self):
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        root.chmod(0o500)
+        self.addCleanup(root.chmod, 0o700)
+        with self.assertRaises(Refusal) as caught, admin._backup_lock(root / "backup"):
+            pass
+        self.assertEqual(caught.exception.code, "DOLT_BACKUP")
+        self.assertIn("permission denied", caught.exception.message)
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -607,7 +660,10 @@ class RunTests(unittest.TestCase):
     def test_a_ledger_with_a_remote_is_not_backed_up_in_the_rounds(self):
         self.start()
         profile = db.load_profile("research")
-        service._back_up(service.LEDGER, {}, "research")
+        with patch.object(admin, "sync_backup") as syncing, patch.object(service.first_run, "log") as logged:
+            service._back_up(service.LEDGER, {}, "research")
+        syncing.assert_not_called()
+        self.assertEqual(logged.call_args_list, [], "it returned before syncing, not on a failure")
         target = admin.backup_path(profile)
         assert target is not None
         self.assertFalse(target.exists(), "its public copy is its backup")

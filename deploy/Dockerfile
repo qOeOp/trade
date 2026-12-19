@@ -95,6 +95,32 @@ LABEL org.opencontainers.image.title="Trade services"
 ARG TRADE_REPLAY_RUNTIME=
 RUN mkdir -p /etc/trade && printf '%s' "$TRADE_REPLAY_RUNTIME" > /etc/trade/replay-runtime
 
+# The entry image (docs/plans/product-distribution-20261208.zh.md, section 4.2): the MCP server the Agent starts
+# per session with `docker run -i --rm`. Small and quick to start: the MCP group's packages and entry/, no product
+# code. Its tool list and version come from the service image of the same build, so they always match.
+FROM service AS entry-tools
+RUN mkdir /tmp/entry && python -m mcp_service.listing > /tmp/entry/tools.json \
+    && python -c 'from shared.version import product_version; print(product_version())' > /tmp/entry/VERSION
+
+FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS entry
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /opt/trade-entry
+COPY --from=lock /lock/pyproject.toml /lock/uv.lock ./
+RUN uv sync --frozen --no-dev --only-group mcp --no-install-project --no-cache --compile-bytecode \
+    && rm /usr/local/bin/uv
+COPY entry/ entry/
+COPY --from=entry-tools /tmp/entry/tools.json /tmp/entry/VERSION entry/
+# The setup container runs this image too (deploy/setup.py, §4.2): this version's deploy code and compose.yaml, the
+# Docker CLI and its compose plugin. The release it installs (deploy/setup.py RELEASE) is added when the version is
+# released, since its images' digests are known only once they are built.
+COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY deploy/*.py deploy/compose.yaml deploy/
+RUN python -m compileall -q entry deploy
+ENV PATH="/opt/trade-entry/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+LABEL org.opencontainers.image.title="Trade entry"
+ENTRYPOINT ["python", "-m", "entry"]
+
 # The IDE service (the default target).
 FROM product AS ide
 COPY --from=web /web/dist ide/web/dist/
