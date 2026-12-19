@@ -260,10 +260,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # The service image (runtime/pairing.py)
     "RUNTIME_UNPAIRED": ("Upgrade to a release whose record pairs a replay runtime; research from this image waits "
                          "for one.",),
-    "RUNTIME_NOT_PAIRED": ("In the service image research runs on the replay runtime this release pairs with: rerun "
-                           "without --runtime (a reproduction: without --image, on the run's own image, or with "
-                           "--image naming the pair). A registration whose prechecks ran on another runtime needs "
-                           "prechecks on the pair.",),
+    "RUNTIME_NOT_PAIRED": ("In the service image new research runs on the replay runtime this release pairs with: "
+                           "rerun without --runtime (a reproduction: without --image, on the run's own image, or "
+                           "with --image naming the pair). A registration whose prechecks ran on another runtime "
+                           "needs prechecks on the pair; a registered line's runs and history keep its own image.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),
     # Export and backup (ledger/admin.py)

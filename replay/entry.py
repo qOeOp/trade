@@ -589,8 +589,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
                      expected="registration xor history")
     checkout = registration_seams.current.checkout()
     metrics.product_commit(checkout)  # a passed run records it; outside a checkout this raises before any trial
+    # A registration's or a history segment's image, which the registration pinned (the pair when it registered in the
+    # image, register.register): a line keeps it across an upgrade that changes the pair.
     identity = registration_seams.current.resolve_runtime(runtime)
-    pairing.check(identity)  # a registration's or a history line's image: in the image, only the pair runs
     inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs)
     found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
     if comparable_config is not None and found_config != comparable_config:

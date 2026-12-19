@@ -137,7 +137,7 @@ services:
       TRADE_DOLT_HOST: ledger
       TRADE_LEDGER_HOME: /run/trade/ledgers
       HOME: /tmp
-      # The replay runtime the release record pairs with (deploy/images.py): the only one research runs on here
+      # The replay runtime the release record pairs with (deploy/images.py): the one new research runs on here
       # (runtime/pairing.py). Empty for a release that recorded none, and research then refuses RUNTIME_UNPAIRED.
       TRADE_REPLAY_IMAGE: ${TRADE_REPLAY_IMAGE:-}
     configs:
