@@ -5,9 +5,9 @@ import { SourceTextModule } from "node:vm";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Tooltip } from "radix-ui";
-import { loader, src, toned } from "./load.mjs";
+import { loader, namespace, src, toned } from "./load.mjs";
 
-let canvasRun, canvasView, canvasActions, draft = null, environment = "live";
+let canvasRun, canvasView, canvasActions, draft = null, environment = "live", paperService = "absent", startBlocked = null;
 const components = new SourceTextModule(`
   export { LiveCredentialsDialog } from "./widgets/live/LiveCredentialsDialog";
   export { LiveRunDetails } from "./widgets/live/LiveRunDetails";
@@ -15,6 +15,7 @@ const components = new SourceTextModule(`
   export { LiveNoReply } from "./widgets/live/LiveNoReply";
   export { LiveRunIdentity } from "./widgets/live/LiveRunIdentity";
   export { LiveRunCanvas } from "./widgets/live/LiveRunCanvas";
+  export { LivePaperAction } from "./widgets/live/LiveLaunch";
   export { CoinChip } from "./ui/CoinMenu";
 `, { identifier: resolve(src, "live-component-test.ts") });
 await components.link(loader({ stubs: {
@@ -24,7 +25,8 @@ await components.link(loader({ stubs: {
     FRESH_DRAFT: { version: null, edits: {}, preparedId: null },
     liveDraft: { get: () => draft, set: (next) => { draft = next; } }, useLiveDraft: () => draft,
     useLiveEnvironment: () => environment, liveEnvironment: { set: (next) => { environment = next; } } },
-  "state/paper": { usePaperRuns: () => null, usePaperService: () => "absent", activeRun: () => undefined, startPaper: async () => false, useStarting: () => false },
+  "state/paper": { usePaperRuns: () => null, usePaperService: () => paperService, activeRun: () => undefined, startPaper: async () => false, useStarting: () => false,
+    useStartBlocked: () => startBlocked },
   "state/shell": { showRunsPage: () => {} },
   "state/atom": { useAtom: () => ({}) },
   "state/timeZone": { useTimeZone: () => "UTC" },
@@ -48,6 +50,7 @@ await components.evaluate();
 // Inside the tooltip provider App mounts, as IconButton's tooltip needs one.
 const render = (name, props) => renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(components.namespace[name], props)));
 const noOp = () => {};
+const liveModel = await namespace("model/liveTrading.ts", { sources: [], packages: [] });
 const blank = {
   availability: "unavailable", notice: "The Live service is not connected. No request will be sent.",
   credentials: { live: [], demo: [] }, planFields: [], runs: [], requests: [],
@@ -77,6 +80,17 @@ test("unconnected dialog writes stay disabled and credential saving never implie
   const html = details({ ...blank, runs: [run] });
   assert.match(html, /<button[^>]* disabled=""[^>]*>Check account<\/button>/);
   assert.doesNotMatch(html, /Start live/, "Details starts no run");
+});
+
+test("while a run of the environment still holds its keys, Save and Remove wait and say which run", () => {
+  const credential = { ref: "cred-fixture", savedAt: "1794000000000000000", selected: true, removed: false, available: true, runIds: ["run-fixture"] };
+  const view = (runs) => ({ ...blank, availability: "ready", credentials: { live: [credential], demo: [] }, runs });
+  const actions = { saveCredentials: async () => null, removeCredential: async () => null };
+  const busy = render("LiveCredentialsDialog", { view: view([{ ...run, environment: "live", running: true }]), actions, close: noOp });
+  assert.match(busy, /<button[^>]* disabled=""[^>]*>Remove local copy…<\/button>/);
+  assert.match(busy, /run-fixture is still running or unresolved and needs its key/);
+  const demoRun = render("LiveCredentialsDialog", { view: view([{ ...run, environment: "demo", running: true }]), actions, close: noOp });
+  assert.match(demoRun, /<button(?![^>]* disabled="")[^>]*>Remove local copy…<\/button>/, "a demo run never holds the live keys");
 });
 
 test("the notifications panel shows status, never a token, and offers test and remove only once a bot is saved", () => {
@@ -189,6 +203,27 @@ test("executed and reconciled runs' Details show their observations and no accou
     assert.match(html, /Stopping and custody/);
     assert.doesNotMatch(html, /New live run steps|Start live|>Check account<|No account-check result|then choose when to start/);
   }
+});
+
+test("Reconcile account… is offered only where Live would not refuse it", () => {
+  const html = details({ ...blank, runs: [{ ...run, hostState: "unresolved", mode: "run", running: false, ended: false }] }, { reconcile: noOp });
+  assert.doesNotMatch(html.match(/<button[^>]*>Reconcile account…<\/button>/)[0], / disabled=""/);
+  assert.equal(liveModel.reconcileRefusal({ running: false, ended: false }), null);
+  assert.match(liveModel.reconcileRefusal({ running: true, ended: false }), /still running/);
+  assert.match(liveModel.reconcileRefusal({ running: false, ended: true }), /has ended/);
+});
+
+test("Run in Paper waits, saying why, while a start could only be refused", () => {
+  const action = () => render("LivePaperAction", { candidate: "fixture-strategy@1", symbols: ["BTCUSDT"], unsealed: null,
+    paper: { state: "unreconciled", paperId: null, reasons: [] } });
+  paperService = "present";
+  try {
+    assert.doesNotMatch(action(), / disabled=""/);
+    startBlocked = "No room for another paper run: 3 of 3 run";
+    const blocked = action();
+    assert.match(blocked, /<button[^>]* disabled=""[^>]*>Run in Paper on these contracts<\/button>/);
+    assert.match(blocked, /No room for another paper run/);
+  } finally { paperService = "absent"; startBlocked = null; }
 });
 
 test("prepared runs and all preflight phases keep Check account in Details, never a start", () => {

@@ -35,18 +35,26 @@ export type Group = {
 type Summary = {
   run_orders: number; run_fills: number; replay_orders: number | null; replay_fills: number | null; groups: number | null;
   same: number | null; differs: number | null; run_only: number | null; replay_only: number | null; consequences: number | null;
-  look_ahead_suspects: number | null; missing_bars: number; late_bars: number; unknown_bars: number; side_down_bars: number;
+  look_ahead_suspects: number | null; missing_bars: number; late_bars: number; late_aggregate_bars: number; unknown_bars: number;
+  side_down_bars: number;
   published_late_bars: number;
   early_bars: number; differing_bars: number;
   missing_metrics: number; late_metrics: number; differing_metrics: number;
   warmup_differs: number; terms_differ: number; equity_max_difference: string | null;
+  /** The equity minutes that differ for no known cause: a divergence, as an unexplained group or a look-ahead suspect. */
+  equity_unexplained_minutes: number;
 };
+/** An equity minute that differs (crosscheck/equity.py equity_differences), with what the comparison knows of it. */
+export type EquityDifference = { minute: string; minute_ns: number; run: string; replay: string; difference: string;
+  cause: "orders_differ" | "fill_timing" | "held" | "mark_rounding" | "unexplained"; orders: string[] };
 /** A contract's bars: complete counts, and the first of each kind listed. */
 /** Why the side connection that reads Binance's send times was down (engine/kline_events.py): "starting" before a
  *  process's first connection. */
 export type SideDown = "starting" | "closed" | "silent" | "refused" | "error";
-type ContractBars = { archive: number; live: number; missing_bars: number; late_bars: number; unknown_bars: number; side_down_bars: number;
+type ContractBars = { archive: number; live: number; missing_bars: number; late_bars: number; late_aggregate_bars: number;
+                      unknown_bars: number; side_down_bars: number;
                       published_late_bars: number; early_bars: number; differing_bars: number; missing: string[]; late: string[];
+                      late_aggregate: { bar_type: string; bucket_end: string; late_ms: string }[];
                       unknown: string[]; side_down: { close: string; reason: SideDown }[]; published_late: { close: string; delay_ms: string }[]; early: { close: string; lead_ms: string }[]; live_only: string[];
                       differing: { close: string; fields: Record<string, [string, string]> }[] };
 /** A contract's metrics in a Paper or Live comparison: complete counts, and the first of each kind listed. */
@@ -62,7 +70,8 @@ type Result = {
   summary: Summary; groups: Group[] | null;
   inputs: Record<string, { bars: ContractBars; metrics: ContractMetrics | null; warmup: { same: boolean } | null;
                            terms: { differs: string[]; fees: string[] } | null }>;
-  equity: { run: [number, string][]; replay: [number, string][] };
+  /** `differences`: the first of the minutes that differ; the summary counts the unexplained ones in full. */
+  equity: { run: [number, string][]; replay: [number, string][]; differences: EquityDifference[] };
 };
 export type Comparison = {
   paper_id: number; state: "none" | "comparing" | "failed" | "done";

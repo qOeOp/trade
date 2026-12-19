@@ -216,6 +216,9 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(missing, text.splitlines()[2])
         self.assertNotIn("soak/loopback", text.splitlines()[2])
         self.assertIn("| soak | shop:loopback | failed |", text)
+        self.assertIn("Examined, by item (the `doctor-coverage` block names each, the evidence its commands): consumers 1.",
+                      text)
+        self.assertNotIn("| consumers | shop:cli |", text)  # counted, not listed: the report fits one issue body
 
     def test_the_report_names_the_files_no_function_of_which_ran_outside_tests(self):
         self.commit({"shop/tax.py": "RATE = 2\ndef rate(): return RATE\n", "shop/table.py": "ROWS = [1]\n",
@@ -288,6 +291,9 @@ class DoctorTests(unittest.TestCase):
         record.write_text(json.dumps([  # newest first, as gh lists them
             {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
             {"createdAt": today, "body": "Source / lens: doctor (gates/empty)\n"},  # ITEM/SCENARIO counts its item
+            {"createdAt": today, "body": "- Cost paid: none. Source / lens: doctor (gates)\n"},  # inside a line
+            {"createdAt": today, "body": "Source / lens: doctor (releases)\n"},  # no item lenses.md lists
+            {"createdAt": today, "body": "It quoted 'x. Source / lens: doctor (parity)'.\n- Source / lens: doctor (gates)\n"},
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": today, "body": "# An audit\n```doctor-coverage\n{}\n```"},  # a record, no finding
@@ -304,6 +310,8 @@ class DoctorTests(unittest.TestCase):
             return json.loads(out.getvalue())
 
         found = scan()
+        with mock.patch.object(doctor, "ISSUES", len(json.loads(record.read_text()))):
+            self.assertRegex(scan().get("records"), r"^unread: 10 issues reach the limit")
         gh.write_text("#!/bin/sh\necho 'no network' >&2\nexit 1\n")
         unread = scan()
         self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01", today[:10]])
@@ -314,7 +322,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
-        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 1})
+        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 3})
         self.assertEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
@@ -360,7 +368,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual((self.repo / "shop/price.py").read_text().count("n * 2"), 1)  # the checkout is never touched
         report = self.call("report", "--tree", "HEAD")
         self.assertIn("Mutants: shop/price.py, 2 of 5 killed by 2 passing tests; survived line 6, 0 to 1", report)
-        self.assertIn("| checks | shop/price.py:mutants | examined | 2 of 5 mutants killed |", report)
+        self.assertIn("| checks | shop/price.py:mutants | examined | 2 of 5 mutants killed |", report)  # a reading stays
         self.assertNotIn("checks", report.splitlines()[2])  # mutants exercise the checks perspective
         self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--lines", "5-6")
         self.assertEqual({mutant["line"] for mutant in doctor.rows(self.evidence)[-1]["mutants"]}, {6})
@@ -435,10 +443,11 @@ class DoctorTests(unittest.TestCase):
                     time.sleep(0.1)
 
     def test_everything_recorded_is_a_full_audit(self):
+        self.assertEqual(len(doctor.items()), doctor.LENSES.read_text().count("\n- **"))  # a scenario name may hold a -
         for item, subjects in doctor.items().items():
             for subject in ["shop:x"] if subjects == ["any"] else [f"shop+tests:{scenario}" for scenario in subjects]:
                 doctor.keep(self.evidence, {"kind": "run", "item": item, "subject": subject, "command": ["true"],
-                                            "tree": "c" * 40, "exit": 0, "output_bytes": 1,
+                                            "tree": self.fixed, "exit": 0, "output_bytes": 1,
                                             "output_sha256": subject, "skipped": 0, "artifact": None,
                                             "artifact_sha256": None})
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Full audit"))
@@ -460,9 +469,8 @@ class DoctorTests(unittest.TestCase):
         for subject in ("shop/price.py:x", "shop+@redis:x"):
             self.call("run", "parity", subject, "--", sys.executable, "-c", "print(1)")
             self.assertIn("shop", doctor.covers(subject, doctor.objects("HEAD")))
-        self.git("update-ref", "refs/remotes/origin/main", self.broken)  # judged against the tree, not the checkout
-        with self.assertRaises(SystemExit):
-            self.call("unexamined", "parity", "tests:x", "no server")
+        with self.assertRaises(SystemExit):  # judged against the tree, not the checkout
+            self.call("unexamined", "parity", "tests:x", "no server", "--tree", self.broken)
         self.call("unexamined", "parity", "tests:x", "no server", "--tree", "HEAD")
 
     def test_a_run_exercises_the_tree_it_is_credited_to_not_the_callers_checkout(self):
@@ -480,9 +488,12 @@ class DoctorTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):
             self.call("run", "gates", "shop:failed", "--", sys.executable, "-c", "import extra")
         self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 1)
+        self.assertEqual(doctor.rows(self.evidence)[-1]["tree"], self.broken)  # the first row's, not origin/main's
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):  # unless the command goes there
             self.call("run", "gates", "shop:failed", "--", "sh", "-c", f"cd '{self.repo}' && '{sys.executable}' -c 'import extra'")
         self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
+        self.call("run", "gates", "shop:empty", "--tree", self.fixed, "--", sys.executable, "-c", "print(1)")
+        self.assertIn(f"Trees: {self.broken[:9]} (3 rows), {self.fixed[:9]} (1 row).", self.call("report"))
 
     def test_a_themed_audit_is_judged_only_against_the_scope_it_declared_first(self):
         with self.assertRaises(SystemExit):
@@ -568,8 +579,12 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual((quadratic["verdict"], round(quadratic["exponent"])), ("measured", 2))
         cold_start = doctor.read_cost({3: [0.19, 0.04, 0.05, 0.04], 6: [0.04, 0.04, 0.05, 0.04], 12: [.04, .04, .05, .04]})
         self.assertEqual((cold_start["verdict"], cold_start["exponent"]), ("noisy", None))
+        later = doctor.read_cost({1: [9, 1, 1.01, 1.02], 2: [9, 4, 4.04, 4.08], 4: [9, 4.05, 4.1, 4.2]})
+        self.assertEqual(later["verdict"], "noisy")  # the overlap of the last two sizes
         steep = doctor.read_cost({1: [1, .172, .190, .172], 8: [1, 1.238, 1.267, 1.237], 64: [1, 13.894, 15.133, 12.91]})
         self.assertEqual((steep["verdict"], steep["exponent"]), ("measured", 1.06))
+        doctor.keep(self.evidence, {"kind": "cost", "item": "cost", "subject": "shop:replay", "tree": self.fixed, **steep})
+        self.assertIn("| cost | shop:replay | examined | exponent 1.06,", self.call("report"))  # its reading stays
 
     def test_a_repair_of_a_skill_script_is_rechecked(self):
         path = ".agents/skills/s/assets/tool.py"
@@ -643,6 +658,12 @@ class DoctorTests(unittest.TestCase):
                               "web/total.test.mjs": test.replace("total(2)", "total({})").replace("4)", "NaN)")})
         self.call("recheck", repair, "--tree", "HEAD")
         self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "undecided")
+        # A package whose lock no checkout's install holds says so.
+        self.commit({"web/package-lock.json": json.dumps({"packages": {"node_modules/widgets": {"version": "1.0.0"}}}),
+                     "web/total.mjs": "export const total = (n) => n;\n"})
+        repair = self.commit({"web/total.mjs": "export const total = (n) => n * 2;\n", "web/total.test.mjs": test})
+        self.call("recheck", repair, "--tree", "HEAD")
+        self.assertTrue(doctor.rows(self.evidence)[-1]["outcomes"]["fixed"]["why"].startswith("no install of web at its lock"))
         # A test that never ends: at the timeout node:test's process for its file goes too.
         mark = f"hang{os.getpid()}"
         hung = self.commit({"web/total.mjs": "export const total = (n) => n * 3;\n",

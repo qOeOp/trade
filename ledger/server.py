@@ -320,7 +320,7 @@ def wait_ready(config: dict, running: Callable[[], bool] | None = None, password
             return
         except NoAnswer as exc:
             raise refuse("LEDGER_START", exc.args[1], expected=None if running else (
-                "an answer on a rerun after a minute or two; only then `docker compose restart ledger`, which rolls "
+                "an answer on a rerun after a minute or two; only then `docker compose -p trade-ide restart ledger`, which rolls "
                 "back an import in progress")) from exc
         except pymysql.MySQLError:
             if (running is not None and not running()) or time.monotonic() >= deadline:
@@ -328,7 +328,7 @@ def wait_ready(config: dict, running: Callable[[], bool] | None = None, password
             time.sleep(0.1)
     if running is None:
         raise refuse("LEDGER_START", f"the Dolt service compose runs does not accept connections at {address(config)}",
-                     expected="the user starting the ledger service (`docker compose start ledger`); then rerun "
+                     expected="the user starting the ledger service (`docker compose -p trade-ide start ledger`); then rerun "
                      "the same command")
     raise refuse("LEDGER_START", f"the Dolt service at {address(config)} did not accept connections in time or exited")
 
@@ -377,7 +377,7 @@ def stop_service(root: Path) -> dict:
     config = service_config(root)
     if config is not None and managed(config):
         raise refuse("SERVICE_MANAGED", f"the Dolt service at {root} is run by compose, not by this host",
-                     expected="`docker compose stop ledger`")
+                     expected="`docker compose -p trade-ide stop ledger`")
     pid = server_pid(root)
     if pid is None:
         return {"running": False, "service": str(root)}

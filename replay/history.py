@@ -31,21 +31,26 @@ directory, exported by the first of them to start and removed once the last has 
 one segment over the same inputs; their mounts are read-only), and each seals through replay.entry.seal, whose
 ledger writes rerun on a concurrent commit; the segments start in the order above, those of one export together from the first of them, and what ran is returned in
 that order whatever finished first.
+
+One test runs on a line at a time (_line_lock). Its progress goes to stderr as it runs, each line with the time since
+the test began, and at least every `HEARTBEAT` seconds while segments run.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import contextlib
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import date, timedelta
+import fcntl
 import json
 import math
 import re
 import subprocess
 import sys
 import threading
+import time
 
 from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
@@ -60,6 +65,7 @@ from shared.refusals import refuse
 
 # Docker's own memory beside its containers' (the engine, the VM kernel on Docker Desktop), kept free of replays.
 MARGIN = 2**30
+HEARTBEAT = 600.0  # seconds without a progress line at most while segments run
 
 
 def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
@@ -374,9 +380,31 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
 
 
-def _progress(line: str) -> None:
-    """A progress line of `line history` on stderr, flushed: its JSON result alone goes to stdout."""
-    print(f"line history: {line}", file=sys.stderr, flush=True)
+def _progress(line: str, began: float) -> None:
+    """A progress line of `line history` on stderr, flushed, after the time since `began` (time.monotonic): its JSON
+    result alone goes to stdout."""
+    print(f"line history: [{_clock(began)}] {line}", file=sys.stderr, flush=True)
+
+
+def _clock(began: float) -> str:
+    """H:MM:SS since `began` (time.monotonic)."""
+    return str(timedelta(seconds=round(time.monotonic() - began)))
+
+
+@contextlib.contextmanager
+def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
+    """Holds the line's history test for this call: a second call on the line while one runs is refused
+    (HISTORY_RUNNING), since both would replay the same segments and stop each other's (#5538). An fcntl lock in the
+    ledger service's directory: it holds between the processes of one kernel and goes with the one that held it."""
+    folder = ledger.service_root / "locks"
+    folder.mkdir(exist_ok=True)
+    with open(folder / f"history-{ledger.database}-{line_id}", "a") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise refuse("HISTORY_RUNNING", f"another line history of line {line_id} of {ledger.name} is running; "
+                                            "nothing was started") from None
+        yield
 
 
 def _outcome(future: Future) -> str:
@@ -410,10 +438,19 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     a run bound to a lifecycle bundle replays on that bundle's day, or on a later day whose bundle extends it:
     _lifecycle, #4676). A market day `at` before the line's own is refused
     (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises
-    anything else lets those running finish and starts no other; the first such error in that order is raised."""
-    source = registration_seams.current.market(market)
+    anything else lets those running finish and starts no other; the first such error in that order is raised. A
+    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock)."""
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
+    with _line_lock(ledger, record["line_id"]):
+        return _run(ledger, market, at, record, limit, memory, runtime)
+
+
+def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
+         memory: Callable[[], tuple[int, int]] | None, runtime: str | None) -> dict:
+    """run_history on the open line `record`, holding its lock."""
+    source = registration_seams.current.market(market)
+    began = time.monotonic()
     # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which a later day loads only
     # when its own bundle extends it (_lifecycle).
     market_day = source.resolve_day(at or str(record["market_day"]))
@@ -440,7 +477,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
     ran = []
     if chosen:
-        _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay")
+        _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay", began)
         total, held = (memory or engine_memory)()
         room, stages = total - held - MARGIN, _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
@@ -450,6 +487,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         queue = sorted(range(len(chosen)), key=lambda index: (
             index if planned[index] is None else first[planned[index]], index))
         running: dict[Future, int] = {}  # running attempts' segments
+        since: dict[int, float] = {}  # when each segment's latest attempt started
         exports = _Exports(Counter(key for key in planned if key is not None))
 
         def failed() -> bool:
@@ -465,11 +503,16 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                         index = queue.pop(0)
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
                                               planned[index], exports, stages, needs[index])
-                        slots[index], running[attempt] = attempt, index
-                        _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}")
+                        slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
+                        _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
                     if not running:
                         break
-                    for future in wait(running, return_when=FIRST_COMPLETED).done:
+                    ended = wait(running, timeout=HEARTBEAT, return_when=FIRST_COMPLETED).done
+                    if not ended:
+                        names = ", ".join(f"{chosen[index]['label']} of {chosen[index]['trial_id']} for "
+                                          f"{_clock(since[index])}" for index in running.values())
+                        _progress(f"{len(running)} running ({names}), {len(queue)} queued", began)
+                    for future in ended:
                         index, error = running.pop(future), future.exception()
                         # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
                         # killed attempt has no run, so a later call would not see it as invalid).
@@ -481,8 +524,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                         else:
                             exports.done(planned[index])
                             outcome = _outcome(future)
-                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']}: {outcome} "
-                                  f"({len(running)} running, {len(queue)} queued)")
+                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']} after "
+                                  f"{_clock(since[index])}: {outcome} ({len(running)} running, {len(queue)} queued)", began)
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise

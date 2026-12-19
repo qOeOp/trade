@@ -56,8 +56,8 @@ answers it as it is, read at each request, with whether it is stale by `market.f
 
 With a dev-assets URL (a Vite dev server of `ide/web` on loopback, for working on the page), the page is the dev
 server's index.html read at each open, the same metas put in it here, and every other GET outside `/api/` (modules,
-styles, Vite's client) and Vite's hot-update WebSocket go to that server, so the browser talks only to this origin and
-the token is still put in the page by this service alone. Both this service and the dev server must be on loopback.
+styles, Vite's client; an HTML answer, its page for an unknown path, is a 404) and its hot-update WebSocket go to that
+server, so the browser talks only to this origin and the token is put in the page here alone. Both must be on loopback.
 
 `/api/about` also names the newest released version, the product's latest GitHub release read anonymously at
 most once an hour, so a deployment that does not follow versions is told it is behind.
@@ -343,6 +343,10 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 upstream.close()
                 self.json(502, _failure(absent, f"{target.netloc} did not answer: {exc}"))
                 return
+            kind = (response.getheader("Content-Type") or "").split(";")[0].strip()
+            if prefix == DEV and kind == "text/html":  # Vite's fallback page: the page is "/" alone, dressed here
+                upstream.close()
+                return self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
             try:
                 self.send_response(response.status)
                 for name in ("Content-Type", "Cache-Control", "X-Content-Type-Options", "X-Vercel-AI-UI-Message-Stream"):
@@ -351,7 +355,6 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                         self.send_header(name, value.replace("\r", "").replace("\n", ""))
                 self.send_header("Connection", "close")  # the body ends when the connection does
                 # The chat's answer is left as it is; each chunk of the rest is flushed so a stream still arrives as it goes.
-                kind = (response.getheader("Content-Type") or "").split(";")[0].strip()
                 zipper = None
                 if prefix != AGENT and kind in ("application/json", "text/event-stream") and self.takes_gzip():
                     zipper = zlib.compressobj(6, wbits=31)

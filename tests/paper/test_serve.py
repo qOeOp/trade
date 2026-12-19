@@ -27,7 +27,8 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from ledger import db, paper as records, run_journal, strategies
+from ledger import db, paper as records, strategies
+from crosscheck import run_journal
 from shared.errors import Refusal
 from paper import compare, journal as paper_journal, runs, serve
 from crosscheck import comparison
@@ -116,6 +117,11 @@ class GateTests(unittest.TestCase):
         status, found = request(self.port, "POST", "/api/paper/runs", b'{"candidate": "a@1"}',
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
+
+    def test_a_start_whose_body_is_not_an_object_is_a_usage_error(self):
+        self.daemon.start.side_effect = new_daemon(research="r", cli=mock.Mock()).start
+        status, found = request(self.port, "POST", "/api/paper/runs", b"[]", **{"Content-Type": "application/json"})
+        self.assertEqual((status, found["code"]), (400, "USAGE_ERROR"))
 
     def test_a_stop_of_a_run_already_sealed_is_answered_200_and_a_stop_202(self):
         for state, status in (("sealed", 200), ("stopping", 202)):
@@ -826,6 +832,13 @@ class CompareOutputTests(unittest.TestCase):
             self.assertEqual(daemon.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": "run-reconcile@2026-11-12"}))
             self.assertEqual(daemon.compared(3)["state"], "none", "an older format is replayed again")
+            for unread in ('{"format": "', "[]"):  # truncated, or not an object
+                (root / "3-20261109T000001Z" / "comparison.json").write_text(unread)
+                try:
+                    state = daemon.compared(3)["state"]
+                except (ValueError, AttributeError) as exc:  # the view refused it, for good
+                    state = type(exc).__name__
+                self.assertEqual(state, "none", "one unread is replayed again")
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT}))
 
             self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"))

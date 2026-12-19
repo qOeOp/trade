@@ -58,6 +58,13 @@ class BreakingPaperTests(unittest.TestCase):
         for text in ("- Breaking: Paper's journal records a late_aggregate row", "- Breaking (paper journal): x"):
             self.assertIn("release 0.8.0", guard.breaking_paper("0.7.4", "0.7.3", text), text)
 
+    def test_a_breaking_entry_naming_paper_on_a_continuation_line_is_refused(self):
+        """#5532: changelog entries continue on indented lines; Paper named on the second one still counts."""
+        wrapped = "- Breaking (journal): old runner journals are dropped\n  by the Paper controller.\n"
+        self.assertIn("release 0.9.0", guard.breaking_paper("0.8.6", "0.8.5", wrapped))
+        apart = "- Breaking (journal): old runner journals are dropped.\n- Paper (fix): x\n"
+        self.assertIsNone(guard.breaking_paper("0.8.6", "0.8.5", apart), "the next entry is not a continuation")
+
     def test_a_new_line_or_a_breaking_entry_without_paper_passes(self):
         self.assertIsNone(guard.breaking_paper("0.8.0", "0.7.3", self.ENTRY))
         for text in ("- Breaking (replay): z", "- Paper (fix): a breaking change for z", "- Live: Breaking paper"):

@@ -13,7 +13,7 @@ How a version is released, and what it starts, is in [`deploy/remote/README.md`]
 Each change not yet released is its own file in `changelog.d/`, so pull requests never edit the same
 lines here. A pull request that changes behavior or an interface adds one file named after its branch
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
-starts with `- Breaking`, and one that changes Paper names Paper on its line: it then ships only on a new line
+starts with `- Breaking`, and one that changes Paper names Paper in it: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
 ## 0.8.5 (2026-12-18)

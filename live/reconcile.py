@@ -2,7 +2,7 @@
 docs/plans/stored-fields.zh.md).
 
 Live starts a run only for a candidate with a reconciled Paper run (#3894 moved the check from preparation to start): a
-sealed, complete run (ledger.run_journal.verdict) of the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
+sealed, complete run (crosscheck.run_journal.verdict) of the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
 interruption (paper.compare.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
 at least one order group that agrees with its replay, no group whose difference is `unexplained`, no look-ahead suspect
 and no unexplained equity minute, and whose compared window crosses at least BOUNDARIES UTC day boundaries with
@@ -97,7 +97,8 @@ def _paper(paper_ledger: Path) -> db.LedgerProfile:
 def matching(paper_ledger: Path, source_sha256: str, symbols: list[str]) -> list[dict]:
     """The sealed, complete Paper runs of this source on exactly these contracts, newest first, as
     {paper_id, image_ref}."""
-    from ledger import paper as records, run_journal
+    from ledger import paper as records
+    from crosscheck import run_journal
     with db.connect(_paper(paper_ledger), "reader") as conn:
         found = [row for row in records.paper_runs(conn)
                  if row["source_sha256"] == source_sha256 and set(row["symbols"]) == set(symbols)
@@ -112,7 +113,8 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
     as when the market does not cover the run yet)} of one sealed Paper run, compared in a new working directory under
     paper-compare-tmp/ (daily.working), one comparison at a time. `compare` and `held_since` are paper.compare's
     (Paper sits beside Live in the package layers, so the command line passes them)."""
-    from ledger import paper as records, run_journal
+    from ledger import paper as records
+    from crosscheck import run_journal
     profile = _paper(paper_ledger)
     with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a comparison, which a STOP would wait behind (#3915)

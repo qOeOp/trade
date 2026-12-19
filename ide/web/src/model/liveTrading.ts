@@ -122,8 +122,10 @@ export type LiveTradingView = {
 };
 /** Only explicit user interactions call these functions. No callbacks run on mount or refresh. */
 export type LiveTradingActions = {
-  saveCredentials?: (input: { environment: LiveEnvironment; api_key: string; api_secret: string }) => void | Promise<void>;
-  removeCredential?: (ref: string, environment: LiveEnvironment) => void | Promise<void>;
+  /** Each answers with its request: `refused` carries Live's code and message (LIVE_CREDENTIAL_BUSY while a run of
+   *  that environment still needs its key). */
+  saveCredentials?: (input: { environment: LiveEnvironment; api_key: string; api_secret: string }) => Promise<LiveRequest>;
+  removeCredential?: (ref: string, environment: LiveEnvironment) => Promise<LiveRequest>;
   /** `environment`: the run's Binance environment, bound to that environment's selected key. */
   prepare?: (input: { candidate: string; symbols: readonly string[]; environment: LiveEnvironment; values: Readonly<Record<string, string>> }) => Promise<LiveRequest>;
   /** Each resolves to the request as answered (or not), so a refusal can be said where it was asked. */
@@ -148,6 +150,10 @@ export const LIVE_UNAVAILABLE: LiveTradingView = {
   credentials: { live: [], demo: [] }, planFields: [], runs: [], requests: [],
 };
 
+/** Why Live would refuse to reconcile `run` now (live/runs.py launch): its process still runs, or it ended; or null. */
+export const reconcileRefusal = (run: Pick<LiveRun, "running" | "ended">) =>
+  run.running ? "The run's process is still running; reconciliation opens once it ends."
+    : run.ended ? "This run has ended; there is nothing left to reconcile." : null;
 /** Every saved key version, of both environments (a run names its own by ID). */
 export const allCredentials = (view: LiveTradingView) => [...view.credentials.live, ...view.credentials.demo];
 

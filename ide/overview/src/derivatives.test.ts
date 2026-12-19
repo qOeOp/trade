@@ -64,6 +64,8 @@ test("each exchange's open interest comes out in USD, with its funding rate and 
   assert.ok(close(h.get("PEPE")!.oi!, 11808541390 * 0.004919));
   assert.deepEqual([...h.keys()].sort(), ["BTC", "ETH", "PEPE"]);
   assert.equal(hyperliquid({ error: "bad" }).size, 0);
+  assert.equal(hyperliquid([]).size, 0);
+  assert.equal(hyperliquid([null, null]).size, 0);
   for (const m of [by, o, bg, g, h]) assert.ok(m.get("BTC")!.oi! > 1e8 && Math.abs(m.get("BTC")!.funding!) < 0.01);
 });
 

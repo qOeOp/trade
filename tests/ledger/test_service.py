@@ -801,7 +801,7 @@ service._launch, server.wait_ready = launch, waiting
 if which == "run":
     service.run(root, root, root, None, None, port=13999)
 else:
-    replica.run(root, root, root, "file:///nowhere", 13999, root, root, "127.0.0.1", 0, [])
+    replica.run(root, root, root, "file:///nowhere", 13999, root / "readers", root / "controllers", "127.0.0.1", 0, [])
 """
 
 

@@ -170,8 +170,7 @@ class TamperTests(unittest.TestCase):
 @unittest.skipUnless(BINARY, SKIP)
 class SealedTamperTests(unittest.TestCase):
     """Two passed, fingerprinted runs through the replay entry, then the administrator's edits of what
-    the sealed result does not hold itself: a cycle amended into the ingest commit, a reading replaced
-    outside a reseal."""
+    the sealed result does not hold itself: a cycle amended into the ingest commit, a reading replaced."""
 
     @classmethod
     def setUpClass(cls):
@@ -248,13 +247,13 @@ class SealedTamperTests(unittest.TestCase):
         # the ledger keeps the earlier test's tampering, so other findings of this run may be present
         self.assertEqual(sum("carry no plan tag" in detail for detail in details), 1, found["findings"])
 
-    def test_5_a_reading_replaced_outside_a_reseal_is_found(self):
+    def test_5_a_replaced_reading_is_a_changed_row(self):
         trial_id = self.control["trial_id"]
         self.admin_sql("UPDATE run_reading SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: a reading')", params=(trial_id,))
         found = [(item["code"], item["table"], item["record_id"]) for item in self.review()["findings"]
-                 if item["code"] == "READING_REPLACED_OUTSIDE_RESEAL"]
-        self.assertEqual(found, [("READING_REPLACED_OUTSIDE_RESEAL", "run_reading", str(trial_id))])
+                 if item["table"] == "run_reading"]
+        self.assertEqual(found, [("ROW_CHANGED", "run_reading", str(trial_id))])
 
     def test_6_a_capture_the_server_cannot_read_is_its_own_runs_finding(self):
         real, late = execution.read_captures, self.late["trial_id"]

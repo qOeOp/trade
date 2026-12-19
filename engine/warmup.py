@@ -92,24 +92,34 @@ def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
     """How many klines of the declared `periods` the exports hold with ts_init in [start, end): the replay streams them
     beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
     are warm-up histories only."""
-    import numpy as np
-    import pyarrow.parquet as parquet
-    from pathlib import Path
-    from urllib.parse import unquote
-    names = {str(bar_type(row["instrument_id"], period)): row for row in rows for period in periods}
-    total = 0
-    for row in rows:
-        for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
-            if names.get(unquote(path.parent.name)) is row:
-                stamps = parquet.read_table(path, columns=["ts_init"])["ts_init"].to_numpy().astype(np.int64)
-                total += int(np.count_nonzero((stamps >= start) & (stamps < end)))
-    return total
+    return sum(len(bar_stamps(row, period, start, end - 1)) for row in rows for period in periods)
 
 
 def bucket_start(at_ns: int, period: str) -> int:
     """floor(at, P): the start of the bucket holding `at` (every period divides a UTC day)."""
     step = period_ns(period)
     return at_ns // step * step
+
+
+def bar_stamps(row: dict, period: str, start: int | None = None, end: int | None = None) -> list[int]:
+    """The ts_event of the contract's exported `period` bars with ts_init in [start, end] (a catalog bar query's
+    bounds), ascending: read from the export's files two columns at a time, never as Bars (#5395)."""
+    import numpy as np
+    import pyarrow.parquet as parquet
+    from pathlib import Path
+    from urllib.parse import unquote
+    name, parts = str(bar_type(row["instrument_id"], period)), []
+    for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
+        if unquote(path.parent.name) == name:
+            table = parquet.read_table(path, columns=["ts_event", "ts_init"])
+            stamps, init = (table[column].to_numpy().astype(np.int64) for column in ("ts_event", "ts_init"))
+            held = np.ones(len(init), dtype=bool)
+            if start is not None:
+                held &= init >= start
+            if end is not None:
+                held &= init <= end
+            parts.append(stamps[held])
+    return np.sort(np.concatenate(parts)).tolist() if parts else []
 
 
 def history_range(at_ns: int, period: str, count: int) -> tuple[int, int]:

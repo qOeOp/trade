@@ -39,7 +39,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
-from ledger import db, paper as records, run_journal, server
+from ledger import db, paper as records, server
+from crosscheck import run_journal
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
@@ -48,7 +49,6 @@ from shared.refusals import refuse
 from paper import compare, memory, parity, runs
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
-from crosscheck import comparison
 from runtime import container
 
 
@@ -367,8 +367,7 @@ class Daemon:
         if found.get("state") in ("comparing", "failed"):
             return {"paper_id": paper_id, **found}
         done = sorted(self.compare_root().glob(f"{paper_id}-*/comparison.json"))
-        result = json.loads(done[-1].read_text(encoding="utf-8")) if done else None
-        if result is None or result.get("format") != comparison.FORMAT:  # one of an older format is replayed again
+        if (result := compare.read_result(done[-1]) if done else None) is None:  # it is replayed again
             return {"paper_id": paper_id, "state": "none"}
         return {"paper_id": paper_id, "state": "done", "result": result}
 
@@ -383,9 +382,8 @@ class Daemon:
     def seal_found(self) -> None:
         """Seal every end but a pause. An interruption continues the same unsealed run, or remains stopped.
 
-        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI
-        serializes resume/stop/seal and counts actual attempts, including failures before journalling.
-        """
+        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI serializes
+        resume/stop/seal and counts actual attempts, including failures before journalling."""
         if not self.active():
             return
         found = self.runs()
@@ -572,8 +570,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body of at most 64 KiB")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 found = STREAM.fullmatch(urlsplit(self.path).path)
-                if self.path == f"{PREFIX}/runs" and isinstance(body, dict):
-                    self.json(200, daemon.start(body))
+                if self.path == f"{PREFIX}/runs":  # a body that is no object names no candidate
+                    self.json(200, daemon.start(body if isinstance(body, dict) else {}))
                 elif found and found[2] == "stop":
                     self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":

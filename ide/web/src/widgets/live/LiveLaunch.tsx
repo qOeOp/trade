@@ -11,7 +11,7 @@ import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiv
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { evidenceKey, replayBalance, walletAction, paperAction } from "../../model/liveLaunchRows";
-import { activeRun, usePaperRuns, startPaper, usePaperService, useStarting } from "../../state/paper";
+import { activeRun, usePaperRuns, startPaper, usePaperService, useStartBlocked, useStarting } from "../../state/paper";
 import type { PaperRun } from "../../lib/paperApi";
 import { chooseRun } from "../../state/stage";
 import { showRunsPage } from "../../state/shell";
@@ -146,17 +146,18 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
 }
 
 /** The Paper reconciliation row's action (model/liveLaunchRows.ts paperAction): open this version's unsealed Paper run, or
- *  start one on the contracts typed here through the Paper service, as the Runs page would; nothing once it reconciles. */
+ *  start one on the contracts typed here through the Paper service, as the Runs page would, off while a start could only be
+ *  refused (state/paper.ts useStartBlocked); nothing once it reconciles. */
 export function LivePaperAction({ candidate, symbols, paper, unsealed }: {
   candidate: string | null; symbols: string[] | null; paper: LivePaperRead | null; unsealed: PaperRun | null;
 }) {
-  const service = usePaperService(), pending = useStarting(candidate ?? "");
+  const service = usePaperService(), pending = useStarting(candidate ?? ""), blocked = useStartBlocked(candidate ?? "");
   const action = candidate && symbols ? paperAction(paper, unsealed && { paperId: unsealed.paper_id, same: true }) : null;
   if (!action || !candidate || !symbols) return null;
   if (action === "open" && unsealed) return <TextButton size="form" onClick={() => { chooseRun(unsealed); showRunsPage(); }}>Open Paper run {unsealed.paper_id}</TextButton>;
-  const absent = service !== "present", why = service === "absent" ? "Paper runs are not served by this IDE." : service === "offline" ? "The Paper service is not answering." : null;
+  const absent = service !== "present", why = service === "absent" ? "Paper runs are not served by this IDE." : service === "offline" ? "The Paper service is not answering." : pending ? null : blocked;
   return <>
-    <TextButton size="form" disabled={absent || pending} onClick={() => void startPaper(candidate, { symbols })}>
+    <TextButton size="form" disabled={absent || pending || blocked !== null} onClick={() => void startPaper(candidate, { symbols })}>
       {pending ? "Starting in Paper…" : "Run in Paper on these contracts"}</TextButton>
     {why && <span className="self-center text-small text-fg-faint">{why}</span>}
   </>;

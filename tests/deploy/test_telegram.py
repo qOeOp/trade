@@ -452,6 +452,23 @@ class Notices(unittest.TestCase):
         self.assertEqual(self.call.texts(), ["The market-import service reports unhealthy: an import is stopped or "
                                              "lagging, or its status is a day old."])
 
+    def test_the_paper_controller_is_not_probed_while_a_cutover_s_archive_steps_stopped_the_ledger(self):
+        """#5530: the v0.8.0 cutover stopped the ledger, and the same tick sent the Paper controller's health as an
+        outage. The Live control does not read the ledger: its outage is still named, as is Paper's after the cutover."""
+        paper = {**HEALTHY, "/api/paper/health": {"status": 503}}
+        journal = self.state / "generation.json"
+        for phase in ("archiving", "archived"):
+            journal.write_text(json.dumps({"phase": phase}))
+            self.tick(web=paper)
+        self.assertEqual(self.call.texts(), [])
+        self.tick(web={**paper, "/api/live": {"status": 503}})
+        self.assertEqual(len(self.call.texts()), 1)
+        self.assertIn("The Live control does not answer healthy", self.call.texts()[0])
+        journal.write_text(json.dumps({"phase": "started"}))
+        self.tick(web=paper)
+        self.assertEqual(len(self.call.texts()), 2)
+        self.assertIn("/api/paper/health", self.call.texts()[1])
+
     def test_an_unhealthy_out_of_memory_or_restarted_service_is_named_and_restarts_only_as_they_double(self):
         ledger, market = "trade-ide-ledger-1", "trade-ide-market-import-1"
         well = {"running": True, "health": "healthy", "oom": False, "restarts": 0}
@@ -495,7 +512,59 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 2)
 
 
+class UnitFailure(Notices):
+    """#5457, the owner 2026-12-19: 「只用 OnFailure=吧」. trade-release-failed.service tells a failure of
+    trade-release.service that its tick could not notice itself."""
+
+    def ended(self, result, status):
+        notices = notices_module.Notices(self.state, self.call, self.logged.append, lambda: NOW)
+        notices.ended(result, status)
+        notices.send()
+
+    def test_a_failure_the_tick_did_not_notice_is_sent_once_until_a_tick_succeeds(self):
+        self.ended("timeout", None)
+        self.ended("exit-code", "1")
+        self.assertEqual(self.call.texts(), [
+            "The release tick on the host failed without sending its own notice (timeout). Releases and these "
+            "notices wait for a tick that succeeds; see journalctl -u trade-release.service."])
+        self.tick()
+        self.ended("signal", "9")
+        self.assertEqual(len(self.call.texts()), 2)
+        self.assertIn("(signal, exit status 9)", self.call.texts()[1])
+
+    def test_a_tick_that_failed_after_its_own_notices_is_not_told_again(self):
+        self.ended("exit-code", str(release.NOTICED))
+        self.assertEqual(self.call.texts(), [])
+        self.ended("<b>x</b>", "x;y")
+        self.assertIn("(unknown result)", self.call.texts()[0])
+
+    def test_failed_needs_neither_docker_nor_the_env_file(self):
+        made = []
+
+        def notices(state):
+            made.append(state)
+            return notices_module.Notices(state, self.call, self.logged.append, lambda: NOW)
+
+        environment = {"MONITOR_SERVICE_RESULT": "exit-code", "MONITOR_EXIT_STATUS": "1"}
+        with patch.object(release.Config, "state", self.state), patch.object(release, "Notices", notices), \
+                patch.object(release.Config, "installed", side_effect=AssertionError("reads the env file")), \
+                patch.object(release, "DockerHost", side_effect=AssertionError("needs Docker")), \
+                patch.dict(release.os.environ, environment), patch.object(release.sys, "argv", ["release", "failed"]):
+            release.main()
+        self.assertEqual(made, [self.state])
+        self.assertIn("(exit-code, exit status 1)", self.call.texts()[0])
+
+
 class Tick(unittest.TestCase):
+    def test_a_tick_that_raised_after_its_notices_exits_noticed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(release.Config, "installed", return_value=release.Config(state=Path(directory))), \
+                    patch.object(release, "DockerHost"), patch.object(release, "tick", side_effect=router_changed()), \
+                    patch.object(release.sys, "argv", ["release", "tick"]), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ended:
+                    release.main()
+        self.assertEqual(ended.exception.code, release.NOTICED)
+
     def test_a_failed_fetch_is_named_and_noticed_only_when_the_fetch_before_it_failed_too(self):
         with tempfile.TemporaryDirectory() as directory:
             host = Mock(state=Path(directory))

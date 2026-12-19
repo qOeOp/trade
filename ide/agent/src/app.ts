@@ -17,15 +17,19 @@ export type Deps = { agents: AgentStore; threads: ThreadStore; hosts: ReadonlySe
 const url = z.string().url().refine((u) => /^https?:\/\//.test(u), "http or https")
   .superRefine((u, ctx) => { const reason = refusal(u); if (reason) ctx.addIssue({ code: "custom", message: `a provider URL must name a public host: ${reason}` }); })
   .nullable();
+const key = z.string().trim().min(8).max(400);
+const models = z.array(z.string().min(1).max(120)).max(40);
+const defaultModel = z.string().max(120).nullable();
 const agentInput = z.object({
   name: z.string().trim().min(1).max(60),
   provider: z.enum(PROVIDERS),
   baseURL: url.default(null),
-  key: z.string().trim().min(8).max(400),
-  models: z.array(z.string().min(1).max(120)).max(40).default([]),
-  defaultModel: z.string().max(120).nullable().default(null),
+  key,
+  models: models.default([]),
+  defaultModel: defaultModel.default(null),
 });
-const agentChange = agentInput.partial().extend({ key: z.string().trim().max(400).optional() });
+// A change names only what it changes: no field defaults, and an empty key keeps the stored one.
+const agentChange = agentInput.extend({ baseURL: url, key: z.union([z.literal(""), key]), models, defaultModel }).partial();
 const chatInput = z.object({
   messages: z.array(z.any()).min(1),
   agent: z.string().min(1),

@@ -21,8 +21,8 @@ function stateNow(request: LiveRequest, view: LiveTradingView): string {
 
 /** A command that had no reply: the run's or key's state as Live reads it now, and Send again, which repeats the same
  *  request with its same ID. Live does it at most once, so a command already done is only answered again. */
-export function LiveNoReply({ request, view, resend }: {
-  request: LiveRequest; view: LiveTradingView; resend?: (id: string) => void | Promise<unknown>;
+export function LiveNoReply({ request, view, resend, answered }: {
+  request: LiveRequest; view: LiveTradingView; resend?: (id: string) => Promise<LiveRequest | null | void>; answered?: (request: LiveRequest) => void;
 }) {
   const action = useLiveAction();
   return (
@@ -30,15 +30,16 @@ export function LiveNoReply({ request, view, resend }: {
       <p className="text-fg">{ACTION_TEXT[request.action] ?? "Live action"} · No reply received</p>
       <p className="text-fg-muted">{stateNow(request, view)}</p>
       <p className="text-small text-fg-faint">Send again repeats this same request. Live does it at most once: if it was done, Live only answers.</p>
-      <FormButton disabled={!resend || action.busy} onClick={() => void action.submit(() => resend?.(request.request_id))}>{action.busy ? "Sending…" : "Send again"}</FormButton>
+      <FormButton disabled={!resend || action.busy} onClick={() => void action.submit(async () => { const reply = await resend?.(request.request_id); if (reply) answered?.(reply); })}>{action.busy ? "Sending…" : "Send again"}</FormButton>
     </div>
   );
 }
 
-/** The requests of `view` that had no reply and match `which`, each as a LiveNoReply card. */
-export function LiveNoReplies({ view, actions, which }: {
-  view: LiveTradingView; actions: LiveTradingActions; which: (request: LiveRequest) => boolean;
+/** The requests of `view` that had no reply and match `which`, each as a LiveNoReply card; `answered` gets Live's
+ *  answer to a Send again, whose card then goes (a refusal is the caller's to show). */
+export function LiveNoReplies({ view, actions, which, answered }: {
+  view: LiveTradingView; actions: LiveTradingActions; which: (request: LiveRequest) => boolean; answered?: (request: LiveRequest) => void;
 }) {
   const unanswered = view.requests.filter((request) => request.outcome === "no_reply" && which(request));
-  return <>{unanswered.map((request) => <LiveNoReply key={request.request_id} request={request} view={view} resend={actions.resend} />)}</>;
+  return <>{unanswered.map((request) => <LiveNoReply key={request.request_id} request={request} view={view} resend={actions.resend} answered={answered} />)}</>;
 }

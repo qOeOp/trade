@@ -1,9 +1,7 @@
 -- Research ledger schema, its generation ledger.db.SCHEMA_VERSION. Applied once by `ledger.init` on the
--- research branch. Until 1.0 a later schema starts a new ledger and migrates no data (AGENTS.md); within a
--- generation a changed reading is recomputed by reseal.
+-- research branch. Until 1.0 a later schema starts a new ledger and migrates no data (AGENTS.md).
 --
--- Three tiers (L10): commitments (every table but run_reading; the writer has SELECT and INSERT), readings
--- (run_reading; the writer may also UPDATE it, and only the product's seal command does), and the write
+-- Two tiers: commitments (every table but ledger_head; the writer has SELECT and INSERT) and the write
 -- coordination row ledger_head (UPDATE). Every write has exactly one head row carrying its op_id; times that
 -- prove order are server UTC from BEFORE INSERT triggers; content hashes are generated columns.
 --
@@ -329,13 +327,12 @@ CREATE TABLE run (
   CHECK ((failure_reasons IS NOT NULL) <> (fingerprints IS NOT NULL))
 );
 
--- The one current reading of a passed run: replaceable by `replay reseal` after a replay whose native reports
--- match run.fingerprints; earlier values stay in Dolt history.
+-- The reading of a passed run, written with the run.
 CREATE TABLE run_reading (
   trial_id INT PRIMARY KEY,
   report JSON NOT NULL,
   product_commit CHAR(40) NOT NULL,
-  -- NULL at the first seal (the run's own write); a reseal's own operation.
+  -- Always NULL: the removed `replay reseal` wrote it (#5523); dropped with the next schema generation.
   op_id VARCHAR(160) NULL UNIQUE,
   FOREIGN KEY (trial_id) REFERENCES run (trial_id),
   CHECK (JSON_TYPE(report) = 'OBJECT')
@@ -419,6 +416,6 @@ CREATE TRIGGER judgment_created BEFORE INSERT ON judgment FOR EACH ROW SET NEW.c
 -- A run's seal order and time come from the server.
 CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET
   NEW.created_at = UTC_TIMESTAMP(6), NEW.sealed_seq = (SELECT seq FROM ledger_head WHERE singleton = 1);
--- A reseal never moves a reading to another run.
+-- Inert since the writer has no UPDATE on run_reading (#5523); dropped with the next schema generation.
 CREATE TRIGGER run_reading_recomputed BEFORE UPDATE ON run_reading FOR EACH ROW BEGIN
   IF NEW.trial_id <> OLD.trial_id THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a reading stays with its run'; END IF; END;

@@ -4,8 +4,7 @@ A database lives on a Dolt service (ledger.server), which may hold several. A pr
 research ledger of ledger/schema.sql, or `paper`, the Paper execution records of ledger/paper.sql) and
 its kind (`active`, `isolated` or `temporary`; only a research ledger is active). Each database has a
 writer account (SELECT, INSERT, UPDATE of `ledger_head`, EXECUTE of `dolt_commit`, branch write on
-`BRANCH` only; a research ledger's writer may also UPDATE `run_reading`, a Paper database's writer
-DELETE) and a reader account (SELECT). Administration stays inside `init`. On another branch Dolt 2.7.2
+`BRANCH` only; a Paper database's writer may also DELETE) and a reader account (SELECT). Administration stays inside `init`. On another branch Dolt 2.7.2
 still lets the writer insert into a table with a BEFORE INSERT trigger (measured; accepted by the user
 2026-11-11), but never commit there, so such rows stay in that branch's working set and reach no history.
 
@@ -15,7 +14,7 @@ retry returns the original record), refuse a dirty working set, insert, bump the
 rules (`ledger review` verifies the foreign keys a writer session could switch off). Two concurrent
 writers both change `ledger_head`, so Dolt refuses the later one (error 1213) instead of merging.
 A write whose checks are rerun on the new head (opening a trial, a registration, a sealed capture,
-run or reseal, a Paper source) reruns its transaction a few times on that refusal; every other write
+or run, a Paper source) reruns its transaction a few times on that refusal; every other write
 returns it to the caller.
 """
 
@@ -296,16 +295,14 @@ def ledger_accounts(cursor, database: str, accounts: dict, holds: str = "researc
     writer, reader = accounts["writer"]["user"], accounts["reader"]["user"]
     cursor.execute(f"CREATE USER '{writer}'@'%%' IDENTIFIED BY %s", (accounts["writer"]["password"],))
     cursor.execute(f"CREATE USER '{reader}'@'%%' IDENTIFIED BY %s", (accounts["reader"]["password"],))
-    # Least privilege: no DELETE outside a Paper database; UPDATE only of the concurrency row and of the one
-    # replaceable reading per run (Dolt 2.7.2 grants per table, not per column); no database-wide EXECUTE (it
+    # Least privilege: no DELETE outside a Paper database; UPDATE only of the concurrency row (Dolt 2.7.2 grants
+    # per table, not per column); no database-wide EXECUTE (it
     # would allow reset, tagging and branching), only DOLT_COMMIT by name. Known limit (measured on Dolt 2.7.2):
     # DOLT_COMMIT itself still accepts --amend and --date from the writer; `ledger review` finds it.
     cursor.execute(f"GRANT SELECT, INSERT ON `{database}`.* TO '{writer}'@'%'")
     for table in PAPER_DELETED if holds == "paper" else ():
         cursor.execute(f"GRANT DELETE ON `{database}`.{table} TO '{writer}'@'%'")
     cursor.execute(f"GRANT UPDATE ON `{database}`.ledger_head TO '{writer}'@'%'")
-    if holds == "research":
-        cursor.execute(f"GRANT UPDATE ON `{database}`.run_reading TO '{writer}'@'%'")
     cursor.execute(f"GRANT EXECUTE ON PROCEDURE `{database}`.dolt_commit TO '{writer}'@'%'")
     # dolt_branch_control matches database, branch and user as LIKE patterns, so `_` in them is a
     # wildcard (measured). Dolt does not honour
@@ -558,7 +555,7 @@ def sql_error(exc: pymysql.MySQLError, operation_id: str | None = None, statemen
 
 
 def _commit_of(conn: LedgerConnection, table: str, op_id: str, key: str = "op_id") -> str | None:
-    # added by an INSERT, or modified by an UPDATE that wrote the operation ID (trials.reseal_reading)
+    # added by an INSERT, or modified by an UPDATE that wrote the operation ID (the ledger_head row)
     found = conn.rows(f"SELECT to_commit FROM `dolt_diff_{table}` WHERE `to_{key}` = %s AND diff_type IN ('added', "
                       "'modified') LIMIT 1", (op_id,))
     return found[0][0] if found else None

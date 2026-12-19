@@ -21,7 +21,7 @@ MAX_LINES = 800
 # MAX_LINES leaves the list; never raise a cap or add one: split instead.
 OVERSIZED = {
     "engine/audit.py": 1077,
-    "engine/run.py": 894,
+    "engine/run.py": 889,
 }
 # Runtime dependencies no product module imports by name: nautilus_trader.analysis imports plotly when loaded, and
 # Nautilus 2.0.0rc7 declares no dependencies of its own.
@@ -88,18 +88,22 @@ def requirement(spec: str) -> str:
     return canonical(re.split(r"[\s<>=!~;\[]", spec, maxsplit=1)[0])
 
 
-def lock_closure(names: set[str]) -> set[str]:
-    """`names` and every package they depend on, by uv.lock."""
+def lock_closure(names: set[str], linux: bool = False) -> set[str]:
+    """`names` and every package they depend on, by uv.lock, with the extras each names; with `linux`, only what
+    installs on Linux (the images)."""
     packages = {canonical(package["name"]): package
                 for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]}
-    found, waiting = set(), list(names)
+    found, waiting = set(), [(name, ()) for name in names]
     while waiting:
-        name = waiting.pop()
-        if name in found:
+        name, extras = waiting.pop()
+        if (name, extras) in found:
             continue
-        found.add(name)
-        waiting.extend(canonical(dependency["name"]) for dependency in packages[name].get("dependencies", []))
-    return found
+        found.add((name, extras))
+        optional = packages[name].get("optional-dependencies", {})
+        rows = [*packages[name].get("dependencies", []), *(row for extra in extras for row in optional.get(extra, []))]
+        waiting.extend((canonical(row["name"]), tuple(row.get("extra", ()))) for row in rows
+                       if not (linux and re.search(r"sys_platform == '(win32|emscripten|darwin)'", row.get("marker", ""))))
+    return {name for name, _ in found}
 
 
 def third_party_imports() -> dict[str, set[str]]:
@@ -133,6 +137,16 @@ class SourceHygieneTests(unittest.TestCase):
         slack = {path: lengths.get(path, 0) for path, cap in OVERSIZED.items()
                  if lengths.get(path, 0) < cap or cap <= MAX_LINES}
         self.assertEqual(slack, {}, "these shrank: lower each cap to its length, or remove it under MAX_LINES")
+
+    def test_the_notices_name_every_python_package_an_image_carries(self):
+        """#5533: the service image also installs the mcp group (deploy/Dockerfile `--group mcp`)."""
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        shipped = lock_closure({requirement(spec) for spec in [*project["project"]["dependencies"],
+                                                                *project["dependency-groups"]["mcp"]]}, linux=True)
+        notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8").lower()
+        self.assertEqual(sorted(name for name in shipped
+                                if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", notices)), [],
+                         "list these in THIRD_PARTY_NOTICES.md with their licences")
 
     def test_every_top_level_definition_is_used(self):
         self.assertEqual(unused_definitions(), [], "delete these: nothing outside the tests uses them")

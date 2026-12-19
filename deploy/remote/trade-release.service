@@ -1,13 +1,17 @@
 [Unit]
 Description=Publish checked Web and Paper control builds without restarting strategies
 After=docker.service network-online.target
-Wants=network-online.target
-Requires=docker.service
+# Wanted, not required: a Docker that does not start fails the tick, which notices it; a required one would leave this
+# unit inactive, which no OnFailure= sees.
+Wants=docker.service network-online.target
+# A failure the tick could not notice itself (a timeout, a kill, the launcher or the lock) sends one Telegram notice.
+OnFailure=trade-release-failed.service
 
 [Service]
 Type=oneshot
 # The fixed launcher: the tick runs under the admitted version's own control code (control/current).
 ExecStart=/opt/trade-release/trade-release-tick
+# A hung tick fails here, and OnFailure= notices it.
 TimeoutStartSec=75min
 UMask=0077
 NoNewPrivileges=yes

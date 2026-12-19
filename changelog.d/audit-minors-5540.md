@@ -1,0 +1,4 @@
+- Paper: `POST /api/paper/runs` with a JSON body that is not an object answers `400 USAGE_ERROR` instead of `404`.
+- Market: a lifecycle manifest in which two symbols claim one instrument ID is refused (`LIFECYCLE_INPUT`).
+- Live: a daily comparison whose trading start has no replayed equity change shows the day's replay and difference as unknown instead of a run total that disagreed with them.
+- Research lines: a target given as `true` or `false` is refused (`TARGETS_INVALID`).

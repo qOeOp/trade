@@ -7,11 +7,12 @@ Every finding, authority recommendation and open evidence gap is a GitHub issue 
 only place a finding's state lives and its number is its id. Before opening one, search open and closed
 issues; observations with one
 cause and remedy are one issue. The repository is public: no credential, and no Live or remote
-Paper record. A finding in `SECURITY.md`'s scope takes no issue: give it to the user privately to report as
-`SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
+Paper record. A finding in `SECURITY.md`'s scope takes no issue: write it with its proof to one file under
+`~/.local/share/trade/security/` (mode 600, outside the repository and the evidence directory, which step 8 removes),
+never to Git, the ledger or DoltHub, and give the user its path to report as `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
 component, id, proof or remedy.
 
-- Body: agent and model; proof on the current `origin/main` (commit, file:line chain, probe readings or
+- Body: agent and model; proof on `origin/main` (the commit the audit pinned, file:line chain, probe readings or
   reproduction; the probe's source, and the refuter's, in a collapsed block without local paths); reach (who,
   doing what in normal use, meets it); consumer and decision; action (`fix`, `remove`, `skill`, `authority`, `measure`);
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),

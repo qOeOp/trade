@@ -1208,6 +1208,18 @@ class KlineTests(unittest.TestCase):
                 path.unlink()
         assert_refused(self, "MONTH_EXISTS", self.imported, ["1d"])
 
+    def test_a_kline_appearing_inside_the_stored_ones_refuses_the_import(self):
+        """#5520: as for the minutes (store._compare_bars), nothing is added inside the klines a month holds."""
+        whole = native(self.minutes, DAY)
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", whole[:3] + whole[4:], "1d")
+        self.assertEqual(self.imported(["1d"])["rows"], 30)
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", whole, "1d")
+        for path in self.cache.rglob("*"):
+            if path.is_file():
+                path.unlink()
+        assert_refused(self, "MONTH_EXISTS", self.imported, ["1d"])
+        self.assertEqual(len(rows(self.profile, "kline", ["BTCUSDT"])["ts_open"]), 30)
+
     def test_no_minutes_and_unknown_intervals_are_refused(self):
         assert_refused(self, "BARS_NOT_HELD", self.imported, ["1d"], FEB)
         for intervals in (["1m"], ["1w"], ["1d", "1d"], []):

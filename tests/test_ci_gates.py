@@ -287,6 +287,19 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertNotIn("paths:", changes)
 
 
+class RecordWorkflowTests(unittest.TestCase):
+    def test_a_record_a_build_wakes_has_no_concurrency_group(self):
+        """#5534: a group holds one pending run and cancels it when a newer one queues, so in a burst of merges
+        runtime-image-sbom dropped a build's SBOMs. Only release-ready keeps one: its pending run decides again from
+        everything, so the one it replaces loses nothing."""
+        woken = [path.name for path in sorted((ROOT / ".github/workflows").glob("*.yml"))
+                 if re.search(r"^  workflow_run:", path.read_text(), re.M)]
+        self.assertIn("runtime-image-sbom.yml", woken)
+        grouped = [name for name in woken
+                   if re.search(r"^concurrency:", (ROOT / ".github/workflows" / name).read_text(), re.M)]
+        self.assertEqual(grouped, ["release-ready.yml"])
+
+
 @unittest.skipUnless(shutil.which("jq"), "main-red probes require jq (present on CI runners)")
 class MainRedTests(unittest.TestCase):
     """main-red.yml files one agent-finding issue per required check that failed on main (#5295)."""

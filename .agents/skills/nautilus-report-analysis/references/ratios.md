@@ -12,7 +12,7 @@
 - A deflated Sharpe is read, never computed or counted yourself. For a run in its line's comparison
   table, read its `deflated_sharpe` in `research status --line <the run's line>`: one end at
   `multiple_testing`'s `effective_trials`, the other at its `trials_with_sweeps`, both with its
-  `daily_sharpe_variance`; report the range with both counts, `research_trials`, `mean_correlation`,
+  `daily_sharpe_variance`; report the range with both counts, `research_trials`, `mean_squared_correlation`,
   the variance and the days. For a candidate picked by its closing history results, read its
   `summary.holdout.deflated_sharpe` in `research history --line LINE --holdout`, with `discount`'s `trials`
   and variance. Cite the ledger commit; never one end alone and never a gate, not even to say it

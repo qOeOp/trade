@@ -6,6 +6,8 @@ import type { LiveWriteReply } from "./liveTradingDto";
 export type LiveRequest = {
   request_id: string; action: string; target: { run_id?: string; credential_ref?: string };
   outcome: "sending" | "effect_recorded" | "refused" | "no_reply"; code?: string;
+  /** Why Live refused it, as Live said. */
+  message?: string;
 };
 type Sent = { request: LiveRequest; path: string; body: Record<string, unknown> };
 type Options = { api?: LiveApi; onRequest: (request: LiveRequest) => void; onDrop?: (id: string) => void; onError: (error: LiveApiError) => void; refresh: () => Promise<void> };
@@ -43,7 +45,8 @@ export function createLiveCommands({ api = liveApi, onRequest, onDrop = () => {}
       } catch (error) {
         const failed = errorOf(error);
         onError(failed);
-        answered = { ...request, outcome: NO_REPLY.has(failed.code) ? "no_reply" : "refused", code: failed.code };
+        answered = NO_REPLY.has(failed.code) ? { ...request, outcome: "no_reply", code: failed.code }
+          : { ...request, outcome: "refused", code: failed.code, message: failed.message };
       }
       if (answered.outcome === "no_reply") unanswered.set(id, sent); else unanswered.delete(id);
       // A later click of the same command that Live did settles an earlier one that had no reply; its body is dropped.

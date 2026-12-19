@@ -45,7 +45,7 @@ from urllib.parse import unquote, urlsplit
 
 SKILL = Path(__file__).resolve().parents[1]
 LENSES = SKILL / "references/lenses.md"
-ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z ]+)\]:", re.MULTILINE)
+ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z -]+)\]:", re.MULTILINE)
 ANY = "any"
 ROOT = "."  # no path of a tree has this name
 SPLIT, ALONE = 0.1, 0.01  # shares of the tree's lines: above the first an object splits, above the second a part stands alone
@@ -65,6 +65,7 @@ KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class c
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
 SHOWN = 400  # characters of a value kept
+ISSUES = 20000  # findings read at most; reaching it reads none
 
 # Runs in a child process: argv is (tree, result file, probe file, function, size or "").
 CHILD = r'''
@@ -448,8 +449,10 @@ def groups() -> dict[str, str]:
 
 
 # record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses
-# it, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item.
-SOURCE = re.compile(r"(?m)^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?")
+# it, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item. One that starts a line goes
+# first, since a body may quote another's; else one after a sentence (`Cost paid: none. Source / lens: ...`).
+SAID = r"Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?"
+SOURCE = (re.compile(r"(?m)^[-*\s]*" + SAID), re.compile(r"(?<=[.;] )" + SAID))
 
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
@@ -457,15 +460,18 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
     one whose body names them otherwise; or why they could not be read."""
     try:
         done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
-                               "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
+                               "--limit", str(ISSUES), "--json", "createdAt,body"], capture_output=True, text=True,
+                              timeout=300)
         issues = json.loads(done.stdout) if not done.returncode else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return f"unread: {error}"
     if issues is None:
         return f"unread: {(done.stderr.strip().splitlines() or ['gh failed'])[-1]}"
+    if len(issues) >= ISSUES:  # gh stops at its limit without saying so: the oldest records would be missing
+        return f"unread: {len(issues)} issues reach the limit of {ISSUES} read"
     found, named = [], []
     for issue in issues:
-        said = SOURCE.search(issue.get("body") or "")
+        said = SOURCE[0].search(issue.get("body") or "") or SOURCE[1].search(issue.get("body") or "")
         blocks = re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL)
         named += [(issue["createdAt"][:10], *(said.groups() if said else (None, None)))] if said or not blocks else []  # a record is none
         for block in blocks:
@@ -684,8 +690,9 @@ def scan(args: argparse.Namespace) -> None:
         audits, lenses = history(table, tops, rev, read[0])
         since = (datetime.now(UTC) - timedelta(days=args.days)).date().isoformat()  # gh's days are UTC
         window = [(source, item) for day, source, item in read[1] if day >= since]
+        listed = items()  # a name lenses.md does not list is no item
         sources = {**Counter(source or "unread" for source, _ in window), "items": dict(Counter(
-            item for source, item in window if item))}
+            item for source, item in window if item in listed))}
     print(json.dumps({"tree": rev, "doctor": own(rev), "days": args.days, "records": audits, "lenses": lenses,
                       "sources": sources, "objects": table, "fixed_files": dict(most)},
                      indent=1))
@@ -1053,10 +1060,13 @@ def recheck(args: argparse.Namespace) -> None:
             there = [path for path in scripts if (root / path).exists()]
             more, why = child(root, NODE_TESTS, ["OUT", *there], args.timeout, node=True) if there else ({}, "")
             result, tail = (result, tail) if result is None else (None, why) if more is None else ({**result, **more}, tail)
+            # A package no checkout holds an install of at this tree's lock has no packages here: its tests error.
+            bare = sorted({str(folder) for path in there for folder in Path(path).parents
+                           if (root / folder / "package-lock.json").exists() and not (root / folder / "node_modules").exists()})
         found.append(result or {})
         notes[name] = {state: list((result or {}).values()).count(state) for state in ("ok", "fail", "error", "skip")}
-        if result is None:
-            notes[name]["why"] = tail
+        if result is None or bare:
+            notes[name]["why"] = (f"no install of {', '.join(bare)} at its lock; " if bare else "") + tail
     decided, tests = judge(*found)
     keep(args.directory, {**row, "verdict": decided, "tests": tests, "outcomes": notes})
 
@@ -1315,6 +1325,8 @@ def report(args: argparse.Namespace) -> None:
           "seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
+    if len(trees := Counter(row["tree"] for row in found if row.get("tree"))) > 1:
+        print("Trees: " + ", ".join(f"{tree[:9]} ({n} row{'s' * (n > 1)})" for tree, n in trees.items()) + ".\n")
     for row in (row for row in found if row["kind"] == "mutate"):
         survivors = "".join(f"; survived line {one['line']}, {one['change']}" for one in row["mutants"]
                             if one["state"] == "survived")
@@ -1323,13 +1335,22 @@ def report(args: argparse.Namespace) -> None:
     doctor = own(rev)
     print(f"Doctor: {(doctor['commit'] or 'no checkout')[:9]}{' with changes' if doctor['changed'] else ''}, its skill "
           f"{'the one' if doctor['same_as_tree'] else 'not the one'} {rev[:9]} holds.\n")
-    print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
+    # An examined command is counted, not listed, so that the report fits one issue body: the block below names it.
+    # A cost, recheck or mutation keeps its row, which holds its reading.
+    passed = Counter(item for (item, _), entries in table.items()
+                     if any(said == "examined" and row["kind"] == "run" for row, said in entries))
+    print("Examined, by item (the `doctor-coverage` block names each, the evidence its commands): "
+          + (", ".join(f"{item} {passed[item]}" for item in order if passed[item]) or "none") + ".\n")
+    print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     for (item, subject), entries in sorted(table.items(), key=lambda pair: order.index(pair[0][0])):
-        # Every attempt that exercised it is printed; the others are only counted, and alone the last one speaks.
+        # Every failed attempt and every reading is printed; the others are only counted, and unexamined the last
+        # one speaks.
         other = [said for _, said in entries if said not in ("examined", "failed")]
         tried = ", ".join(f"{other.count(one)} {one}" for one in dict.fromkeys(other))
-        for row, said in [entry for entry in entries if entry[1] in ("examined", "failed")] or entries[-1:]:
+        for row, said in [(row, said) for row, said in entries if said == "failed" or said == "examined"
+                          and row["kind"] != "run"] or [
+                entry for entry in entries[-1:] if not any(said == "examined" for _, said in entries)]:
             evidence = (f"`{cell(' '.join(row['command']))}` exit {row['exit']}, {row['tree'][:9]}" if row["kind"] == "run"
                         else f"exponent {row.get('exponent')}, warm {row.get('warm_s')}" if row["kind"] == "cost"
                         else f"{row['killed']} of {len(row['mutants'])} mutants killed" if row["kind"] == "mutate"
@@ -1583,7 +1604,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       "label alone), its ledger services, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
     for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
-        parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
+        parsed.add_argument("--tree", metavar="REV", help="product tree (default: origin/main; in DIR, the tree its "
+                                                          "first row names, so that an audit judges one commit)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
     if given[:1] == ["run"] and "--" in given:
@@ -1593,6 +1615,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.function is run and not command:
         raise SystemExit("run needs `-- COMMAND`")
     if args.function in (scan, slim):
+        args.tree = args.tree or "origin/main"
         return args.function(args)
     # A stopped command unwinds, so that it stops what it started and removes its worktrees.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -1600,6 +1623,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):
         raise SystemExit(f"{args.directory} is not under the temporary root")
+    args.tree = args.tree or next((row["tree"] for row in rows(args.directory) if row.get("tree")), "origin/main")
     args.function(args)
 
 

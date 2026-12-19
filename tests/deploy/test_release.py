@@ -1460,15 +1460,25 @@ class DefinitionFollowTests(unittest.TestCase):
 class DefinitionTests(unittest.TestCase):
     """Follow.definitions and Follow.follows on what compose prints and Docker holds."""
 
-    CADDYFILE = "/var/lib/trade-release/control/" + A + "/deploy/remote/Caddyfile"
     MARKET = '{"name": "market", "holds": "market", "kind": null, "root": "/srv/trade/market"}\n'
+
+    def setUp(self):
+        self.controls = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.caddyfile = self.controlled(A, ":443 {\n}\n")
+
+    def controlled(self, revision, text):
+        """A version's copy of the Caddyfile under its own control/<revision>/ directory."""
+        path = self.controls / revision / "deploy/remote/Caddyfile"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return str(path)
 
     def follow(self, held):
         host = Mock()
         project = {"services": {"edge": {"image": "caddy", "configs": [{"source": "remote-caddy",
                                                                        "target": "/etc/caddy/Caddyfile"}]},
                                 "market-import": {"image": TARGET["service"], "configs": [{"source": "market"}]}},
-                   "configs": {"remote-caddy": {"file": self.CADDYFILE}, "market": {"content": self.MARKET}}}
+                   "configs": {"remote-caddy": {"file": self.caddyfile}, "market": {"content": self.MARKET}}}
 
         def compose(files, *args, env):
             self.assertEqual(env, RecreateTests.ENV)
@@ -1491,16 +1501,29 @@ class DefinitionTests(unittest.TestCase):
         host = self.follow(self.MARKET)
         wanted = services.definitions(host, COMPOSE, RecreateTests.ENV)
         self.assertEqual(wanted["edge"], {"image": "caddy", "hash": "1111",
-                                          "configs": {"/etc/caddy/Caddyfile": {"file": self.CADDYFILE}}})
-        edge = {"image": "caddy", "hash": "1111", "mounts": {"/etc/caddy/Caddyfile": self.CADDYFILE}}
+                                          "configs": {"/etc/caddy/Caddyfile": {"file": self.caddyfile}}})
+        edge = {"image": "caddy", "hash": "1111", "mounts": {"/etc/caddy/Caddyfile": self.caddyfile}}
         self.assertTrue(services.follows(host, "trade-ide-edge-1", edge, wanted["edge"]))
         self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "hash": "0000"}, wanted["edge"]))
-        moved = {"/etc/caddy/Caddyfile": "/opt/trade-app/deploy/remote/Caddyfile"}  # an earlier checkout's file
-        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": moved}, wanted["edge"]))
+        changed = {"/etc/caddy/Caddyfile": self.controlled(B, ":443 {\n  respond 404\n}\n")}
+        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": changed}, wanted["edge"]))
+        gone = {"/etc/caddy/Caddyfile": str(self.controls / C / "deploy/remote/Caddyfile")}
+        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": gone}, wanted["edge"]))
+        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": {}}, wanted["edge"]))
         market = {"image": TARGET["service"], "hash": "2222", "mounts": {}}
         self.assertTrue(services.follows(host, "trade-ide-market-import-1", market, wanted["market-import"]))
         stale = self.follow(self.MARKET.replace("/srv/trade", "/srv/other"))
         self.assertFalse(services.follows(stale, "trade-ide-market-import-1", market, wanted["market-import"]))
+
+    def test_an_unchanged_config_file_under_an_earlier_revision_is_followed(self):
+        """#5529: each release copies its definition under its own control/<revision>/, so oauth2 and edge mount a
+        new host path every version; a version whose Caddyfile is the same leaves edge running."""
+        host = self.follow(self.MARKET)
+        wanted = services.definitions(host, COMPOSE, RecreateTests.ENV)
+        earlier = {"/etc/caddy/Caddyfile": self.controlled(B, Path(self.caddyfile).read_text())}
+        self.assertNotEqual(earlier["/etc/caddy/Caddyfile"], self.caddyfile)
+        edge = {"image": "caddy", "hash": "1111", "mounts": earlier}
+        self.assertTrue(services.follows(host, "trade-ide-edge-1", edge, wanted["edge"]))
 
 
 class ReaderDiagnosisTests(unittest.TestCase):

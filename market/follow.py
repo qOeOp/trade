@@ -72,7 +72,7 @@ class Memory:
     unpublished: set = field(default_factory=set)
     holes_tried: date | None = None
     klines_through: dict = field(default_factory=dict)  # (contract, month) -> the bars' end its klines were imported at
-    bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts with LAST minutes
+    bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts' LAST minutes' end
 
     def stop(self, kind: str, symbol: str) -> dict | None:
         return self.stopped.get("*") or self.stopped.get((kind, "*")) or self.stopped.get((kind, symbol))
@@ -206,18 +206,23 @@ def kline_intervals(held: dict[date, dict[str, dict[str, int]]]) -> list[str]:
     return klines.check_intervals(sorted(found))
 
 
-def kline_due(held: dict[str, dict[str, int]], contracts: list[str], intervals: list[str], end_ms: int,
-              through: dict) -> dict[str, list[str]]:
-    """{contract: intervals due} of one month whose minutes end at `end_ms`: an interval the contract's file lacks, or
-    whose latest kline closes before end_ms, unless its klines were imported at this end already (`through`: a
-    contract whose minutes stop before end_ms never reaches it)."""
+def kline_due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: list[str], low: int,
+              end_ms: int, through: dict) -> dict[str, list[str]]:
+    """{contract: intervals due} of one month starting at `low` whose bars end at `end_ms` (`contracts`: each one's
+    end of its last stored minute): an interval whose next kline (its first, or the one after its latest) closes by
+    the floor of that end to the interval, unless its klines were imported at this bars' end already (`through`). A
+    contract whose minutes stop early (delisted) is not due again for klines its minutes never reach, after a restart
+    too."""
     due = {}
-    for symbol in contracts:
+    for symbol, after in contracts.items():
         if through.get(symbol) == end_ms:
             continue
         own = held.get(symbol, {})
-        wanted = [interval for interval in intervals
-                  if interval not in own or own[interval] + files.KLINE_INTERVALS[interval] < end_ms]
+        wanted = []
+        for interval in intervals:
+            step = files.KLINE_INTERVALS[interval]
+            if (own[interval] + step if interval in own else low) < after // step * step:
+                wanted.append(interval)
         if wanted:
             due[symbol] = wanted
     return due
@@ -241,7 +246,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
         end_ms = clock.day_ms(first_unheld)
         skipped = {symbol for (kind, symbol), months in memory.skipped.items() if kind == "klines" and month in months}
         through = {symbol: at for (symbol, held_month), at in memory.klines_through.items() if held_month == month}
-        due = kline_due(held[month], contracts, intervals, end_ms, through)
+        due = kline_due(held[month], contracts, intervals, clock.day_ms(month), end_ms, through)
         for symbol, wanted in due.items():
             parts, left = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]], False
             while parts and (part := parts.pop(0)):  # a single interval is never empty

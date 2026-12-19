@@ -6,6 +6,14 @@ import { fixture } from "./fixture.ts";
 const close = (a: number, b: number) => Math.abs(a - b) < 1e-6 * Math.max(1, Math.abs(b));
 const HOUR = 3_600_000;
 
+test("a null or non-object frame is no liquidation", () => {
+  for (const frame of [null, 7, "pong"]) {
+    assert.deepEqual(fromBybit(frame), []);
+    assert.deepEqual(fromBinance(frame), []);
+    assert.deepEqual(fromOkx(frame, new Map()), []);
+  }
+});
+
 test("Bybit: a Buy is a long liquidated, worth its coins times its price", () => {
   const [near, btc] = fixture("bybitAllLiquidation.json");
   const read = fromBybit(btc);

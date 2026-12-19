@@ -75,7 +75,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 1. **Pin.** Your first message gives a time and token budget. Every line of [lenses.md](references/lenses.md) and every
    object of `scan` runs, with the second passes, refutations and challenges, whatever it costs; the budget
    limits only what is beyond those, and past 70% none is added. Fetch; judge `origin/main`, not the session's
-   checkout.
+   checkout: the evidence directory's first row pins its commit for the rest of the audit.
 2. **Map and pass.** To `scan`'s objects add what the tree does not hold (`@name`). Nobody has the list: first a fresh
    sub-agent, given the tree, works out what today's product runs, keeps, calls, publishes and
    depends on, each with file and line, and what the bracketed scenarios of `lenses.md` miss or name in vain; a miss is
@@ -91,7 +91,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    market exit, close, warm-up, restart). Suspects of yours still open after the
    passes you probe yourself; no agent is briefed with them.
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe` under the pass's
-   item (`--item`), whose control must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
+   item (`--item`), whose control must give the other reading, on `origin/main` as the directory pinned it; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
    copy is a commit of a worktree of this repository, its `--tree`. State with contents comes from the tests' builders,
    which a probe imports from its tree: `tests/registration/world.py` and `tests/replay/world.py` (a temporary ledger
@@ -129,7 +129,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    record or order safety, their tests, a test bar or a CI gate is an `authority` item: ask the user; adding or
    tightening a refusal, audit, test, test bar or CI gate, or a restatement keeping every outcome, is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
-   verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
+   verbatim, spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
    need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,

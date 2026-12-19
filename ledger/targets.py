@@ -24,7 +24,7 @@ PLACES = Decimal("0.0001")  # DECIMAL(7,4)
 
 def _value(name: str, value, below_one: bool) -> Decimal:
     try:
-        number = float(value)
+        number = math.nan if isinstance(value, bool) else float(value)
     except (TypeError, ValueError):
         number = math.nan
     try:

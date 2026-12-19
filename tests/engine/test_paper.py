@@ -27,7 +27,7 @@ from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
-from ledger import run_journal
+from crosscheck import run_journal
 from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_start
 from tests.helpers import refused
 

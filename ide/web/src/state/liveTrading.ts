@@ -33,8 +33,8 @@ const client = createLiveCommands({
 const perRun = (action: "preflight" | "start" | "stop" | "reconcile", id: string, extra = {}) =>
   client.invoke(action, `/runs/${encodeURIComponent(id)}/${action}`, { run_id: id }, () => extra);
 const writes: LiveTradingActions = {
-  saveCredentials: async (input) => { await client.invoke("credential_save", "/credentials", {}, () => input); },
-  removeCredential: async (ref, environment) => { await client.invoke("credential_remove", `/credentials/${encodeURIComponent(ref)}/remove`, { credential_ref: ref }, () => ({ environment })); },
+  saveCredentials: (input) => client.invoke("credential_save", "/credentials", {}, () => input),
+  removeCredential: (ref, environment) => client.invoke("credential_remove", `/credentials/${encodeURIComponent(ref)}/remove`, { credential_ref: ref }, () => ({ environment })),
   prepare: (input) => {
     const id = newLiveRunId(), credential = home?.credentials[input.environment].find((item) => item.selected && !item.removed);
     const seconds = durationSeconds(input.values.duration_seconds ?? null);  // anything else is sent as typed: Live refuses it

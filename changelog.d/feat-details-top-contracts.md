@@ -1,0 +1,1 @@
+- IDE (Details): By contract lists the five best contracts after fees with Show more for the rest. Profit and loss lists each side's five largest contracts before fees and sums the rest in one row until Show all; their bars run from one edge to the largest of them, and the gross, costs and net keep their own bridge scale.

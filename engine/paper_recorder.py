@@ -34,7 +34,7 @@ def bar_gap(previous_ns: int | None, ts_event: int) -> int:
 
 
 def signed(position) -> Decimal:
-    """A position's exact signed quantity (ledger.run_journal.signed_quantity): the native signed_qty is a float, which
+    """A position's exact signed quantity (crosscheck.run_journal.signed_quantity): the native signed_qty is a float, which
     a position built from 0.1 and 0.2 holds as 0.30000000000000004 (#5171)."""
     return position.quantity.as_decimal() * (1 if position.side.name == "LONG" else -1)
 

@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -59,6 +60,25 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sorted(tool.schema["required"]),
                          sorted(action.dest for action in tool.actions if action.required))
 
+    def test_an_option_description_reads_as_help_prints_it(self) -> None:
+        tools_ = registry()
+        self.assertIn("(0.15 for 15%)", tools_["line_select"].schema["properties"]["max_drawdown"]["description"])
+        for tool in tools_.values():
+            for name, value in tool.schema["properties"].items():
+                self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
+                self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
+
+    def test_a_tool_requires_the_selector_withholding_leaves(self) -> None:
+        tool = registry()["replay_report"]
+        self.assertEqual(tool.schema["required"], ["trial_id"])
+        with self.assertRaises(tools.jsonschema.ValidationError):
+            tools.argv(tool, {"tables": True})
+
+    def test_a_description_states_the_contract_once(self) -> None:
+        for tool in registry().values():
+            for label in ("reads", "writes", "returns", "refuses"):  # cli.main._contract's lines
+                self.assertEqual(len(re.findall(rf"(?m)^{label}[: ]", tool.description)), 1, (tool.name, label))
+
     def test_an_unknown_command_in_the_list_is_refused_at_start(self) -> None:
         with patch.object(tools, "READ_ONLY", (*tools.READ_ONLY, ("line", "nonexistent"))):
             with self.assertRaises(RuntimeError):
@@ -68,7 +88,7 @@ class RegistryTests(unittest.TestCase):
 class ArgvTests(unittest.TestCase):
     def test_a_value_is_one_word(self) -> None:
         tool, option = next((tool, action) for tool in registry().values() for action in tool.actions
-                            if action.option_strings and action.type is int and not tool.schema["required"])
+                            if action.option_strings and action.type is int and tool.schema["required"] in ([], [action.dest]))
         line = tools.argv(tool, {option.dest: 3})
         self.assertEqual(line, [tool.noun, tool.verb, f"{option.option_strings[-1]}=3"])
 
@@ -289,6 +309,36 @@ class WorkspacePathTests(unittest.TestCase):
         answer, error = tools.call(registry()["evidence_add"], {"bundle": "x", "files": ["deep"]}, self.workspace)
         self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
 
+    def test_a_failed_nested_output_leaves_no_directory(self) -> None:
+        script = ("import json, sys; print(json.dumps({'code': 'X', 'message': 'refused'}), file=sys.stderr); "
+                  "sys.exit(1)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            answer, error = tools.call(registry()["candidate_new"], {"output": "a/b/c1", "strategy_id": "s"},
+                                       self.workspace)
+        self.assertEqual((error, answer["code"]), (True, "X"))
+        self.assertEqual(list(self.workspace.iterdir()), [], "a refused write made its parent directories")
+
+    def test_a_deep_output_is_refused_before_any_directory_is_made(self) -> None:
+        deep = "/".join(["d"] * (tools.CALL_DEPTH + 1)) + "/s.py"
+        with patch.object(tools, "_run", side_effect=AssertionError("ran")):
+            answer, error = self.export(deep)
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        answer, error = self.export("/".join(["d"] * tools.CALL_DEPTH) + "/s.py")
+        self.assertFalse(error, answer)
+
+    def test_a_walk_holds_a_bounded_number_of_descriptors(self) -> None:
+        before = len(os.listdir("/dev/fd"))
+        with tools._walk(self.workspace, ("d",) * tools.CALL_DEPTH, "--output", create=True) as directory:
+            self.assertIsNotNone(directory)
+            self.assertLessEqual(len(os.listdir("/dev/fd")) - before, 2)
+
+    def test_the_parents_an_output_makes_count_against_the_call_limit(self) -> None:
+        with patch.object(tools, "CALL_FILES", 4):  # the source and its notes, and three parents
+            answer, error = self.export("a/b/c/s.py")
+        self.assertEqual((error, answer.get("code")), (True, "USAGE_ERROR"))
+        self.assertEqual(list(self.workspace.iterdir()), [], "a refused copy made directories")
+
     def test_an_output_over_the_call_limit_copies_nothing(self) -> None:
         with patch.object(tools, "CALL_BYTES", 8):
             answer, error = self.export("over.py")  # source (6 bytes) and notes (5 bytes)
@@ -456,6 +506,13 @@ class ServerTests(unittest.TestCase):
         for tool in listed.tools:
             self.assertEqual(tool.annotations.read_only_hint, not registry()[tool.name].writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
+
+    def test_a_tools_arguments_reach_its_command_line(self) -> None:
+        script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            result = self.run_client(lambda client: client.call_tool("research_status", {"line": "ema-cross"}))
+        self.assertFalse(result.is_error)
+        self.assertIn("--line=ema-cross", json.loads(result.content[0].text)["argv"])
 
     def test_a_refusal_is_an_error_result(self) -> None:
         result = self.run_client(lambda client: client.call_tool("candidate_list", {}))

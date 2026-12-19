@@ -33,7 +33,7 @@ class Lines(unittest.TestCase):
     def test_every_reader_takes_from_the_journal_line_the_times_the_side_connection_read(self):
         """#5172: a close's event times share one line; the page, the seal and the comparison read each E back, and the
         late bars they count are received()'s of the same times."""
-        from ledger import run_journal
+        from crosscheck import run_journal
         from paper import journal
         from crosscheck import comparison
         close, minute = CLOSE_MS * 10**6, 60 * 10**9

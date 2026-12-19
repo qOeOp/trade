@@ -168,7 +168,7 @@ class Recovery(Cuts):
         for _, period, first, last in planned:
             bars = catalog.query_bars([str(warmup.bar_type(contract, period))], start=first, end=last)
             instance.on_historical_bars(sorted(bars, key=lambda bar: bar.ts_event))
-        if not state["pending"]:
+        if not planned:  # otherwise the last history's on_historical_bars completed it, as in the replay (#5515)
             instance._warming_complete()
 
 

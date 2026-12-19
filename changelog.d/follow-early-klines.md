@@ -1,0 +1,1 @@
+- Market (follow): a contract whose minutes stop before its month's end (a delisted contract) is no longer asked again at each restart for klines its minutes never reach; the conflicts a month's klines met are still asked again once per restart.

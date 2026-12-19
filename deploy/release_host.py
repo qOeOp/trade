@@ -183,7 +183,8 @@ COMPOSE = ("compose.yaml", "remote/compose.yaml", "remote/cd.compose.yaml", "rem
 # What install-release.sh installs where the release service cannot write (/opt, /etc), by each version's copy.
 INSTALLED = (("remote/trade-release-tick", Path("/opt/trade-release/trade-release-tick")),
              ("remote/trade-release.service", Path("/etc/systemd/system/trade-release.service")),
-             ("remote/trade-release.timer", Path("/etc/systemd/system/trade-release.timer")))
+             ("remote/trade-release.timer", Path("/etc/systemd/system/trade-release.timer")),
+             ("remote/trade-release-failed.service", Path("/etc/systemd/system/trade-release-failed.service")))
 DEFINITION = (*COMPOSE, "remote/Caddyfile", "remote/oauth2-proxy.cfg", *(name for name, _ in INSTALLED))
 # The compose services of the service image: each one, its container, and whether its health check says the image
 # works (market-import's says whether the data lags, so it is only seen running).
@@ -285,6 +286,7 @@ def printed_refusal(stderr: str) -> dict | None:
 
 class DockerHost:
     CODE = Path(__file__).resolve().parent  # this control's deploy/: control/<revision>/deploy on a host
+    STOP_SECONDS = "20"  # `docker stop --time` for this host's own containers
 
     def __init__(self, config: Config):
         self.config = config
@@ -594,7 +596,7 @@ class DockerHost:
     def stop(self, name: str) -> None:
         self.checked(name)
         if self.exists(name) and self.inspect(name)["running"]:
-            self.docker("stop", "--time", "20", name)
+            self.docker("stop", "--time", self.STOP_SECONDS, name)
 
     def probe(self, name: str, path: str, routed: bool = False) -> dict:
         return json.loads(

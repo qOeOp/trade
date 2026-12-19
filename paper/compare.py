@@ -17,15 +17,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
+import gzip
 import json
 import os
 from pathlib import Path
 import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
-from ledger import db, paper as records, run_journal
+from ledger import db, paper as records
+from crosscheck import run_journal
 from crosscheck import comparison as shared, rerun
 from shared import paths
+from shared.files import atomic_write
 from shared.refusals import refuse
 
 
@@ -140,19 +143,36 @@ def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int
     return found, symbols
 
 
+TRAIL = ("activation_price", "trailing_offset", "trailing_offset_type")
+
+
+def trails(native: bytes | None) -> dict[str, dict]:
+    """By client order ID, the trailing terms (TRAIL) of each trailing stop in a sealed run's native order events
+    (engine.report.write_order_events, Nautilus to_dict); Paper's journal records none (#5512)."""
+    found: dict[str, dict] = {}
+    for line in gzip.decompress(native).splitlines() if native else ():
+        event = json.loads(line)
+        if event.get("type") == "OrderInitialized" and event.get("trailing_offset") is not None:
+            found[event["client_order_id"]] = {key: event.get(key) for key in TRAIL}
+    return found
+
+
 def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
-          held: int | None = None) -> dict:
+          held: int | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
     each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused.
-    `lines` is read a few times over, never held (#4783)."""
+    An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read a few times over, never held (#4783)."""
     starts, events, taken = [], [], {}
     for line in lines:
         kind = line["kind"]
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
             starts.append(line["wall_ns"])
         elif kind == "order":
-            events.append(line)
+            # Only an OrderInitialized carries the terms; an event without a client order ID has none to take.
+            name = line.get("client_order_id")
+            known = (trailing or {}).get(name) if line.get("type") == "OrderInitialized" and isinstance(name, str) else None
+            events.append({**line, **known} if known else line)
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
             taken[line["minute_ns"]] = line["wall_ns"]
     resumes, symbols = _held_resumes(lines, held) if held is not None else ([], set())
@@ -168,11 +188,12 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
 
 
 class Cut:
-    """A running run's journal lines written before `until` (their writer's `wall_ns`), read again from its file on
-    each pass: never held whole (#4783)."""
+    """A running run's journal lines written (their writer's `wall_ns`) before the minute `until` falls in, read again
+    from its file on each pass: never held whole (#4783). The comparison's window ends a minute before that minute
+    (window); a cut inside it would keep fills its replay cannot have (#5514)."""
 
     def __init__(self, path: Path, until: int):
-        self.lines, self.until = run_journal.JournalFile(path), until
+        self.lines, self.until = run_journal.JournalFile(path), until - until % shared.MINUTE_NS
 
     def __iter__(self):
         for line in self.lines:
@@ -209,6 +230,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             if sealed is not None and until is not None:
                 raise refuse("USAGE_ERROR", f"paper run {paper_id} is sealed: it is compared to its stop, without --until")
             candidate = records.read_source(conn, row["source_sha256"])
+            # A run sealed without its native reports (a crash, reports_failed) and a running one have none.
+            native = records.paper_files(conn, paper_id, "reports/order_events.jsonl.gz") if until is None else {}
             lines = _journal(conn, paper_id) if until is None else Cut(runs.run_dir(profile, paper_id) / "out" /
                                                                         "events.jsonl", until)
         if until is not None:
@@ -237,7 +260,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             # Each contract's terms at the run's market day, and the account's one rate on each.
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
-            held_since(lines)))
+            held_since(lines), trails(native.get("reports/order_events.jsonl.gz"))))
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
             limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
@@ -265,6 +288,14 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
                   "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
                   "until": None if until is None else utc_text(until),
                   "replay": replayed, **compared}
-        (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str), encoding="utf-8")
-        return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "summary": result["summary"],
-                "replay": result["replay"]}
+        atomic_write(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
+        return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "until": result["until"],
+                "summary": result["summary"], "replay": result["replay"]}
+
+
+def read_result(path: Path) -> dict | None:
+    """A comparison.json of this format; None for one unread, not an object, or of an older format."""
+    with suppress(OSError, ValueError):
+        result = json.loads(path.read_text(encoding="utf-8"))
+        return result if isinstance(result, dict) and result.get("format") == shared.FORMAT else None
+    return None

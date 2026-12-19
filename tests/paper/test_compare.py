@@ -11,6 +11,7 @@ import csv
 from decimal import Decimal
 from contextlib import nullcontext
 import gzip
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -192,6 +193,25 @@ class Compare(unittest.TestCase):
                              "sum_toptrader_long_short_ratio": ["1.8442000000000000", "1.8441"]}}]))
         self.assertEqual(found["summary"]["differing_metrics"], 1)
 
+    def test_trailing_stops_take_their_terms_from_the_sealed_native_events(self):
+        """#5512: Paper's journal records no trailing terms; its sealed native events (Nautilus to_dict) hold them, so
+        two Paper trailing stops that differ only in their terms compare as different, and without those events
+        the terms are unknown, not equal."""
+        def stop(name: str) -> dict:
+            return initialized(name, "STOP_LOSS", "SELL") | {"order_type": "TRAILING_STOP_MARKET", "reduce_only": True}
+
+        def native(offset: str) -> bytes:
+            return gzip.compress(json.dumps({"type": "OrderInitialized", "client_order_id": "P1",
+                                             "activation_price": "105.00", "trailing_offset": offset,
+                                             "trailing_offset_type": "BASIS_POINTS"}).encode() + b"\n")
+        lines = journal([stop("P1")], 3)
+        tight, wide, unseen = ({"trailing": compare.trails(found)} for found in (native("100"), native("500"), None))
+        [mine], [theirs], [blind] = (shared.orders(record(lines, [], **parts)["events"]) for parts in (tight, wide, unseen))
+        self.assertEqual(mine["trail"], (Decimal("105.00"), Decimal("100"), "BASIS_POINTS"))
+        self.assertEqual(shared._row(mine, theirs)["class"], "price")
+        self.assertEqual((shared._row(blind, theirs)["class"], shared._row(blind, theirs)["trail_unknown"]),
+                         ("same", True))
+
     def test_the_interval_runs_from_the_input_start_to_the_minute_the_run_stopped(self):
         lines = journal([], 0)
         self.assertEqual(compare.window(lines, {"stopped_ns": START + 3 * MINUTE + 17 * 10**9}),
@@ -342,6 +362,7 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(compare.records, "seal_of", return_value=None if until else {}), \
                 mock.patch.object(compare.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
                 mock.patch.object(compare, "_journal", return_value=lines), \
+                mock.patch.object(compare.records, "paper_files", return_value={}) as sealed_files, \
                 contextlib.ExitStack() as cut, \
                 mock.patch.object(compare, "window", return_value=(START, START + 3 * MINUTE)), \
                 mock.patch.object(rerun, "archive", return_value=("c" * 32, {"BTCUSDT": archived(3)})), \
@@ -362,14 +383,23 @@ class InputTests(unittest.TestCase):
                 cut.enter_context(mock.patch.object(entry, "replay_unrecorded", unrecorded))
                 cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
             profile = object()
-            found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary, until=until)
+            self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
+                                                 until=until)
             self.overlaid = overlay.call_args
+            self.sealed_read = [call.args[2:] for call in sealed_files.call_args_list]
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
             locked.assert_called_once_with(profile, "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
                              [("trade-paper-compare-k-7-native",), ("trade-paper-compare-k-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
+
+    def test_a_sealed_run_reads_its_native_order_events_and_a_running_one_has_none(self):
+        """#5512: the trailing terms come from the seal's native events; an in-run comparison has none to read."""
+        self.compared_run(events_written=True)
+        self.assertEqual(self.sealed_read, [("reports/order_events.jsonl.gz",)])
+        self.compared_run(events_written=True, preliminary=True, until=START + 3 * MINUTE)
+        self.assertEqual(self.sealed_read, [])
 
     def test_a_cut_is_refused_on_a_sealed_run_in_the_future_and_a_running_run_needs_one(self):
         """Gate B's `--until` (docs/plans/paper-parity-gates-20261207.zh.md)."""
@@ -404,6 +434,15 @@ class InputTests(unittest.TestCase):
         # #5128: a preliminary market holds the klines of every period the source declares, 4-HOUR with no history too
         self.compared_run(True, preliminary=True)
         self.assertEqual(self.overlaid.args[-1], ("1d", "1h", "4h"))
+
+    def test_the_command_says_where_a_run_was_cut_and_puts_comparison_json_in_place_whole(self):
+        from unittest import mock
+        import os
+        for until, said in ((None, None), (START + 2 * MINUTE, "2026-10-25T17:28:00Z")):
+            with self.subTest(until=until), mock.patch("os.replace", wraps=os.replace) as renamed:
+                self.compared_run(True, preliminary=until is not None, until=until)
+                renamed_onto = [Path(call.args[1]).name for call in renamed.call_args_list]
+                self.assertEqual((self.found.get("until", "absent"), "comparison.json" in renamed_onto), (said, True))
 
     def test_an_in_run_comparison_never_replays_a_killed_stage_at_a_smaller_limit(self):
         """#5236: a pool run's stages were killed at its replay's size and replayed again at 1536 MiB, which could
