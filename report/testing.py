@@ -9,7 +9,7 @@ import json
 import math
 import statistics
 
-from ledger import db, evidence, judgments, lines, problems
+from ledger import db, evidence, lines, problems
 from registration import availability, precheck, reproduction
 from report import candidates as report_candidates, closing_rule, correlation, measures
 from shared import clock
@@ -167,12 +167,12 @@ def _overlapping_line(conn: db.LedgerConnection, line: str | int, counted: Itera
 def sweeps(conn: db.LedgerConnection, line_id: int, found: Sequence[Mapping]) -> int:
     """The variants assessed without a replay on the lines behind `found` (the line itself and the lines of
     its overlapping trials): the sum over their current search_exposure judgments of the largest
-    `Evaluated variants: K` along each one's supersession chain, so a supersession never lowers it."""
+    `variants` along each one's supersession chain, so a supersession never lowers it."""
     ids = sorted({trial["trial_id"] for trial in found})
     owners = {line_id}
     owners |= {owner for (owner,) in conn.rows_in("SELECT DISTINCT line_id FROM trial WHERE line_id IS NOT NULL AND "
                                                   "trial_id IN ()", ids)}
-    rows = conn.dicts("SELECT judgment_id, supersedes, body FROM judgment WHERE kind = 'search_exposure' AND line_id IN "
+    rows = conn.dicts("SELECT judgment_id, supersedes, variants FROM judgment WHERE kind = 'search_exposure' AND line_id IN "
                       f"({db.marks(owners)}) ORDER BY judgment_id", tuple(sorted(owners)))
     by_id = {row["judgment_id"]: row for row in rows}
     superseded = {row["supersedes"] for row in rows if row["supersedes"] is not None}
@@ -183,7 +183,7 @@ def sweeps(conn: db.LedgerConnection, line_id: int, found: Sequence[Mapping]) ->
         declared: list[int] = []
         link: Mapping | None = row
         while link is not None:
-            declared.append(judgments.declared_variants(link["body"]))
+            declared.append(link["variants"])
             link = by_id.get(link["supersedes"])
         total += max(declared)
     return total

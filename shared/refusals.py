@@ -193,13 +193,13 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                               "subject the one candidate without a role is then recommended (with several, name it), "
                               "any other subject about.",),
     "SUPERSEDES_INVALID": ("Supersede the current judgment of the same kind on the same line.",),
-    "SEARCH_EXPOSURE_VARIANTS_MISSING": ("Make the first line `Evaluated variants: K`, K the number of rule or "
-                                         "parameter variants the view assessed against the line's data without "
-                                         "a replay (research-round feedback.md); 0 only when it touches no "
-                                         "variant.",),
-    "DECISION_OPENING_INVALID": ("Begin the priority judgment's body with `Change of approach.` or `Line "
-                                 "decision.` exactly (research-round feedback.md, research-start), or reword "
-                                 "a first line that records no such decision.",),
+    "SEARCH_EXPOSURE_VARIANTS_MISSING": ("Give a search_exposure --variants K, K the number of rule or parameter "
+                                         "variants the view assessed against the line's data without a replay "
+                                         "(research-round feedback.md); 0 only when it touches no variant. No "
+                                         "other kind takes --variants.",),
+    "DECISION_OPENING_INVALID": ("Give the priority judgment that records a decision made for the user --decision "
+                                 "approach_change or line_decision (research-round feedback.md, research-start); "
+                                 "no other kind takes it. Reword a first line that records no such decision.",),
     "OP_ID_CONFLICT": ("Use a new operation ID, or omit it to derive one from the content.",),
     "NO_LAST_REPLAY": ("Name the contracts (--symbols or --universe pool), or replay the candidate in research first.",),
     # Registration (registration/register.py)
