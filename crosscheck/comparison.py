@@ -52,8 +52,8 @@ change the attribution or a look-ahead suspect (user 2026-11-14, 2026-11-18).
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
-import ast
 from bisect import bisect_left, bisect_right
 from decimal import Decimal
 import itertools
@@ -65,7 +65,7 @@ from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_ti
 from ledger import native_reports
 from crosscheck.rows import Clock, Contracts, Sent, late_aggregates
 from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
-                           replay_equity)
+                           replay_equity, replay_funding, run_funding)
 
 
 FORMAT = "run-comparison@2026-11-29.1"
@@ -95,9 +95,11 @@ def text(value: Decimal | None) -> str | None:
 # Orders and groups
 
 def orders(events: Iterable[Mapping]) -> list[dict]:
-    """Each order the native events name, by its first event: {order, instrument, side, type, role, reduce_only,
-    init_ns, qty (ordered), price (its limit), trigger, status, position (of its fills), parent, filled (None, or
-    {ts_ns of its first fill, qty, px: the quantity-weighted price, commission})}."""
+    """Each order the native events name, by its first event: {order, instrument, side, type, role (an order that is
+    not reduce-only is an entry, engine.order_rules; an exit's from its tags), reduce_only, init_ns, qty (ordered),
+    price (its limit), trigger, trail (a trailing stop's (activation_price, trailing_offset), compared where both
+    sides carry it; else None), status, position (of its fills), parent, filled (None, or {ts_ns of its first fill, seen_ns: when
+    the run's clock took that fill (its ts_init; else ts_ns), qty, px: the quantity-weighted price, commission})}."""
     found: dict[str, dict] = {}
     for event in events:
         name, kind = event.get("client_order_id"), event.get("type")
@@ -106,22 +108,26 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
         item = found.setdefault(name, {"order": name, "instrument": event.get("instrument_id"),
                                        "side": event.get("order_side"), "type": event.get("order_type"),
                                        "role": "other", "reduce_only": False, "init_ns": event.get("ts_event"),
-                                       "qty": None, "price": None, "trigger": None, "status": "open",
+                                       "qty": None, "price": None, "trigger": None, "trail": None, "status": "open",
                                        "position": None, "parent": None, "filled": None})
         if kind == "OrderInitialized":
             tags = event.get("tags") or []
             # An OrderInitialized's ts_event is its ts_init; Paper's journal (engine.paper) records only ts_event.
             item.update(side=event.get("order_side"), type=event.get("order_type"),
                         init_ns=event.get("ts_init", event.get("ts_event")),
-                        role=next((ROLES[tag] for tag in tags if tag in ROLES), (tags[0] if tags else "other").lower()),
+                        role="entry" if not event.get("reduce_only") else
+                        next((ROLES[tag] for tag in tags if tag in ROLES), (tags[0] if tags else "other").lower()),
                         reduce_only=bool(event.get("reduce_only")), qty=amount(event.get("quantity")),
                         price=amount(event.get("price")), trigger=amount(event.get("trigger_price")),
+                        # Paper's journal (engine.paper_source) records neither: its trailing stops' are unknown.
+                        trail=(amount(event.get("activation_price")), amount(event.get("trailing_offset")))
+                        if event.get("trailing_offset") is not None else None,
                         parent=event.get("parent_order_id"))
         elif kind == "OrderFilled":
             qty, px = amount(event.get("last_qty")), amount(event.get("last_px"))
             assert qty is not None and px is not None, "a Nautilus OrderFilled always carries last_qty and last_px"
-            filled = item["filled"] or {"ts_ns": event.get("ts_event"), "qty": Decimal(0), "notional": Decimal(0),
-                                        "commission": Decimal(0)}
+            filled = item["filled"] or {"ts_ns": event.get("ts_event"), "seen_ns": event.get("ts_init", event.get("ts_event")),
+                                        "qty": Decimal(0), "notional": Decimal(0), "commission": Decimal(0)}
             filled["qty"] += qty
             filled["notional"] += qty * px
             filled["commission"] += amount(event.get("commission")) or Decimal(0)
@@ -174,12 +180,8 @@ def groups(found: list[dict]) -> list[dict]:
             unplaced.append(item)
         else:
             group["exits"].append(item)
-    held: dict[str, list[tuple[int, dict]]] = {}  # per contract, the groups with a filled entry by fill time, then place
-    filled = [group for group in result if group["entry"] and group["entry"]["filled"]]
-    for group in sorted(filled, key=lambda group: group["entry"]["filled"]["ts_ns"]):
-        held.setdefault(group["instrument"], []).append((group["entry"]["filled"]["ts_ns"], group))
-    for item in unplaced:  # an exit that never filled: the position it could close when it was sent
-        group = _holder(held.get(item["instrument"], []), item)
+    holders = _holders([group for group in result if group["entry"] and group["entry"]["filled"]], unplaced)
+    for item, group in zip(unplaced, holders, strict=True):  # an exit that never filled: the position it could close
         if group is None:
             group = {"instrument": item["instrument"], "side": _opposite(item["side"]), "entry": None,
                      "exits": [], "position": None}
@@ -198,16 +200,33 @@ def _sent(item: Mapping) -> tuple:
             item["trigger"] if item["trigger"] is not None else Decimal(-1), item["qty"] or Decimal(0), item["order"])
 
 
-def _holder(held: list[tuple[int, dict]], exit_: Mapping) -> dict | None:
-    """The latest group opened on the exit's contract (`held`) and opposite side, before it was sent, that still held
-    its quantity then (of those filled at one instant, the last)."""
-    at = exit_["init_ns"] or 0
-    for _, group in reversed(held[:bisect_right(held, at, key=lambda item: item[0])]):
-        closed = sum((item["filled"]["qty"] for item in group["exits"]
-                      if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
-        if group["side"] != exit_["side"] and group["entry"]["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)):
-            return group
-    return None
+def _holders(opened: list[dict], exits: list[dict]) -> list[dict | None]:
+    """Each never-filled exit's group: of `opened` (with a filled entry) the latest on its contract and opposite side,
+    opened before the exit was sent, that still held its quantity then (of those filled at one instant, the last);
+    else None. Both instants are the run's clock: its decision and the fills as the run took them (seen_ns), not
+    the venue's fill time (#5513). One sweep by decision, over the groups still open (#5513: not quadratic)."""
+    summed = {}  # per group, when the run took its exits' fills and the quantity they had closed by then
+    for group in opened:
+        fills = sorted((item["filled"]["seen_ns"] or 0, item["filled"]["qty"]) for item in group["exits"] if item["filled"])
+        summed[id(group)] = [at for at, _ in fills], list(itertools.accumulate(qty for _, qty in fills))
+
+    def held(group: Mapping, at: int) -> Decimal:
+        times, totals = summed[id(group)]
+        count = bisect_right(times, at)
+        return group["entry"]["filled"]["qty"] - (totals[count - 1] if count else Decimal(0))
+
+    waiting = deque(sorted(opened, key=lambda group: group["entry"]["filled"]["seen_ns"] or 0))
+    open_: dict[tuple, list[dict]] = {}  # per contract and side, the groups opened so far that still hold some
+    found: list[dict | None] = [None] * len(exits)
+    for index in sorted(range(len(exits)), key=lambda index: exits[index]["init_ns"] or 0):
+        exit_, at = exits[index], exits[index]["init_ns"] or 0
+        while waiting and (waiting[0]["entry"]["filled"]["seen_ns"] or 0) <= at:
+            open_.setdefault((waiting[0]["instrument"], waiting[0]["side"]), []).append(waiting.popleft())
+        key = (exit_["instrument"], _opposite(exit_["side"]))
+        open_[key] = [group for group in open_.get(key, ()) if held(group, at) > 0]  # a closed group stays closed
+        found[index] = next((group for group in reversed(open_[key]) if held(group, at) >= (exit_["qty"] or Decimal(0))),
+                            None)
+    return found
 
 
 def _terms_of(order: Mapping | None) -> tuple:
@@ -253,6 +272,8 @@ def _view(order: Mapping | None) -> dict | None:
     return {"order": order["order"], "type": order["type"], "init": utc_text(order["init_ns"] or 0),
             "init_ns": order["init_ns"], "qty": text(order["qty"]), "price": text(order["price"]),
             "trigger": text(order["trigger"]), "status": order["status"],
+            **({"activation": text(order["trail"][0]), "trailing_offset": text(order["trail"][1])}
+               if order["trail"] else {}),
             "fill": None if not filled else {"ts": utc_text(filled["ts_ns"]), "ts_ns": filled["ts_ns"],
                                              "qty": text(filled["qty"]), "px": text(filled["px"]),
                                              "commission": text(filled["commission"])}}
@@ -288,7 +309,8 @@ def _row(run: dict | None, replay: dict | None) -> dict:
         stage, kind = "decision", "time"
     elif run["qty"] != replay["qty"]:
         stage, kind = "decision", "quantity"
-    elif (run["price"], run["trigger"]) != (replay["price"], replay["trigger"]):
+    elif (run["price"], run["trigger"]) != (replay["price"], replay["trigger"]) or (
+            None not in (run["trail"], replay["trail"]) and run["trail"] != replay["trail"]):
         stage, kind = "decision", "price"
     elif bool(run["filled"]) != bool(replay["filled"]):
         stage, kind = "fill", "run_only" if run["filled"] else "replay_only"
@@ -656,37 +678,6 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         group |= {"cause": cause, "evidence": evidence,
                   "look_ahead_suspect": cause == "unexplained" and _alone(group, ("replay_only",))}
     return compared
-
-
-# Funding
-
-def run_funding(settled: Iterable[Mapping]) -> dict[str, Decimal]:
-    """Each position's funding from a run's settlements ({positions: {position ID: signed quantity}, rate, mark}), as
-    the replay settles each position (ledger.run_journal.settle)."""
-    from ledger.run_journal import settle
-    found: dict[str, Decimal] = {}
-    for item in settled:
-        if item.get("rate") is None or item.get("mark") is None:
-            continue
-        for position, quantity in (item.get("positions") or {}).items():
-            found[position] = found.get(position, Decimal(0)) + settle({position: quantity}, item["rate"], item["mark"])
-    return found
-
-
-def replay_funding(reports: Path | None) -> dict[str, Decimal]:
-    """Each replay position's funding: the FUNDING adjustments its positions.csv row lists."""
-    found: dict[str, Decimal] = {}
-    path = reports / "positions.csv" if reports else None
-    if path is None or not path.is_file():
-        return found
-    from engine.native_csv import dict_reader
-    with path.open(newline="", encoding="utf-8") as handle:
-        for row in dict_reader(handle):
-            for adjustment in ast.literal_eval(row.get("adjustments") or "[]"):
-                if adjustment.get("adjustment_type") == "FUNDING":
-                    found[row["position_id"]] = (found.get(row["position_id"], Decimal(0))
-                                                 + (amount(adjustment.get("pnl_change")) or Decimal(0)))
-    return found
 
 
 # The whole comparison

@@ -1,8 +1,9 @@
-"""A run's equity path against its replay's (crosscheck.comparison): the replay's value at each minute, and the cause of
-each minute that differs."""
+"""A run's equity path against its replay's (crosscheck.comparison): each position's funding on either side, the replay's
+value at each minute, and the cause of each minute that differs."""
 
 from __future__ import annotations
 
+import ast
 from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 import csv
@@ -25,6 +26,35 @@ def amount(value) -> Decimal | None:
     if value is None or value == "":
         return None
     return Decimal(str(value).split()[0])
+
+
+def run_funding(settled: Iterable[Mapping]) -> dict[str, Decimal]:
+    """Each position's funding from a run's settlements ({positions: {position ID: signed quantity}, rate, mark}), as
+    the replay settles each position (ledger.run_journal.settle)."""
+    from ledger.run_journal import settle
+    found: dict[str, Decimal] = {}
+    for item in settled:
+        if item.get("rate") is None or item.get("mark") is None:
+            continue
+        for position, quantity in (item.get("positions") or {}).items():
+            found[position] = found.get(position, Decimal(0)) + settle({position: quantity}, item["rate"], item["mark"])
+    return found
+
+
+def replay_funding(reports: Path | None) -> dict[str, Decimal]:
+    """Each replay position's funding: the FUNDING adjustments its positions.csv row lists."""
+    found: dict[str, Decimal] = {}
+    path = reports / "positions.csv" if reports else None
+    if path is None or not path.is_file():
+        return found
+    from engine.native_csv import dict_reader
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in dict_reader(handle):
+            for adjustment in ast.literal_eval(row.get("adjustments") or "[]"):
+                if adjustment.get("adjustment_type") == "FUNDING":
+                    found[row["position_id"]] = (found.get(row["position_id"], Decimal(0))
+                                                 + (amount(adjustment.get("pnl_change")) or Decimal(0)))
+    return found
 
 
 def replay_equity(reports: Path, minutes: list[int]) -> list[list]:

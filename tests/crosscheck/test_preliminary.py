@@ -80,6 +80,17 @@ class Overlay(unittest.TestCase):
             self.assertFalse((root / "bar" / "2026-11.parquet").is_symlink())
         self.assertEqual(digests(Path(self.market["root"])), self.before)
 
+    def test_a_source_that_reads_metrics_has_them_from_rest_without_waiting(self):
+        """A comparison beside the runners stops at a rate limit, never waits it out: metrics as the bars."""
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]), \
+                mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
+            _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
+                                             True, Path(temporary) / "market")
+        metrics.assert_called_once_with("BTCUSDT", DAY_MS, DAY_MS + 20 * MINUTE, patient=False)
+        self.assertEqual(fetched["fetched"]["BTCUSDT"]["metrics"], 0)
+
     def test_a_contract_the_market_holds_through_the_window_asks_rest_for_nothing(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", side_effect=AssertionError("asked")), \

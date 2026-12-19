@@ -38,12 +38,17 @@ def written(root: Path, paper_id: int, boundary: int, value: dict) -> Path:
 
 
 class Verdict(unittest.TestCase):
-    def test_the_cut_keeps_only_the_lines_written_before_it(self):
+    def test_the_cut_keeps_only_the_lines_written_before_its_minute(self):
+        """#5514: a cut inside a minute kept fills of that minute, which the replay (to a minute before it) cannot have."""
+        minute, second = 60 * 10**9, 10**9
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "events.jsonl"
-            path.write_text("".join(json.dumps({"kind": "bar", "wall_ns": at}) + "\n" for at in (1, 5, 9, 4)))
-            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, 5)], [1, 4])
-            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, 5)], [1, 4], "read again on each pass")
+            written = (minute, 2 * minute + 5 * second, 3 * minute, minute + 59 * second)
+            path.write_text("".join(json.dumps({"kind": "bar", "wall_ns": at}) + "\n" for at in written))
+            until = 2 * minute + 45 * second
+            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, until)], [minute, minute + 59 * second])
+            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, until)], [minute, minute + 59 * second],
+                             "read again on each pass")
 
     def test_a_difference_with_no_known_cause_diverges_and_a_known_one_does_not(self):
         with tempfile.TemporaryDirectory() as name:

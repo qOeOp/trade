@@ -258,6 +258,47 @@ class Compare(unittest.TestCase):
         self.assertEqual((self.found["window"], self.found["unexplained"]),
                          ({"start": "2026-11-11T00:00:00Z", "end": "2026-11-11T00:06:00Z"}, []))
 
+    def test_an_order_event_after_the_windows_last_bar_is_not_compared(self):
+        """#5514: a fill after the last bar the run received (a cut inside a minute, a segment's order that filled after
+        its process) is one its replay cannot have."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        late = fill("L-E", START + 12 * MINUTE + 20 * 10**9, "100.0", "BUY", "P-1", "0.00004")
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, late])
+        for until in (None, START + 12 * MINUTE + 40 * 10**9):
+            with self.subTest(until=until):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                given, result = self.compared(pack, until=until)
+                self.assertEqual(given["end"], START + 12 * MINUTE)
+                self.assertEqual((result["summary"]["same"], result["summary"]["differs"]), (1, 0))
+
+    def test_a_decision_on_the_windows_last_bar_is_compared_though_it_reached_the_run_after_its_close(self):
+        """The window ends at the last bar's close; Live decides on that bar when it arrives, after the close, the
+        replay at it. Its fill up to the next close counts with it, and a fill the venue made in the window that reached
+        the run after it counts too."""
+        pack = Pack(self.root)
+        last = close_of(pack.minutes - 1)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        decided = [order("L2-E", "ENTRY", "BUY", last + 150 * 10**6), fill("L2-E", last + 400 * 10**6, "100.0", "BUY", "P-2",
+                                                                       "0.00004")]
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *decided])
+        replay = [*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", last),
+                  fill("R2-E", last, "100.0", "BUY", "R-2", "0.00004")]
+        _, result = self.compared(pack, replay_events=replay)
+        self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
+        # An earlier order the venue filled in the last minute, its fill received after the window's end.
+        shutil.rmtree(self.root / "out")
+        late = [order("L3-E", "ENTRY", "BUY", close_of(pack.minutes - 3)),
+                fill("L3-E", last - 50 * 10**6, "100.0", "BUY", "P-3", "0.00004") | {"ts_init": last + 100 * 10**6}]
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *late])
+        replay = [*trade("R", "R-1", "0.00004"), order("R3-E", "ENTRY", "BUY", close_of(pack.minutes - 3)),
+                  fill("R3-E", last, "100.0", "BUY", "R-3", "0.00004")]
+        _, result = self.compared(pack, replay_events=replay)
+        self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
+
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},
                   {"event": "entry_cancel_requested", "client_order_id": "O-2", "reason": "disconnected"},

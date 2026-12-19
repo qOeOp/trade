@@ -120,6 +120,25 @@ class Groups(unittest.TestCase):
         found = comparison.groups(comparison.orders(events))
         self.assertEqual([o["order"] for o in found[1]["exits"]], ["B-S", "X"])
 
+    def test_an_order_that_is_not_reduce_only_is_an_entry_whatever_its_tags(self):
+        """#5511: engine.order_rules takes an entry as an order that is not reduce-only; by its tags an untagged entry was
+        'other' and a stop entry a 'stop', so no unfilled-entry count or unbooked funding ever read them."""
+        found = comparison.orders([order("A", "BREAKOUT", "BUY", START, reduce_only=False),
+                                   order("B", "STOP_LOSS", "BUY", START, kind="STOP_MARKET", price=None, trigger="101.0",
+                                         reduce_only=False)])
+        self.assertEqual([item["role"] for item in found], ["entry", "entry"])
+
+    def test_a_stop_sent_on_its_entrys_fill_holds_it_while_the_hosts_clock_is_behind_the_venues(self):
+        """#5513: a stop is decided by the run's clock, after the fill reached it (its ts_init); the venue's fill time
+        (ts_event) may be later still, and the stop was given no position."""
+        fill_ns, behind = close_of(2), 100 * 10**6
+        events = [order("E", "ENTRY", "BUY", close_of(1)),
+                  fill("E", fill_ns, "100.0", "1", "BUY", "P") | {"ts_init": fill_ns - behind + 5 * 10**6},
+                  order("S", "STOP_LOSS", "SELL", fill_ns - behind + 10 * 10**6, kind="STOP_MARKET", price=None,
+                        trigger="95.0")]
+        [group] = comparison.groups(comparison.orders(events))
+        self.assertEqual([item["order"] for item in group["exits"]], ["S"])
+
 
 class Pairing(unittest.TestCase):
     """The pairing by entry order (user 2026-11-12) against the earlier pairing by contract, side, role and time."""
@@ -175,6 +194,30 @@ class Pairing(unittest.TestCase):
         self.assertEqual(group["class"], "same")
         self.assertEqual([(row["run"]["price"], row["replay"]["price"]) for row in group["orders"][1:]],
                          [("101", "101"), ("102", "102")])
+
+    def test_exits_of_one_role_pair_in_the_order_they_were_decided_before_their_terms(self):
+        """Each side's first target meets the other's first: by terms alone the run's later 105 met the replay's earlier
+        104, a time difference, where the first difference is the first targets' price."""
+        def side(prefix: str, first: str) -> list[dict]:
+            return [order(prefix + "E", "ENTRY", "BUY", close_of(1)), fill(prefix + "E", close_of(1), "100.0", "1", "BUY", prefix),
+                    order(prefix + "T1", "TAKE_PROFIT", "SELL", close_of(3), "0.5", price=first),
+                    order(prefix + "T2", "TAKE_PROFIT", "SELL", close_of(6), "0.5", price="105.0")]
+        [group] = compared(side("p", "110.0"), side("r", "104.0"))["groups"]
+        self.assertEqual((group["first"], group["orders"][group["first"]]["class"]), (1, "price"))
+
+    def test_trailing_stops_differ_by_their_activation_price_and_offset(self):
+        """#5512: a trailing stop has no price or trigger, its terms are its activation price and offset (Nautilus's
+        OrderInitialized); Paper's journal records neither, so its trailing stops are compared without them."""
+        def trailing(name: str, activation: str | None, offset: str | None) -> dict:
+            event = order(name, "STOP_LOSS", "SELL", START, kind="TRAILING_STOP_MARKET", price=None)
+            return event | ({"activation_price": activation, "trailing_offset": offset,
+                             "trailing_offset_type": "BASIS_POINTS"} if offset else {})
+        [same] = comparison.orders([trailing("A", "105.00", "100")])
+        for other, expected in ((trailing("B", "120.00", "100"), "price"), (trailing("B", "105.00", "500"), "price"),
+                                (trailing("B", None, "100"), "price"), (trailing("B", "105.0", "100"), "same"),
+                                (trailing("B", None, None), "same")):
+            with self.subTest(other=other):
+                self.assertEqual(comparison._row(same, comparison.orders([other])[0])["class"], expected)
 
     def test_entries_further_apart_than_pair_ns_are_different_trades(self):
         run = bracket("p", close_of(1), close_of(1), "P")
@@ -536,7 +579,7 @@ class ReplayFunding(unittest.TestCase):
                 f'{position},"{adjustments if isinstance(adjustments, str) else repr(adjustments)}"'
                 for position, adjustments in rows.items()]
             (Path(tmp) / "positions.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return comparison.replay_funding(Path(tmp))
+            return equity.replay_funding(Path(tmp))
 
     def test_a_positions_funding_adjustments_sum_with_their_signs_and_nothing_else_counts(self):
         # Paid while long, received after the flip to short; the commission is not funding.
@@ -555,9 +598,9 @@ class ReplayFunding(unittest.TestCase):
     def test_no_position_or_no_funding_has_no_entry(self):
         self.assertEqual(self.funding({"P1": [], "P2": "", "P3": [{"adjustment_type": "COMMISSION",
                                                                    "pnl_change": "-0.5 USDT"}]}), {})
-        self.assertEqual(comparison.replay_funding(None), {})
+        self.assertEqual(equity.replay_funding(None), {})
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(comparison.replay_funding(Path(tmp)), {})
+            self.assertEqual(equity.replay_funding(Path(tmp)), {})
 
 
 class EquityOrdersDiffer(unittest.TestCase):
