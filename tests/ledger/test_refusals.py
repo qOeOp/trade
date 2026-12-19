@@ -61,7 +61,7 @@ def refused_codes() -> set[str]:
         for function in functions:
             positional = [*function.args.posonlyargs, *function.args.args]
             params = [arg.arg for arg in positional]
-            defaults = dict(zip(params[len(params) - len(function.args.defaults):], function.args.defaults))
+            defaults = dict(zip(params[len(params) - len(function.args.defaults):], function.args.defaults, strict=True))
             for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
                 for name, position, parameter in tuple(feeds):
                     given = _given(call, position, parameter) if _call_name(call) == name else None
