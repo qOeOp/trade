@@ -1,6 +1,6 @@
 # 同一市场提交和窗口上并行多条研究路线
 
-状态：已实施（`LINE_DATA_TAKEN` 已从代码删除，[rejudge-0.5-20261121.zh.md](rejudge-0.5-20261121.zh.md) D-069 记为已完成；路线归属现由 `trial.line_id` 给出（`ledger/lines.py` 的 `line_trials`），文中计划顶层 `line` 键的存法未逐项核对，2026-12-14 核对）。
+状态：已实施（`LINE_DATA_TAKEN` 已从代码删除，[rejudge-0.5-20261121.zh.md](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md) D-069 记为已完成；路线归属现由 `trial.line_id` 给出（`ledger/lines.py` 的 `line_trials`），文中计划顶层 `line` 键的存法未逐项核对，2026-12-14 核对）。
 
 2026-11-05，用户授权移除 `LINE_DATA_TAKEN`，并要求先做字段评审（原话：「授权，先做字段评审」）。本文记录评审和决定，代码尚未改动。问题的证据见诊断记录 [2026-11-05-same-key-research-lines.zh.md](https://github.com/qOeOp/trade/blob/813487a36fa475bd45ec6457ba3a0ae42be68c89/docs/plans/doctor/2026-11-05-same-key-research-lines.zh.md)（发现 20261105-01）。
 
