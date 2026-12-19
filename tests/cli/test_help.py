@@ -14,7 +14,8 @@ import sys
 import unittest
 from unittest import mock
 
-from cli import main
+from cli import main, research_commands
+from report import graph, history, testing
 from shared.refusals import refuse
 from tests.helpers import refused
 
@@ -116,6 +117,16 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue(), parse_constant=lambda name: self.fail(f"{name} is no JSON")),
                          {"rows": [[{"bytes": 2}, 1.5, None, None, 2, "0.10", "é", None, None]]})
 
+    def test_a_required_option_left_out_is_refused(self):
+        for argv, option in ((("research", "unchanged", "--line", "l"), "--since"),
+                             (("line", "history"), "--line"),
+                             (("research", "comparison", "--trial-id", "1"), "--registration"),
+                             (("research", "comparison", "--registration", "1"), "--trial-id"),
+                             (("source", "review", "--candidate", "s@1", "--trial-id", "1", "--verdict", "passed",
+                               "--items", "i.json", "--reviewer", "r"), "--runtime")):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.refused(*argv)["message"], f"the following arguments are required: {option}")
+
     def test_a_count_option_takes_one_and_refuses_less(self):
         args, _ = main.build_parser().parse_known_args(["market", "import", "--month", "2024-01", "--workers", "1"])
         self.assertEqual(args.workers, 1)
@@ -151,6 +162,34 @@ class UsageRefusalTests(unittest.TestCase):
         refusal = self.refused("hypothesis", "compare", "--registration", "1", "--trial-id", "2", "--line=l")
         self.assertEqual(refusal["message"], f"unrecognized arguments: --line=l; {bound}")
         self.assertNotIn("registration", self.refused("candidate", "list", "--line", "l")["message"])
+
+
+class ResearchReaderTests(unittest.TestCase):
+    """The research readers print what their report gives, for the line and market named (#5620)."""
+
+    def printed(self, *argv: str) -> dict:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(research_commands, "research_profile", lambda a: "p"):
+            self.assertEqual(main.main(list(argv)), 0)
+        return json.loads(out.getvalue())
+
+    def test_history_reads_the_market_named(self):
+        read = []
+        with mock.patch.object(research_commands.profiles, "market", lambda name: {"market": name or "default"}), \
+                mock.patch.object(history, "research_history",
+                                  lambda profile, market, at, line: read.append(market()) or {"lines": []}):
+            self.printed("research", "history", "--market", "named", "--holdout")
+            self.printed("research", "history", "--holdout")
+        self.assertEqual(read, [{"market": "named"}, {"market": "default"}])
+
+    def test_multiple_testing_and_comparison_print_their_reading(self):
+        with mock.patch.object(testing, "line_testing", lambda profile, line, at: {"line": line, "at": at}):
+            self.assertEqual(self.printed("research", "multiple-testing", "--line", "l", "--at", "c"),
+                             {"line": "l", "at": "c"})
+        with mock.patch.object(graph, "version_comparison",
+                               lambda profile, registration, trial, at: {"comparison": [registration, trial, at]}):
+            self.assertEqual(self.printed("research", "comparison", "--registration", "3", "--trial-id", "4"),
+                             {"comparison": [3, 4, None]})
 
 
 class ClosedPipeTests(unittest.TestCase):
