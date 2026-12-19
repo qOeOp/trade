@@ -11,10 +11,12 @@ from pathlib import Path
 import math
 import os
 import random
+import re
 import signal
 import statistics
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -723,6 +725,30 @@ class HistoryRunTests(unittest.TestCase):
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
 
+    def test_a_second_history_test_of_a_line_is_refused_while_one_runs(self):
+        """#5538: two `line history` calls on one line replayed the same segments and interrupted each other's."""
+        world = self.world
+        with history._line_lock(world.profile, world.line["line_id"]):
+            caught = refused(history.run_history, world.profile, world.market, MARKET_DAY, world.line["line"])
+        self.assertEqual(caught.code, "HISTORY_RUNNING")
+
+    def test_a_running_history_test_says_what_runs_and_for_how_long(self):
+        """#5538: a test of hours printed nothing between a segment's start and its end."""
+        world = self.world
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        said, inner = [], replay_seams.current.run
+
+        def slow(*args, **kwargs):
+            time.sleep(0.3)
+            return inner(*args, **kwargs)
+        with (patch.object(history, "HEARTBEAT", 0.1), replay_seams.use(run=slow),
+              patch.object(history, "_progress", lambda line, began: said.append(line))):
+            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], limit=1)
+        self.assertTrue(any(re.fullmatch(r"1 running \(.+ for 0:00:0\d\), 0 queued", line) for line in said), said)
+        self.assertRegex(said[-1], r"^ended .+ after 0:00:\d\d: ")
+
     def test_an_invalid_whole_veto_year_or_a_missing_control_leaves_the_verdict_undecided(self):
         """20261114-12: before, the invalid year left the veto's denominator and a row without a control run was
         judged all the same, so this row read `meets_targets` true twice."""
@@ -1423,9 +1449,11 @@ class ConcurrentHistoryTests(unittest.TestCase):
         planned = lines.history_plan
 
         def behind(*args, **kwargs):
-            """Another `line history --runtime` moves the line once this one has checked and planned its own."""
+            """Another `line history --runtime` moves the line once this one has checked and planned its own (from
+            another kernel, which the line's lock does not reach)."""
             found = planned(*args, **kwargs)
-            with patch.object(lines, "history_plan", planned):
+            with (patch.object(lines, "history_plan", planned),
+                  patch.object(history, "_line_lock", lambda *_: contextlib.nullcontext())):
                 run("fixed", limit=1)
             return found
         with patch.object(lines, "history_plan", behind):

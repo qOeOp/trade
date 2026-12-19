@@ -284,7 +284,8 @@ COMMANDS = [
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
         "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
-        "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
+        "LINE_UNKNOWN, LINE_ENDED; HISTORY_RUNNING (another line history of the line runs); MARKET_DAY_UNRESOLVED; "
+        "HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
         "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no history run "
         "is invalid for the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
         "commit on main, or one giving a candidate another configuration), all before any trial; a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
