@@ -267,10 +267,10 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
                                            "cannot pass", missing=("verdict",))
 
         def insert(c, op):
-            c.rows("INSERT INTO source_review (trial_id, source_sha256, verdict, api_status, api_note, causal_status, "
+            c.rows("INSERT INTO source_review (trial_id, source_sha256, api_status, api_note, causal_status, "
                    "causal_note, activity_status, activity_note, readiness_status, readiness_note, reviewer, op_id) "
-                   "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                   (trial_id, trial["source_sha256"], body["verdict"],
+                   "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                   (trial_id, trial["source_sha256"],
                     *(body[item][part] for item in ITEMS for part in ("status", "note")), reviewer, op))
             (review_id,), = c.rows("SELECT LAST_INSERT_ID()")
             return {"review_id": review_id}

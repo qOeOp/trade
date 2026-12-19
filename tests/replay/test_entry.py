@@ -608,7 +608,7 @@ class SealedReplayTests(unittest.TestCase):
                          "the coverage receipt holds the inputs only; the window is the configuration's")
         self.assertNotIn("exporter_source_sha256", capture["start"]["input_identity"],
                          "the export content hash already names the inputs")
-        (revision, report), = self.rows("SELECT product_commit, report FROM run_reading WHERE trial_id = %s",
+        (revision, report), = self.rows("SELECT product_commit, report FROM run WHERE trial_id = %s",
                                         (stored["trial_id"],))
         self.assertEqual(("product_commit" in json.loads(report), json.loads(report)["activity"]["real_fills"]["count"]),
                          (False, 2))
@@ -727,7 +727,7 @@ class SealedReplayTests(unittest.TestCase):
         stored = self.run_ref(self.refs[1])
         self.assertEqual(stored["status"], "invalid")
         self.assertEqual(sorted(codes(stored["failure_reasons"])), ["NATIVE_EXIT_NONZERO", "SOURCE_MISMATCH"])
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM run_reading WHERE trial_id = %s", (stored["trial_id"],)), [(0,)])
+        self.assertEqual(self.rows("SELECT report FROM run WHERE trial_id = %s", (stored["trial_id"],)), [(None,)])
         before, exports = self.kept(), self.world.market.exports
         self.assertEqual(refused(self.run_ref, self.refs[1]).code, "GRID_ALREADY_ATTEMPTED")
         outside = self.registration_of[self.refs[5]]

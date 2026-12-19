@@ -117,10 +117,10 @@ def _files(bundles: Mapping[str, dict[str, bytes] | Refusal], bundle: str) -> di
 def read_capture(conn: db.LedgerConnection, trial_id: int) -> dict:
     """The original execution capture of a trial, every file hash checked.
 
-    Always: `start` (the trial's start facts: purpose, runtime_identity, argv and the coverage receipt's
+    Always: `start` (the trial's start facts: purpose, runtime_identity and the coverage receipt's
     input_identity), `input_coverage` (the parsed receipt, None when it is not JSON) and
     `input_coverage_bytes`. Without a capture: {status: missing, reason}.
-    With one: {status: captured, purpose, stages, outcome, argv, files (captured bytes by path), statuses
+    With one: {status: captured, purpose, stages, outcome, files (captured bytes by path), statuses
     (status by path), listed (each file: status, sha256, length), runtime_failures, table_hashes}. A hashed
     file's bytes are elsewhere (`listed_sha256` gives the hash its readers check them against). Whether the
     capture makes the run unusable is not decided here.
@@ -187,8 +187,7 @@ def _capture(trial_id: int, trial: dict | None, row: dict | None, rows: Mapping[
                      missing=(f"trial-{trial_id}-start/{problems.COVERAGE}",))
     coverage_bytes = start_files[problems.COVERAGE]
     coverage = _json(coverage_bytes)
-    argv = db.json_column(trial["runner_argv"])
-    start = {"purpose": trial["purpose"], "runtime_identity": runtime_identity(trial), "argv": argv,
+    start = {"purpose": trial["purpose"], "runtime_identity": runtime_identity(trial),
              "input_identity": coverage.get("input_identity") if isinstance(coverage, dict) else None}
     common = {"start": start, "input_coverage": coverage, "input_coverage_bytes": coverage_bytes}
     if row is None:
@@ -230,7 +229,7 @@ def _capture(trial_id: int, trial: dict | None, row: dict | None, rows: Mapping[
             failures.append(parsed if parsed is not None else {"unparsed": line})
     tables = row["table_hashes"]
     return {"status": "captured", "purpose": trial["purpose"], "stages": _stages_of(row),
-            "outcome": {"kind": row["outcome_kind"], "detail": row["outcome_detail"]}, "argv": argv,
+            "outcome": {"kind": row["outcome_kind"], "detail": row["outcome_detail"]},
             "files": captured, "statuses": statuses, "listed": listed, "runtime_failures": failures,
             "table_hashes": db.json_column(tables), **common}
 
@@ -270,6 +269,9 @@ CAPTURE_FILES = ("native.stdout.txt", "native.stderr.txt", "audit.stdout.txt", "
 # Stored once elsewhere, so every capture records only their hash and length: the source (the candidate,
 # or the start receipt of an unpublished exploration) and the coverage receipt (the start receipt).
 HASHED_INPUTS = (CAPTURED_SOURCE, problems.COVERAGE)
+# A replay of the run's identity writes its native log again (the same lines; only random order IDs can differ), so a
+# clean capture keeps only its hash; a failed or interrupted one keeps the log, which explains it.
+NATIVE_LOG = "native.stdout.txt"
 AUDIT_FILES = frozenset({"audit.stdout.txt", "audit.stderr.txt", problems.AUDIT_RESULT})
 FINGERPRINT_FILES = frozenset({"fingerprint.stdout.txt", "fingerprint.stderr.txt", problems.FINGERPRINT_RESULT})
 STAGE_FILES = {"audit": AUDIT_FILES, "fingerprint": FINGERPRINT_FILES}
@@ -358,19 +360,20 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
     """(manifest entries, stored bytes, the bounded ones among them) of what exists in the working directory, by
     the capture rule.
 
-    A clean precheck with a completed fingerprint hashes its regenerable native tables, retaining
+    A clean capture (completed, every stage exited 0, no runtime failure) hashes its native log (NATIVE_LOG). A clean
+    precheck with a completed fingerprint also hashes its regenerable native tables, retaining
     its summary, audit and fingerprint once. Failed, interrupted or nonreproducible prechecks keep
     their original reports. This storage choice does not change precheck admission requirements.
     """
     names = list(CAPTURE_FILES)
     audit = _json(read_regular(workdir / problems.AUDIT_RESULT) or b"")
-    cacheable = (purpose == "precheck" and (outcome or {}).get("kind") == "completed"
-                 and all(stage_ok(facts.get(stage)) for stage in STAGES)
+    clean = ((outcome or {}).get("kind") == "completed" and all(stage_ok(facts.get(stage)) for stage in STAGES)
+             and not (read_regular(workdir / problems.RUNTIME_ERRORS) or b"").strip())
+    cacheable = (purpose == "precheck" and clean
                  and isinstance(_json(read_regular(workdir / problems.FINGERPRINT_RESULT) or b""), dict)
-                 and isinstance(audit, dict) and audit.get("passed") is True
-                 and not (read_regular(workdir / problems.RUNTIME_ERRORS) or b"").strip())
-    hashed = HASHED_INPUTS + (REPORT_OUTPUTS if cacheable
-                             else () if purpose == "precheck" else HASHED_OUTPUTS)
+                 and isinstance(audit, dict) and audit.get("passed") is True)
+    hashed = HASHED_INPUTS + ((NATIVE_LOG,) if clean else ()) + (REPORT_OUTPUTS if cacheable
+                                                               else () if purpose == "precheck" else HASHED_OUTPUTS)
     reports = workdir / "reports"
     if purpose == "precheck" and reports.is_dir() and not reports.is_symlink():
         for path in sorted(reports.rglob("*")):
@@ -429,14 +432,28 @@ def _check_size(stored: dict[str, bytes], purpose: str, trial_id: int) -> None:
 
 
 def _start_of(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, bytes]:
-    """(trial row, coverage receipt bytes of its start bundle)."""
+    """(trial row with its whole runner argv, coverage receipt bytes of its start bundle)."""
     trial = conn.one(f"SELECT {TRIAL_COLUMNS} FROM trial WHERE trial_id = %s", (trial_id,))
     files = _files(_bundles(conn, (f"trial-{trial_id}-start",)), f"trial-{trial_id}-start") if trial else None
     if trial is None or files is None or problems.COVERAGE not in files:
         raise refuse("EXECUTION_START_MISSING", f"trial {trial_id} has no trial row or no start bundle",
                      missing=(f"trial-{trial_id}-start",))
-    trial["runner_argv"] = db.json_column(trial["runner_argv"])
+    instruments = [symbol for symbol, in conn.rows("SELECT symbol FROM trial_instrument WHERE trial_id = %s "
+                                                   "ORDER BY symbol", (trial_id,))]
+    trial["runner_argv"] = with_symbols(db.json_column(trial["runner_argv"]), instruments)
     return trial, files[problems.COVERAGE]
+
+
+def without_symbols(argv: list[str], instruments: list[str]) -> list[str]:
+    """The runner argv a trial row stores: one that ends in `--symbols` and the trial's instruments (sorted, as
+    trial_instrument holds them) keeps the flag and leaves the instruments to trial_instrument (`with_symbols`)."""
+    tail = ["--symbols", *instruments]
+    return argv[:len(argv) - len(instruments)] if instruments and argv[-len(tail):] == tail else argv
+
+
+def with_symbols(argv: list[str], instruments: list[str]) -> list[str]:
+    """The whole runner argv of a stored one (`without_symbols`)."""
+    return [*argv, *instruments] if argv and argv[-1] == "--symbols" else argv
 
 
 def recorded_coverage(conn: db.LedgerConnection, trial_id: int) -> dict:
@@ -537,8 +554,8 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
 
     def insert(c, op):
         c.rows("INSERT INTO trial_capture (trial_id, native_state, native_exit_code, audit_state, audit_exit_code, "
-               "fingerprint_state, fingerprint_exit_code, outcome_kind, outcome_detail, table_hashes, op_id) "
-               "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (*head, op))
+               "fingerprint_state, fingerprint_exit_code, outcome_kind, outcome_detail, table_hashes) "
+               "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", head)
         c.many("INSERT INTO trial_file (trial_id, path, status, sha256, length) VALUES (%s, %s, %s, %s, %s)", rows)
         if stored:
             evidence.write_files(c, bundle, stored, kind="capture", trial_id=trial_id)
@@ -558,6 +575,6 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
 
     written = db.write(conn, "seal_capture", {"trial_id": trial_id, "files": rows, "stored": digests},
                        "trial_capture", insert, replay, op_id=f"execution:trial-{trial_id}",
-                       attempts=db.WRITE_ATTEMPTS)
+                       attempts=db.WRITE_ATTEMPTS, key=("trial_id", trial_id))
     return {"bundle": bundle, "status": "captured", "files": {path: digests[path] for path in stored},
             "ledger_commit": written["commit"], "replayed": written["replayed"]}

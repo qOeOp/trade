@@ -98,33 +98,17 @@ CREATE TABLE line_target (
   CHECK (annual_return > 0)
 );
 
--- A comparison method committed by a research registration.
-CREATE TABLE comparison_design (
-  design_id INT AUTO_INCREMENT PRIMARY KEY,
-  method VARCHAR(60) NOT NULL,
-  block_days INT NOT NULL,
-  resamples INT NOT NULL,
-  inner_resamples INT NOT NULL,
-  seed BIGINT NOT NULL,
-  alpha DOUBLE NOT NULL,
-  minimum_effect DOUBLE NOT NULL,
-  design_reason TEXT NOT NULL,
-  CHECK (block_days >= 1 AND resamples >= 1 AND inner_resamples >= 1 AND seed >= 0),
-  CHECK (alpha > 0 AND alpha < 0.5 AND minimum_effect >= 0),
-  CHECK (LENGTH(design_reason) > 0)
-);
-
 -- Evidence: opaque files only. A trial's bundles name it (trial_id); each trial has at most one start
 -- and one capture bundle.
 CREATE TABLE evidence_bundle (
   bundle VARCHAR(160) PRIMARY KEY,
-  kind ENUM('start', 'capture', 'recovery', 'lifecycle', 'source', 'agent') NOT NULL,
+  kind ENUM('start', 'capture', 'lifecycle', 'source', 'agent') NOT NULL,
   trial_id INT NULL,
   one_per_trial VARCHAR(16) AS (IF(kind IN ('start', 'capture'), kind, NULL)) STORED NULL,
   op_id VARCHAR(160) NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
   UNIQUE KEY evidence_bundle_trial (trial_id, one_per_trial),
-  CHECK ((kind IN ('start', 'capture', 'recovery')) = (trial_id IS NOT NULL)),
+  CHECK ((kind IN ('start', 'capture')) = (trial_id IS NOT NULL)),
   CHECK (trial_id IS NULL OR bundle LIKE CONCAT('trial-', trial_id, '-%'))
 );
 
@@ -154,7 +138,15 @@ CREATE TABLE research_registration (
   line_id INT NOT NULL,
   retry_of INT NULL,
   control_trial_id INT NULL,
-  comparison_design_id INT NULL,
+  -- The comparison method it commits (registration.register.DESIGN_KEYS): all set or all NULL.
+  method VARCHAR(60) NULL,
+  block_days INT NULL,
+  resamples INT NULL,
+  inner_resamples INT NULL,
+  seed BIGINT NULL,
+  alpha DOUBLE NULL,
+  minimum_effect DOUBLE NULL,
+  design_reason TEXT NULL,
   image_ref VARCHAR(300) NOT NULL,
   market_day DATE NOT NULL,
   universe_rule VARCHAR(60) NOT NULL,
@@ -169,9 +161,13 @@ CREATE TABLE research_registration (
                                              export_sha256, comparable_config_sha256),
   FOREIGN KEY (line_id) REFERENCES research_line (line_id),
   FOREIGN KEY (retry_of) REFERENCES research_registration (registration_id),
-  FOREIGN KEY (comparison_design_id) REFERENCES comparison_design (design_id),
   FOREIGN KEY (lifecycle_bundle) REFERENCES evidence_bundle (bundle),
   CHECK (retry_of IS NULL OR retry_of < registration_id),
+  CHECK ((method IS NOT NULL) + (block_days IS NOT NULL) + (resamples IS NOT NULL) + (inner_resamples IS NOT NULL)
+         + (seed IS NOT NULL) + (alpha IS NOT NULL) + (minimum_effect IS NOT NULL) + (design_reason IS NOT NULL) IN (0, 8)),
+  CHECK (block_days >= 1 AND resamples >= 1 AND inner_resamples >= 1 AND seed >= 0),
+  CHECK (alpha > 0 AND alpha < 0.5 AND minimum_effect >= 0),
+  CHECK (LENGTH(design_reason) > 0),
   CHECK (JSON_TYPE(body) = 'OBJECT')
 );
 
@@ -203,7 +199,6 @@ CREATE TABLE trial (
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
   INDEX trial_purpose_source (purpose, source_sha256),
-  INDEX trial_window (trade_start, trade_end),
   INDEX trial_line (line_id),
   UNIQUE KEY trial_review_target (trial_id, source_sha256, purpose),
   UNIQUE KEY trial_grid_point (research_registration_id, source_sha256),
@@ -237,7 +232,6 @@ CREATE TABLE source_review (
   source_sha256 CHAR(64) NOT NULL,
   -- the trial's purpose type: a foreign key pairs equal column types
   purpose ENUM('explore', 'precheck', 'research', 'history') AS ('precheck') STORED NOT NULL,
-  verdict ENUM('passed', 'failed') NOT NULL,
   api_status ENUM('passed', 'failed', 'unresolved') NOT NULL,
   api_note TEXT NOT NULL,
   causal_status ENUM('passed', 'failed', 'unresolved') NOT NULL,
@@ -246,6 +240,9 @@ CREATE TABLE source_review (
   activity_note TEXT NOT NULL,
   readiness_status ENUM('passed', 'failed', 'unresolved') NOT NULL,
   readiness_note TEXT NOT NULL,
+  -- passed exactly when every item is passed
+  verdict ENUM('passed', 'failed') AS (IF(api_status = 'passed' AND causal_status = 'passed' AND activity_status = 'passed'
+                                          AND readiness_status = 'passed', 'passed', 'failed')) STORED NOT NULL,
   reviewer VARCHAR(100) NOT NULL,
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
@@ -253,9 +250,7 @@ CREATE TABLE source_review (
   -- precheck.review_records reads a source's reviews by source
   INDEX source_review_by_source (source_sha256),
   UNIQUE KEY source_review_source (review_id, source_sha256),
-  FOREIGN KEY (trial_id, source_sha256, purpose) REFERENCES trial (trial_id, source_sha256, purpose),
-  CHECK ((verdict = 'passed') = (api_status = 'passed' AND causal_status = 'passed'
-                                 AND activity_status = 'passed' AND readiness_status = 'passed'))
+  FOREIGN KEY (trial_id, source_sha256, purpose) REFERENCES trial (trial_id, source_sha256, purpose)
 );
 
 -- The candidates a research registration commits to run, each on a passed review of the same source.
@@ -287,7 +282,6 @@ CREATE TABLE trial_capture (
   -- The semantic fingerprint of a cross-image explore reproduction (replay/reproduce.py), in run.fingerprints'
   -- shape; no run row holds it.
   table_hashes JSON NULL,
-  op_id VARCHAR(160) NOT NULL UNIQUE,
   FOREIGN KEY (trial_id) REFERENCES trial (trial_id),
   CHECK ((native_state = 'exited') = (native_exit_code IS NOT NULL)),
   CHECK (audit_state IS NOT NULL OR audit_exit_code IS NULL),
@@ -310,32 +304,23 @@ CREATE TABLE trial_file (
   CHECK (length IS NULL OR length >= 0)
 );
 
--- A sealed run's committed result. Its readings are run_reading.
+-- A sealed run's committed result; a passed run's reading (ledger.metrics) and the product commit that computed it.
 CREATE TABLE run (
   trial_id INT PRIMARY KEY,
   failure_reasons JSON NULL,
   status ENUM('passed', 'invalid') AS (IF(failure_reasons IS NULL, 'passed', 'invalid')) STORED NOT NULL,
   fingerprints JSON NULL,
-  -- ledger_head.seq when the run was sealed (trigger); orders runs without reading history.
-  sealed_seq BIGINT NOT NULL,
+  report JSON NULL,
+  product_commit CHAR(40) NULL,
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
-  INDEX run_sealed_seq (sealed_seq),
   -- a trial: a capture refused for size has no trial_capture, and its invalid run spends the trial
   FOREIGN KEY (trial_id) REFERENCES trial (trial_id),
   CHECK (failure_reasons IS NULL OR JSON_TYPE(failure_reasons) = 'ARRAY'),
-  CHECK ((failure_reasons IS NOT NULL) <> (fingerprints IS NOT NULL))
-);
-
--- The reading of a passed run, written with the run.
-CREATE TABLE run_reading (
-  trial_id INT PRIMARY KEY,
-  report JSON NOT NULL,
-  product_commit CHAR(40) NOT NULL,
-  -- Always NULL: the removed `replay reseal` wrote it (#5523); dropped with the next schema generation.
-  op_id VARCHAR(160) NULL UNIQUE,
-  FOREIGN KEY (trial_id) REFERENCES run (trial_id),
-  CHECK (JSON_TYPE(report) = 'OBJECT')
+  CHECK ((failure_reasons IS NOT NULL) <> (fingerprints IS NOT NULL)),
+  CHECK ((failure_reasons IS NOT NULL) <> (report IS NOT NULL)),
+  CHECK ((report IS NOT NULL) = (product_commit IS NOT NULL)),
+  CHECK (report IS NULL OR JSON_TYPE(report) = 'OBJECT')
 );
 
 CREATE TABLE run_return (
@@ -413,9 +398,5 @@ CREATE TRIGGER research_registration_created BEFORE INSERT ON research_registrat
 CREATE TRIGGER trial_created BEFORE INSERT ON trial FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER source_review_created BEFORE INSERT ON source_review FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER judgment_created BEFORE INSERT ON judgment FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
--- A run's seal order and time come from the server.
-CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET
-  NEW.created_at = UTC_TIMESTAMP(6), NEW.sealed_seq = (SELECT seq FROM ledger_head WHERE singleton = 1);
--- Inert since the writer has no UPDATE on run_reading (#5523); dropped with the next schema generation.
-CREATE TRIGGER run_reading_recomputed BEFORE UPDATE ON run_reading FOR EACH ROW BEGIN
-  IF NEW.trial_id <> OLD.trial_id THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a reading stays with its run'; END IF; END;
+-- A run's seal time comes from the server.
+CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);

@@ -223,9 +223,9 @@ def grid_point(conn, line_id: int, data: bytes, receipt: bytes | None = None, ru
     columns = trials.execution_identity(receipt)
 
     def insert(c, op):
-        c.rows("INSERT INTO source_review (trial_id, source_sha256, verdict, api_status, api_note, causal_status, "
+        c.rows("INSERT INTO source_review (trial_id, source_sha256, api_status, api_note, causal_status, "
                "causal_note, activity_status, activity_note, readiness_status, readiness_note, reviewer, op_id) VALUES "
-               "(%s, %s, 'passed', 'passed', 'fixture', 'passed', 'fixture', 'passed', 'fixture', 'passed', 'fixture', "
+               "(%s, %s, 'passed', 'fixture', 'passed', 'fixture', 'passed', 'fixture', 'passed', 'fixture', "
                "'fixture', %s)", (precheck, sha(data), op + ":review"))
         (review_id,), = c.rows("SELECT LAST_INSERT_ID()")
         c.rows("INSERT INTO research_registration (line_id, image_ref, market_day, universe_rule, lifecycle_bundle, "

@@ -848,12 +848,11 @@ class SizingRetuneTests(unittest.TestCase):
 
         def sealed(trial_id: int, path: list[tuple[int, int]]) -> None:
             def insert(conn, op):
-                conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, NULL, '{}', %s)",
-                          (trial_id, op))
                 # a reading of no fills, so the next registration needs no control run (its cycles are this test's)
-                conn.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
+                conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+                          "VALUES (%s, NULL, '{}', %s, %s, %s)",
                           (trial_id, json.dumps({"activity": {"real_fills": {"passed": False, "code": "NO_FILLS",
-                                                                             "count": 0}}}), "f" * 40))
+                                                                             "count": 0}}}), "f" * 40, op))
                 for seq, (at, held) in enumerate(path):
                     conn.rows("INSERT INTO run_cycle (trial_id, seq, instrument_id, side, ts_opened_ns, ts_closed_ns, "
                               "realized_pnl, commissions, funding) VALUES (%s, %s, 'BTCUSDT-PERP.BINANCE', 'long', %s, "
