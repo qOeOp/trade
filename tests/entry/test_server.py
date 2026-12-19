@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -84,7 +85,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(self.calls, [])
 
     def test_registration_runs_on_the_newest_release_of_its_line_only(self):
-        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_LIST_UNREADABLE"),
+        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_NOT_LISTED"),
                  "a newer patch": ([(0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED"),
                  # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
                  "a newer line only": ([(0, 10, 0), (0, 9, 0)], None),
@@ -115,6 +116,16 @@ class EntryTests(unittest.TestCase):
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             error, answer = self.call(built, "research_status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
+
+    def test_a_slow_docker_join_is_bounded_too(self):
+        built = self.entry(join=lambda: time.sleep(3))
+        started = time.monotonic()
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, answer = self.call(built, "research_status")
+            status_error, status = self.call(built, "status")
+        self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
+        self.assertEqual((status_error, status["code"]), (True, "SERVICES_FAILED"))
+        self.assertLess(time.monotonic() - started, 2.5)
 
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
@@ -226,9 +237,15 @@ class ReleaseTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     def test_the_release_checked_tools_are_registration_replay_and_history(self):
-        from cli.main import COMMANDS
+        # Product commands today; the services do not serve them yet (mcp_service/tools.py WRITES), so the check runs
+        # once they do. A name that is no command would leave registration unchecked then.
+        from cli.main import COMMANDS, build_parser
+        from mcp_service import tools
         commands = {f"{command.noun}_{command.verb}".replace("-", "_") for command in COMMANDS}
         self.assertLessEqual(entry.RELEASE_CHECKED, commands)
+        self.assertTrue(entry.RELEASE_CHECKED.isdisjoint(tools.registry(COMMANDS, build_parser())),
+                        "the services serve one of these now: the tests above cover the check, and the PR that serves "
+                        "it says the release list is read before it")
 
     def test_the_image_lists_the_services_registry(self):
         listed = listing.listing()

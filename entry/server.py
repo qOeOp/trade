@@ -42,7 +42,8 @@ NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose
 SOCKET = "/var/run/docker.sock"
 RELEASES = "https://api.github.com/repos/qOeOp/trade/releases?per_page=100"
 RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
-# §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`.
+# §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
+# services serve once they come with the long tasks (mcp_service/tools.py WRITES); until then they are unknown tools.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
@@ -66,6 +67,10 @@ def line(version: tuple[int, int, int]) -> tuple[int, ...]:
 
 def refusal(code: str, message: str, *actions: str) -> dict:
     return {"code": code, "message": message, "next_actions": list(actions)}
+
+
+class Unlisted(ValueError):
+    """The release list was read and names no release of this version's line."""
 
 
 class Refused(Exception):
@@ -144,7 +149,7 @@ class Entry:
         own = line(parse(self.version))
         same = [version for version in found if line(version) == own]
         if not same:  # a list that names nothing of this line cannot say this version is its newest
-            raise ValueError(f"the release list names no release of this version's line ({self.version})")
+            raise Unlisted(f"the release list names no release of this version's line ({self.version})")
         text = lambda version: ".".join(map(str, version))  # noqa: E731
         return text(max(same)), text(max(found))
 
@@ -169,7 +174,10 @@ def _version_refusal(own: str, services: str) -> dict | None:
 async def _release_refusal(entry: Entry) -> dict | None:
     """Whether this version is the newest release of its line (§7): None when it is."""
     try:
-        newest, _ = await anyio.to_thread.run_sync(entry.newest)
+        newest, _ = await anyio.to_thread.run_sync(entry.newest, abandon_on_cancel=True)
+    except Unlisted as error:
+        return refusal("RELEASE_NOT_LISTED", str(error),
+                       "Ask the user to update the plugin to a listed release, then restart the Agent.")
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                        "Check the network, then call the tool again; research waits for the list.")
@@ -183,7 +191,7 @@ async def _release_refusal(entry: Entry) -> dict | None:
 async def _status(entry: Entry) -> dict:
     answer: dict[str, Any] = {"version": entry.version}
     try:
-        await anyio.to_thread.run_sync(entry.join)
+        await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
         async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
             info = client.server_info
             answer["services"] = info.version if info else None
@@ -194,7 +202,7 @@ async def _status(entry: Entry) -> dict:
         answer["services_refusal"] = refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
                                              "Start or set up the services, then call `status` again.")
     try:
-        answer["newest_in_line"], answer["newest_release"] = await anyio.to_thread.run_sync(entry.newest)
+        answer["newest_in_line"], answer["newest_release"] = await anyio.to_thread.run_sync(entry.newest, abandon_on_cancel=True)
     except Exception as error:  # noqa: BLE001
         answer["newest_in_line"] = answer["newest_release"] = None
         answer["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}")
@@ -206,7 +214,7 @@ async def _status(entry: Entry) -> dict:
 
 
 async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolResult:
-    await anyio.to_thread.run_sync(entry.join)
+    await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
     try:
         client = mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS)
         await client.__aenter__()
@@ -255,7 +263,12 @@ def build(entry: Entry) -> Server:
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         if params.name == STATUS.name:
-            return _answer(await _status(entry), False)
+            try:
+                with anyio.fail_after(CALL_SECONDS):
+                    return _answer(await _status(entry), False)
+            except TimeoutError:
+                return _answer(refusal("SERVICES_FAILED", f"status did not finish within {CALL_SECONDS} s",
+                                       "Call `status` again; Docker or the network may be slow."), True)
         if params.name not in research:
             return _answer(refusal("USAGE_ERROR", f"no tool {params.name}", "Call one of the listed tools."), True)
         try:
