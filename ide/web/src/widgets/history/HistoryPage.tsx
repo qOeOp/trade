@@ -74,7 +74,7 @@ export function HistoryPage() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-(--header-h) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-dense">
         <span className="whitespace-nowrap font-semibold">Line-close history</span>
-        <span className="min-w-40 flex-1 truncate text-fg-faint">{history ? <>{plural(lines.length, "line")} · each cell replayed from flat · ledger {history.ledger_commit.slice(0, 8)}{reading ? " · reading…" : ""}{error ? ` · ${error}` : ""}</> : <Skeleton className="w-40" />}</span>
+        <span className="min-w-0 flex-1 truncate text-fg-faint">{history ? <>{plural(lines.length, "line")} · each cell replayed from flat · ledger {history.ledger_commit.slice(0, 8)}{reading ? " · reading…" : ""}{error ? ` · ${error}` : ""}</> : <Skeleton className="w-40" />}</span>
         <PickedBar lines={lines} picked={picked} />
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <DropdownChoice<Causes> name="Cause" label="Cause" options={CAUSES} value={only} onChange={setOnly} />
