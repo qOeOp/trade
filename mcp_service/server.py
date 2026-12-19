@@ -18,7 +18,6 @@ import uvicorn
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 
-from cli.common import refusal_json
 from cli.main import COMMANDS, build_parser
 from mcp_service import tools
 from shared.refusals import refuse
@@ -46,7 +45,7 @@ def build(workspace: Path, service: dict[str, str] | None = None) -> Server:
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool = registry.get(params.name)
         if tool is None:
-            answer: Any = refusal_json(refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(registry)))
+            answer: Any = refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(registry)).as_dict()
             error = True
         else:
             answer, error = await anyio.to_thread.run_sync(tools.call, tool, dict(params.arguments or {}), workspace, service,

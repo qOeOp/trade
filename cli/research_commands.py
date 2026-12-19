@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_HELP, _count,
-                        _json_file, _regular_file, command, market_day, one_of, option, refusal_json,
+                        _json_file, _regular_file, command, market_day, one_of, option,
                         research_profile)
 from ledger import admin, db, lines
 from shared import profiles
@@ -96,7 +96,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     try:
         synced = admin.export(profile)
     except Refusal as exc:
-        return {**closed, "backup": None, "backup_failed": refusal_json(exc)}
+        return {**closed, "backup": None, "backup_failed": exc.as_dict()}
     return {**closed, "backup": {"ledger_commit": synced["ledger_commit"], "backup_path": synced["backup_path"]}}
 
 
