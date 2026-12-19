@@ -258,8 +258,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     # The service image (runtime/pairing.py)
-    "RUNTIME_UNPAIRED": ("Upgrade to a release whose record pairs a replay runtime; research from this image waits "
-                         "for one.",),
+    "RUNTIME_UNPAIRED": ("Upgrade to a release whose service image pairs a replay runtime (CI's main build writes it); "
+                         "research from this image waits for one.",),
     "RUNTIME_NOT_PAIRED": ("In the service image new research runs on the replay runtime this release pairs with: "
                            "rerun without --runtime (a reproduction: without --image, on the run's own image, or "
                            "with --image naming the pair). A registration whose prechecks ran on another runtime "

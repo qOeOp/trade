@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 import unittest
@@ -18,10 +19,15 @@ OTHER = "ghcr.io/qoeop/trade-runtime@sha256:" + "8" * 64
 REVISION = "a" * 40
 
 
+@contextlib.contextmanager
 def in_image(pair: str | None = PAIR):
-    values = {pairing.CODE: "image", **({pairing.PAIR: pair} if pair is not None else {})}
-    environment = {key: value for key, value in os.environ.items() if key not in (pairing.CODE, pairing.PAIR)}
-    return mock.patch.dict(os.environ, {**environment, **values}, clear=True)
+    """The product image's mark, with `pair` in its pair file (None: no file)."""
+    with tempfile.TemporaryDirectory() as directory:
+        written = Path(directory) / "replay-runtime"
+        if pair is not None:
+            written.write_text(pair)
+        with mock.patch.dict(os.environ, {pairing.CODE: "image"}), mock.patch.object(pairing, "PAIR", written):
+            yield
 
 
 class PairingTests(unittest.TestCase):
@@ -34,11 +40,13 @@ class PairingTests(unittest.TestCase):
         product = dockerfile.split(" AS product\n", 1)[1].split("\nFROM ", 1)[0]  # the stage both images build on
         self.assertIn("TRADE_CODE=image", product)
         self.assertEqual(dockerfile.count("TRADE_CODE="), 1)
+        self.assertIn(f"> {pairing.PAIR}", dockerfile)  # the file CI's build writes the pair into
 
     def test_the_pair_is_an_exact_replay_runtime_digest_reference(self):
         with in_image():
             self.assertEqual(pairing.paired(), PAIR)
-        for value in (None, "", "ghcr.io/qoeop/trade-runtime:main", "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64):
+        for value in (None, "", "ghcr.io/qoeop/trade-runtime:main", "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64,
+                      "ghcr.io/other/trade-runtime@sha256:" + "9" * 64):
             with self.subTest(value=value), in_image(value):
                 self.assertEqual(refused(pairing.paired).code, "RUNTIME_UNPAIRED")
 

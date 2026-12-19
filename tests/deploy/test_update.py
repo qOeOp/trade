@@ -337,13 +337,6 @@ class DoltHub:
             {"query_execution_status": "Error", "query_execution_message": message}).encode()))
 
 
-class KeptTests(unittest.TestCase):
-    def test_a_release_with_no_replay_pair_keeps_and_names_no_empty_image(self):
-        docker = Mock(return_value="ghcr.io/qoeop/trade-service@sha256:" + "1" * 64)
-        values = {"TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64, "TRADE_REPLAY_IMAGE": ""}
-        self.assertNotIn("", update.kept_references(docker, ["compose"], values))
-
-
 class CutoverTests(unittest.TestCase):
     """A version of a later line starts a new data generation on the workstation (deploy/update.py Cutover)."""
 

@@ -3,10 +3,9 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
-import unittest.mock
 from unittest.mock import Mock
 
-from deploy.images import admitted, channel_source, native, replay_of, resolve, write_env
+from deploy.images import admitted, native, resolve, write_env
 from deploy.release_host import IMAGE_REF, SOURCE
 
 
@@ -115,9 +114,6 @@ class ResolveTests(unittest.TestCase):
         revision, values = resolve(source, registry, "arm64", None)
         self.assertEqual(revision, NEW)
         self.assertEqual(values["TRADE_RUNTIME_IMAGE"], f"ghcr.io/qoeop/trade-runtime@{ARM}")
-        self.assertEqual(values["TRADE_REPLAY_IMAGE"], "")  # the record, staged too, recorded no pair
-        admission["replay"] = f"ghcr.io/qoeop/trade-runtime@{OTHER}"  # the index digest, for every CPU
-        self.assertEqual(resolve(source, registry, "arm64", None)[1]["TRADE_REPLAY_IMAGE"], admission["replay"])
 
     def test_a_build_off_main_is_refused(self):
         class Source:
@@ -144,54 +140,6 @@ class ResolveTests(unittest.TestCase):
             with self.subTest(branch), self.assertRaisesRegex(RuntimeError, "no admitted record"):
                 resolve(source, built(), "arm64", None, *arguments)
             source.git.assert_called_once_with("log", "--format=%H", branch, "--", "release.json")
-
-
-class ReplayTests(unittest.TestCase):
-    PAIR = "ghcr.io/qoeop/trade-runtime@sha256:" + "9" * 64
-
-    def source(self, *staged):
-        """A channel source whose main-ready holds `staged`, newest first; deploy-ready holds nothing."""
-        source = Mock()
-        commits = [f"c{index}" for index in range(len(staged))]
-
-        def git(*args):
-            if args[0] == "log":
-                return "\n".join(commits) if args[2] == "refs/heads/main-ready" else ""
-            return json.dumps(staged[commits.index(args[1].split(":")[0])])
-        source.git.side_effect = git
-        return source
-
-    def test_a_main_ready_record_names_its_own_pair_or_none(self):
-        for value, expected in ((self.PAIR, self.PAIR), (None, "")):
-            with self.subTest(value=value):
-                self.assertEqual(replay_of(self.source(), {**record(NEW), "replay": value}), expected)
-
-    def test_a_deploy_ready_record_takes_the_pair_main_ready_recorded_for_its_revision(self):
-        version = record(NEW)  # deploy-ready keeps the four fields earlier hosts read
-        cases = {
-            "the newest record of the revision": ((record(LATEST), {**record(NEW), "replay": self.PAIR},
-                                                   {**record(NEW), "replay": None}), self.PAIR),
-            "a record from before pairing": ((record(NEW),), ""),
-            "withheld since": (({**record(NEW, image=False), "replay": None}, {**record(NEW), "replay": self.PAIR}),
-                               ""),
-            "never staged": ((record(LATEST),), ""),
-        }
-        for case, (staged, expected) in cases.items():
-            with self.subTest(case):
-                self.assertEqual(replay_of(self.source(*staged), version), expected)
-
-    def test_only_an_exact_replay_runtime_reference_is_written(self):
-        for value in ("ghcr.io/qoeop/trade-runtime:main", "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64, 7):
-            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "replay runtime"):
-                replay_of(self.source(), {**record(NEW), "replay": value})
-
-    def test_every_channel_fetches_main_ready_for_the_pair(self):
-        for channel, branch in (("deploy", "deploy-ready"), ("main", "main-ready")):
-            with self.subTest(channel), tempfile.TemporaryDirectory() as state, \
-                    unittest.mock.patch("deploy.images.GitSource") as made:
-                self.assertEqual(channel_source(Path(state), channel), (made.return_value, branch))
-                made.return_value.git.assert_called_once_with(
-                    "fetch", "--filter=blob:none", "origin", "refs/heads/main-ready:refs/heads/main-ready")
 
 
 class WriteEnvTests(unittest.TestCase):

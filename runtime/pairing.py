@@ -3,14 +3,15 @@
 A checkout's research runs from the commit it has fetched and checked (`registration.runner.require_current`) on a
 runtime image CI built (`runtime.image.require_ci_build`, `require_main_build`). In the product images there is no
 writable checkout: the code is the image, whose read-only `.git` names the commit a run records, and the replay
-runtime is the one this release pairs with, which the deployment passes as `TRADE_REPLAY_IMAGE` (deploy/images.py,
-from the release record). Whether the running image is the newest release is the entry container's check, not
+runtime is the one the image pairs with, which CI wrote into it when it built it (`/etc/trade/replay-runtime`,
+.github/scripts/replay-pair.py; empty when the build paired none). Whether the running image is the newest release is the entry container's check, not
 this module's: the service image reads no release list (it pulls the pair when research first needs it).
 """
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 
 from runtime.identity import REVISION
@@ -18,7 +19,7 @@ from shared.refusals import refuse
 
 
 CODE = "TRADE_CODE"  # deploy/Dockerfile sets it to `image` in the product images
-PAIR = "TRADE_REPLAY_IMAGE"
+PAIR = Path("/etc/trade/replay-runtime")  # deploy/Dockerfile writes it from the build's TRADE_REPLAY_RUNTIME
 REFERENCE = re.compile(r"ghcr\.io/qoeop/trade-runtime@sha256:[0-9a-f]{64}\Z")
 
 
@@ -29,10 +30,13 @@ def in_image() -> bool:
 
 def paired() -> str:
     """The replay runtime this release pairs with: the digest reference research runs on in the image."""
-    value = os.environ.get(PAIR, "")
+    try:
+        value = PAIR.read_text().strip()
+    except OSError:
+        value = ""
     if not REFERENCE.fullmatch(value):
-        raise refuse("RUNTIME_UNPAIRED", f"this service image has no paired replay runtime ({PAIR} is "
-                                         f"{value or 'unset'}): its release recorded none", missing=(PAIR,))
+        raise refuse("RUNTIME_UNPAIRED", f"this image has no paired replay runtime ({PAIR} holds "
+                                         f"{value or 'nothing'}): its build paired none", missing=(str(PAIR),))
     return value
 
 
