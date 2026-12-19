@@ -17,7 +17,8 @@ FF = ["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pi
 MEDIA = ["-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"]  # before every media input: no concat, HLS, text
 CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}
 CEILING = {"side": 8192, "bytes": 2 << 30, "seconds": 96 * 60}  # the largest source a bundle may hold
-ASR = {"repo": "mlx-community/whisper-large-v3-mlx", "revision": "49e6aa286ad60c14352c404340ded53710378a11", "mlx-whisper": "0.4.3"}
+ASR = {"repo": "mlx-community/whisper-large-v3-mlx", "revision": "49e6aa286ad60c14352c404340ded53710378a11"}
+ENGINE = {"mlx-whisper": "0.4.3", "mlx": "0.32.3", "mlx-metal": "0.32.3"}
 NAME = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
 LAYOUT = re.compile(rf"probe/(identity|page)\.json|media/(receipt\.json|SHA256SUMS)|asr/(transcript|run)\.json|claims\.json"
                     rf"|note\.md|frames/{NAME}/({NAME}\.png|grid\.tsv)|crops/({NAME}\.png|crops\.tsv)|(probe|media|asr|crops|frames(/{NAME})?)/FAILED")
@@ -405,8 +406,8 @@ def asr_checks(docs, audios):
                              (("model", dict), ("versions", dict), ("detected_language", str)))
     check("asr", "run_identity", HEX64.fullmatch(str(run_doc.get("pcm_sha256"))) and lang and isinstance(run_doc.get("argv"), list)
           and all(model.get(k) for k in ("repo", "revision", "weights_sha256")))
-    check("asr", "engine_pinned", (model.get("repo"), model.get("revision"), versions.get("mlx-whisper")) == tuple(ASR.values()),
-          f"{model.get('repo')}@{model.get('revision')}, mlx-whisper {versions.get('mlx-whisper')}")
+    check("asr", "engine_pinned", {k: model.get(k) for k in ASR} == ASR and {k: versions.get(k) for k in ENGINE} == ENGINE,
+          f"{model.get('repo')}@{model.get('revision')}, " + ", ".join(f"{k} {versions.get(k)}" for k in ENGINE))
     check("asr", "argv_is_recipe", run_doc.get("argv") == whisper_argv(lang), "transcribe.md argv with detected_language")
     check("asr", "detected_language", lang == doc.get("language"), f"{lang} detected vs {doc.get('language')} transcribed")
     if not check("asr", "input_is_audio_identity_file", len(audios) == 1, f"{len(audios)} audio-bearing identity files"):
