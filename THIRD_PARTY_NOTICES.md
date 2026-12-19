@@ -29,6 +29,19 @@ No image contains market data: a deployment downloads it into its own market dir
 | packaging | Apache-2.0 OR BSD-2-Clause |
 | attrs, jsonschema, jsonschema-specifications, narwhals, plotly, pymysql, referencing, rpds-py, six | MIT |
 
+## Python packages (service image)
+
+`trade-service` also installs the MCP service's group (`uv sync --frozen --no-dev --group mcp`), which adds these.
+
+| Package | Licence |
+|---|---|
+| annotated-types, anyio, h11, mcp, mcp-types, pydantic, pydantic-core, pyjwt, truststore, typing-inspection | MIT |
+| cffi | MIT-0 |
+| click, httpcore2, httpx2, idna, pycparser, sse-starlette, starlette, uvicorn | BSD-3-Clause |
+| cryptography | Apache-2.0 OR BSD-3-Clause |
+| opentelemetry-api, python-multipart | Apache-2.0 |
+| typing-extensions | PSF-2.0 |
+
 ## Binaries in the images
 
 | Component | Where | Licence |
