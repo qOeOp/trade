@@ -295,8 +295,9 @@ class Cutover:
         if item is None:
             if (self.data / "dolt" / "service.json").exists():  # only whether it exists: it holds passwords
                 raise RuntimeError(f"the ledger has data ({self.data / 'dolt'}) but no container, so its line cannot "
-                                   "be compared with the version's; start it (docker compose up -d ledger with the "
-                                   "current definition) and update again")
+                                   "be compared with the version's; start it with the current definition (docker "
+                                   f"{' '.join(compose(self.env, self.data / 'deploy' / 'current' / 'compose.yaml'))} "
+                                   "up -d ledger) and update again")
             return {}, "first"  # a first start: there is nothing to compare
         if item["state"] != "running":
             raise RuntimeError("the ledger is not running, so its line cannot be compared with the version's; start "
@@ -595,7 +596,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         why = kept_running(docker, how, values["TRADE_RUNTIME_IMAGE"], reader) if kept else None
         if why is not None and not args.check:
             raise RuntimeError(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; update "
-                               "once they end")
+                               "once they end, or stop them on the Paper page first (a run with no end runs until "
+                               "stopped)")
         # With no runner running, the running controller this recreates may still be resuming or sealing an ended run;
         # a stopped one has nothing in progress and `up -d` starts it again.
         stirring = in_progress(docker, reader) if not busy and how not in ("cutover", "pending") and docker(

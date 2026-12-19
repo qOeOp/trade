@@ -84,7 +84,7 @@ class PaperTests(unittest.TestCase):
                     patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
                                                                              "TRADE_RUNTIME_IMAGE": RUNTIME})), \
                     redirect_stdout(io.StringIO()), self.assertRaisesRegex(
-                        RuntimeError, "cannot keep running .* there is no ledger to compare"):
+                        RuntimeError, "cannot keep running .* there is no ledger to compare.* stop them on the Paper page"):
                 main(["--env", str(env), "--arch", "arm64"], docker)
             self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse((Path(directory) / "deploy").exists())
@@ -413,8 +413,11 @@ class CutoverTests(unittest.TestCase):
         (self.data / "dolt/service.json").unlink()
         self.assertEqual(self.cutover.assess({}), ({}, "first"), "a first start has nothing to compare")
         (self.data / "dolt/service.json").write_text("{}")
-        with self.assertRaisesRegex(RuntimeError, "has data .* but no container"):
+        with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
             self.cutover.assess({"other": {"state": "running"}})
+        # The command it gives works as printed, from any directory (#5540).
+        self.assertIn(f"docker compose -p trade-ide --env-file {self.env.resolve()} -f "
+                      f"{(self.data / 'deploy/current/compose.yaml').resolve()} up -d ledger", str(refused.exception))
         with self.assertRaisesRegex(RuntimeError, "not running"):
             self.cutover.assess({"ledger": {"state": "exited"}})
         self.env.write_text(f"TRADE_DATA={self.data}\n")
