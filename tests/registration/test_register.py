@@ -769,7 +769,10 @@ class LineRecordTests(unittest.TestCase):
         world.qualification.unavailable.clear()
         registered = world.register(self.derived(control_trial_id=trial_id))
         self.assertFalse(registered["replayed"])
-        self.assertEqual(world.plan(registered["registration_id"])["control_trial_id"], trial_id)
+        stored = world.plan(registered["registration_id"])
+        self.assertEqual((stored["control_trial_id"], stored["comparison"]), (trial_id, DESIGN),
+                         "the declared design reads back from storage")
+        self.assertIsNone(world.plan(self.root)["comparison"], "a registration with no control declares no design")
         kept = world.publish("recovery retrofit", changed=())  # behavior-preserving: no duty line (#5668)
         body = world.body([kept["candidate"]], {kept["candidate"]: world.prechecked(kept["source"])},
                           control_trial_id=trial_id)

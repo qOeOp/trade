@@ -21,7 +21,6 @@ from shared.refusals import refuse
 
 # Not a commitment: the write coordination row.
 UNCHECKED = ("ledger_head",)
-READINGS = "run_reading"
 CAPTURES_CHUNK = 20  # runs whose captured bytes the review holds at once
 HISTORY_UNCHECKED = ("HISTORY_UNCHECKED: no readable backup, so whether a commit was rewritten (an amended last "
                      "commit) was not checked")
@@ -144,10 +143,8 @@ def _run_findings(conn: db.LedgerConnection, run: Mapping, commit: str,
         found.append(_finding("CAPTURE_MISSING", "run", trial_id, commit, capture.get("reason") or "missing"))
     if run["status"] != "passed":
         return found
-    reading = conn.one("SELECT report FROM run_reading WHERE trial_id = %s", (trial_id,))
-    if reading is None:
-        found.append(_finding("SEALED_RESULT_MISSING", READINGS, trial_id, commit, "no reading"))
-        return found
+    reading = conn.one("SELECT report FROM run WHERE trial_id = %s", (trial_id,))
+    assert reading is not None  # a passed run holds its reading (schema CHECK)
     report = reading["report"] if isinstance(reading["report"], Mapping) else json.loads(reading["report"])
     trial = conn.one("SELECT starting_balance, trade_start, trade_end FROM trial WHERE trial_id = %s", (trial_id,))
     assert trial is not None  # run.trial_id is a foreign key to trial
@@ -254,10 +251,8 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                                           lambda commit: _after(conn.profile, commit))
         findings += found
         limitations += unread
-        changed = ("SELECT to_trial_id FROM dolt_diff_run WHERE diff_type = 'added'" + new
-                   + f" UNION SELECT to_trial_id FROM dolt_diff_{READINGS} WHERE diff_type <> 'removed'" + new)
-        runs = pinned.dicts(f"SELECT trial_id, status FROM run WHERE trial_id IN ({changed}) ORDER BY trial_id",
-                            args + args)
+        changed = "SELECT to_trial_id FROM dolt_diff_run WHERE diff_type = 'added'" + new
+        runs = pinned.dicts(f"SELECT trial_id, status FROM run WHERE trial_id IN ({changed}) ORDER BY trial_id", args)
         for start_run in range(0, len(runs), CAPTURES_CHUNK):
             chunk = runs[start_run:start_run + CAPTURES_CHUNK]
             captures = _captures(pinned, [row["trial_id"] for row in chunk])

@@ -429,13 +429,13 @@ def _fact(passed: bool, code: str | None, **counts) -> dict:
 def metrics(reports: Reports) -> dict:
     """The sealed single-run report: only what the stored cycles and daily series cannot give back.
 
-    The product commit that computed it is not part of it: its run_reading row records it. Nothing the stored
+    The product commit that computed it is not part of it: its run row records it. Nothing the stored
     cycles, daily returns or trial row give back is in it (counts of stored rows, compounded or final equity)."""
     summary, audit = reports.summary or {}, reports.audit or {}
     absent = [key for key in SUMMARY_KEYS if summary.get(key) is None]
     if absent:
         raise refuse("REPORT_UNREADABLE", "the native summary lacks " + ", ".join(absent), missing=tuple(absent))
-    limitations = runner_limitations(summary)  # what the runner did not model or approximated
+    limitations: list[str] = []  # the runner's own stay in its summary (runner_limitations), which the capture keeps
     fills, orders = reports.fills, reports.orders
     order_ids = {order.get("client_order_id") for order in orders}
     fill_orders = {fill.get("client_order_id") for fill in fills}
