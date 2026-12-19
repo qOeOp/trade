@@ -447,7 +447,7 @@ class DoctorTests(unittest.TestCase):
         for item, subjects in doctor.items().items():
             for subject in ["shop:x"] if subjects == ["any"] else [f"shop+tests:{scenario}" for scenario in subjects]:
                 doctor.keep(self.evidence, {"kind": "run", "item": item, "subject": subject, "command": ["true"],
-                                            "tree": "c" * 40, "exit": 0, "output_bytes": 1,
+                                            "tree": self.fixed, "exit": 0, "output_bytes": 1,
                                             "output_sha256": subject, "skipped": 0, "artifact": None,
                                             "artifact_sha256": None})
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Full audit"))
@@ -469,9 +469,8 @@ class DoctorTests(unittest.TestCase):
         for subject in ("shop/price.py:x", "shop+@redis:x"):
             self.call("run", "parity", subject, "--", sys.executable, "-c", "print(1)")
             self.assertIn("shop", doctor.covers(subject, doctor.objects("HEAD")))
-        self.git("update-ref", "refs/remotes/origin/main", self.broken)  # judged against the tree, not the checkout
-        with self.assertRaises(SystemExit):
-            self.call("unexamined", "parity", "tests:x", "no server")
+        with self.assertRaises(SystemExit):  # judged against the tree, not the checkout
+            self.call("unexamined", "parity", "tests:x", "no server", "--tree", self.broken)
         self.call("unexamined", "parity", "tests:x", "no server", "--tree", "HEAD")
 
     def test_a_run_exercises_the_tree_it_is_credited_to_not_the_callers_checkout(self):
@@ -489,9 +488,12 @@ class DoctorTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):
             self.call("run", "gates", "shop:failed", "--", sys.executable, "-c", "import extra")
         self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 1)
+        self.assertEqual(doctor.rows(self.evidence)[-1]["tree"], self.broken)  # the first row's, not origin/main's
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):  # unless the command goes there
             self.call("run", "gates", "shop:failed", "--", "sh", "-c", f"cd '{self.repo}' && '{sys.executable}' -c 'import extra'")
         self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
+        self.call("run", "gates", "shop:empty", "--tree", self.fixed, "--", sys.executable, "-c", "print(1)")
+        self.assertIn(f"Trees: {self.broken[:9]} (3 rows), {self.fixed[:9]} (1 row).", self.call("report"))
 
     def test_a_themed_audit_is_judged_only_against_the_scope_it_declared_first(self):
         with self.assertRaises(SystemExit):

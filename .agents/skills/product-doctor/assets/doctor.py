@@ -1325,6 +1325,8 @@ def report(args: argparse.Namespace) -> None:
           "seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
+    if len(trees := Counter(row["tree"] for row in found if row.get("tree"))) > 1:
+        print("Trees: " + ", ".join(f"{tree[:9]} ({n} row{'s' * (n > 1)})" for tree, n in trees.items()) + ".\n")
     for row in (row for row in found if row["kind"] == "mutate"):
         survivors = "".join(f"; survived line {one['line']}, {one['change']}" for one in row["mutants"]
                             if one["state"] == "survived")
@@ -1602,7 +1604,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       "label alone), its ledger services, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
     for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
-        parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
+        parsed.add_argument("--tree", metavar="REV", help="product tree (default: origin/main; in DIR, the tree its "
+                                                          "first row names, so that an audit judges one commit)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
     if given[:1] == ["run"] and "--" in given:
@@ -1612,6 +1615,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.function is run and not command:
         raise SystemExit("run needs `-- COMMAND`")
     if args.function in (scan, slim):
+        args.tree = args.tree or "origin/main"
         return args.function(args)
     # A stopped command unwinds, so that it stops what it started and removes its worktrees.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -1619,6 +1623,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):
         raise SystemExit(f"{args.directory} is not under the temporary root")
+    args.tree = args.tree or next((row["tree"] for row in rows(args.directory) if row.get("tree")), "origin/main")
     args.function(args)
 
 

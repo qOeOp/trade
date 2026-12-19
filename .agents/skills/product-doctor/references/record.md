@@ -11,7 +11,7 @@ Paper record. A finding in `SECURITY.md`'s scope takes no issue: give it to the 
 `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
 component, id, proof or remedy.
 
-- Body: agent and model; proof on the current `origin/main` (commit, file:line chain, probe readings or
+- Body: agent and model; proof on `origin/main` (the commit the audit pinned, file:line chain, probe readings or
   reproduction; the probe's source, and the refuter's, in a collapsed block without local paths); reach (who,
   doing what in normal use, meets it); consumer and decision; action (`fix`, `remove`, `skill`, `authority`, `measure`);
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
