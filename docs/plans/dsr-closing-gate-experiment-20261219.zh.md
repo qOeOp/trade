@@ -1406,3 +1406,223 @@ if __name__ == "__main__":
         for k, r in v.items():
             print(k, r["verdict"], r["pop"], r["failed"][:6])
 ```
+
+## 13. 后继预注册：模型结构 B（2026-12-20，拟合前写定）
+
+第 11.3 节的运行按停止规则判为不定。所有者经协调会话的决定（原话）：「换结构重新预注册」。本节是那次运行的后继，只换第 4.2 节的模型结构；其余一律不变：
+
+- 三臂及其设置（第 2 节）、目标与规则 A（第 3 节，即 `experiment-acceptance.md`）、δ = 0.02；
+- 拟合目标与容差（第 4.3 节）、复现检验和"两个种子都接受的向量 ≥ 50"的停止规则（第 4.4 节）；
+- 格子（第 5 节）、功效（第 6 节）、只报告的读数（第 8 节），以及第 9 节的算力和时间上限（2 个进程；拟合超过 12 小时减到 4,000 个向量，超过 24 小时停止）。
+
+第一次运行的拟合结果作废，不进入本节的任何读数。种子换成新的一组，免得与作废的那次共用随机数。
+
+### 13.1 为什么换结构：上一次失败在哪里
+
+12-12 第四轮能校准的那个脚本没有保存下来。第 9A 节只写了它比第一种结构多两个参数："拟合集中度"和"改规则步长"。第 4.2 节已经把这两个参数作为 κ 和 τ 写进模型，所以"从第四轮的结构出发"，就是从第 4.2 节出发，再加下面的改动。
+
+第 11.3 节的 8,000 个向量（只作诊断，不作拟合）显示了失败的原因：
+
+- 线内斜率与 d 相关 0.53，与 S 相关 0.42，与 τ 相关 0.38。线内斜率达到 0.25 的 360 个向量，参数中位数为 S 2.58、τ 0.78、d 0.85。也就是说，第 4.2 节的结构里，线内斜率只能靠"同一条线内真实优势差别大，而且大部分留到样本外"来产生。
+- 但正是这些向量，留出期也通过得多：开发期达标者中留出期同时达标的比例，中位 22%，而历史是 0/141。
+- 历史的形状是：**线内的差别部分延续到留出期（线内斜率 0.40，r = 0.65），线的整体水平不延续**（开发期达标者的夏普中位 2.26 / 1.86，到留出期是 −0.01 / −0.13）。在第 4.2 节的结构里，线的开发期水平只能来自 θ，而 θ 以 d 的比例带到留出期，所以"线内延续"和"水平塌掉"不能同时成立。
+
+此外有两处结构，在压低线内差别：
+
+- 只改常数的运行（占 37%–48%）直接复制当前最好运行的 θ，没有一点差别。12-12 #5177 的账本测量显示，只改常数与改规则时，运行之间的波动变化同一量级（每次的对数波动均方根变化：只改常数 0.10–0.48，改规则 0.23–0.45）。
+- θ 被截在 0 以下，爬山又把 θ 推向上限 s_ℓ，于是步长两头都被截掉。
+
+### 13.2 结构 B：三处改动
+
+在第 4.2 节的基础上：
+
+1. **线一级的开发期专属拟合 F_ℓ。** 每条线抽一个 F_ℓ ~ U(0, A_L)，加到这条线每个运行的开发期真实夏普上，不进入否决年、留出期，也不进入"真实样本外夏普"。它代表整条线的设计贴合了开发期，例如标的池、时段或市况的选择。纯噪声路线也抽 F_ℓ。它和第 4.2 节的单个运行拟合成分（p_f、a、κ）并存。
+2. **只改常数也移动 θ。** 改规则时步长为 τ，只改常数时步长为 ρ·τ，ρ ∈ [0, 1]。ρ = 0 就是第 4.2 节原来的结构。
+3. **真实夏普可以为负。** θ_k 截在 [−s_ℓ, s_ℓ]，不再截在 [0, s_ℓ]。改坏规则的运行可以有负的真实优势。纯噪声路线仍是 θ ≡ 0。
+
+**为什么这应该能产生线内斜率，又不让留出期通过：**
+
+- 线内斜率 ≈ d·Var_线内(θ) / [Var_线内(θ) + Var(运行拟合成分) + 线内运行专属的开发期噪声]。F_ℓ 对同一条线的运行都一样，减去线均值后消失，所以不影响线内斜率。
+- 有了 F_ℓ，开发期达标所需的水平可以来自 F_ℓ，不必来自 θ。S 和 d 不必很大，留出期也就不会通过得多。这正对应历史上"水平塌掉、线内差别留下"的形状。
+- ρ > 0 和负的 θ 增大线内的真实差别，而且差别主要在下面：改坏了的运行，开发期和留出期都差。这样线内斜率变大，却不让留出期的高端变多。
+- F_ℓ 的线间差别只进开发期，会拉低合并斜率、压低截距。历史上合并斜率 0.30 低于线内的 0.40，与此相符。
+
+**对三臂的含义（运行前写下）：** F_ℓ 对同一条线的运行都一样，开发期的紧缩夏普分不出它，只有留出期和否决年能识破。所以在结构 B 里，A1 的开发期门槛预计更弱；A2 的作用主要来自留出期的紧缩夏普门槛。
+
+### 13.3 自由参数与种子
+
+第 4.2 节的 8 个参数及其范围不变，另加两个：
+
+| 参数 | 范围 |
+|---|---|
+| A_L | [0, 3] |
+| ρ | [0, 1] |
+
+- 用 10 维 Sobol 序列取 8,000 个向量。第 9、10 维用 Joe–Kuo 的方向数 (s, a, m) = (5, 4, [1, 1, 5, 5, 5]) 和 (5, 7, [1, 1, 7, 11, 19])；前 8 维与第 12 节的脚本相同。
+- 种子：拟合 20261223 / 20261224，总体 20261225，格子 20261226，用法同第 9 节。
+- 第 4.4 节复现检验里，与第四轮比较的参数区间（π₀、S、d、m_e、a）照原样使用。在结构 B 里，开发期水平有一部分来自 F_ℓ，所以 S 和 a 落在第四轮区间里的难度可能变大。这一点按预注册不调整。
+
+### 13.4 第 0 步重跑（拟合前，2026-12-20）
+
+- 用同两个克隆（头提交 `rah0i0u9ehq2besq95isujpun0lkqerm`、`fdui41v1djgecbfhd02k46me8knl99qr`）重跑了 `extract.sh`、`measure.py`、`measure_dsr.py` 和 `prepare`。
+- `step0.json`、`step0_dsr.json`、残差池、`fixed.json` 与第 11.1 节那次逐字节相同。残差池数组的 SHA-256 仍是 `6999a260…f80b`。第 11.1 节的复现表照旧成立。
+- 冒烟检查：
+  - 产品的夏普与脚本一致；缩放不改夏普；
+  - 产品的紧缩夏普与脚本相同（0.6424973960826513）；
+  - 10 个 v0.5 型代的模拟耗时 0.18 秒，判定 0.63 秒，与第 11.2 节相同。
+
+### 13.5 预测（运行前写下）
+
+- **能否校准：**不确定，估计校准成功与失败的可能性相近。
+  - 结构 B 直接针对第 11.3 节诊断出的冲突。
+  - 但开发期通过率和留出期条件通过率还要同时落入容差。
+  - 第 4.4 节还要求参数区间与第四轮重叠，而 F_ℓ 会分走一部分开发期水平。这两条都可能不过。
+- **如果能校准：**第 7 节的预测不变：最可能没有设置通过规则 A；A1 的机会比第 7 节说的更小（见第 13.2 节）。
+- **如果仍不能校准：**按第 4.4 节停止，结论为不定，现行规则不变，问题保持开放。不再换第三种结构，除非所有者另行批准。
+
+### 13.6 脚本
+
+`exp3armB.py`（SHA-256 `75c4c2b7850af624aea8c4b3c76b33165601b2f0870b425c17806287269d8e53`）是第 12 节 `exp3arm.py`（SHA-256 不变，`be607471…4770`）加上下面的差异。用法与第 12 节相同，输出文件名带 B：`fitB.json`、`reproductionB.json`、`compareB.pkl`、`verdictsB.json`。
+
+```diff
+--- exp3arm.py
++++ exp3armB.py
+@@ -1,11 +1,12 @@
+ """Three-arm closing-rule experiment: A0 (current), A1 (current + development deflated-Sharpe gate), A2 (institutional:
+ runs scaled to a drawdown budget, deflated-Sharpe selection, no return target).
+-Preregistration: docs/plans/dsr-closing-gate-experiment-20261219.zh.md (sections 2-6 are the specification).
++Preregistration: docs/plans/dsr-closing-gate-experiment-20261219.zh.md (sections 2-6 are the specification; the
++model is structure B of section 13: a line-level development-only fit, a retune step, true Sharpe allowed below 0).
+ 
+ Usage (repository root, uv run --frozen python exp3arm.py CMD W):
+   prepare W   fixed quantities from step 0 (W/data/step0.json, step0_dsr.json, runs.pkl, pool.npy) -> W/fixed.json
+   smoke W     one generation per type: product readings agree, scaling keeps Sharpe, timing
+-  fit W       8,000 Sobol vectors (FIT_VECTORS), two seeds, groups 1-6 -> W/fit.json
++  fit W       8,000 Sobol vectors (FIT_VECTORS), two seeds, groups 1-6 -> W/fitB.json
+   compare W   calibrated population, 45 cells, sensitivity populations -> W/compare.json
+ """
+ import json, math, pickle, statistics as st, sys, time
+@@ -17,13 +18,13 @@
+ WORKERS = 2
+ FIT_VECTORS = int(sys.argv[3]) if len(sys.argv) > 3 else 8000
+ FIT_LINES = 360            # per vector and seed (120 generations, 60 of each type)
+-SEED_FIT, SEED_FIT2, SEED_POP, SEED_CELL = 20261219, 20261220, 20261221, 20261222
++SEED_FIT, SEED_FIT2, SEED_POP, SEED_CELL = 20261223, 20261224, 20261225, 20261226
+ T_ANNUAL, T_DD, BUDGET, CAP = 0.20, 0.15, 0.15, 3.0   # CAP: engine/order_rules.py ENTRY_EQUITY_MULTIPLE
+ HOLD = 730
+ DELTA = 0.02
+-NAMES = ("pi0", "S", "tau", "pf", "a", "kappa", "d", "me")
+-LOWER = np.array([0.0, 0.5, 0.05, 0.0, 0.0, 0.05, 0.0, -1.0])
+-UPPER = np.array([0.5, 3.0, 1.0, 1.0, 2.0, 1.0, 1.0, 0.2])
++NAMES = ("pi0", "S", "tau", "pf", "a", "kappa", "d", "me", "AL", "rho")
++LOWER = np.array([0.0, 0.5, 0.05, 0.0, 0.0, 0.05, 0.0, -1.0, 0.0, 0.0])
++UPPER = np.array([0.5, 3.0, 1.0, 1.0, 2.0, 1.0, 1.0, 0.2, 3.0, 1.0])
+ A1 = [("A1", e, th) for e in ("effective_trials", "trials_with_sweeps") for th in (0.5, 0.9, 0.95)]
+ A2 = [("A2", td, th) for td in (None, 0.5, 0.95) for th in (0.5, 0.95)]
+ ARMS = [("A0",)] + A1 + A2
+@@ -32,13 +33,14 @@
+ POP_MIN_LINES = 40000
+ 
+ 
+-# ---------------------------------------------------------------- Sobol (Joe & Kuo direction numbers, 8 dimensions)
++# ---------------------------------------------------------------- Sobol (Joe & Kuo direction numbers, 10 dimensions)
+ 
+ JOE_KUO = [(1, 0, [1]), (2, 1, [1, 3]), (3, 1, [1, 3, 1]), (3, 2, [1, 1, 1]), (4, 1, [1, 1, 3, 3]),
+-           (4, 4, [1, 3, 5, 13]), (5, 2, [1, 1, 5, 5, 17])]
++           (4, 4, [1, 3, 5, 13]), (5, 2, [1, 1, 5, 5, 17]),
++           (5, 4, [1, 1, 5, 5, 5]), (5, 7, [1, 1, 7, 11, 19])]
+ 
+ 
+-def sobol(n, dims=8, bits=32):
++def sobol(n, dims=10, bits=32):
+     """The first n points of the unscrambled Sobol sequence, the all-zero first point skipped."""
+     v = np.zeros((dims, bits + 1), dtype=np.uint64)
+     v[0, 1:] = [1 << (bits - i) for i in range(1, bits + 1)]
+@@ -144,6 +146,7 @@
+             cap = np.where(noise, 0.0, rng.random(G) * P["S"])
+         else:
+             cap = np.full(G, edge)
++        fit_line = rng.random(G) * P["AL"]   # structure B: dev-only fit shared by every run of the line
+         start = span - HOLD - D - 365 * Y
+         base = math.sqrt(cX) * common[:, start:] + math.sqrt(max(c - cX, 0.0)) * local[:, start:]
+         theta = np.zeros((G, n)); out = {k: np.zeros((G, n)) for k in (
+@@ -158,8 +161,8 @@
+                 th = rng.random(G) * cap
+             else:
+                 rule = rng.random(G) < (1 - fx["retune"])
+-                stepped = np.clip(theta[np.arange(G), best] + P["tau"] * rng.standard_normal(G), 0.0, cap)
+-                th = np.where(rule, stepped, theta[np.arange(G), best])
++                step = np.where(rule, P["tau"], P["rho"] * P["tau"])   # structure B: retunes move too
++                th = np.clip(theta[np.arange(G), best] + step * rng.standard_normal(G), -cap, cap)
+             theta[:, k] = th
+             idio = POOL[rng.integers(0, len(POOL), (G, base.shape[1]))]
+             eps = base + math.sqrt(1 - c) * idio
+@@ -170,7 +173,7 @@
+             fitted = rng.random(G) < P["pf"]
+             mask = rng.random((G, D)) < P["kappa"][:, None]
+             fit = np.where(fitted, P["a"], 0.0)[:, None] * (sig / 365)[:, None] * mask / P["kappa"][:, None]
+-            dev = (th[:, None] * (sig / 365)[:, None]) + vol * eps[:, dv] + fit
++            dev = ((th + fit_line)[:, None] * (sig / 365)[:, None]) + vol * eps[:, dv] + fit
+             ho = r_all[:, 365 * Y + D:]
+             dev_series[:, k] = dev; ho_series[:, k] = ho
+             out["dev_sharpe"][:, k] = sharpe(dev); out["dev_annual"][:, k] = annual(dev); out["dev_mdd"][:, k] = dd = max_dd(dev)
+@@ -417,8 +420,8 @@
+             out.append(r)
+             if i % 200 == 0:
+                 print(i, round(time.time() - t), flush=True)
+-                json.dump(out, open(f"{W}/fit.json", "w"))
+-    json.dump(out, open(f"{W}/fit.json", "w"))
++                json.dump(out, open(f"{W}/fitB.json", "w"))
++    json.dump(out, open(f"{W}/fitB.json", "w"))
+ 
+ 
+ def accepted(fitres, with56):
+@@ -435,7 +438,7 @@
+ def reproduction(fitres):
+     """Section 4.4 on the groups 1-4 accepted set."""
+     acc = accepted(fitres, False)
+-    X = np.array([r["x"] for r in acc]) if acc else np.zeros((0, 8))
++    X = np.array([r["x"] for r in acc]) if acc else np.zeros((0, len(NAMES)))
+     round4 = {"pi0": (0, 0.30), "S": (1.05, 1.85), "d": (0.37, 0.58), "me": (-0.52, -0.28), "a": (0.55, 1.08)}
+     ranges = {}
+     overlap = True
+@@ -515,7 +518,7 @@
+ 
+ def compare():
+     load()
+-    fitres = json.load(open(f"{W}/fit.json"))
++    fitres = json.load(open(f"{W}/fitB.json"))
+     acc = accepted(fitres, True)
+     jobs = jobs_for_population(acc, "pop", SEED_POP)
+     jobs += jobs_for_population(acc, "sensA", SEED_POP + 7, (1.5, 0.6, None))
+@@ -530,7 +533,7 @@
+             results.append(r)
+             if i % 50 == 0:
+                 print(i, len(jobs), round(time.time() - t), flush=True)
+-    pickle.dump(results, open(f"{W}/compare.pkl", "wb"))
++    pickle.dump(results, open(f"{W}/compareB.pkl", "wb"))
+ 
+ 
+ # ---------------------------------------------------------------- judging (section 3)
+@@ -624,16 +627,16 @@
+         fit()
+     elif cmd == "reproduce":
+         load()
+-        fr = json.load(open(f"{W}/fit.json"))
++        fr = json.load(open(f"{W}/fitB.json"))
+         rep = reproduction(fr)
+         rep["accepted_with_groups_5_6"] = len(accepted(fr, True))
+         print(json.dumps(rep, indent=1))
+-        json.dump(rep, open(f"{W}/reproduction.json", "w"), indent=1)
++        json.dump(rep, open(f"{W}/reproductionB.json", "w"), indent=1)
+     elif cmd == "compare":
+         compare()
+     elif cmd == "judge":
+-        res = pickle.load(open(f"{W}/compare.pkl", "rb"))
++        res = pickle.load(open(f"{W}/compareB.pkl", "rb"))
+         v = judge(res)
+-        json.dump(v, open(f"{W}/verdicts.json", "w"), indent=1, default=float)
++        json.dump(v, open(f"{W}/verdictsB.json", "w"), indent=1, default=float)
+         for k, r in v.items():
+             print(k, r["verdict"], r["pop"], r["failed"][:6])
+```
