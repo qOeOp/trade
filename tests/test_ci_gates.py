@@ -2,6 +2,7 @@
 
 import datetime
 import hashlib
+import http.client
 import importlib.util
 import itertools
 import json
@@ -629,8 +630,10 @@ class ReplayPairTests(unittest.TestCase):
         (self.bin / "gh").chmod(0o755)
 
     def registry(self, built, tags):
-        """`main-built` names `built`; `tags` maps a tag to (digest, revision label, content), or to an error."""
-        self.pair.selector.built_from = lambda image: built
+        """`main-built` names `built` (a list: one revision per read, the last one from then on); `tags` maps a tag to
+        (digest, revision label, content), or to an error."""
+        named = list(built) if isinstance(built, list) else [built]
+        self.pair.selector.built_from = lambda image: named.pop(0) if len(named) > 1 else named[0]
 
         def index(image, tag):
             self.reads.append(tag)
@@ -650,9 +653,11 @@ class ReplayPairTests(unittest.TestCase):
         return "sha256:" + hashlib.sha256(name.encode()).hexdigest()
 
     def test_it_waits_for_its_own_replay_build_then_pairs_with_the_main_it_published(self):
-        head = self.built
+        before = self.built
+        self.commit("README.md")
+        head = self.commit("engine/run.py")  # pushed with the commit before it: HEAD^ changed no replay input
         self.runs([], [(head, "in_progress")], [(head, "completed")])
-        self.registry(head, {f"sha-{head}": (self.digest("new"), head, "C"), "main": (self.digest("new"), head, "C")})
+        self.registry([before, head], {f"sha-{head}": (self.digest("new"), head, "C"), "main": (self.digest("new"), head, "C")})
         self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('new')}")
         self.assertEqual(self.sleeps, [self.pair.POLL, self.pair.POLL],
                          "a build not listed yet and one still running are both waited for")
@@ -722,6 +727,8 @@ class ReplayPairTests(unittest.TestCase):
         self.assertIsNone(self.decide())
         self.registry(self.built, {f"sha-{self.built}": (self.digest("x"), "d" * 40, "C")})
         self.assertIsNone(self.decide(), "an index built from another revision than its tag says")
+        self.registry(self.built, {f"sha-{self.built}": http.client.IncompleteRead(b"")})
+        self.assertIsNone(self.decide(), "a truncated response")
         self.runs(None)  # the Actions API never answers: decide from what is published once the wait is over
         self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
                                    "main": (self.digest("a"), self.built, "C")})

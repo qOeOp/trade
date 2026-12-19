@@ -115,8 +115,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # A failure or timeout here leaves the output empty, so the commit pairs with none and the gate stays green.
       - id: pair
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 40
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
           GH_TOKEN: ${{ github.token }}

@@ -8,7 +8,7 @@ inputs: the revision `main-built` names once those builds have published. `main`
 moved to that build, or kept an index equal to it in all but the revision label (publish-platform-image.sh, #4582).
 
 So this first waits while a runtime-image push run of this commit or an ancestor can still publish a replay image,
-or, when this commit changed a replay input, while its own run has yet to appear; then it reads `main-built` and `main`. Anything else
+or, when this commit's replay inputs differ from `main-built`'s, while its own run has yet to appear; then it reads `main-built` and `main`. Anything else
 pairs with none: `main-built` names a revision with other replay inputs (a build failed, or a later one published),
 `main` holds another content, or the registry or the Actions API cannot be read in time. A service image without a
 pair runs no research from it, and nothing else it serves needs one, so no read failure here fails the build: a
@@ -42,10 +42,9 @@ PAIR = re.compile(r"ghcr\.io/[a-z0-9._-]+/trade-runtime@sha256:[0-9a-f]{64}\Z")
 INDEX_KINDS = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 WORKFLOW = "runtime-image.yml"
 READS = 5  # reads of a tag ghcr may serve late, 3 s apart
-WAIT = 35 * 60  # the longest wait for running runtime builds; the job's timeout is longer
+WAIT = 30 * 60  # the longest wait for running runtime builds; the step's timeout is longer
 POLL = 30
 START = timedelta(minutes=15)  # a run GitHub created gets its first job well within this
-READ_ERRORS = (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError)
 
 
 def warn(message: str) -> None:
@@ -109,7 +108,8 @@ def same_inputs(base: str) -> bool:
 
 
 def api(path: str) -> dict:
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True,
+                                     timeout=60).stdout)
 
 
 def replaying(repository: str, run: dict, now: datetime) -> bool:
@@ -135,28 +135,30 @@ def replaying(repository: str, run: dict, now: datetime) -> bool:
     return passed("replay-image") and not done("replay-manifest")
 
 
-def building(repository: str, head: str, now: datetime | None = None) -> bool:
-    """Whether a runtime-image push run of HEAD or an ancestor can still move `main`, or HEAD changed a replay input
-    and its own run is not listed yet (GitHub creates the runs of one push a moment apart)."""
+def building(image: str, repository: str, head: str, now: datetime | None = None) -> bool:
+    """Whether a runtime-image push run of HEAD or an ancestor can still move `main`, or HEAD's replay inputs differ
+    from `main-built`'s, as runtime-image's `changes` job compares them, and its own run is not listed yet (GitHub
+    creates the runs of one push a moment apart)."""
     now = now or datetime.now(UTC)
     runs = api(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch=main&per_page=100")[
         "workflow_runs"]
     if any(run["status"] != "completed" and ancestor(run["head_sha"], head) and replaying(repository, run, now)
            for run in runs):
         return True
-    parent = git("rev-parse", "--verify", "--quiet", f"{head}^").stdout.strip()
-    changed = not parent or not same_inputs(parent)
-    return changed and not any(run["head_sha"] == head for run in runs)
+    if any(run["head_sha"] == head for run in runs):
+        return False
+    built = selector.built_from(f"{image}:main-built")
+    return not built or not REVISION.fullmatch(built) or not same_inputs(built)
 
 
-def settle(repository: str, head: str, sleep: Callable[[float], None], clock: Callable[[], float]) -> None:
+def settle(image: str, repository: str, head: str, sleep: Callable[[float], None], clock: Callable[[], float]) -> None:
     """Wait until no runtime build that can move `main` toward HEAD's content still runs, at most WAIT seconds."""
     deadline = clock() + WAIT
     while True:
         try:
-            if not building(repository, head):
+            if not building(image, repository, head):
                 return
-        except READ_ERRORS as error:
+        except Exception as error:  # noqa: BLE001  (an unreadable listing is waited out, never a failed build)
             warn(f"cannot tell whether a runtime build still runs ({error}); reading again")
         if clock() >= deadline:
             warn(f"runtime builds still ran, or could not be listed, after {WAIT} s: pairing with what is published")
@@ -193,10 +195,10 @@ def paired(image: str, sleep: Callable[[float], None]) -> str | None:
 def decide(image: str, repository: str, head: str, sleep: Callable[[float], None] | None = None,
            clock: Callable[[], float] | None = None) -> str | None:
     sleep, clock = sleep or time.sleep, clock or time.monotonic
-    settle(repository, head, sleep, clock)
+    settle(image, repository, head, sleep, clock)
     try:
         pair = paired(image, sleep)
-    except READ_ERRORS as error:
+    except Exception as error:  # noqa: BLE001  (any read failure leaves the commit unpaired, never a failed build)
         warn(f"cannot read the replay images ({error}): this commit pairs with none")
         return None
     if pair is not None and not PAIR.fullmatch(pair):
