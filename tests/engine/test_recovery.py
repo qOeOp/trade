@@ -133,6 +133,7 @@ from nautilus_trader.trading import Strategy
 
 class Order(Strategy):
     WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
+    WARMUP_FUNDING
     PAPER_RECOVERY = 1
     EVENTS = []
 
@@ -142,6 +143,9 @@ class Order(Strategy):
 
     def on_historical_bars(self, bars):
         Order.EVENTS.append(("hist", self.iid, len(bars)))
+
+    def on_historical_funding_rates(self, updates):
+        Order.EVENTS.append(("funding", self.iid, len(updates)))
 
     def on_start(self):
         Order.EVENTS.append(("start", self.iid))
@@ -222,32 +226,46 @@ class RecoveryCheckTests(unittest.TestCase):
             self.check("bad")
         self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
 
-    def test_every_recovered_instance_gets_its_history_before_any_loads_and_all_load_before_any_starts(self):
-        """#5359, #5361: as Paper recovers a pool (engine.history.begin), each instance's declared history arrives,
-        then every on_load, then every on_start."""
+    def recover_order(self, warmup: str, rows: list[dict]) -> list[tuple]:
+        """The ORDER source's warm-up events after the one cut of a recovered replay of `rows`."""
         path = self.root / "order.py"
-        path.write_text(ORDER)
+        path.write_text(ORDER.replace("WARMUP_FUNDING", warmup))
         loaded = load_strategy(path, "Order", hashlib.sha256(path.read_bytes()).hexdigest())
         symbols = self.symbols[:3]
-        rows = self.rows[:3]
 
         def fresh() -> type:
             sys.modules.pop(f"_strategy_{loaded.content_hash}", None)
             return run._runner_class(load_strategy(path, "Order", loaded.content_hash), fresh=True)
 
         fresh()
-        cuts = recovery.Recovery(fresh, {str(row["instrument_id"]): str(row["catalog_path"]) for row in rows}, 0)
+        cuts = recovery.Recovery(fresh, {str(row["instrument_id"]): str(row["catalog_path"]) for row in rows},
+                                 loaded.funding)
         window = parse_window(utc_text(START * NS), utc_text((START + 3 * 3_600_000) * NS), utc_text(END * NS))
-        out = self.root / "out-order"
-        out.mkdir()
+        out = Path(tempfile.mkdtemp(dir=self.root))
         again, _, _ = run.replay(rows, window, loaded, {symbol: ((0, 10**20),) for symbol in symbols}, out,
                                  ACCOUNT_CONTRACT, cuts=cuts)
         again.engine.dispose()
         self.assertEqual(cuts.count, 1)
-        self.assertEqual(sys.modules[f"_strategy_{loaded.content_hash}"].Order.EVENTS,
+        return sys.modules[f"_strategy_{loaded.content_hash}"].Order.EVENTS
+
+    def test_every_recovered_instance_gets_its_history_before_any_loads_and_all_load_before_any_starts(self):
+        """#5359, #5361: as Paper recovers a pool (engine.history.begin), each instance's declared history arrives,
+        then every on_load, then every on_start."""
+        self.assertEqual(self.recover_order("", self.rows[:3]),
                          [*(("hist", name, 2) for name in ("AAA", "BBB", "CCC")),
                           *(("load", name) for name in ("AAA", "BBB", "CCC")),
                           *(("start", name) for name in ("AAA", "BBB", "CCC"))])
+
+    def test_a_recovered_instance_gets_its_declared_funding_history_once(self):
+        """#5515: with a declared bar history the funding history is handed over once, as in the replay
+        (engine.history, step 5), not again after the last history's bars."""
+        for seed, symbol in enumerate(self.symbols[:3]):
+            contract(self.root / "funded", symbol, np.arange(DAYS * 1440), [0, 8 * 60, 16 * 60, 24 * 60],
+                     seed=seed + 1)
+        rows = read_market(self.root / "funded", self.symbols[:3], "c" * 32, START * NS, END * NS)
+        events = self.recover_order('WARMUP["FUNDING"] = 1', rows)
+        self.assertEqual([event for event in events if event[0] == "funding"],
+                         [("funding", name, 1) for name in ("AAA", "BBB", "CCC")])
 
     def test_a_cut_with_no_started_instance_recovers_nothing(self):
         """#5360: a cut before which no instance has started (a gap in the market) counts no recovery, so the check
