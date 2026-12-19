@@ -62,7 +62,8 @@ setup() {
 
 echo "::group::check, which changes nothing"
 setup check-1 check first
-test ! -e "$D/deploy/.env" && test ! -e "$D/deploy/current"
+test ! -e "$D/deploy/.env"
+test ! -e "$D/deploy/current"
 echo "::endgroup::"
 
 echo "::group::a first install from an empty data directory"
@@ -78,8 +79,9 @@ for service in ide ledger paper docker-api mcp; do
   test "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.environment_file"}}' \
     "$project-$service-1")" = "$D/deploy/.env"
 done
-test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
-  --filter label=com.docker.compose.service=market-import)"
+imports="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+  --filter label=com.docker.compose.service=market-import)"  # a failing docker ps ends the script here
+test -z "$imports"
 curl --fail --silent --show-error --max-time 30 -o /dev/null "http://127.0.0.1:${TRADE_IDE_PORT:-8765}/"
 # The ledger kept here: no remote.
 docker exec "$project-ledger-1" python -c 'import json; from ledger import db, publish; \
@@ -87,7 +89,8 @@ docker exec "$project-ledger-1" python -c 'import json; from ledger import db, p
 echo "::endgroup::"
 
 echo "::group::the same release again: nothing to move"
-before="$(docker inspect --format '{{.Id}}' "$project-ledger-1")"
+ids() { for service in ide ledger paper docker-api mcp; do docker inspect --format '{{.Id}}' "$project-$service-1"; done; }
+before="$(ids)"
 setup install-2 prepare same
-test "$(docker inspect --format '{{.Id}}' "$project-ledger-1")" = "$before"
+test "$(ids)" = "$before"
 echo "::endgroup::"
