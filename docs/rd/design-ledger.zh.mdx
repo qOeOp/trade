@@ -10,7 +10,7 @@
 
 表分两层：
 
-- **承诺**：所有业务表，含读数 `run_reading`。只追加，写账号只有 SELECT 和 INSERT；`ledger review` 报告任何被改或被删的行（ROW_CHANGED）。
+- **承诺**：所有业务表，含运行上的读数。只追加，写账号只有 SELECT 和 INSERT；`ledger review` 报告任何被改或被删的行（ROW_CHANGED）。
 - **写入协调**：`ledger_head` 单行，写账号可以 UPDATE。
 
 每次写入恰好一个事务、一个 Dolt 提交、一行 `ledger_head`；同一操作 ID（`op_id`）重试返回原记录。证明先后的时间由服务器 BEFORE INSERT 触发器写 UTC，不用调用方的值，也不用可以伪造的提交日期；内容哈希是库内生成列，调用方不能把字节配上别的哈希。Paper 运行存在独立的 Paper 库，市场数据是市场目录里的 Parquet 文件，都不在研究账本里，三者之间没有外键。
@@ -19,7 +19,7 @@
 
 CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不一样：写账号能在会话里关掉外键检查，所以外键挡的是产品代码的错误，`ledger review` 事后对新提交逐个外键查对不上的行（CONSTRAINT_VIOLATED）。
 
-<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design |o--|| research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
+<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
 
 ## 候选与源码审查
 
@@ -35,7 +35,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 独立源码审查：针对一次原生预检试验的四项结论和总判定。它是另一个 Agent 的判断，回放给不回来，所以存。
 
-- 四项状态各自为 `passed`、`failed` 或 `unresolved`，总判定通过当且仅当四项都是 `passed`；仅因活动项未决（`unresolved`）或零成交零持仓预检活动项失败而被判失败的审查，在同一源码随后的有成交预检取得通过审查且无失败审查时不再计入（`review_activity.resolved`）。这只影响失败审查是否计入，不改变暴露：首次登记只豁免所引用的那一次预检，预检已封存成交或持仓而活动项未决的源码，之后再预检也不能在那些合约上登记（引用后来的预检被拒 `SOURCE_ALREADY_EXPOSED`，引用原来的被拒 `SOURCE_PRECHECK_FAILED`），该修订到此为止。
+- 四项状态各自为 `passed`、`failed` 或 `unresolved`，总判定是由四项生成的列，通过当且仅当四项都是 `passed`；仅因活动项未决（`unresolved`）或零成交零持仓预检活动项失败而被判失败的审查，在同一源码随后的有成交预检取得通过审查且无失败审查时不再计入（`review_activity.resolved`）。这只影响失败审查是否计入，不改变暴露：首次登记只豁免所引用的那一次预检，预检已封存成交或持仓而活动项未决的源码，之后再预检也不能在那些合约上登记（引用后来的预检被拒 `SOURCE_ALREADY_EXPOSED`，引用原来的被拒 `SOURCE_PRECHECK_FAILED`），该修订到此为止。
 - 一份源码的失败审查同样拦住代码相同的其他源码（只差注释和排版、语法树相同）的登记（`SOURCE_PRECHECK_FAILED`）：改注释修复不了 api、因果或就绪；文档字符串里的头部行仍算内容。
 - 审查只能落在有原始预检捕获的预检试验上（`PRECHECK_CAPTURE_MISSING`）；通过的审查只能落在干净完成的预检上（原生与审计阶段退出 0、结局 completed、无运行时失败），否则 `REVIEW_INVALID`；结论只追加，复审另写一行。
 - 开线只要起点自己源码的一次干净完成的预检（`SOURCE_PRECHECK_REQUIRED`），开发期覆盖按开线时已封存的最近那次算；审查由第一次登记的预检查要求把关，开线不再单独查（2026-12-16 起，ceremony audit B4）。
@@ -47,7 +47,8 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 研究登记：一条开着的研究线上，回放前提交的预测、网格、对照和执行身份。先于结果写下，才证明预测不是看了结果再定的。
 
-- 登记行、网格点、比较方法和 `source-<sha256>` 来源包在同一提交写入。
+- 登记行、网格点和 `source-<sha256>` 来源包在同一提交写入。
+- 比较方法是登记行上的一组列（块长、重抽样次数、种子、显著性水平、最小效应和理由），要么全有、要么全空（CHECK）：事前定下，检验才不能事后挑参数；参数范围由 CHECK 挡住，理由不能为空。
 - 研究回放的交易窗口必须等于研究线的开发期；研究线已关则拒绝。
 - 执行身份（镜像、市场日、范围规则、导出哈希、配置哈希）与登记号、研究线一起组成唯一键，研究试验用复合外键指向它：试验的执行身份不能与登记不同。
 
@@ -59,12 +60,6 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 - 每点引用同一源码的一条通过的源码审查。
 - 一点最多被一次研究试验消耗（试验表上的唯一键）；无效和中断的试验同样算消耗。
 
-### `comparison_design` [#def-table-comparison_design]
-
-比较方法：研究登记承诺的配对检验参数（块长、重抽样次数、种子、显著性水平、最小效应和理由）。事前定下，检验才不能事后挑参数。
-
-- 与引用它的登记同一提交写入；参数范围由 CHECK 挡住，理由不能为空。
-
 ### `trial` [#def-table-trial]
 
 试验：每次回放一行，在容器启动前写下用途、源码、研究线、登记和执行身份；无效与中断同样有行。试验计数要包括失败的尝试，所以行在结果出来之前就写。
@@ -74,6 +69,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 - 研究试验以复合外键对上登记的执行身份和一个网格点。
 - 探索和预检的交易窗口只能落在研究线开发期内（`WINDOW_OUTSIDE_DEVELOPMENT`）；保留期、开发期之前的历史和保留期之后只在关线时以 history 试验回放。
 - 工作目录只参与 `op_id` 的哈希，不存：换目录重跑是另一次试验。
+- 运行器参数里的 `--symbols` 只存旗标不存合约表，合约表在 `trial_instrument`，读时拼回。
 
 ### `trial_instrument` [#def-table-trial_instrument]
 
@@ -83,31 +79,25 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 一次试验捕获的结局：原生、审计、指纹三个阶段各自的状态和退出码，以及结局类别。失败的原因常常只在这里，不会重现。
 
-- 捕获封存或被拒时写一次；退出码与状态一致由 CHECK 挡住。
+- 捕获封存或被拒时写一次，按试验去重（没有操作 ID）；退出码与状态一致由 CHECK 挡住。
 - 原生日志、审计输出等文件进 `trial-<id>-capture` 证据包，与本行同一提交。超长的日志只留头尾，审计结果超长时只留前面的发现和总数；仍超限的捕获被拒，不写本行（用户授权，2026-12-12，ceremony audit C2）。
 
 ### `trial_file` [#def-table-trial_file]
 
-捕获的每个文件去了哪里：字节进了捕获包（captured）、只记哈希（hashed）或没有。与捕获行同一提交写入；只记哈希的文件必有哈希和长度。
+捕获的每个文件去了哪里：字节进了捕获包（captured）、只记哈希（hashed）或没有。与捕获行同一提交写入；只记哈希的文件必有哈希和长度。干净的捕获（结局 completed、各阶段退出 0、无运行时失败）的原生标准输出 `native.stdout.txt` 只记哈希，回放会再写出同样的日志；失败或中断的捕获留下原件。
 
 ## 运行与读数
 
-研究和关线历史回放各封存一个运行。运行行、逐日收益、持仓周期和报告读数都是承诺，只追加。
+研究和关线历史回放各封存一个运行。运行行（含读数）、逐日收益和持仓周期都是承诺，只追加。
 
 ### `run` [#def-table-run]
 
-运行：一次封存的结论。通过的运行存原生报告的指纹，无效的运行逐条列原因；两者恰有其一。指纹让原生报告只当缓存：重新回放到 `/tmp`，按指纹做语义比较。
+运行：一次封存的结论。通过的运行存原生报告的指纹和读数，无效的运行逐条列原因；两者恰有其一（CHECK）。指纹让原生报告只当缓存：重新回放到 `/tmp`，按指纹做语义比较。
 
-- 运行行、读数、逐日收益和持仓周期同一提交写入。
+- 读数是原生报告移走后算不出的值，连同算出它的产品提交，存在运行行上，之后不改。口径变了，旧运行的读数不变；要新值就 `replay reproduce` 复现到 `/tmp`，用当前代码读那份复现。读数不抄运行器自己的局限说明，报告从捕获的原生摘要读。
+- `ledger review` 用逐日收益和持仓周期重算利润桥等可推出的值，与读数不符即报告（READING_MISMATCH）；通过的运行没有读数（只在 CHECK 被拆掉的账本里可能）报告 SEALED_RESULT_MISSING。
+- 运行行、逐日收益和持仓周期同一提交写入。
 - 研究或历史回放的捕获截断后仍超限，就写一次无效运行，原因是 `EXECUTION_CAPTURE_LIMIT`，不存工作目录里的任何材料，试验就此用掉，这次尝试也留在账本上（用户选定，2026-12-16，ceremony audit C2）。
-- 封存时记下当时的 `ledger_head.seq`，不读 Dolt 历史就能给运行排序。
-
-### `run_reading` [#def-table-run_reading]
-
-读数：一个通过运行当前的一份报告读数，存原生报告移走后算不出的值，连同算出它的产品提交，和运行一起写入，之后不改。口径变了，旧运行的读数不变；要新值就 `replay reproduce` 复现到 `/tmp`，用当前代码读那份复现。
-
-- `op_id` 列和 `run_reading_recomputed` 触发器是已删除的重封留下的（#5523），列恒为空，下一代模式去掉。
-- `ledger review` 还用逐日收益和持仓周期重算利润桥等可推出的值，与读数不符即报告（READING_MISMATCH）。
 
 ### `run_return` [#def-table-run_return]
 
@@ -123,7 +113,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 ### `evidence_bundle` [#def-table-evidence_bundle]
 
-证据包：名字即身份，从不替换，与它的业务行同一提交写入。试验的 start、capture 包（旧账本里可能还有 recovery 包）以 `trial-<id>-` 开头并在本行记下试验，每个试验每种至多一个。
+证据包：名字即身份，从不替换，与它的业务行同一提交写入。试验的 start、capture 包以 `trial-<id>-` 开头并在本行记下试验，每个试验每种至多一个。
 
 ### `evidence` [#def-table-evidence]
 
@@ -160,6 +150,8 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 ### `judgment` [#def-table-judgment]
 
 Agent 判断：一条线上的推荐、优先级、解读或搜索暴露，基于一个确切的账本提交。判断是回放给不回来的决定，所以存，且只追加；更正取代同线同类的旧判断。
+
+- 代码不读判断正文。搜索暴露存离线评估过的变体数（`variants`，只在 search_exposure 上，≥ 0）；替用户做的决定存成 priority 上的 `decision`（`approach_change` 换思路，`line_decision` 换线）。缺了或放错种类由 CHECK 和 `judgment add` 挡住（`SEARCH_EXPOSURE_VARIANTS_MISSING`、`DECISION_OPENING_INVALID`）。
 
 - 完成的研究试验没有解读时，下一次登记拒绝（`INTERPRETATION_REQUIRED`）。
 
