@@ -1,6 +1,6 @@
 name: ghcr-retention
 
-# Deletes pull request image versions of trade-ide, trade-service and trade-docker-api older than 30 days
+# Deletes pull request image versions of trade-ide, trade-service, trade-docker-api and trade-entry older than 30 days
 # (.github/scripts/ghcr-retention.py says which versions qualify). Scheduled runs delete; a dispatch deletes only when
 # asked to, and a pull request run only lists. trade-runtime is never touched:
 # ledger trials and Live manifests name its digests.

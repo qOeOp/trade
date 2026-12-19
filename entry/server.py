@@ -290,10 +290,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tools", type=Path, default=Path(__file__).with_name("tools.json"),
                         help="the research tools (python -m mcp_service.listing), made at image build time")
     parser.add_argument("--version", dest="version", default=os.environ.get("TRADE_VERSION", ""),
-                        help="this plugin's version (default: TRADE_VERSION, which the image sets)")
+                        help="this plugin's version (default: TRADE_VERSION, else the VERSION file beside the tools, "
+                             "which the image build writes)")
     parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", SOCKET),
                         help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {SOCKET})")
     args = parser.parse_args(argv)
+    if not args.version and args.tools.with_name("VERSION").is_file():
+        args.version = args.tools.with_name("VERSION").read_text()
     args.version = args.version.strip().removeprefix("v")
     parse(args.version)
     entry = Entry(args.version, json.loads(args.tools.read_text()),
