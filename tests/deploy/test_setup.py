@@ -259,6 +259,25 @@ class SetupTests(unittest.TestCase):
         self.assertIn("TRADE_SERVICE_IMAGE", state["message"])
         self.assertEqual(len(self.ups()), 1, "nothing moved back")
 
+    def test_an_update_whose_ledger_did_not_start_on_the_new_definition_goes_on_from_that_release(self):
+        """It wrote the env file after its checks passed; the next session of that release starts it, and one of
+        the release before refuses rather than move it back."""
+        self.prepare()
+        self.docker.hash = "h2"
+        newer = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"  # the new ledger keeps restarting
+            self.assertEqual(self.prepare(newer, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.containers["ledger"]["state"] = "restarting"
+            self.assertEqual(self.prepare(task="t3")[1]["code"], "UPDATE_UNFINISHED")
+            self.docker.health = "healthy"
+            cutover.reset_mock()
+            code, state = self.prepare(newer, task="t4")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        cutover.assert_not_called()  # its line was compared before the env file moved
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
     def test_an_update_whose_ledger_line_cannot_be_read_is_refused(self):
         self.prepare()
         del self.docker.containers["ledger"]

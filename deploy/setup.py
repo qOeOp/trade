@@ -212,20 +212,30 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         # definition, are an update another session did not finish (a newer release than `current`, which writes the
         # env file before it moves anything): moving them back here would be the backward move refused above.
         named = read_env(env) if env.exists() else {}
-        moved = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
+        images = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
         current = hashes(docker, [*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE])
-        moved += sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
-        if moved:
-            raise Refused("UPDATE_UNFINISHED", f"{', '.join(moved)} run another definition than {before and before['version']}: "
-                                               "an update from a newer session did not finish; prepare from that session "
-                                               "(restart the Agent to get it)")
+        moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
+        if images or moved:
+            found = [*([f"the env file names other {', '.join(images)} than version {release['version']}"]
+                       if images else []),
+                     *([f"{', '.join(moved)} run another definition than version {release['version']}'s"]
+                       if moved else [])]
+            raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session did not finish; "
+                                               "prepare from that session (restart the Agent to get it)")
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))
         for image in values.values():
             docker("pull", "--quiet", image)
+    target = data / "deploy" / release["revision"]
+    # An update of this very release that stopped after it wrote the env file (its checks had passed then), say on a
+    # ledger that did not start on the new definition: it goes on from there rather than check a ledger it stopped.
+    resumed_update = (how == "update" and env.exists() and (target / RELEASE).exists()
+                      and release_of(target / RELEASE) == release
+                      and all(read_env(env).get(key) == release[key] for key in KEYS[3:]))
     if how == "update":
         idle(docker, running)
+    if how == "update" and not resumed_update:
         if running.get("ledger", {}).get("state") not in (None, "running"):
             raise Refused("LEDGER_STOPPED", "the ledger is not running, so its line cannot be compared with the "
                                             "version's; prepare again to start it as it is, then update")
@@ -241,12 +251,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
                                                 "moving to it is the user's to confirm in the IDE")
     progress.step("plan", action=how, installed=None if before is None else before["version"],
-                  version=release["version"])
+                  version=release["version"], **({"resumed": True} if resumed_update else {}))
     if check:
         return how
     if how == "first":
         first_env(env, data)
-    target = data / "deploy" / release["revision"]
     target.mkdir(parents=True, exist_ok=True)
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
