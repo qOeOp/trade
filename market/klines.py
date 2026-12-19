@@ -168,8 +168,15 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
                     archived: dict[str, np.ndarray], settled: set[int]) -> int:
     """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise), but for one stored as
     the archive gives it that public REST settles now (`settled`): the minutes under it were restated (#5122), and REST's
-    replaces it. The count of those."""
+    replaces it. Nothing is added before the last stored one (#5520), as for the minutes (store._compare_bars). The
+    count of those restated."""
     index = {int(ts): i for i, ts in enumerate(bars["ts_open"])}
+    held = set(own.column("ts_open").to_pylist())
+    last = max(held, default=-1)
+    added = sorted(ts for ts in index if ts < last and ts not in held)
+    if added:
+        raise refuse("MONTH_EXISTS", f"{label} {interval}: the sources now hold klines inside the stored ones at "
+                                     f"{added[:5]}", missing=(label, *map(str, added[:5])))
     restated = 0
     for row in own.to_pylist():
         i = index.get(row["ts_open"])
