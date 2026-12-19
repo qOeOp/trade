@@ -30,7 +30,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   const form = useId(), action = useLiveAction(), environment = useLiveEnvironment(), demo = environment === "demo";
   const versions = view.credentials[environment];
   const inUse = holding(view.runs, null).filter((run) => run.environment === environment || run.environment === null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null), [resent, setResent] = useState<string | null>(null);
   const [editing, edit] = useState(versions.length === 0), [key, setKey] = useState(""), [secret, setSecret] = useState("");
   const clear = () => { setKey(""); setSecret(""); };
   // Switching environment drops what was typed: a key is saved only under the environment it was typed for.
@@ -53,7 +53,9 @@ export function LiveCredentialsDialog({ view, actions, close }: {
       <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || inUse.length > 0 || !typed(key) || !typed(secret)}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
-      <LiveNoReplies view={view} actions={actions} which={(request) => request.action === "credential_save" || request.action === "credential_remove"} />
+      <LiveNoReplies view={view} actions={actions} which={(request) => request.action === "credential_save" || request.action === "credential_remove"}
+        answered={(request) => setResent(refusalOf(request) && `${request.action === "credential_save" ? "Not saved" : "Not removed"}: ${refusalOf(request)}`)} />
+      {resent && <p role="alert" className="text-dense text-fail-fg">{resent}</p>}
       <div className="space-y-2">
         <LiveEnvironmentSwitch disabled={action.busy} />
         <p className="text-small text-fg-muted">{demo
