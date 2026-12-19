@@ -22,6 +22,7 @@ from .release_host import REVISION, SERVICE_REF, DockerHost, durable_copy, sync_
 CONTROLS = "control"  # under the release state
 CURRENT = "current"
 HANDOFF = 3  # the exit status of a tick that handed control over: the launcher runs one more tick
+NOTICED = 4  # the exit status of a tick that failed after its own notices (Notices.ended does not tell it again)
 IMPORTS = ("deploy.release", "deploy.control")
 CHECK = ("import importlib, sys\n"
          "root = sys.argv[1]\n"

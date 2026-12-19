@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from deploy.control import CONTROLS, CURRENT, HANDOFF, hand_off, running
 from deploy.release import Release, failure_summary
-from deploy.release_host import EXTRACTOR, IMAGE_DEPLOY, JOURNAL_FORMAT, SOURCE, Config, DockerHost
+from deploy.release_host import EXTRACTOR, IMAGE_DEPLOY, INSTALLED, JOURNAL_FORMAT, SOURCE, Config, DockerHost
 
 A, B, C = (letter * 40 for letter in "abc")
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
@@ -270,10 +270,10 @@ class LauncherTests(unittest.TestCase):
         self.launcher.write_text(text)
         self.launcher.chmod(0o755)
 
-    def run_launcher(self, *statuses: int) -> tuple[int, list[str]]:
+    def run_launcher(self, *statuses: int, mode: tuple[str, ...] = ()) -> tuple[int, list[str]]:
         (self.root / "statuses").write_text("".join(f"{status}\n" for status in statuses))
         self.log.unlink(missing_ok=True)
-        status = subprocess.run([str(self.launcher)], check=False, timeout=30).returncode
+        status = subprocess.run([str(self.launcher), *mode], check=False, timeout=30).returncode
         return status, self.log.read_text().splitlines()
 
     def test_a_handoff_runs_the_tick_once_more_and_never_twice(self):
@@ -283,6 +283,36 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.run_launcher(HANDOFF, 0), (0, [tick, tick]))
         self.assertEqual(self.run_launcher(HANDOFF, 1), (1, [tick, tick]))
         self.assertEqual(self.run_launcher(HANDOFF, HANDOFF, 0), (0, [tick, tick]))
+
+    def test_failed_runs_the_failure_notice_once_under_the_same_control(self):
+        """#5457: trade-release-failed.service runs the launcher with `failed`; a HANDOFF status runs nothing more."""
+        os.symlink(B, self.state / CONTROLS / CURRENT)
+        failed = f"{self.state / CONTROLS / B} -m deploy.release failed"
+        self.assertEqual(self.run_launcher(0, mode=("failed",)), (0, [failed]))
+        self.assertEqual(self.run_launcher(HANDOFF, 0, mode=("failed",)), (HANDOFF, [failed]))
+
+    def test_the_tick_unit_notices_its_own_failure_and_the_install_carries_the_notice_unit(self):
+        """#5457, the owner 2026-12-19: 「只用 OnFailure=吧」. A failed or timed-out tick starts the notice unit; a
+        Docker that does not start fails the tick rather than leaving the unit inactive, which OnFailure= never sees."""
+        remote = LAUNCHER.parent
+        unit = (remote / "trade-release.service").read_text()
+        self.assertRegex(unit, r"(?m)^OnFailure=trade-release-failed\.service$")
+        self.assertRegex(unit, r"(?m)^TimeoutStartSec=[0-9]+min$")
+        self.assertNotRegex(unit, r"(?m)^(Requires|BindsTo|Requisite)=")
+        self.assertRegex(unit, r"(?m)^Wants=.*\bdocker\.service\b")
+        notice = (remote / "trade-release-failed.service").read_text()
+        self.assertRegex(notice, r"(?m)^ExecStart=/opt/trade-release/trade-release-tick failed$")
+        self.assertRegex(notice, r"(?m)^Type=oneshot$")
+        self.assertNotRegex(notice, r"(?im)^[^#].*docker", "it needs no Docker")
+        self.assertNotRegex(notice, r"(?m)^OnFailure=")
+        for text in (unit, notice):
+            self.assertNotRegex(text, r"(?m)^[A-Za-z]+=[^\n]*[ \t]#", "systemd takes no comment after a value")
+        self.assertIn(("remote/trade-release-failed.service", Path("/etc/systemd/system/trade-release-failed.service")),
+                      INSTALLED)
+        self.assertIn('"$source_root/deploy/remote/trade-release-failed.service"',
+                      (remote / "install-release.sh").read_text())
+        self.assertIn("!deploy/remote/trade-release-failed.service",
+                      (remote.parent / "Dockerfile.dockerignore").read_text().splitlines())
 
     def test_it_runs_the_current_control_resolved_and_the_bootstrap_copy_only_without_one(self):
         os.symlink(B, self.state / CONTROLS / CURRENT)

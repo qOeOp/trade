@@ -8,12 +8,13 @@ version's own control releases it (deploy/control.py). Git and Docker use no exi
 import argparse
 import contextlib
 import fcntl
+import os
 from pathlib import Path
 import subprocess
 import sys
 import traceback
 
-from .control import HANDOFF, hand_off, running
+from .control import HANDOFF, NOTICED, hand_off, running
 from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
@@ -457,15 +458,28 @@ class Release:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("handoff", "install", "verify", "tick"))
+    parser.add_argument("action", choices=("handoff", "install", "verify", "tick", "failed"))
     args = parser.parse_args()
+    if args.action == "failed":  # trade-release-failed.service: needs neither Docker nor the env file
+        state = Config.state
+        with (state / "lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            notices = Notices(state)
+            notices.ended(os.environ.get("MONITOR_SERVICE_RESULT"), os.environ.get("MONITOR_EXIT_STATUS"))
+            notices.send()
+        return
     config = Config.installed()
     host = DockerHost(config)
     config.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (config.state / "lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "tick":
-            if tick(host, Notices(config.state)):
+            try:
+                handed = tick(host, Notices(config.state))
+            except Exception as error:
+                report_failure("release", error)
+                raise SystemExit(NOTICED) from error
+            if handed:
                 raise SystemExit(HANDOFF)
             return
         host.prepare()

@@ -9,6 +9,7 @@ import shutil
 import sys
 import time
 
+from .control import NOTICED
 from .generation import JOURNAL
 from .live_configuration import ROOT
 from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT, durable_json
@@ -75,10 +76,25 @@ class Notices:
 
     def released(self, summary: str | None) -> None:
         """The tick's outcome: None when it succeeded, else its failure_summary (deploy/release.py)."""
+        if summary is None:
+            self.observe("unit", {})  # a failed unit (`ended`) may be told again once it fails again
         self.observe("release", {} if summary is None else {
             f"release:{summary}": f"Release tick failed on the host: {summary}. Web and the Paper controller "
                                   "each stay on the route they last committed; see journalctl -u "
                                   "trade-release.service."})
+
+    def ended(self, result: str | None, status: str | None) -> None:
+        """trade-release.service ended failed (`OnFailure=`, trade-release-failed.service): systemd's MONITOR_SERVICE_RESULT
+        and MONITOR_EXIT_STATUS. A tick that ran to its own notices exits NOTICED and is not told again; a tick that
+        timed out, was killed, or failed before or outside them (the launcher, the lock, the env file) is. Sent once
+        until a tick succeeds (`released(None)`)."""
+        if result == "exit-code" and status == str(NOTICED):
+            return
+        said = (f"{result if result and NOTICE_TEXT.fullmatch(result) else 'unknown result'}"
+                + (f", exit status {status}" if status and status.isdigit() else ""))
+        self.observe("unit", {"unit:failed": (
+            f"The release tick on the host failed without sending its own notice ({said}). Releases and these "
+            "notices wait for a tick that succeeds; see journalctl -u trade-release.service.")})
 
     def watch(self, probe, condition, new_line=lambda: False) -> None:
         """Read the routed Web's health, then Paper runs and the ledger's publication from the active Web, and the
