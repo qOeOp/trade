@@ -320,6 +320,8 @@ def sweep(common: Path) -> None:
             for record in (common / "worktrees").glob("*/gitdir"):
                 if record.read_text().strip() == f"{left}/.git" and not Path(left).exists():
                     shutil.rmtree(record.parent)
+            if not Path(left, ".git").exists():  # its folder, under whichever temporary root it had
+                shutil.rmtree(Path(left).parent, ignore_errors=True)
     for folder in Path(tempfile.gettempdir()).glob("doctor-tree-*"):
         named = re.fullmatch(r"doctor-tree-(\d+)-[^/]+", folder.name)
         if named and gone(named[1]) and not (folder / "tree/.git").exists():  # one with a tree is another checkout's
