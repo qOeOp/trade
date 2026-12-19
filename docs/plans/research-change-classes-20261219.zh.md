@@ -1,6 +1,6 @@
 # 改动的分类与各类的验收（2026-12-19）
 
-状态：决定记录。现行的分类表与各类验收只写在 product-doctor 的 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md)；本文只记决定和来历。实验本身的通过规则仍在 [research-process-change-method-20261214](research-process-change-method-20261214.zh.md)。
+状态：决定记录。现行的分类表与各类验收只写在 product-doctor 的 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md)；本文只记决定和来历。实验本身的通过规则在同目录的 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)。
 
 ## 所有者决定（原话）
 

@@ -45,7 +45,7 @@ the gap.
   probability and size of a development-only fitted component, the share of rule changes versus tuning.
 - Fit target: the simulated current process reproduces the ledger's historical figures; report the fit. Tolerances
   are written before fitting and not loosened during it.
-- Then compare new and current on the calibrated population and on the cells.
+- Then compare new and current on the calibrated population and on the preregistered cells.
 - The calibrated world must contain the effect the change seeks. The one exception is rule 1's identical-arms case:
   when the ledger's own measurements leave the calibrated world without the series the change acts on, the
   calibration is not changed to create the effect; the calibrated population only shows the change does nothing
@@ -59,5 +59,5 @@ the pass rule is not adopted, or is only displayed. A component that cannot be s
 - **Underpowered is inconclusive.** When the experiment is too small to detect the improvement fixed before the run,
   the result is inconclusive, not a rejection: the change is not made and its issue stays open until the evidence is
   enough.
-- **A failed change is not made.** If any rule fails, the rule does not take effect; the result goes to the owner and
+- **A failed change is not made.** If any clause fails, the change does not take effect; the result goes to the owner and
   is recorded on its issue and under `docs/plans/`.
