@@ -1,5 +1,6 @@
 """The release control handoff: temporary state directories and a stand-in Docker, never a host."""
 
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from deploy.control import CONTROLS, CURRENT, HANDOFF, hand_off, running
 from deploy.release import Release, failure_summary
-from deploy.release_host import EXTRACTOR, IMAGE_DEPLOY, INSTALLED, JOURNAL_FORMAT, SOURCE, Config, DockerHost
+from deploy.release_host import DEFINITION, EXTRACTOR, IMAGE_DEPLOY, INSTALLED, JOURNAL_FORMAT, SOURCE, Config, DockerHost
 
 A, B, C = (letter * 40 for letter in "abc")
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
@@ -313,6 +314,16 @@ class LauncherTests(unittest.TestCase):
                       (remote / "install-release.sh").read_text())
         self.assertIn("!deploy/remote/trade-release-failed.service",
                       (remote.parent / "Dockerfile.dockerignore").read_text().splitlines())
+
+    def test_a_change_to_any_file_the_release_copies_from_the_service_image_builds_one(self):
+        """A release reads its definition and the installed launcher and units from its service image (DEFINITION):
+        a commit that changes only one of them must still build the images, or the host never receives it."""
+        workflow = (LAUNCHER.parents[2] / ".github/workflows/ide-image.yml").read_text()
+        paths = re.search(r"\n  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", workflow)[1]
+        patterns = [line.strip().removeprefix("- ") for line in paths.splitlines()]
+        missed = [name for name in DEFINITION
+                  if not any(fnmatch.fnmatch(f"deploy/{name}", pattern) for pattern in patterns)]
+        self.assertEqual(missed, [])
 
     def test_it_runs_the_current_control_resolved_and_the_bootstrap_copy_only_without_one(self):
         os.symlink(B, self.state / CONTROLS / CURRENT)
