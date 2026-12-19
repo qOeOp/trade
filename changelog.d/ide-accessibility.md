@@ -1,2 +1,0 @@
-- IDE: a tooltip on plain text opens from the keyboard as well as the pointer; history line rows show the focus ring; calendar days are signed, open with Space as with Enter and draw their dates at full contrast; the scatter's selected mark keeps 3:1 on white; the History header wraps its controls in a narrow pane and phone tables scroll sideways instead of clipping.
-- Docs site: the dark theme's primary buttons draw their text in the page's dark, not white, on the light link blue.

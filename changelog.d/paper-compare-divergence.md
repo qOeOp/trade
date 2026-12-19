@@ -1,1 +1,0 @@
-- IDE (Paper Compare): an equity minute that differs from the replay for no known cause now shows in red with its first minute, even when every order matches; the counts also show the metrics missing, late or unlike the archive and the longer klines that reached the source late.
