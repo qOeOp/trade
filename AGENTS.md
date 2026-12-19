@@ -50,7 +50,7 @@ partitions, statistics and stop rules a decision reads, skill rules and budgets 
 change only after a preregistered, paired experiment beats the current process: objective, cells,
 pass rule and smallest detectable improvement fixed before the run; any simulation calibrated to
 the ledger's history and containing the effect sought; the pass rule is the one stated in
-`docs/plans/research-process-change-method-20261214.zh.md`, the only place it is written. An
+product-doctor's `references/experiment-acceptance.md`, the only place it is written. An
 underpowered result is inconclusive: no change, issue stays open. A failed change is not made;
 record it on its issue and under `docs/plans/`. Trading methods inside a strategy are research
 content, not covered here.
