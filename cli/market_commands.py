@@ -65,29 +65,14 @@ def market_init(args):
     return files.init_market(args.name, Path(args.root), args.kind)
 
 
-def market_import(args):
-    """One UTC month of Binance public data; --symbols narrows the contracts."""
-    from market import store
-    first = _month_start(args.month)
-    return store.import_month(profiles.market(args.market), first, _market_cache(args.cache_root), args.workers,
-                              args.symbols, log=_market_log)
-
-
-def _month_import(module: str):
+def _month_import(module: str, *between: str):
     """The handler of `market <verb> --month M`: market.<module>.import_month of the month's named (or member)
-    contracts."""
+    contracts, with the options named in `between` (args attributes) passed between the cache and --symbols."""
     def run(args):
-        first = _month_start(args.month)
         imports = importlib.import_module(f"market.{module}").import_month
-        return imports(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
-                       log=_market_log)
+        return imports(profiles.market(args.market), _month_start(args.month), _market_cache(args.cache_root),
+                       *(getattr(args, name) for name in between), args.symbols, log=_market_log)
     return run
-
-
-def market_import_klines(args):
-    from market import klines
-    return klines.import_month(profiles.market(args.market), _month_start(args.month), _market_cache(args.cache_root),
-                               args.intervals, args.symbols, log=_market_log)
 
 
 def market_follow(args):
@@ -173,7 +158,7 @@ COMMANDS = [
          option("--kind", required=True, choices=profiles.KINDS,
                 help="active (needs the user's authority), isolated or temporary"),
          option("--root", required=True, type=Path, help="the market directory (absent or empty)")),
-    command(market_import, "market", "import", "import one month of bars, funding and terms", (
+    command(_month_import("store", "workers"), "market", "import", "import one month of bars, funding and terms", (
         "the stored bars, funding, terms and members (import role, holding the import lock); Binance public "
         "data: exchangeInfo, monthly and daily 1m kline and mark price archives (checked against their "
         "published CHECKSUM and cached under --cache-root), REST fill-ins and funding",
@@ -216,7 +201,7 @@ COMMANDS = [
         "names the check that failed); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
         "CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
          option("--symbols", required=True, nargs="+", help="USD-M perpetual contracts, written at once"), CACHE),
-    command(market_import_klines, "market", "import-klines", "import one month of Binance's own klines of longer "
+    command(_month_import("klines", "intervals"), "market", "import-klines", "import one month of Binance's own klines of longer "
          "intervals through the stored minutes, one file per contract", (
         "one explicit month of the named contracts (default: every contract holding LAST minutes that month), their "
         "stored LAST minutes and klines (import role, holding the import lock); Binance's monthly and daily kline "

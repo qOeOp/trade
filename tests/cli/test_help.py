@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from datetime import date
 from decimal import Decimal
+import importlib
 import io
 import json
 import os
@@ -14,7 +16,8 @@ import sys
 import unittest
 from unittest import mock
 
-from cli import main, research_commands
+from cli import main, market_commands, research_commands
+from cli.common import AT
 from report import graph, history, testing
 from shared.refusals import refuse
 from tests.helpers import refused
@@ -27,16 +30,22 @@ def _commands(parser):
             yield noun, verb, command
 
 
+AT_HELP = AT(argparse.ArgumentParser()).help
+
+
 class HelpTests(unittest.TestCase):
+    def test_the_at_option_names_its_refusals(self):
+        # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
+        self.assertTrue("INVALID_REF" in AT_HELP and "UNKNOWN_REF" in AT_HELP)
+
     def test_every_option_has_help(self):
         for noun, verb, command in _commands(main.build_parser()):
             for action in command._actions:
                 if not isinstance(action, argparse._HelpAction):
                     with self.subTest(command=f"{noun} {verb}", option=action.option_strings or action.dest):
                         self.assertTrue(action.help)
-                        if "--at" in action.option_strings:
-                            # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
-                            self.assertIn("INVALID_REF, UNKNOWN_REF (--at", " ".join(command.format_help().split()))
+                        if "--at" in action.option_strings:  # the one AT option names its refusals
+                            self.assertEqual(action.help, AT_HELP)
 
     def test_version_names_the_pyproject_version(self):
         out = io.StringIO()
@@ -190,6 +199,28 @@ class ResearchReaderTests(unittest.TestCase):
                                lambda profile, registration, trial, at: {"comparison": [registration, trial, at]}):
             self.assertEqual(self.printed("research", "comparison", "--registration", "3", "--trial-id", "4"),
                              {"comparison": [3, 4, None]})
+
+
+class MonthImportTests(unittest.TestCase):
+    def test_each_month_import_passes_its_own_options_to_its_module(self):
+        """market import, import-trades, import-klines and import-metrics reach market.<module>.import_month."""
+        called = {}
+        for module, argv in (("store", ("import", "--workers", "3")),
+                             ("tradeimport", ("import-trades", "--symbols", "ETHUSDT")),
+                             ("klines", ("import-klines", "--intervals", "1h", "4h")),
+                             ("metrics", ("import-metrics",))):
+            def imported(*args, log, module=module):
+                called[module] = args
+                return {}
+            with mock.patch.object(importlib.import_module(f"market.{module}"), "import_month", imported), \
+                    mock.patch.object(market_commands.profiles, "market", lambda name: name), \
+                    mock.patch.object(market_commands, "_market_cache", lambda root: root), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main.main(["market", *argv, "--month", "2024-03", "--market", "m",
+                                            "--cache-root", "/c"]), 0)
+        first = date(2024, 3, 1)
+        self.assertEqual(called, {"store": ("m", first, "/c", 3, None), "tradeimport": ("m", first, "/c", ["ETHUSDT"]),
+                                  "klines": ("m", first, "/c", ["1h", "4h"], None), "metrics": ("m", first, "/c", None)})
 
 
 class ClosedPipeTests(unittest.TestCase):
