@@ -414,8 +414,8 @@ else. Any environment but `demo`, and any control but this one, is refused (`LIV
 `LIVE_RELEASE_UNAVAILABLE`).
 
 `probe SYMBOL QUANTITY --kind hedge-leg` asks instead what Binance does, in Hedge mode, with a closing stop larger than
-its leg. It needs the account in Hedge mode with nothing on the contract, and twice the quantity within the market cap
-and 100 USDT.
+its leg. It needs the account in Hedge mode with nothing on the contract, and three times the quantity, its largest order,
+within the market cap and 100 USDT.
 
 - It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
   rc7 sends one) for all of it, two ticks under the price.

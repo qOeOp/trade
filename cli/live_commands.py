@@ -142,7 +142,8 @@ COMMANDS = [
         "symbol, quantity, terms, steps [{step, sent {method, path, params}, status, answer} or the order or "
         "position read after it], note; never a credential"),
          CONFIGURATION, option("--environment", required=True, help="demo; any other is refused"),
-         option("--symbol", required=True, help="a USD-M perpetual whose MARKET_LOT_SIZE.maxQty is below its LOT_SIZE.maxQty"),
+         option("--symbol", required=True, help="a USD-M perpetual; for market-cap one whose MARKET_LOT_SIZE.maxQty is "
+                "below its LOT_SIZE.maxQty"),
          option("--quantity", required=True, help="market-cap: the position, above the market cap; hedge-leg: half "
                 "the LONG leg"),
          option("--kind", choices=("market-cap", "hedge-leg"), default="market-cap",

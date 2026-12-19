@@ -49,7 +49,7 @@ def fail(message: str) -> LiveRefusal:
 
 
 class DemoOrders(BinanceReadOnly):
-    """Binance Demo Trading's REST host only, its reads and the probe's four order requests (ORDERS)."""
+    """Binance Demo Trading's REST host only, its reads and the probe's order requests (ORDERS)."""
 
     ORIGIN = VENUES["demo"]["rest"]
     PUBLIC = BinanceReadOnly.PUBLIC | {"/fapi/v1/ticker/price"}
@@ -188,19 +188,19 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
 
 
 def require_hedge_ready(client: DemoOrders, symbol: str, quantity: Decimal) -> dict:
-    """Twice `quantity` is within the limit cap and NOTIONAL_CEILING; the account is in Hedge mode, as Live requires,
-    and holds nothing on the contract."""
+    """Three times `quantity`, the largest order sent, is within the market cap and NOTIONAL_CEILING; the account is in
+    Hedge mode, as Live requires, and holds nothing on either leg of the contract."""
     terms = _terms(client, symbol)
     mark = Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"])
-    if quantity <= 0 or quantity % terms["step"] or 2 * quantity > terms["market_max"]:
-        raise fail(f"the quantity must be a positive multiple of {terms['step']} with twice it within the market cap "
-                   f"{terms['market_max']}")
-    if 2 * quantity * mark > NOTIONAL_CEILING:
-        raise fail(f"2 x {quantity} {symbol} is {2 * quantity * mark} USDT at the mark, above {NOTIONAL_CEILING}")
+    if quantity <= 0 or quantity % terms["step"] or 3 * quantity > terms["market_max"]:
+        raise fail(f"the quantity must be a positive multiple of {terms['step']} with three times it within the market "
+                   f"cap {terms['market_max']}")
+    if 3 * quantity * mark > NOTIONAL_CEILING:
+        raise fail(f"3 x {quantity} {symbol} is {3 * quantity * mark} USDT at the mark, above {NOTIONAL_CEILING}")
     if client.get("/fapi/v1/accountConfig").get("dualSidePosition") is not True:
         raise fail("the hedge-leg probe needs the account in Hedge mode")
-    if (_position(client, symbol) or client.get("/fapi/v1/openOrders", symbol=symbol)
-            or client.get("/fapi/v1/openAlgoOrders", symbol=symbol)):
+    if (any(Decimal(row["positionAmt"]) for row in client.get("/fapi/v3/positionRisk", symbol=symbol))
+            or client.get("/fapi/v1/openOrders", symbol=symbol) or client.get("/fapi/v1/openAlgoOrders", symbol=symbol)):
         raise fail(f"the account already holds a position or orders on {symbol}")
     return {**terms, "mark": mark}
 
