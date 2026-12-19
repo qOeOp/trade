@@ -9,7 +9,7 @@ import multiprocessing
 from pathlib import Path
 import unittest
 
-from shared.errors import CODE, Refusal
+from shared.errors import Refusal
 from ledger.problems import REASONS
 from shared.refusals import CATALOGUE, refuse
 from tests.helpers import refused
@@ -43,8 +43,8 @@ def _given(call: ast.Call, position: int, parameter: str):
 
 def refused_codes() -> set[str]:
     """Every code a refuse(...) or Refusal(...) call in the packages can be given: a literal there, a literal given to
-    (or the default of) a parameter that reaches such a call, followed to a fixed point, and the literal codes of a
-    function whose local variable reaches one. A same-named string anywhere else is no refusal (#3941)."""
+    (or the default of) a parameter that reaches such a call, followed to a fixed point. A same-named string anywhere
+    else is no refusal (#3941)."""
     trees = [ast.parse(path.read_text(encoding="utf-8")) for package in PACKAGES
              for path in sorted((ROOT / package).glob("*.py"))]
     functions = [node for tree in trees for node in ast.walk(tree)
@@ -65,15 +65,10 @@ def refused_codes() -> set[str]:
             for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
                 for name, position, parameter in tuple(feeds):
                     given = _given(call, position, parameter) if _call_name(call) == name else None
-                    if not isinstance(given, ast.Name):
-                        continue
-                    if given.id in params:
+                    if isinstance(given, ast.Name) and given.id in params:
                         feeds.add((function.name, params.index(given.id) - (params[:1] in (["self"], ["cls"])), given.id))
                         default = defaults.get(given.id)
                         codes.update([default.value] if isinstance(default, ast.Constant) else [])
-                    else:
-                        codes.update(node.value for node in ast.walk(function) if isinstance(node, ast.Constant)
-                                     and isinstance(node.value, str) and CODE.fullmatch(node.value))
         if (len(feeds), len(codes)) == before:
             return codes
 
