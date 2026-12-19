@@ -36,6 +36,7 @@ from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, captur
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared.errors import Refusal
+from tests.runtime.test_pairing import in_image
 from tests.helpers import refused, tempdir
 
 
@@ -1388,6 +1389,20 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def read(self, world, line):
         return report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
+
+    def test_in_the_image_a_line_keeps_its_image_across_a_pair_change(self):
+        """In the service image a line that moved resumes on the image it moved to, whatever runtime the release now
+        pairs with, and an image whose build paired none runs no segment."""
+        world, line, refs, run = self.moved_world("history-pair-change")
+        run()  # every segment on the runs' own image first, so the control the moved test also replays there is read
+        first = run("fixed", limit=1)["ran"]
+        with in_image(None):
+            self.assertEqual(refused(run).code, "RUNTIME_UNPAIRED")
+        with in_image(refs["later"]):
+            rest = run()["ran"]
+        images = world.conn.rows_in("SELECT DISTINCT image_ref FROM trial WHERE trial_id IN ()",
+                                    [item["history_trial_id"] for item in first + rest])
+        self.assertEqual([ref for ref, in images], [refs["fixed"]], "the line keeps the image it moved to")
 
     def test_a_line_moves_whole_to_a_corrected_image(self):
         """#5317 (owner 2026-12-17: 「按方案做」): every segment of every candidate, passed ones too, is replayed on the

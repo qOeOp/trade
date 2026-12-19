@@ -162,7 +162,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
             raise refuse("SOURCE_NOT_PUBLISHED", f"source {source_sha256} is no published candidate",
                          missing=(str(source_sha256),))
         row = {"purpose": purpose, "source_sha256": source_sha256, "image_ref": identity["image_ref"],
-               "image_digest": identity["image_ref"].rsplit("@", 1)[-1],
+               "image_digest": db.image_digest(identity["image_ref"]),
                "platform": identity["platform"],
                "build_revision": identity.get("build_revision"),
                **{key: value for key, value in columns.items() if key != "instruments"},

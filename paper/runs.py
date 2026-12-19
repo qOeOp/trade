@@ -57,7 +57,6 @@ RUNNER_CPUS = "2"
 LIVE_LABEL = "trade.live"  # live/host.py LABEL: a Live run's runner and egress
 USAGE_SECONDS = 30  # how long a listing reuses the containers' memory use; a start reads it afresh
 EGRESS_PORT = 3128
-TAIL_BYTES = 65536  # how much of a journal's end ends_refused reads
 STOP_SECONDS = 60  # the STOP file to SIGTERM: the runner cancels its orders and writes its summary
 STOP_KILL_SECONDS = container.PAPER_STOP_SECONDS  # SIGTERM to SIGKILL
 DOCKER_SECONDS = 120
@@ -82,7 +81,8 @@ def _docker(*argv: str, timeout: float = DOCKER_SECONDS) -> subprocess.Completed
 def _checked(*argv: str, timeout: float = DOCKER_SECONDS) -> str:
     found = _docker(*argv, timeout=timeout)
     if found.returncode:
-        raise refuse("RUNTIME_UNAVAILABLE", f"docker {argv[0]} failed: {found.stderr.decode(errors='replace').strip()}",
+        command = " ".join(argv[:2] if argv[0] == "network" else argv[:1])  # `docker network create`, `docker run`
+        raise refuse("RUNTIME_UNAVAILABLE", f"docker {command} failed: {found.stderr.decode(errors='replace').strip()}",
                      missing=("docker",))
     return found.stdout.decode(errors="replace")
 
@@ -232,35 +232,19 @@ def _source_running(present: list[dict], source_sha256: str) -> bool:
 
 
 def resumable(profile: db.LedgerProfile, paper_id: int) -> bool:
-    """Whether the ended, unsealed run `paper_id` is paused, for the daemon to resume rather than seal. Only a pause or
-    an interruption before the summary leaves a run to continue. A pause is SIGTERM/SIGINT that left a clean checkpoint:
-    a source without the recovery protocol leaves one only while it holds a position (it is then held, engine.paper);
-    a flat one cancels its orders and cuts none, so `resume` would refuse it forever (finding 20261117-04). Every other
-    end (STOP, duration, a runner refusal, the node stopping by itself, the end of a held run, a signal without a
-    checkpoint, a kill at the memory limit) is sealed. A runner refused before its node ran writes no summary: its
-    journal ends in the refusal (engine.paper._main), after no clean checkpoint (#4163)."""
+    """Whether the ended, unsealed run `paper_id` is paused, for the daemon to resume rather than seal. A run continues
+    only from a clean checkpoint, which `resume` needs: a pause (SIGTERM/SIGINT) or an interruption before the summary
+    that left one. A source without the recovery protocol leaves one only while it holds a position (it is then held,
+    engine.paper); a flat one cancels its orders and cuts none, so `resume` would refuse it forever (finding
+    20261117-04). Every other end (STOP, duration, a runner refusal, the node stopping by itself, the end of a held
+    run, an interruption or signal without a clean checkpoint, a kill at the memory limit) is sealed (#5621)."""
     output = run_dir(profile, paper_id) / "out"
     try:
         summary = json.loads((output / "summary.json").read_bytes())
     except (FileNotFoundError, ValueError):
         summary = None
-    if summary is None:
-        paused = checkpoint.paused(output) or not ends_refused(output / "events.jsonl")
-    else:
-        paused = summary.get("stop_reason") in ("SIGTERM", "SIGINT") and checkpoint.paused(output)
+    paused = checkpoint.paused(output) and (summary is None or summary.get("stop_reason") in ("SIGTERM", "SIGINT"))
     return paused and not (output / "STOP").exists() and not oom_killed(profile, paper_id)
-
-
-def ends_refused(journal: Path) -> bool:
-    """Whether the journal's last line is a `refusal`: what a runner refused before its node ran leaves, with no
-    summary after it (engine.paper._main). Only the tail is read; a last line longer than it reads as not."""
-    try:
-        with journal.open("rb") as stream:
-            stream.seek(max(0, stream.seek(0, os.SEEK_END) - TAIL_BYTES))
-            tail = stream.read().rstrip(b"\n").rsplit(b"\n", 1)[-1]
-        return json.loads(tail).get("kind") == "refusal"
-    except (OSError, ValueError, AttributeError):
-        return False
 
 
 def paused_runs(profile: db.LedgerProfile, present: list[dict]) -> set[int]:

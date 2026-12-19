@@ -327,7 +327,7 @@ def _unchanged(item: dict, image: str, replaced: dict | None, export: str, effec
     if replaced is None:
         return None
     reasons = db.json_column(replaced["failure_reasons"]) or []
-    found = {"export_sha256": export, "image_digest": image.rsplit("@", 1)[-1],
+    found = {"export_sha256": export, "image_digest": db.image_digest(image),
              "comparable_config_sha256": trials.comparable_config_sha256(effective)}
     codes = {reason.get("code") for reason in reasons}
     if codes & UNSETTLED or not codes & JUDGED or any(replaced[key] != value for key, value in found.items()):
@@ -439,7 +439,11 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     _lifecycle, #4676). A market day `at` before the line's own is refused
     (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises
     anything else lets those running finish and starts no other; the first such error in that order is raised. A
-    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock)."""
+    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock). In the product image a line keeps
+    the image it is on, but nothing runs from an image whose build paired none (RUNTIME_UNPAIRED)."""
+    from runtime import pairing
+    if pairing.in_image():
+        pairing.paired()
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
     with _line_lock(ledger, record["line_id"]):

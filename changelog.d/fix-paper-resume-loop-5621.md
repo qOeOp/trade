@@ -1,0 +1,1 @@
+- Paper: the daemon now seals a run that ended without a summary and left no clean checkpoint (a flat source without `PAPER_RECOVERY` interrupted by a host restart, or a runner killed mid-callback). It used to send such a run to `resume` on every pass, which always refused it, and the run blocked its source's next start and kept its memory reserved until someone ran `paper seal`.

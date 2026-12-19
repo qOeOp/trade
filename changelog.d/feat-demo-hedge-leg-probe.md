@@ -1,0 +1,1 @@
+- Live: the Demo order probe takes `--kind hedge-leg` (`python3 -m deploy.live_demo probe SYMBOL QUANTITY --kind hedge-leg`), which asks Binance Demo what it does in Hedge mode with a closing stop larger than its leg: when the leg shrinks below a working stop, when a stop is placed beyond the leg, and when such a stop triggers.

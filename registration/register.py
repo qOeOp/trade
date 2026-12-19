@@ -634,6 +634,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         identity = seams.current.resolve_runtime(runtime_ref or precheck.reviewed_image(conn, plan["prechecks"].values()))
         parsed = runner.runner_inputs(list(runner_argv))
         if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
+            from runtime import pairing
+            pairing.check(identity)  # in the image a new registration pins the pair, whatever its prechecks ran on
             validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
                                   "trade_start": trials.utc(parsed["window"]["trade_start"]),
                                   "trade_end": trials.utc(parsed["window"]["end"])}, False, held,

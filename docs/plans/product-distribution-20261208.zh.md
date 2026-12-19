@@ -200,7 +200,7 @@ Docker 里跑的东西分四类，生命周期各不相同：
 - 研究线：`line list`、`line select`、`line targets`、`line close`；`line history` 会运行多段历史检验回放，归入长任务；
 - 开题与审查：`source review`（没有它第一次登记会拒绝；2026-12-16 起 `line select` 只要一次干净完成的预检，见 ceremony audit B4）；
 - 候选：`candidate new`、`candidate publish`、`candidate show`、`candidate list`、`candidate export`；
-- 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay reseal`、`replay report`；
+- 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay report`；
 - 研究状态：`research status`、`research state`、`research runs`、`research history`、`research counts`、`research unchanged`、`research comparison`、`research graph`、`research multiple-testing`、`hypothesis compare`；
 - 证据与判断：`evidence add`、`evidence export`、`judgment add`；
 - 账本：只读 `ledger sql`；`ledger temp` 与停止临时账本（技能用临时账本试运行，AGENTS.md 对临时账本不要求授权）；
@@ -254,7 +254,7 @@ Linux 与 macOS（两种芯片架构）统一用一个引擎，放进视频镜�
 - 服务镜像构建时写入本版本配对的回放运行时 digest。为此 CI 要先构建同一提交的运行时镜像，再构建服务镜像。运行时只在回放输入变化时重建，所以它的构建提交可能早于 release 提交，这里记录的是配对关系，不是同一提交。
   实现（2026-12-19，所有者「按计划改设计」）：服务镜像的 main 构建先等这个提交或其祖先仍在运行的回放构建发布完，再取 `trade-runtime:main` 的 index digest，条件是 `main-built` 所指构建的回放输入与本提交相同、`main` 持有它的内容（包括内容相同时 `main` 保留的旧 index）。配对写在镜像的 `/etc/trade/replay-runtime`；任何竞态、构建失败或读取失败都写空值，表示没有配对，研究须按没有配对拒绝，构建本身不因此失败。
 
-研究要求**正在运行的服务镜像是最新发布版本**（12.2）：登记、回放、历史检验之前读取一次发布列表，有更新的版本就拒绝并提示升级；读不到发布列表时也拒绝（与现在"没 fetch 到 `origin/main` 就拒绝"一致）。所有者原话：「现在就是检查镜像最新 毕竟我们现在也是发完版本后开始研究 其实本地代码最新和镜像最新也是一回事了」。逐项替换：
+研究要求**正在运行的服务镜像是最新发布版本**（12.2）：登记、回放、历史检验之前读取一次发布列表（入口容器读，十分钟内复用同一次结果），本版本线内有更新的版本就拒绝并提示升级；新版本线要用户确认后才升级（4.7），确认前在旧线的最新补丁上照常研究；读不到发布列表时也拒绝（与现在"没 fetch 到 `origin/main` 就拒绝"一致）。所有者原话：「现在就是检查镜像最新 毕竟我们现在也是发完版本后开始研究 其实本地代码最新和镜像最新也是一回事了」。逐项替换：
 
 | 现在 | 分发版 |
 |---|---|

@@ -1,0 +1,268 @@
+"""The entry server: lists the research tools before the services run, forwards a call only to services of its own
+version, reads the release list before registration, replay and the history test, and joins the services' network."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import anyio
+import mcp
+from mcp.server.lowlevel import Server
+import mcp_types as types
+
+from entry import server as entry
+from mcp_service import listing
+
+
+TOOLS = [{"name": "research_status", "description": "Research status.", "writes": False,
+          "input_schema": {"type": "object", "properties": {"line": {"type": "string"}}}},
+         {"name": "registration_add", "description": "Register.", "writes": True,
+          "input_schema": {"type": "object", "properties": {}}}]
+
+
+def services(version: str, calls: list, delay: float = 0) -> Server:
+    """Stand-in services: answer every tool with its name and arguments, after `delay` seconds."""
+    async def call_tool(context, params):
+        calls.append((params.name, dict(params.arguments or {})))
+        await anyio.sleep(delay)
+        value = {"tool": params.name, "arguments": dict(params.arguments or {})}
+        return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(value))],
+                                    structured_content=value)
+
+    async def list_tools(context, params):
+        return types.ListToolsResult(tools=[types.Tool(name=tool["name"], input_schema=tool["input_schema"])
+                                            for tool in TOOLS])
+    return Server("trade-research", version=version, on_call_tool=call_tool, on_list_tools=list_tools)
+
+
+class EntryTests(unittest.TestCase):
+    def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [(0, 9, 0)], join=lambda: None):
+        self.calls: list = []
+        target = services(services_version, self.calls)
+        return entry.Entry(own, TOOLS, service=lambda: target, join=join, listed=released)
+
+    def run_client(self, built: entry.Entry, body):
+        async def session():
+            async with mcp.Client(entry.build(built)) as client:
+                return await body(client)
+        return anyio.run(session)
+
+    def call(self, built, name, arguments=None):
+        result = self.run_client(built, lambda client: client.call_tool(name, arguments or {}))
+        return result.is_error, json.loads(result.content[0].text)
+
+    def test_it_lists_its_status_and_the_research_tools_before_any_service_answers(self):
+        def unreachable():
+            raise AssertionError("listing reaches no service")
+        built = entry.Entry("0.9.0", TOOLS, service=unreachable, join=unreachable, listed=unreachable)
+        listed = self.run_client(built, lambda client: client.list_tools())
+        self.assertEqual([tool.name for tool in listed.tools], ["status", "research_status", "registration_add"])
+        self.assertEqual([tool.annotations.read_only_hint for tool in listed.tools], [True, True, False])
+
+    def test_a_call_reaches_services_of_its_own_version_with_its_arguments(self):
+        built = self.entry()
+        error, answer = self.call(built, "research_status", {"line": "ema"})
+        self.assertFalse(error)
+        self.assertEqual(answer, {"tool": "research_status", "arguments": {"line": "ema"}})
+
+    def test_services_of_another_version_run_nothing(self):
+        for services_version, code in (("0.8.5", "UPGRADE_REQUIRED"), ("0.9.1", "RESTART_AGENT"),
+                                       ("main", "SERVICES_VERSION_UNKNOWN"), ("0.9.0.dev0", "SERVICES_VERSION_UNKNOWN"),
+                                       ("", "SERVICES_VERSION_UNKNOWN")):
+            with self.subTest(services_version):
+                built = self.entry(services_version)
+                error, answer = self.call(built, "research_status")
+                self.assertTrue(error)
+                self.assertEqual(answer["code"], code)
+                self.assertEqual(self.calls, [])
+
+    def test_registration_runs_on_the_newest_release_of_its_line_only(self):
+        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_NOT_LISTED"),
+                 "a newer patch": ([(0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED"),
+                 # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
+                 "a newer line only": ([(0, 10, 0), (0, 9, 0)], None),
+                 "a newer line and patch": ([(0, 10, 0), (0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED")}
+        for case, (found, code) in cases.items():
+            with self.subTest(case):
+                error, answer = self.call(self.entry(released=lambda found=found: found), "registration_add")
+                self.assertEqual(answer.get("code"), code)
+                self.assertEqual(error, code is not None)
+
+        def offline():
+            raise OSError("no route to host")
+        error, answer = self.call(self.entry(released=offline), "registration_add")
+        self.assertEqual((error, answer["code"]), (True, "RELEASE_LIST_UNREADABLE"))
+        self.assertEqual(self.calls, [])
+        # A read is not checked: research_status reaches the services without the release list.
+        self.assertFalse(self.call(self.entry(released=offline), "research_status")[0])
+
+    def test_a_version_ahead_of_the_listed_patches_of_its_line_passes(self):
+        error, answer = self.call(self.entry("0.9.2", own="0.9.2", released=lambda: [(0, 9, 1), (0, 10, 0)]),
+                                  "registration_add")
+        self.assertFalse(error, answer)
+
+    def test_a_call_the_services_do_not_answer_in_time_is_refused(self):
+        self.calls = []
+        slow = services("0.9.0", self.calls, delay=5)
+        built = entry.Entry("0.9.0", TOOLS, service=lambda: slow, join=lambda: None, listed=lambda: [(0, 9, 0)])
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, answer = self.call(built, "research_status")
+        self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
+
+    def test_a_slow_docker_join_is_bounded_too(self):
+        built = self.entry(join=lambda: time.sleep(3))
+        started = time.monotonic()
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, answer = self.call(built, "research_status")
+            status_error, status = self.call(built, "status")
+        self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
+        self.assertEqual((status_error, status["code"]), (True, "SERVICES_FAILED"))
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_one_read_of_the_release_list_serves_ten_minutes(self):
+        reads, now = [], [0.0]
+        built = self.entry(released=lambda: reads.append(1) or [(0, 9, 0)])
+        built.clock = lambda: now[0]
+        for at in (0, 300, 600, 601):
+            now[0] = at
+            built.newest()
+        self.assertEqual(len(reads), 2)
+
+    def test_a_refused_join_or_silent_services_refuse_the_call_and_status_says_why(self):
+        def refused():
+            raise entry.Refused(entry.refusal("SERVICES_NOT_READY", "no network yet"))
+        built = self.entry(join=refused)
+        self.assertEqual(self.call(built, "research_status")[1]["code"], "SERVICES_NOT_READY")
+        error, status = self.call(built, "status")
+        self.assertFalse(error)
+        self.assertEqual((status["services"], status["research"]), (None, "waiting"))
+        self.assertEqual(status["services_refusal"]["code"], "SERVICES_NOT_READY")
+        self.assertEqual(self.call(self.entry(released=lambda: [(0, 10, 0), (0, 9, 0)]), "status")[1],
+                         {"version": "0.9.0", "services": "0.9.0", "newest_in_line": "0.9.0",
+                          "newest_release": "0.10.0", "research": "ready"})
+        older = self.call(self.entry("0.8.5"), "status")[1]
+        self.assertEqual((older["research"], older["services_refusal"]["code"]), ("waiting", "UPGRADE_REQUIRED"))
+
+    def test_an_unknown_tool_is_refused(self):
+        error, answer = self.call(self.entry(), "candidate_delete")
+        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+
+
+class JoinTests(unittest.TestCase):
+    def docker(self, status: int, body: str):
+        """A Docker API on a Unix socket that answers one request; returns its path and the request it read."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, "docker.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(path)
+        listener.listen(1)
+        seen: list[bytes] = []
+
+        def answer():
+            connection, _ = listener.accept()
+            with connection:
+                data = b""
+                while b"\r\n\r\n" not in data or not data.endswith(b"}"):
+                    chunk = connection.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                seen.append(data)
+                connection.sendall(f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+            listener.close()
+        threading.Thread(target=answer, daemon=True).start()
+        return path, seen
+
+    def test_it_connects_this_container_to_the_services_network(self):
+        path, seen = self.docker(200, "")
+        entry.join_network(path, "trade-ide_mcp", "abc123")
+        request = seen[0].decode()
+        self.assertTrue(request.startswith("POST /networks/trade-ide_mcp/connect "), request)
+        self.assertTrue(request.endswith('{"Container": "abc123"}'), request)
+
+    def test_already_connected_is_fine_and_a_missing_network_is_not_ready(self):
+        path, _ = self.docker(403, '{"message":"endpoint with name x already exists in network trade-ide_mcp"}')
+        entry.join_network(path, "trade-ide_mcp", "abc123")
+        path, _ = self.docker(404, '{"message":"network trade-ide_mcp not found"}')
+        with self.assertRaises(entry.Refused) as raised:
+            entry.join_network(path, "trade-ide_mcp", "abc123")
+        self.assertEqual(raised.exception.answer["code"], "SERVICES_NOT_READY")
+
+    def test_a_container_docker_does_not_know_is_unreachable_not_unready(self):
+        path, _ = self.docker(404, '{"message":"No such container: abc123"}')
+        with self.assertRaises(entry.Refused) as raised:
+            entry.join_network(path, "trade-ide_mcp", "abc123")
+        self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
+
+    def test_no_docker_connection_is_unreachable(self):
+        with self.assertRaises(entry.Refused) as raised:
+            entry.join_network("/nonexistent/docker.sock", "trade-ide_mcp", "abc123")
+        self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_the_release_list_is_its_published_version_tags(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps([
+            {"tag_name": "v0.9.1", "draft": True}, {"tag_name": "v0.9.0", "prerelease": False},
+            {"tag_name": "v0.10.0-rc1", "prerelease": True}, {"tag_name": "archive/metrics"},
+            {"tag_name": "v0.8.5"}]).encode()
+        with mock.patch("urllib.request.urlopen", return_value=response) as opened:
+            self.assertEqual(entry.releases(), [(0, 9, 0), (0, 8, 5)])
+        self.assertEqual(opened.call_args.args[0].full_url, entry.RELEASES)
+        response.read.return_value = b'[{"tag_name": "archive/metrics"}]'
+        with mock.patch("urllib.request.urlopen", return_value=response), self.assertRaises(ValueError):
+            entry.releases()
+
+    def test_a_line_is_the_minor_version_before_1_0(self):
+        self.assertEqual(entry.line((0, 9, 3)), (0, 9))
+        self.assertEqual(entry.line((1, 2, 3)), (1,))
+
+    def test_versions_compare_by_number(self):
+        self.assertGreater(entry.parse("v0.10.0"), entry.parse("0.9.9"))
+        for bad in ("0.9", "v0.9.0-rc1", ""):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                entry.parse(bad)
+
+
+class ListingTests(unittest.TestCase):
+    def test_the_release_checked_tools_are_registration_replay_and_history(self):
+        # Product commands today; the services do not serve them yet (mcp_service/tools.py WRITES), so the check runs
+        # once they do. A name that is no command would leave registration unchecked then.
+        from cli.main import COMMANDS, build_parser
+        from mcp_service import tools
+        commands = {f"{command.noun}_{command.verb}".replace("-", "_") for command in COMMANDS}
+        self.assertLessEqual(entry.RELEASE_CHECKED, commands)
+        self.assertTrue(entry.RELEASE_CHECKED.isdisjoint(tools.registry(COMMANDS, build_parser())),
+                        "the services serve one of these now: the tests above cover the check, and the PR that serves "
+                        "it says the release list is read before it")
+
+    def test_the_image_lists_the_services_registry(self):
+        listed = listing.listing()
+        from cli.main import COMMANDS, build_parser
+        from mcp_service import tools
+        registry = tools.registry(COMMANDS, build_parser())
+        self.assertEqual([tool["name"] for tool in listed], list(registry))
+        self.assertEqual({tool["name"]: tool["writes"] for tool in listed},
+                         {name: tool.writes for name, tool in registry.items()})
+
+
+class IsolationTests(unittest.TestCase):
+    def test_the_entry_package_imports_no_product_package(self):
+        source = "\n".join(path.read_text() for path in Path(entry.__file__).parent.glob("*.py"))
+        for package in ("cli", "shared", "mcp_service", "ledger", "deploy", "runtime"):
+            self.assertNotRegex(source, rf"(?m)^\s*(from|import) {package}\b", package)
+
+
+if __name__ == "__main__":
+    unittest.main()

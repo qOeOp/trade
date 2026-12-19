@@ -325,5 +325,49 @@ class DemoProbeTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in venue.sent][-2:], ["/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders"])
 
 
+class HedgeVenue(FakeVenue):
+    """FakeVenue in Hedge mode: one row per leg (`legs`), takes every stop and triggers none."""
+
+    legs = ("LONG", "SHORT")
+
+    def get(self, path, **params):
+        if path == "/fapi/v1/accountConfig":
+            return {"dualSidePosition": True}
+        if path == "/fapi/v3/positionRisk":
+            return [{"positionSide": "LONG", "positionAmt": str(self.position)},
+                    {"positionSide": "SHORT", "positionAmt": "-10" if self.legs == ("LONG", "SHORT", "held") else "0"}]
+        if path == "/fapi/v1/algoOrder":
+            return {"algoStatus": "NEW"}
+        return super().get(path, **params)
+
+    def send(self, method, path, params):
+        answer = super().send(method, path, params)
+        return {**answer, "answer": {**answer["answer"], "algoId": len(self.sent)}} if "algoId" in answer["answer"] else answer
+
+
+class HedgeLegProbeTests(unittest.TestCase):
+    def test_a_one_way_account_a_held_leg_or_an_order_over_the_cap_or_ceiling_sends_nothing(self):
+        held = HedgeVenue()
+        held.legs = ("LONG", "SHORT", "held")  # LONG 0 and SHORT -10: flat in net, not on the contract
+        for venue, quantity in ((FakeVenue(), "1000"), (held, "1000"), (HedgeVenue(), "40000"),
+                                (HedgeVenue("0.002"), "30000")):
+            self.assertEqual(refused(lambda: demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(quantity)),
+                                     error=LiveRefusal).code, "LIVE_DEMO_PROBE")
+            self.assertEqual(venue.sent, [])
+
+    def test_every_close_names_the_long_leg_and_the_account_ends_flat(self):
+        venue, ticks = HedgeVenue(), iter(range(10**6))
+        result = demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(30000), sleep=lambda seconds: None,
+                                      clock=lambda: next(ticks))
+        calls = [(method, params.get("type"), params.get("side"), params.get("positionSide"), params.get("quantity"),
+                  params.get("reduceOnly")) for method, path, params in venue.sent if method == "POST" or "algoId" in params]
+        self.assertEqual(calls, [("POST", "LIMIT", "BUY", "LONG", "60000", None),
+                                 ("POST", "STOP_MARKET", "SELL", "LONG", "60000", None),
+                                 ("POST", "MARKET", "SELL", "LONG", "30000", None),
+                                 ("POST", "STOP_MARKET", "SELL", "LONG", "90000", None),
+                                 ("DELETE", None, None, None, None, None),
+                                 ("POST", "LIMIT", "SELL", "LONG", "30000", None)])
+        self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
+
 if __name__ == "__main__":
     unittest.main()

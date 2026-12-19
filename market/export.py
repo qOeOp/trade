@@ -230,17 +230,21 @@ def nautilus_decimal(values: np.ndarray, scale: int) -> pa.Array:
 def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int, price_precision: int,
                size_precision: int) -> int:
     """market.write_bars: integer bars (series.PRICE_SCALE, VOLUME_SCALE) as engine external Bars, each event at its
-    close."""
+    close, volumes rounded half up to the instrument's `size_precision`: Nautilus's matching engine skips every bar
+    whose volume precision differs from its instrument's, so a contract whose history traded finer than today's
+    size step would neither fill nor mark (#5613)."""
     price_scale, volume_scale = series.PRICE_SCALE, series.VOLUME_SCALE
     from nautilus_trader.persistence import BarDataWrangler
     ts = (bars["ts_open"].astype(np.int64) + step_ms - 1) * 1_000_000
     if len(ts) > 1 and not np.all(np.diff(ts) > 0):
         raise refuse("SERIES_UNSORTED", f"{bar_type}: bar closes are not strictly increasing", missing=(bar_type,))
-    if not all(_exact(bars[name], price_scale, price_precision) for name in ("open", "high", "low", "close")) or \
-            not _exact(bars["volume"], volume_scale, size_precision):
-        raise refuse("EXPORT_INEXACT",
-                     f"{bar_type}: a price or volume is not exact at precision {price_precision}/{size_precision}",
+    if not all(_exact(bars[name], price_scale, price_precision) for name in ("open", "high", "low", "close")):
+        raise refuse("EXPORT_INEXACT", f"{bar_type}: a price is not exact at precision {price_precision}",
                      missing=(bar_type,))
+    volume = bars["volume"].astype(np.int64)
+    if size_precision < volume_scale:
+        quantum = 10 ** (volume_scale - size_precision)
+        volume = (volume + quantum // 2) // quantum * quantum
     if not len(ts):
         return 0
     wrangler = BarDataWrangler(bar_type, price_precision, size_precision)
@@ -250,7 +254,7 @@ def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int
         part = slice(offset, offset + CHUNK)
         stamps = pa.array(ts[part], pa.int64()).cast(pa.timestamp("ns", "UTC"))
         table = pa.table({**{name: nautilus_decimal(bars[name][part], price_scale) for name in ("open", "high", "low", "close")},
-                          "volume": nautilus_decimal(bars["volume"][part], volume_scale),
+                          "volume": nautilus_decimal(volume[part], volume_scale),
                           "ts_event": stamps, "ts_init": stamps}).replace_schema_metadata(
             {"bar_type": bar_type, "instrument_id": instrument_id, "price_precision": str(price_precision),
              "size_precision": str(size_precision)})
@@ -587,15 +591,14 @@ def _export_episode(job: dict, path: Path) -> dict:
                               size_increment) if job.get("include_trades") else None
         metrics = write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end)) \
             if job.get("include_metrics") else None
-        counts = {"last": write_bars(catalog, f"{iid}-1-MINUTE-LAST-EXTERNAL", last, MINUTE, precision,
-                                     max(size_increment, needed_decimals(last["volume"], series.VOLUME_SCALE))),
+        counts = {"last": write_bars(catalog, f"{iid}-1-MINUTE-LAST-EXTERNAL", last, MINUTE, precision, size_increment),
                   "mark": write_marks(catalog, iid, mark, MINUTE, mark_precision),
                   "quote": quoted,
                   "funding": write_funding(root, str(iid), piece["funding"]),
                   "instrument_close": 0, "instrument_status": 0}
         for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted; a replay streams the declared periods'
             write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, files.KLINE_INTERVALS[interval],
-                       precision, max(size_increment, needed_decimals(own["volume"], series.VOLUME_SCALE)))
+                       precision, size_increment)
         if trades is not None:  # only on request, so an export without trades keeps its receipt bytes
             counts["trade"] = trades
         if metrics is not None:  # likewise

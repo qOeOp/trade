@@ -189,7 +189,7 @@ fake exchange, not on Binance). Two rules bound what the run does on such a cach
 ## 6. Orders follow the [shared order rules](../engine/README.md#s…
 
 ````markdown
-Orders follow the [shared order rules](../engine/README.md#subscriptions-orders-and-stop-coverage); Binance Futures in the pinned release refuses linked OCO/OTO order
+Orders follow the [shared order rules](../../engine/README.md#subscriptions-orders-and-stop-coverage); Binance Futures in the pinned release refuses linked OCO/OTO order
 lists, which the rules exclude everywhere. Live adds custody on top: the account is flat when the run starts; each
 entry then waits, in order, for its own fresh account check (cash of at least the budget, the 3-times exposure limit
 against that check's equity) before dispatch, and may join the run's open positions and orders. The drawdown brake counts the whole run.

@@ -308,7 +308,10 @@ the breach's code; Live refuses at once and takes the STOP path.
   trusts (`isinstance`, `super`, `classmethod`, ...); or uses `classmethod` other than as a decorator.
 - Stop coverage (`engine.protection`): a position is covered when its own reduce-only stops (submitted with its
   position ID) on the closing side that are ACCEPTED (neither triggered nor filled) hold its quantity in unfilled
-  quantity. Native order events do not name a resting stop's position, so the replay audit sums positions and stops
+  quantity. The replay's and Paper's venue resizes a working reduce-only order to its position after each fill;
+  Binance resizes nothing, so a source that never replaces a stop after its position grew passes here and is
+  stopped in Live (research-round's authoring rules judge a stop by its submitted quantity less its fills). Native
+  order events do not name a resting stop's position, so the replay audit sums positions and stops
   per strategy, contract and side; with one position's stops held within its quantity, that is the same judgment. While a triggered stop
   closes the position (with the other stops its unfilled quantity still holds all of it), each stop fill starts the
   gap again: closing over several thin minutes is no gap, a minute without a fill is. The audit applies this only to

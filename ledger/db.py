@@ -73,6 +73,11 @@ IMAGE_DIGEST = "SUBSTRING_INDEX(image_ref, '@', -1) AS image_digest"
 TRIAL_IMAGE_DIGEST = "SUBSTRING_INDEX(t.image_ref, '@', -1) AS image_digest"  # trial aliased `t`
 
 
+def image_digest(image_ref: str) -> str:
+    """IMAGE_DIGEST of an image reference read into Python."""
+    return image_ref.rsplit("@", 1)[-1]
+
+
 # Profiles
 
 @dataclass(frozen=True)
