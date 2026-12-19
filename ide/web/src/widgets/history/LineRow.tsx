@@ -85,7 +85,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
   const narrow = useNarrow(), c = verdictCounts(line), a = lineAnswer(line), t = line.targets, p = line.progress, [w, tone] = near ? word(near) : ["", ""];
   const waits = near?.summary?.meets_targets === null ? needWords(near.summary.missing) : [];
   return (
-    <div role="button" {...activates(toggle)} aria-expanded={open} className={`${ROW} h-11 cursor-pointer px-4 outline-none hover:bg-row-hover focus-visible:bg-row-hover ${open ? "bg-island-alt" : ""}`}>
+    <div role="button" {...activates(toggle)} aria-expanded={open} className={`${ROW} h-11 cursor-pointer px-4 hover:bg-row-hover focus-visible:bg-row-hover focus-visible:-outline-offset-2 ${open ? "bg-island-alt" : ""}`}>
       <div className={`${CELL} gap-1.5`}>
         <span className="-mr-1.5 -ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
         <span className="flex flex-col leading-tight">

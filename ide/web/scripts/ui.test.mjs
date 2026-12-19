@@ -174,3 +174,17 @@ import { loader } from "./load.mjs";
     assert.doesNotMatch(html, /<tr tabindex/);
   });
 }
+
+// A tooltip on a plain element is reached by the keyboard, as InfoTip's is; a control or chart mark keeps its own keys.
+{
+  const { Tooltip } = await import("radix-ui");
+  const { Tip } = await loader({ stubs: { "icons/marks": { TipArrow: () => null } } }).namespace("ui/Tip.tsx");
+  const shown = (child) => renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(Tip, { content: "why" }, child)));
+
+  test("a tip's plain trigger takes focus; a button, a chart mark or one with its own tabIndex is left as it is", () => {
+    assert.match(shown(createElement("span", null, "3 late")), /<span[^>]*tabindex="0"/);
+    assert.doesNotMatch(shown(createElement("button", { type: "button" }, "Go")), /tabindex/);
+    assert.doesNotMatch(shown(createElement("g", null)), /tabindex/);
+    assert.match(shown(createElement("span", { tabIndex: -1 }, "x")), /tabindex="-1"/);
+  });
+}

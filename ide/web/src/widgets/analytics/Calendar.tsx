@@ -10,6 +10,7 @@ import { Section } from "../../ui/Section";
 import { Tip } from "../../ui/Tip";
 import { useAtom } from "../../state/atom";
 import { calendarMonth, pickedDay } from "../../state/paperStream";
+import { activates } from "../../ui/activates";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -21,8 +22,8 @@ const UP = ["bg-cal-up-1", "bg-cal-up-2", "bg-cal-up-3"], DOWN = ["bg-cal-down-1
 const FLAT = 5e-5;
 const monthOf = (m: string) => new Date(`${m}-01T00:00:00Z`);
 const step = (m: string, by: number) => { const d = monthOf(m); d.setUTCMonth(d.getUTCMonth() + by); return d.toISOString().slice(0, 7); };
-// The size alone: the tile's colour says up or down.
-const size = (r: number) => Math.abs(r * 100).toFixed(2);
+// Signed, as the colour is not the only thing that says up or down.
+const size = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r * 100).toFixed(2)}`;
 
 /** The stage's month as a card in Details (`stage`: paper or backtest), Monday first, as Binance's P&L
  *  calendar: each day of the run (or the backtest's window) a tile tinted by its return (three steps of size, against the month's largest) with its date over
@@ -69,10 +70,9 @@ export function Calendar({ a, fills, stage }: { a: Account | null; fills: readon
             const tip = `${TIP.format(new Date(`${day}T00:00:00Z`))} UTC day · ${d.ret > 0 ? "+" : ""}${pct(d.ret)} that day${fills ? ` · ${d.fills} fills` : ""} · ${utcDayRange(day, zone)}`;
             return (
               <Tip key={n} content={tip}>
-                <span role="button" tabIndex={0} aria-pressed={picked === day} aria-label={tip}
-                      onClick={() => pickedDay.set(picked === day ? null : day)} onKeyDown={(e) => { if (e.key === "Enter") pickedDay.set(picked === day ? null : day); }}
+                <span role="button" aria-pressed={picked === day} aria-label={tip} {...activates(() => pickedDay.set(picked === day ? null : day))}
                       className={`flex min-h-0 cursor-default flex-col items-center justify-center gap-0.5 rounded-card text-small outline-none transition-shadow hover:ring-1 hover:ring-inset hover:ring-line-strong focus-visible:ring-2 focus-visible:ring-focus ${tile} ${day === today ? "ring-1 ring-inset ring-fg-muted" : ""} ${picked === day ? "ring-2 ring-inset ring-focus" : ""}`}>
-                  <span className={day === today ? "font-semibold text-fg" : "text-fg-faint"}>{n}</span>
+                  <span className={day === today ? "font-semibold text-fg" : "text-fg"}>{n}</span>
                   <span className={`tabular-nums ${flat ? "text-fg-muted" : "text-fg"}`}>{size(d.ret)}</span>
                 </span>
               </Tip>

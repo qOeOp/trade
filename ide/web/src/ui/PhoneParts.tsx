@@ -95,12 +95,12 @@ export const heldAside = (held: readonly Held[], approx: boolean, places = -1): 
 export function PhoneTable({ head, rows }: { head: readonly string[]; rows: readonly (readonly ReactNode[])[] }) {
   const pad = (i: number) => `py-2 ${i ? "text-right" : ""} ${i === 0 ? "pl-3 pr-1.5" : i === head.length - 1 ? "pl-1.5 pr-3" : "px-1.5"}`;
   return (
-    <table className="w-full border-collapse text-dense tabular-nums">
+    <div className="overflow-x-auto"><table className="w-full border-collapse text-dense tabular-nums">
       <thead><tr className="text-left text-fg-faint">{head.map((h, i) => <th key={h} className={`border-b border-line font-normal ${pad(i)}`}>{h}</th>)}</tr></thead>
       <tbody>{rows.map((row, r) => <tr key={r}>{row.length === 1
         ? <td colSpan={head.length} className="border-b border-line px-3 pb-2 pt-1.5">{row[0]}</td>
         : row.map((cell, i) => <td key={i} className={`border-b border-line ${pad(i)} ${i ? "" : "font-semibold"}`}>{cell}</td>)}</tr>)}</tbody>
-    </table>
+    </table></div>
   );
 }
 

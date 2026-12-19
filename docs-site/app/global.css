@@ -81,7 +81,8 @@
   --color-fd-card-foreground: var(--fg);
   --color-fd-border: var(--line);
   --color-fd-primary: var(--link);
-  --color-fd-primary-foreground: var(--primary-fg);
+  /* white on the light link blue; on the dark one, lighter, the page's own dark (4.5:1 or more in both) */
+  --color-fd-primary-foreground: light-dark(var(--primary-fg), var(--island));
   --color-fd-secondary: var(--island-alt);
   --color-fd-secondary-foreground: var(--fg);
   --color-fd-accent: var(--hover);
