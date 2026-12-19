@@ -7,9 +7,9 @@ declared once, before its container starts (`paper_run`): the source, the runtim
 contracts, the market day its membership was read at and the effective configuration. It is sealed
 once, after it ends (`paper_seal` with its `paper_file` rows): the runner's journal split by UTC day,
 its summary, the egress and runner logs, and ``seal.json``, the readings computed once from them
-(ledger.run_journal.capture; docs/plans/stored-fields.zh.md). Every declared run seals with its reasons, however it
+(crosscheck.run_journal.capture; docs/plans/stored-fields.zh.md). Every declared run seals with its reasons, however it
 ended (it crashed, ran out of memory or never started), so every declared run has an outcome; it is ``invalid`` only
-when its evidence cannot be trusted (ledger.run_journal.verdict).
+when its evidence cannot be trusted (crosscheck.run_journal.verdict).
 
 The user may delete a sealed run (`ledger.delete_paper_run`, user decision 2026-10-29): the Paper
 database's writer removes its declaration, seal and files in one commit.

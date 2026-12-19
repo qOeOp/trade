@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, sent_times
-from ledger import run_journal
+from crosscheck import run_journal
 from paper.compare import Fell
 
 # How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one

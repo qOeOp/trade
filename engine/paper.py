@@ -50,7 +50,7 @@ each runtime failure, and ``<output>/summary.json`` and ``<output>/reports/`` (t
 events as a replay writes them, which the sealing step audits) are written at the end. Sandbox
 settles no funding (it takes no funding or MARK data), so the journal records each settlement the stream announced,
 and the sealing step settles each one Binance published, at its rate and the MARK a replay settles at, for the
-positions the journal held then (ledger.run_journal.settlements).
+positions the journal held then (crosscheck.run_journal.settlements).
 
 Explicit STOP/duration cancels working orders and stops the node. For a recovery-capable source, SIGTERM/
 SIGINT instead pauses without calling the source terminal stop hook and without cancelling: it waits for the orders
@@ -120,7 +120,7 @@ from engine.paper_source import Holder, Membership, PaperInputs, fetch_at, paper
 from engine.paper_recorder import VENUE, Recorder, RecorderConfig, signed, watch
 
 EXECUTION = "paper-bars"
-# The runner's exit status after its journal failed (ledger.run_journal.JOURNAL_FAILED_EXIT reads it: with a full disk the
+# The runner's exit status after its journal failed (crosscheck.run_journal.JOURNAL_FAILED_EXIT reads it: with a full disk the
 # summary is as likely missing as the journal's last lines, and the exit status is what the seal still has).
 JOURNAL_FAILED_EXIT = 3
 JOURNAL_WRITE_FAILED = "PAPER_JOURNAL_WRITE_FAILED"

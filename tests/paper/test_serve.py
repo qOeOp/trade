@@ -27,7 +27,8 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from ledger import db, paper as records, run_journal, strategies
+from ledger import db, paper as records, strategies
+from crosscheck import run_journal
 from shared.errors import Refusal
 from paper import compare, journal as paper_journal, runs, serve
 from crosscheck import comparison

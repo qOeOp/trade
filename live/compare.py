@@ -38,7 +38,7 @@ from pathlib import Path
 import secrets
 
 from engine.config import utc_text
-from ledger import run_journal
+from crosscheck import run_journal
 from live import state
 from crosscheck import comparison as shared, rerun
 from shared.refusals import refuse
@@ -247,7 +247,7 @@ def _fees(snapshot: Mapping, symbols: list[str]) -> dict:
 
 
 def journal(pack: Mapping, start: int) -> list[dict]:
-    """The pack as a Paper journal's lines, for ledger.run_journal's funding: the start, and the position events in the
+    """The pack as a Paper journal's lines, for crosscheck.run_journal's funding: the start, and the position events in the
     order they were written (by observed_ns), each after a bar line for each contract whose latest close moved since the
     one before: that close, the latest of the bars written at or before it (wall_ns), which is all a position event
     reads of the bars (run_journal.Positions); the rest of the bars after the last. One pass over the bars, holding a

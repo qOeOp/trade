@@ -17,7 +17,8 @@ import unittest
 from unittest import mock
 
 from engine import kline_events
-from ledger import db, paper, run_journal, strategies
+from ledger import db, paper, strategies
+from crosscheck import run_journal
 from shared import clock
 from tests.ledger.dolt import BINARY, DAY, SKIP, Service, sha, source
 from tests.helpers import refused
