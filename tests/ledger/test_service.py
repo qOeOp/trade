@@ -30,6 +30,7 @@ import pymysql
 
 from ledger import admin, db, publish, server, service, strategies
 from shared import profiles
+from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
 from tests.helpers import refused, scratch, tempdir
 
@@ -94,6 +95,16 @@ class BackupLockTests(unittest.TestCase):
             order.append("second")
         thread.join(10)
         self.assertEqual(order, ["first", "second"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any directory")
+    def test_a_backup_directory_it_cannot_write_is_a_backup_refusal(self):
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        root.chmod(0o500)
+        self.addCleanup(root.chmod, 0o700)
+        with self.assertRaises(Refusal) as caught, admin._backup_lock(root / "backup"):
+            pass
+        self.assertEqual(caught.exception.code, "DOLT_BACKUP")
+        self.assertIn("permission denied", caught.exception.message)
 
 
 @unittest.skipUnless(BINARY, SKIP)
