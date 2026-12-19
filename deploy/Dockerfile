@@ -109,7 +109,13 @@ RUN uv sync --frozen --no-dev --only-group mcp --no-install-project --no-cache -
     && rm /usr/local/bin/uv
 COPY entry/ entry/
 COPY --from=entry-tools /tmp/entry/tools.json /tmp/entry/VERSION entry/
-RUN python -m compileall -q entry
+# The setup container runs this image too (deploy/setup.py, §4.2): this version's deploy code and compose.yaml, the
+# Docker CLI and its compose plugin. The release it installs (deploy/setup.py RELEASE) is added when the version is
+# released, since its images' digests are known only once they are built.
+COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY deploy/*.py deploy/compose.yaml deploy/
+RUN python -m compileall -q entry deploy
 ENV PATH="/opt/trade-entry/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 LABEL org.opencontainers.image.title="Trade entry"
 ENTRYPOINT ["python", "-m", "entry"]
