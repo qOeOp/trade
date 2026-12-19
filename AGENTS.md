@@ -24,7 +24,8 @@ Stop and ask, naming what is refused now and what the change allows, before:
   starting the `release` workflow for a new line is the authority for its cutover
   (`docs/plans/data-generation-in-release-20261123.zh.md`).
 - Weakening an existing refusal or audit check, or changing the user's two research targets
-  (maximum drawdown, minimum annual return). Fixing defects and adding guards need none.
+  (maximum drawdown, minimum annual return). Fixing defects and adding guards need none;
+  removing a false refusal of a case the check's own stated contract already allows is a defect fix.
 - Adding a stored field (see Code or Agent).
 - Docker Desktop, deployment services, host processes or host configuration.
 - Changing the project's fonts (PP Supply Mono and its fallbacks).
@@ -45,10 +46,11 @@ Stop and ask, naming what is refused now and what the change allows, before:
 Gates, thresholds, targets, progress statistics, stop rules and skill rules that steer research
 change only after a preregistered, paired experiment beats the current process: objective, cells,
 pass rule and smallest detectable improvement fixed before the run; any simulation calibrated to
-the ledger's history and containing the effect sought; no criterion lost, at least one strictly
-gained. An underpowered result is inconclusive: no change, issue stays open. A failed change is
-not made; record it on its issue and under `docs/plans/`. Trading methods inside a strategy are
-research content, not covered here. Method: `docs/plans/research-process-change-method-20261214.zh.md`.
+the ledger's history and containing the effect sought; the pass rule is the one stated in
+`docs/plans/research-process-change-method-20261214.zh.md`, the only place it is written. An
+underpowered result is inconclusive: no change, issue stays open. A failed change is not made;
+record it on its issue and under `docs/plans/`. Trading methods inside a strategy are research
+content, not covered here.
 
 ## Where things go
 
@@ -67,8 +69,9 @@ research content, not covered here. Method: `docs/plans/research-process-change-
 ## Nautilus and parity
 
 - Check Nautilus APIs against the version in `uv.lock` and `engine/`; probe uncertain behavior natively.
-- Behavior-preserving changes are accepted only by the paired native replays in `engine/README.md`;
-  green tests are not parity.
+- Behavior-preserving changes that can alter replay output are accepted only by the paired native
+  replays in `engine/README.md`; green tests are not parity. Code that only reads replay results is
+  accepted by probes over those results.
 
 ## Checks and PRs
 
@@ -78,7 +81,8 @@ research content, not covered here. Method: `docs/plans/research-process-change-
 - Wait on CI with one background watch, never polling loops.
 - Skill text is product code (`.agents/README.md`).
 - Issues and PRs in English, quoting the user's decisions verbatim; PRs follow the template and
-  report only checks actually run.
+  report only checks actually run. A PR that fixes only some items of an umbrella issue says
+  `Refs #n`, not `Fixes #n`.
 - Before a product-code PR, a fresh sub-agent given only base, branch and description runs
   product-doctor's change check; the body states the net growth it reports.
 - Every PR is based on `main`, never stacked. A merge is not a release (`deploy/remote/README.md`, "How a version
