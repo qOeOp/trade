@@ -118,7 +118,9 @@ COMMANDS = [
         "reader) and profiles; with --researchers, <researchers>/service.json holding only the port and the research "
         "ledger's writer and reader; with --setup, a first start that lacks or fails on the repository or the key waits on the IDE's page "
         "(a key is made in an empty key directory; a new ledger is published when that page or the configuration "
-        "names an empty repository); run publishes every 5 minutes when origin is behind; otherwise never publishes",
+        "names an empty repository; the page, or --research-origin=local, can instead keep a new ledger on this computer "
+        "only, with no repository or key); run publishes every 5 minutes when origin is behind, or, with no origin, "
+        "syncs the research ledger's backup when its head moved; otherwise never publishes",
         "action, running; start and status add pid, address, branch, ledger_commit (status gives running false "
         "when the ledger is not readable, and adds remote: where it is published, null when nowhere, and unpublished: "
         "whether that copy's last known head lacks a commit of the ledger's, behind_seconds: the age of the oldest "
@@ -136,7 +138,7 @@ COMMANDS = [
          option("--data-dir", type=Path, help="run: the Dolt data directory (a volume under compose)"),
          option("--backup-root", type=Path, help="run: the directory holding each database's backup"),
          option("--credentials", type=Path, help="run: a `dolt login` ~/.dolt holding the DoltHub key"),
-         option("--research-origin", help="run: on first start, the DoltHub repository the ledger is cloned from, or, when it is empty, published to; its main is the ledger in use, and each earlier line's ledger is kept as the branch of its name (v0.<minor>, from 1.0 v<major>)"),
+         option("--research-origin", help="run: on first start, the DoltHub repository the ledger is cloned from, or, when it is empty, published to; its main is the ledger in use, and each earlier line's ledger is kept as the branch of its name (v0.<minor>, from 1.0 v<major>); local: a new ledger on this computer only, with no remote and no DoltHub key"),
          option("--port", type=int, help=f"run: the port to listen on (default: {SERVICE_PORT})"),
          option("--readers", type=Path, help="run: a directory for the reader-only service.json of "
                 "containers that only read"),

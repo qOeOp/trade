@@ -20,6 +20,10 @@ profile directory without profiles (anything else is BOOTSTRAP_REFUSED and nothi
 - the profile and then service.json (no socket: a service compose runs) are written last, after a new ledger is on
   `main`: until then `check` fails, and every start that finds service.json finds a published ledger.
 
+With --research-origin=local (LOCAL) a writable service makes a new ledger with no remote and no DoltHub key: research
+stays on this computer, which the owner allows (docs/plans/product-distribution-20261208.zh.md §4.5, §12 row 12).
+Nothing is read or published, and every later round backs the ledger up locally instead (keep_backed_up).
+
 A bootstrap that fails or is stopped removes what it made (the directories were empty) and raises; one killed midway
 leaves files without service.json, so later starts are BOOTSTRAP_REFUSED (deploy/README.md, First start). With a
 service.json it checks before serving: every recorded database, the schema version of each profile's
@@ -46,7 +50,8 @@ While it serves, `run` publishes the ledger every PUBLISH_RETRY seconds when ori
 change the ledger only commit locally, so these rounds (and `ledger publish`) are what publishes, and the public copy
 lags the ledger by up to one round and a push. What is still behind shows on the IDE's page. In the same rounds it syncs
 the Paper database's backup when Paper's head moved (`ledger mirror` too): Paper's containers hold no administrator,
-and dolt_backup needs one.
+and dolt_backup needs one. A ledger with no remote has no public copy, so the same rounds sync its own backup
+(`<backup-root>/research/backup`, the one `ledger export` writes) when its head moved.
 """
 
 from __future__ import annotations
@@ -74,6 +79,7 @@ LISTEN = "0.0.0.0"  # inside its container; compose publishes the port on the ho
 LEDGER = "research"  # the profile and database name
 PAPER = "paper"  # the Paper database's profile and database name, on the same service
 PUBLISH_RETRY = 300  # seconds between checks that origin holds the ledger; the check reads locally, a push follows
+LOCAL = first_run.LOCAL  # --research-origin of a ledger kept on this computer only, with no DoltHub copy (yet)
 
 
 def _launch(binary: str, service_root: Path, log) -> subprocess.Popen:
@@ -139,9 +145,14 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
     _refuse_unless_empty(service_root, data_dir)
     if not origin:
         raise refuse("USAGE_ERROR", "a first start needs --research-origin, the DoltHub repository of this ledger "
-                                    "(TRADE_RESEARCH_ORIGIN in deploy/.env): an empty one starts a new ledger",
+                                    "(TRADE_RESEARCH_ORIGIN in deploy/.env; an empty one starts a new ledger), or "
+                                    f"{LOCAL} for a new ledger on this computer only",
+                     expected=f"https://doltremoteapi.dolthub.com/<owner>/<repository> or {LOCAL}")
+    local = origin == LOCAL
+    if local and kind is None:
+        raise refuse("USAGE_ERROR", f"--research-origin={LOCAL} makes a ledger to write; a mirror copies a remote",
                      expected="https://doltremoteapi.dolthub.com/<owner>/<repository>")
-    if kind is not None and (credentials is None or not (credentials / "config_global.json").is_file()):
+    if kind is not None and not local and (credentials is None or not (credentials / "config_global.json").is_file()):
         raise refuse("DOLTHUB_CREDENTIALS", f"no DoltHub key (a `dolt login` ~/.dolt) at {credentials}; the active "
                                             "ledger publishes every write", missing=("TRADE_DOLTHUB",))
     if kind == "active":
@@ -158,13 +169,15 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         os.chmod(service_root, 0o700)
         environment = server.dolt_env(service_root / "home")
         server.dolt_home(service_root / "home", {**server.QUIET, **server.IDENTITY})
-        if kind is not None:
-            assert credentials is not None  # checked before any directory was created
-            publish.install_key(service_root, credentials)
-        say(f"reading main of {origin}")
-        new, replacing = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say)
-        if new:
-            shutil.rmtree(data_dir / LEDGER)
+        if kind is not None and credentials is not None and (credentials / "config_global.json").is_file():
+            publish.install_key(service_root, credentials)  # checked before any directory was created, unless local
+        if local:
+            new, replacing = True, False
+        else:
+            say(f"reading main of {origin}")
+            new, replacing = _from_main(binary, data_dir / LEDGER, environment, origin, kind, say)
+            if new:
+                shutil.rmtree(data_dir / LEDGER)
         server.write_config(service_root, data_dir, LISTEN, port, auto_gc=True)
         config: dict = {"binary": binary, "port": port, "root_password": secrets.token_urlsafe(24), "databases": {},
                         "secured": False}
@@ -181,11 +194,12 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
         try:
             with conn.cursor() as cursor:
                 if new:
-                    say(f"{origin} is empty: making a new ledger")
+                    say("making a new ledger on this computer" if local else f"{origin} is empty: making a new ledger")
                     cursor.execute(f"CREATE DATABASE `{LEDGER}`")
                     cursor.execute(f"USE `{LEDGER}`")
                     db.ledger_schema(cursor)
-                    cursor.execute("CALL DOLT_REMOTE('add', %s, %s)", (server.REMOTE, origin))
+                    if not local:
+                        cursor.execute("CALL DOLT_REMOTE('add', %s, %s)", (server.REMOTE, origin))
                 try:
                     _check_database(cursor, LEDGER)
                 except pymysql.MySQLError as exc:
@@ -210,7 +224,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
             conn.close()
         made = db.LedgerProfile(name=LEDGER, database=LEDGER, service_root=service_root, kind=kind,
                                 backup_root=backup_root / LEDGER)
-        if new:
+        if new and not local:
             say(f"publishing the new ledger to {origin}" + (" in place of the earlier line's" if replacing else ""))
             # A key or repository that cannot take it stops here, with nothing lost.
             (publish.replace if replacing else publish.publish)(made, config)
@@ -448,36 +462,44 @@ def _publish_if_behind() -> None:
         first_run.log(f"publish retry failed: {type(exc).__name__}: {exc}")
 
 
-def _back_up_paper(synced: dict) -> None:
-    """Sync the Paper database's backup when its head moved since the last sync, so a stop or a seal has a copy
-    within PUBLISH_RETRY. `synced` keeps the head synced last. It never raises, as _publish_if_behind."""
+def _back_up(name: str, synced: dict, holds: str) -> None:
+    """Sync the backup of the database `name` when its head moved since the last sync, so a stop or a seal has a copy
+    within PUBLISH_RETRY. `synced` keeps the head synced last. A research ledger is backed up only while it has no
+    remote: one with a remote has its public copy. It never raises, as _publish_if_behind."""
     try:
-        profile = db.profiles().get(PAPER)
-        target = None if profile is None or profile.holds != "paper" else admin.backup_path(profile)
+        profile = db.profiles().get(name)
+        target = None if profile is None or profile.holds != holds else admin.backup_path(profile)
         if profile is None or target is None:
             return
+        if holds == "research":
+            if profile.kind is None:
+                return
+            with db.connect(profile, "reader") as branch:  # a commit's database lists no remotes (publish.state)
+                if publish.state(branch)["remote"] is not None:
+                    return
         with db.read_as_of(profile) as conn:
             head = db.head_commit(conn)
-        if synced.get(PAPER) == head:
+        if synced.get(name) == head:
             return
         if admin.backup_head(target) != head:
             head = admin.sync_backup(profile, target, head)
-            first_run.log(f"synced the Paper backup to {head}")
-        synced[PAPER] = head
+            first_run.log(f"synced the {name} backup to {head}")
+        synced[name] = head
     except Refusal as exc:
-        first_run.log(f"Paper backup refused: {exc}")
+        first_run.log(f"{name} backup refused: {exc}")
     except Exception as exc:
-        first_run.log(f"Paper backup failed: {type(exc).__name__}: {exc}")
+        first_run.log(f"{name} backup failed: {type(exc).__name__}: {exc}")
 
 
 def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
-    """Every PUBLISH_RETRY seconds until `stop`: publish the ledger when origin is behind (`publishing`), then the
-    Paper backup."""
+    """Every PUBLISH_RETRY seconds until `stop`: publish the ledger when origin is behind (`publishing`), or back it up
+    when it has no remote, then the Paper backup."""
     synced: dict = {}
     while not stop.wait(PUBLISH_RETRY):
         if publishing:
             _publish_if_behind()
-        _back_up_paper(synced)
+            _back_up(LEDGER, synced, "research")
+        _back_up(PAPER, synced, "paper")
 
 
 def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
@@ -520,7 +542,7 @@ def serve(action: str, process: subprocess.Popen, publishing: bool = True,
 
 
 def paper_backup_behind() -> int | None:
-    """Seconds since the oldest Paper commit later than the last sync of Paper's backup (_back_up_paper), 0 when there
+    """Seconds since the oldest Paper commit later than the last sync of Paper's backup (_back_up), 0 when there
     is none; None when it cannot be told. Read from the commits' dates and the time of the backup's manifest, which a
     sync writes last: reading the backup's own head starts a Dolt each time."""
     try:

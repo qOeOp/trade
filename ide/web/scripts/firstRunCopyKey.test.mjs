@@ -13,7 +13,7 @@ async function copyKey(copyText) {
     "ui/Typing": { Typing: () => null }, "ui/primitives": { External: () => null, Pressable: () => null },
     "ui/Field": { FormButton: function FormButton() { return null; }, TextField: () => null },
     "state/atom": { useAtom: () => null }, "state/paper": { paperService: {} }, "lib/transport": { signedOut: () => false, pageFetch() {} } } });
-  const setup = { state: "waiting", repository: "owner/ledger", public_key: "ssh-ed25519 AAAA key", step: null, refusal: null };
+  const setup = { state: "waiting", repository: "owner/ledger", local: false, public_key: "ssh-ed25519 AAAA key", step: null, refusal: null };
   const render = () => {
     const page = draw(FirstRun, { setup, onReady() {}, onOpen() {} });
     const key = walk(page).find((node) => node.type?.name === "CopyKey");

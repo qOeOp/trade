@@ -5,6 +5,8 @@ export type SetupRefusal = { code: string; message: string };
 export type Setup = {
   state: "waiting" | "running" | "done" | "blocked";
   repository: string | null;
+  /** The ledger is kept on this computer only, with no DoltHub repository (yet). */
+  local: boolean;
   public_key: string | null;
   step: string | null;
   refusal: SetupRefusal | null;
@@ -26,13 +28,14 @@ export async function readSetup(): Promise<Setup | "none" | "down"> {
   }
 }
 
-/** Starts the first start with `repository`; what the service answered, or why it refused. */
-export async function askSetup(repository: string): Promise<Setup | SetupRefusal> {
+/** Starts the first start with `repository`, or with no repository when it is `local`; what the service answered, or
+ *  why it refused. */
+export async function askSetup(repository: string | { local: true }): Promise<Setup | SetupRefusal> {
   const failed = (message: string) => ({ code: "SETUP_UNAVAILABLE", message });
   try {
     const response = await pageFetch(URL, {
       method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ repository }),
+      body: JSON.stringify(typeof repository === "string" ? { repository } : repository),
     });
     const body = await response.json() as Setup | SetupRefusal;
     return isSetup(body) || "code" in body ? body : failed(`${response.status}`);

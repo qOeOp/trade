@@ -16,7 +16,8 @@ Five services on one Docker engine:
   `ghcr.io/qoeop/trade-service`. Published on 127.0.0.1:13330, where the host's command line reaches it.
   On first start, with empty directories, it clones the ledger from a DoltHub repository, or, when that repository
   is empty, makes a new ledger and publishes it there (First start, below). Everything the ledger records, complete
-  strategy source included, is public in that repository, and its history cannot be withdrawn. Every start
+  strategy source included, is public in that repository, and its history cannot be withdrawn. It can instead keep a
+  new ledger on this computer only, published nowhere. Every start
   also writes a reader-only `service.json` (the port and the reader accounts, no root password or
   writer) into the `trade-ledger-readers` volume, for a container that only reads, Paper's accounts into the
   `trade-paper-controller` volume and the research ledger's writer and reader, for mcp alone, into the
@@ -67,7 +68,10 @@ which says what it does differently).
 
 `up -d` stays waiting on the ledger until its first start is done. The page at <http://127.0.0.1:8765/> asks for
 the two things it lacks: a DoltHub repository (an empty one starts a new ledger, one holding a ledger continues it) and
-a key on your DoltHub account. The ledger service makes that key in the empty `$D/dolthub` and shows its public half;
+a key on your DoltHub account. **Keep it on this computer** skips both: the ledger is new, has no remote and is never
+published, and the service backs it up every 5 minutes to `$D/dolt-backups/research/backup` instead, on this same
+disk (it survives a mistake, not a lost disk). `TRADE_RESEARCH_ORIGIN=local` in `.env` makes the same choice without
+the page. `deploy/update.py` does not update such a deployment yet. The ledger service makes that key in the empty `$D/dolthub` and shows its public half;
 the private half never leaves the service. Pressing **Set up public ledger** publishes a new ledger at once. `up -d`
 then finishes by itself. If you interrupted it, or it gave up after 6 hours, the services it had started keep waiting:
 finish on the page, then run `up -d` again to start paper.

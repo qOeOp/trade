@@ -82,7 +82,7 @@ import { loader, namespace } from "./load.mjs";
     context: createContext({}), sources: [], packages: [], stubs: { "lib/transport": { pageFetch: fetch } },
   });
 
-  const waiting = (repository = null) => ({ state: "waiting", repository, public_key: "k", step: null, refusal: null });
+  const waiting = (repository = null) => ({ state: "waiting", repository, local: false, public_key: "k", step: null, refusal: null });
 
   test("a repository nobody named is asked for; a named one goes on to the key", async () => {
     const { question } = await setupApi();
@@ -106,6 +106,14 @@ import { loader, namespace } from "./load.mjs";
     assert.equal(await readSetup(), "down");
     assert.equal(await readSetup(), "down");
     assert.equal((await readSetup()).state, "waiting");
+  });
+
+  test("keeping the ledger on this computer asks with no repository", async () => {
+    const sent = [];
+    const { askSetup } = await setupApi(async (_url, init) => { sent.push(JSON.parse(init.body)); return { status: 202, ok: true, json: async () => ({ ...waiting(), state: "running", local: true }) }; });
+    assert.equal((await askSetup({ local: true })).local, true);
+    await askSetup("o/r");
+    assert.deepEqual(sent, [{ local: true }, { repository: "o/r" }]);
   });
 
   test("a step reads as a sentence without the remote's host", async () => {

@@ -1,6 +1,7 @@
 """The public copy of a database on its `origin` remote (`ledger.publish`, `ledger.set_remote`).
 
-The research ledger is public: it is pushed to its DoltHub repository by the service administrator,
+A research ledger with an `origin` is public (one kept on this computer only has none until the user names one,
+ledger/service.py LOCAL): it is pushed to its DoltHub repository by the service administrator,
 in the compose ledger service's rounds (`ledger/service.py`) or by `ledger publish`; commands that change it only
 commit locally. The repository's `main` holds the ledger in use (docs/plans/main-is-the-ledger-in-use-20261123.zh.md):
 the local branch `main` is pushed as `main`, and only that branch is ever fetched (an explicit refspec, never the

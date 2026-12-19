@@ -134,6 +134,37 @@ class FirstStartTests(unittest.TestCase):
         self.assertEqual(list(profiles.home().glob("*.json")) if profiles.home().exists() else [], [])
         self.assertFalse((self.service_root / "service.json").exists())
 
+    def test_local_in_the_configuration_starts_at_once_with_no_remote_and_makes_no_key(self):
+        answers = {}
+
+        def page() -> None:
+            answers["done"] = self.until("done")
+
+        process = self.first_start(first_run.LOCAL, page)
+        self.assertIsNotNone(process)
+        self.assertEqual((answers["done"]["repository"], answers["done"]["local"]), (None, True))
+        self.assertEqual(list(self.credentials.iterdir()), [], "a ledger kept here makes no DoltHub key")
+        profile = db.load_profile("research")
+        self.assertEqual(profile.kind, "active")
+        self.assertIsNone(publish.where(profile)["remote"])
+
+    def test_the_page_can_keep_the_ledger_on_this_computer(self):
+        answers = {}
+
+        def page() -> None:
+            answers["waiting"] = self.until("waiting")
+            answers["bad"] = self.call("POST", {"local": "yes"})
+            answers["asked"] = self.call("POST", {"local": True})
+            answers["done"] = self.until("done")
+
+        process = self.first_start(None, page)
+        self.assertIsNotNone(process)
+        self.assertFalse(answers["waiting"]["local"])
+        self.assertEqual(answers["bad"][0], 400)
+        self.assertEqual(answers["asked"][0], 202)
+        self.assertTrue(answers["done"]["local"])
+        self.assertIsNone(publish.where(db.load_profile("research"))["remote"])
+
     def test_an_empty_copy_in_the_configuration_starts_at_once_and_the_page_learns_it_is_done(self):
         answers = {}
 

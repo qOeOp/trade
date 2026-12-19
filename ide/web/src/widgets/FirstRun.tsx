@@ -34,9 +34,10 @@ function Asked({ text, seen, onTyped, children }: { text: string; seen: boolean;
   );
 }
 
-function Answers({ repository, keyAdded, onChange }: { repository: string | null; keyAdded: boolean; onChange?: () => void }) {
-  if (!repository && !keyAdded) return null;
+function Answers({ repository, keyAdded, local = false, onChange }: { repository: string | null; keyAdded: boolean; local?: boolean; onChange?: () => void }) {
+  if (!repository && !keyAdded && !local) return null;
   const row = "grid grid-cols-[96px_minmax(0,1fr)_auto] items-baseline gap-2";
+  if (local) return <dl className="mb-6 grid gap-1"><div className={row}><dt className="text-fg-faint">Ledger</dt><dd className="text-fg">on this computer only</dd><span /></div></dl>;
   return (
     <dl className="mb-6 grid gap-1">
       {repository && (
@@ -62,13 +63,13 @@ function CopyKey({ text }: { text: string }) {
 }
 
 /** The ledger is up. Compose starts paper on its own unless `up -d` was interrupted, so only a lasting absence is news. */
-function Ready({ repository, onOpen }: { repository: string | null; onOpen: () => void }) {
+function Ready({ repository, local, onOpen }: { repository: string | null; local: boolean; onOpen: () => void }) {
   const paper = useAtom(paperService);
   const [waited, setWaited] = useState(false);
   useEffect(() => { const timer = window.setTimeout(() => setWaited(true), PAPER_GRACE_MS); return () => window.clearTimeout(timer); }, []);
   return (
     <>
-      <Answers repository={repository} keyAdded />
+      <Answers repository={repository} keyAdded={!local} local={local} />
       <Asked key="ready" text="Your ledger is ready." seen={false}>
         {waited && paper === "offline" && (
           <div role="alert" className="border-l-2 border-fail pl-2">Paper trading is not running. Run <code className="font-mono">{UP}</code> again.</div>
@@ -106,13 +107,14 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
   useEffect(() => { if (setup.state === "done") onReady(); }, [setup.state, onReady]);
 
   const refusal = local ?? setup.refusal;
-  const start = async (value: string) => {
+  const start = async (value: string | null) => {
     setLocal(null);
     setChanging(false);
     setChosen(null);
-    setPressed(true);
-    setSetup({ ...setup, state: "running", repository: value.trim() || setup.repository, step: null, refusal: null });
-    const answer = await askSetup(value);
+    setPressed(value !== null);
+    setSetup({ ...setup, state: "running", repository: value === null ? null : value.trim() || setup.repository,
+      local: value === null, step: null, refusal: null });
+    const answer = await askSetup(value ?? { local: true });
     if ("state" in answer) setSetup(answer);
     else { setSetup({ ...setup, refusal: null }); setLocal(answer); }
   };
@@ -123,7 +125,7 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
   );
   const shown = chosen ?? setup.repository;
 
-  if (setup.state === "done") return page(<Ready repository={setup.repository} onOpen={onOpen} />);
+  if (setup.state === "done") return page(<Ready repository={setup.repository} local={setup.local} onOpen={onOpen} />);
   if (setup.state === "blocked") return page(
     <Asked key="blocked" text="The ledger cannot start here." seen={false}>
       {setup.refusal && <Failure refusal={setup.refusal} />}
@@ -132,7 +134,7 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
   );
   if (setup.state === "running") return page(
     <>
-      <Answers repository={setup.repository} keyAdded={pressed} />
+      <Answers repository={setup.repository} keyAdded={pressed} local={setup.local} />
       <Typing text={stepLine(setup.step)} busy className="text-value text-fg-muted" />
       {silent && <p className="mt-3 text-fg-muted">The ledger service is not answering. This page keeps asking; <code className="font-mono">docker compose -f deploy/compose.yaml logs ledger</code> says why.</p>}
     </>,
@@ -159,6 +161,8 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
             <p className="text-fg-muted">An empty repository starts a new ledger; one that already holds a ledger continues it. <External href="https://www.dolthub.com/profile/new-repository">Create a repository on DoltHub</External></p>
             <div><FormButton primary type="submit" disabled={!namesRepository(repository)}>{again ? "Set up public ledger" : "Continue"}</FormButton></div>
           </form>
+          <p className="text-fg-muted">Or keep the ledger on this computer only, with no DoltHub repository. Your research is not published, and you can connect DoltHub later.</p>
+          <div><FormButton onClick={() => void start(null)}>Keep it on this computer</FormButton></div>
         </Asked>
       </>,
     );
