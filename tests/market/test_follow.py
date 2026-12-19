@@ -72,12 +72,27 @@ class MonthTests(unittest.TestCase):
 
 class KlineDueTests(unittest.TestCase):
     def test_an_interval_is_due_until_its_latest_kline_closes_at_the_minutes_end(self):
-        hour, end = 3_600_000, day_ms(FEB)
+        hour, low, end = 3_600_000, day_ms(JAN), day_ms(FEB)
         held = {"BTCUSDT": {"1h": end - hour, "1d": end - 2 * 86_400_000}, "ETHUSDT": {"1h": end - 2 * hour}}
-        self.assertEqual(follow.kline_due(held, ["BTCUSDT", "ETHUSDT", "SOLUSDT"], ["1h", "1d"], end, {}),
+        contracts = {"BTCUSDT": end, "ETHUSDT": end, "SOLUSDT": end}
+        self.assertEqual(follow.kline_due(held, contracts, ["1h", "1d"], low, end, {}),
                          {"BTCUSDT": ["1d"], "ETHUSDT": ["1h", "1d"], "SOLUSDT": ["1h", "1d"]})
-        # A contract imported at this end already (its minutes stop earlier) is not asked again.
-        self.assertEqual(follow.kline_due(held, ["ETHUSDT"], ["1h"], end, {"ETHUSDT": end}), {})
+        # A contract imported at this end already is not asked again.
+        self.assertEqual(follow.kline_due(held, {"ETHUSDT": end}, ["1h"], low, end, {"ETHUSDT": end}), {})
+
+    def test_a_contract_whose_minutes_stop_early_is_not_due_again_after_a_restart(self):
+        """A contract delisted mid-month holds its klines through its last minute, and a month whose bars hold six
+        hours has no whole day yet: neither is due again with no memory (#5540: 27 such months imported again at each
+        restart)."""
+        hour, day, low, end = 3_600_000, 86_400_000, day_ms(JAN), day_ms(FEB)
+        delisted = low + 10 * day + 5 * hour + 60_000  # its last minute opens at 05:00 on the 11th
+        held = {"OLDUSDT": {"1h": low + 10 * day + 4 * hour, "1d": low + 9 * day}}
+        contracts = {"OLDUSDT": delisted, "NEWUSDT": end}
+        self.assertEqual(follow.kline_due(held, contracts, ["1h", "1d"], low, end, {}),
+                         {"NEWUSDT": ["1h", "1d"]})
+        early = {"NEWUSDT": {"1h": low + 5 * hour}}
+        self.assertEqual(follow.kline_due(early, {"NEWUSDT": low + 6 * hour}, ["1h", "1d"], low, low + 6 * hour, {}),
+                         {})
 
     def test_a_conflict_of_one_interval_skips_that_interval_and_keeps_the_others(self):
         """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
@@ -90,7 +105,7 @@ class KlineDueTests(unittest.TestCase):
             return {"per_symbol": {"BTCUSDT": {"intervals": {interval: {"rows": 1} for interval in intervals}}}}
         memory, kinds = follow.Memory(), {}
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
-                patch.object(follow.klines, "bar_contracts", return_value=["BTCUSDT"]), \
+                patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
                 patch.object(follow.klines, "import_month", side_effect=import_month):
             follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
             self.assertEqual((len(calls), calls[1:]), (10, [[interval] for interval in klines.PREPARED]))
@@ -108,7 +123,7 @@ class KlineDueTests(unittest.TestCase):
             raise refusal("BARS_NOT_HELD")
         memory = follow.Memory()
         with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
-                patch.object(follow.klines, "bar_contracts", return_value=["BTCUSDT"]), \
+                patch.object(follow.klines, "bar_contracts", return_value={"BTCUSDT": day_ms(FEB)}), \
                 patch.object(follow.klines, "import_month", side_effect=import_month):
             for _ in range(2):
                 follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, {})

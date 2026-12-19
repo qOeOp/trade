@@ -75,14 +75,19 @@ def _latest(batch: pa.RecordBatch) -> tuple[list[str], list[int]]:
     return grouped.column("interval").to_pylist(), grouped.column("ts_open_max").to_pylist()
 
 
-def bar_contracts(market: files.Market, month: date) -> list[str]:
-    """The contracts holding LAST minutes in `month`."""
+def bar_contracts(market: files.Market, month: date) -> dict[str, int]:
+    """The contracts holding LAST minutes in `month`, each with the end of its last stored minute there."""
     low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
-    found: set[str] = set()
+    found: dict[str, int] = {}
     for entry in files.entries(market, "bar", None, low, high):
-        for batch in files.file_batches(files.file_source(market, entry), files.BAR, columns=["symbol", "price_type"]):
-            found.update(batch.filter(pc.equal(batch.column("price_type"), "LAST")).column("symbol").unique().to_pylist())
-    return sorted(found)
+        for batch in files.file_batches(files.file_source(market, entry), files.BAR,
+                                        columns=["symbol", "price_type", "ts_open"]):
+            last = pa.table(batch.filter(pc.equal(batch.column("price_type"), "LAST"))).group_by("symbol").aggregate(
+                [("ts_open", "max")])
+            for symbol, opened in zip(last.column("symbol").to_pylist(), last.column("ts_open_max").to_pylist(),
+                                      strict=True):
+                found[symbol] = max(found.get(symbol, 0), int(opened) + MINUTE)
+    return dict(sorted(found.items()))
 
 
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
