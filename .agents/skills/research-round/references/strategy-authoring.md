@@ -175,11 +175,15 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
-  target or partial exit as its own reduce-only order. When the stop holds less than its position
-  (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
+  target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
+  `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
+  grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
+  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. When the stop
+  holds less than its position (check on its `OrderAccepted` and on later fills), replace it at most
+  once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in
-  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`); Binance resizes nothing. Under
+  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`). Under
   `bars`, market orders sent at one timestamp share the bar's close level (a quarter of its volume):
   one finding it all taken is REJECTED, which fails the run, where Binance would fill it. Close and
   reverse with one order for the net quantity, or send the second order on the next bar. To move or
@@ -265,6 +269,11 @@ with what it subtracts or bounds in the code, and each input with the event it i
 the code does not carry out is fixed in the code or the line before publishing.
 
 A draft can be tried before publishing with `replay explore`.
+Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
+denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
+past defects: `uv run --frozen python .agents/skills/research-round/assets/scenarios.py FILE --class
+ENTRY` (no real data; minutes). A case it reports `caught` is a defect at the locators its report gives:
+fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the

@@ -557,7 +557,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             except Failure as exc:
                 self.refuse(exc)
             except Refusal as exc:
-                self.refuse(Failure.refused(exc.as_dict() | {"next_actions": list(exc.next_actions)}))
+                self.refuse(Failure.refused(exc.as_dict()))
 
         def do_POST(self) -> None:
             if not self.admitted():
@@ -589,7 +589,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             except Failure as exc:
                 self.refuse(exc)
             except Refusal as exc:
-                self.refuse(Failure.refused(exc.as_dict() | {"next_actions": list(exc.next_actions)}))
+                self.refuse(Failure.refused(exc.as_dict()))
 
         def send_event(self, kind: str, value) -> None:
             self.wfile.write(f"event: {kind}\ndata: {json.dumps(value, default=str)}\n\n".encode())

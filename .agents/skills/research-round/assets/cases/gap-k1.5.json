@@ -1,0 +1,5 @@
+{"id": "gap-k1.5", "origin": "#5475",
+ "defect": "A STOP_LIMIT stop whose trigger and limit one minute's move passes stays open and unfilled, and the source leaves its position without protection.",
+ "generator": "gap", "params": {"k": 1.5}, "anchor": "the first position held with a working stop from an hour before a minute to 31 minutes after it; that minute moves the close k stop distances against it",
+ "counted": ["UNPROTECTED_POSITION", "INTEGRITY_REPORTED_FAILED", "DENIED_REJECTED_COUNT_MISMATCH"],
+ "applies_if": ["stops"], "retired": null}

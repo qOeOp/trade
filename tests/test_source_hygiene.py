@@ -158,16 +158,17 @@ class SourceHygieneTests(unittest.TestCase):
         dev = {requirement(spec) for spec in groups["dev"] if isinstance(spec, str)}
         dev |= {requirement(spec) for include in groups["dev"] if isinstance(include, dict)
                 for spec in groups[include["include-group"]]}
-        # The MCP service's own group, installed only in the service image (deploy/Dockerfile): its packages and
-        # theirs, from uv.lock, so mcp_service may import starlette or anyio without naming each.
+        # The MCP group, installed only in the service and entry images (deploy/Dockerfile): its packages and
+        # theirs, from uv.lock, so mcp_service and entry may import starlette or anyio without naming each.
         service = lock_closure({requirement(spec) for spec in groups["mcp"]})
         imports = third_party_imports()
-        product = {*RANK, *ISOLATED} - {"mcp_service"}
+        servers = {"mcp_service", "entry"}
+        product = {*RANK, *ISOLATED} - servers
         self.assertEqual(sorted(dist for dist, where in imports.items() if where & product and dist not in runtime),
                          [], "product packages import these: declare them in [project].dependencies")
         self.assertEqual(sorted(dist for dist, where in imports.items()
-                                if "mcp_service" in where and dist not in runtime | service),
-                         [], "mcp_service imports these: declare them in the mcp dependency group")
+                                if where & servers and dist not in runtime | service),
+                         [], "mcp_service and entry import these: declare them in the mcp dependency group")
         self.assertEqual(sorted(dist for dist in imports if dist not in runtime | dev | service), [],
                          "declare these in the dev dependency group")
         self.assertEqual(sorted(dist for dist, where in imports.items() if "deploy" in where), [],

@@ -1,0 +1,125 @@
+"""Sources for research-round's scenario runner (assets/scenarios.py): one that handles every case's defect and, per
+case, a reproducer that is that source with the one handling the case exercises taken out.
+
+The handling source enters long on every contract at its 30th one-minute bar with a marketable limit, then on its
+position's opening sends a reduce-only target 20% above (first, so a timestamp's first order is not the stop) and a
+reduce-only STOP_LIMIT 2% below the average open, its limit 0.5% below the trigger. It holds to the end. It closes a
+stop the price ran past with research-round's passed_stop.py and sends a denied stop again on the next bar."""
+
+from pathlib import Path
+
+TEMPLATE = Path(__file__).resolve().parents[2] / ".agents/skills/research-round/templates/passed_stop.py"
+
+BODY = '''
+from nautilus_trader.trading import Strategy
+
+
+class Holder(PassedStop, Strategy):
+    def __init__(self, instrument_id, bar_type, **kwargs):
+        super().__init__()
+        self.instrument_id = instrument_id
+        self.bar_type = bar_type
+        self.bars = 0
+        self.denied = False
+
+    def on_start(self):
+        self.subscribe_bars(self.bar_type)
+
+    def on_bar(self, bar):
+        self.bars += 1
+        if self.close_passed_stops(bar):  # PASSED
+            return  # PASSED
+        if self.denied:  # DENIED
+            self.denied = False  # DENIED
+            for position in self.cache.positions_open(instrument_id=self.instrument_id, strategy_id=self.strategy_id):  # DENIED
+                if not self.stops(position):  # DENIED
+                    self.stop(position)  # DENIED
+        if self.bars == 30:
+            instrument = self.cache.instrument(self.instrument_id)
+            close = bar.close.as_decimal()
+            self.submit_order(self.order_factory.limit(
+                self.instrument_id, OrderSide.BUY, instrument.make_qty(Decimal(10000) / close),
+                instrument.make_price(close * Decimal("1.002")), tags=["plan:" + str(self.instrument_id)]))
+
+    def stops(self, position):
+        return [order for order in self.position_orders(position.id)
+                if order.order_type == OrderType.STOP_LIMIT and order.is_open and not order.is_pending_cancel]
+
+    def stop(self, position):
+        instrument = self.cache.instrument(self.instrument_id)
+        trigger = Decimal(str(position.avg_px_open)) * Decimal("0.98")
+        self.submit_order(self.order_factory.stop_limit(
+            self.instrument_id, OrderSide.SELL, position.quantity, price=instrument.make_price(trigger * Decimal("0.995")),
+            trigger_price=instrument.make_price(trigger), reduce_only=True, tags=self.tags("exit:stop")),
+            position_id=position.id)
+
+    def tags(self, exit):
+        return ["plan:" + str(self.instrument_id), exit]
+
+    def on_position_opened(self, event):
+        position = self.cache.position(event.position_id)
+        instrument = self.cache.instrument(self.instrument_id)
+        self.submit_order(self.order_factory.limit(
+            self.instrument_id, OrderSide.SELL, position.quantity,
+            instrument.make_price(Decimal(str(position.avg_px_open)) * Decimal("1.2")), reduce_only=True,
+            tags=self.tags("exit:target")), position_id=position.id)
+        self.stop(position)
+
+    def on_order_canceled(self, event):
+        if self.passed_stop_ended(event):  # PASSED
+            return  # PASSED
+        order = self.cache.order(event.client_order_id)
+        position = self.cache.position_for_order(event.client_order_id)
+        if order.order_type == OrderType.STOP_LIMIT and position is not None and position.is_open and not self.stops(position):
+            self.stop(position)  # a stop cancelled for no other reason is sent again
+
+    def on_order_expired(self, event):
+        self.passed_stop_ended(event)  # PASSED
+        return
+
+    def on_order_denied(self, event):
+        order = self.cache.order(event.client_order_id)
+        if order.is_reduce_only:  # DENIED
+            self.denied = True  # DENIED
+
+    def on_position_closed(self, event):
+        for order in self.position_orders(event.position_id):
+            if order.is_open and not order.is_pending_cancel:
+                self.cancel_order(order.client_order_id)
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected=False):
+        return []
+'''
+
+# A reproducer is the handling source without the lines one marker tags (the case it fails), or with one changed.
+SIMULTANEOUS = ("        if self.close_passed_stops(bar):  # PASSED\n            return  # PASSED\n",
+                "        if Holder.closing != bar.ts_event and self.close_passed_stops(bar):\n"
+                "            Holder.closing = bar.ts_event  # one instance closes a minute\n            return\n")
+
+
+def handling() -> str:
+    return TEMPLATE.read_text(encoding="utf-8") + BODY
+
+
+def without(marker: str) -> str:
+    """The handling source without the lines tagged `# MARKER`."""
+    kept = [line for line in handling().splitlines(keepends=True) if not line.rstrip().endswith(f"# {marker}")]
+    return "".join(kept)
+
+
+def reproducer(case: str) -> str:
+    """The source each case catches: gap-k* without passed_stop.py's calls, denied without the resend, simultaneous
+    with passed stops closed by one instance a minute."""
+    if case.startswith("gap-"):
+        return without("PASSED")
+    if case == "denied":
+        return without("DENIED")
+    if case == "simultaneous":
+        source = handling().replace("class Holder(PassedStop, Strategy):\n",
+                                    "class Holder(PassedStop, Strategy):\n    closing = None\n\n")
+        assert source.count(SIMULTANEOUS[0]) == 1
+        return source.replace(*SIMULTANEOUS)
+    raise ValueError(case)

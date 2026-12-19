@@ -76,8 +76,8 @@ class RegistryTests(unittest.TestCase):
 
     def test_a_description_states_the_contract_once(self) -> None:
         for tool in registry().values():
-            for label in ("reads", "writes", "returns", "refuses"):  # cli.main._contract's lines
-                self.assertEqual(len(re.findall(rf"(?m)^{label}[: ]", tool.description)), 1, (tool.name, label))
+            for label, count in (("reads", 0), ("writes", 1), ("returns", 1), ("refuses", 1)):  # cli.main._contract
+                self.assertEqual(len(re.findall(rf"(?m)^{label}[: ]", tool.description)), count, (tool.name, label))
 
     def test_an_unknown_command_in_the_list_is_refused_at_start(self) -> None:
         with patch.object(tools, "READ_ONLY", (*tools.READ_ONLY, ("line", "nonexistent"))):

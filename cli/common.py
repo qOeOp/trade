@@ -46,11 +46,6 @@ def _print(stream, value) -> None:
     stream.flush()
 
 
-def refusal_json(exc: Refusal) -> dict:
-    """The printed form of a refusal: its fields and its catalogue repair commands."""
-    return {**exc.as_dict(), "next_actions": list(exc.next_actions)}
-
-
 # Small argument helpers
 
 def _regular_file(path: str, code: str = "SOURCE_UNREADABLE") -> bytes:
@@ -131,13 +126,14 @@ Option = Callable[[Any], object]  # a parser or a mutually exclusive group
 
 @dataclass(frozen=True)
 class Command:
-    """One command, declared once: its noun and verb, help line, --help contract (what it reads, writes and
-    returns, its main refusals), options, handler (args -> result, or (result, exit code)) and notes for its
-    --help; a `runner` command takes runner arguments after `--` (args.runner_argv)."""
+    """One command, declared once: its noun and verb, help line, --help contract (what it writes and what it
+    returns; how it refuses is the same for every command, cli.main.REFUSES), options, handler (args -> result,
+    or (result, exit code)) and notes for its --help (prerequisites not about one option, behavior); a `runner`
+    command takes runner arguments after `--` (args.runner_argv)."""
     noun: str
     verb: str
     help: str
-    contract: tuple[str, str, str, str]
+    contract: tuple[str, str]
     options: tuple[Option, ...]
     run: Callable[[argparse.Namespace], dict | tuple[dict, int]]
     epilog: str | None = None
@@ -145,7 +141,7 @@ class Command:
 
 
 def command(run: Callable[[argparse.Namespace], dict | tuple[dict, int]], noun: str, verb: str, help: str,
-            contract: tuple[str, str, str, str], *options: Option, epilog: str | None = None,
+            contract: tuple[str, str], *options: Option, epilog: str | None = None,
             runner: bool = False) -> Command:
     """One row of a group's COMMANDS table (the --help order): `run` handles `noun verb`."""
     return Command(noun, verb, help, contract, options, run, epilog, runner)
@@ -169,7 +165,9 @@ LEDGER = option("--ledger", help="ledger profile file or name (default: the acti
 PAPER = option("--ledger", help="Paper database profile file or name (default: the one Paper database profile)")
 MARKET = option("--market", help="market profile file or name (default: the active market profile in the profile "
                                  "directory)")
-AT = option("--at", help="ledger commit or branch (default: the head)")
+# db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179): said once, here.
+AT = option("--at", help="ledger commit or branch (default: the head); refused INVALID_REF when malformed, "
+                         "UNKNOWN_REF when not found")
 OUTPUT = option("--output", required=True, help="new directory under the temporary root")
 OP_ID = option("--op-id", help="operation ID; the same ID and content again is a replay (default: derived from the "
                                "content)")
