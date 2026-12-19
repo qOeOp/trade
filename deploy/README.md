@@ -291,7 +291,9 @@ authority for that rewrite. When another workstation already put the line's ledg
 The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above.
 A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
 and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
-line's ledger; only its market data (`market`, `market-retired`) goes. The
+line's ledger; only its market data (`market`, `market-retired`) goes. That holds for good: once a local ledger has
+started a new line (`$TRADE_DATA/deploy/archives-kept`), a repository connected later publishes only the ledger then
+in use, so later new lines keep every archive's ledgers too. The
 market directory stays, unless its members were recorded under another universe rule than the version's (a rule is
 raised only with a new line) or the version's line is the one whose import stores held months differently
 (`market/files.py` `REBUILT_LINE`, v0.7; a deployment that skips that line keeps its market): then its contents but the lock go into the same archive, as `market`, and market import
