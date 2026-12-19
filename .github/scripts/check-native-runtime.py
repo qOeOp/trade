@@ -332,6 +332,10 @@ def main() -> None:
         check_node_services(Path("/opt/trade"), Path("/tmp"))
         print(f"Native {args.arch} IDE page, Node and its two services loaded")
         return
+    if args.kind == "service":
+        # The product images mark their code (runtime/pairing.py); the suites stand in a checkout's registration world
+        # (tests/registration/world.py), so they run as a checkout does. tests/runtime/test_pairing.py covers the mark.
+        assert os.environ.pop("TRADE_CODE", None) == "image", "the service image does not mark its code"
     with service_test_imports(Path("/validation")) if args.kind == "service" else nullcontext():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
     assert result.wasSuccessful(), "native image checks failed"

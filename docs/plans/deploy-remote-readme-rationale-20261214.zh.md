@@ -90,7 +90,7 @@ tick. Any
 other failure fails the tick before the journal, as a pull does. Nobody moves the host by hand: the owner starting the
 `release` workflow for that version is the authority for its new ledger
 ([design](../../docs/plans/data-generation-in-release-20261123.zh.md)). A workstation makes and publishes the new
-line's ledger when its own update reaches the version ([Updating](../README.md#updating)).
+line's ledger when its own update reaches the version ([Updating](../../deploy/README.md#updating)).
 ````
 
 ## 5. - main of the repository holds a ledger of that version's …

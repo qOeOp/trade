@@ -121,6 +121,11 @@ def require_current(root: Path) -> None:
     product's code is a tracked change, though an untracked module could still shadow a tracked one. No
     network: the checkout fetches first."""
 
+    from runtime import pairing
+    if pairing.in_image():  # the code is the image (runtime.pairing): no checkout to compare, only its pair
+        pairing.paired()
+        return
+
     def stale(why: str):
         return refuse("STALE_CHECKOUT", why, missing=(str(root),), expected="HEAD = origin/main, no uncommitted change to a tracked file")
     head = _git(root, "rev-parse", "HEAD")

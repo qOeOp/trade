@@ -51,8 +51,8 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
 
 
 def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, image: str | None = None) -> dict:
-    """Replay a sealed run by its identity into `output` on `image` (default: the newest image it reached); refuse
-    unless the results match."""
+    """Replay a sealed run by its identity into `output` on `image` (default: the newest image it reached; in the
+    service image its own); refuse unless the results match."""
     output = paths.temporary_path(output)
     with db.connect(ledger, "writer") as conn:
         original = reproduction.trial_record(conn, trial_id)
@@ -75,8 +75,13 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
     recorded, runner_argv, flags = stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
                                                       trial["trade_end"])
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
-    identity = registration_seams.current.resolve_runtime(image or (reached[-1]["image_ref"] if reached
-                                                                    else trial["image_ref"]))
+    from runtime import pairing
+    if pairing.in_image():
+        pairing.paired()  # no research from an image whose build paired none (RUNTIME_UNPAIRED), own image or not
+    # In the image a reproduction runs on the pair or on the run's own image; by default the run's own, never a
+    # pair an earlier release reached it on.
+    default = trial["image_ref"] if pairing.in_image() or not reached else reached[-1]["image_ref"]
+    identity = registration_seams.current.resolve_runtime(image or default)
     same_image = identity["image_digest"] == trial["image_digest"]
     if not same_image and original is not None and original["purpose"] == "precheck":
         raise refuse("REPRODUCTION_IMAGE_DIFFERS", f"precheck {trial_id} reproduces only on its own image",

@@ -175,11 +175,15 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
-  target or partial exit as its own reduce-only order. When the stop holds less than its position
-  (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
+  target or partial exit as its own reduce-only order. A stop holds what Binance holds of it, its
+  `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
+  grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
+  `leaves_qty` then show, so a check reading them replaces nothing there that Live must. When the stop
+  holds less than its position (check on its `OrderAccepted` and on later fills), replace it at most
+  once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in
-  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`); Binance resizes nothing. Under
+  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`). Under
   `bars`, market orders sent at one timestamp share the bar's close level (a quarter of its volume):
   one finding it all taken is REJECTED, which fails the run, where Binance would fill it. Close and
   reverse with one order for the net quantity, or send the second order on the next bar. To move or

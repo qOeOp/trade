@@ -22,11 +22,13 @@ from shared.refusals import refuse
 
 
 # Runtime (runtime.resolve, runtime.inspect_runtime, runtime.declared_warmup, runtime.require_ci_build,
-# runtime.require_main_build)
+# runtime.require_main_build); in a product image the paired runtime stands for CI's and main's (runtime.pairing)
 
 
 def _resolve_runtime(reference: str | None) -> dict:
-    from runtime import image
+    from runtime import image, pairing
+    if reference is None and pairing.in_image():  # the image's default is its paired runtime, not the main tag
+        reference = pairing.paired()
     return image.resolve(reference)
 
 
@@ -56,12 +58,16 @@ def _build_identity(identity: dict) -> dict:
 
 
 def _require_ci_build(identity: dict, inspection: dict) -> str:
-    from runtime import image
+    from runtime import image, pairing
+    if pairing.in_image():
+        return pairing.require_paired(_build_identity(identity))
     return image.require_ci_build(_build_identity(identity), inspection)
 
 
 def _require_main_build(identity: dict, inspection: dict) -> str:
-    from runtime import image
+    from runtime import image, pairing
+    if pairing.in_image():
+        return pairing.require_paired(_build_identity(identity))
     return image.require_main_build(_build_identity(identity), inspection)
 
 
@@ -126,11 +132,9 @@ class Market:
         try:
             return universe.membership_path(self._open(), market_day, window_end)
         except Refusal as exc:
-            code = "UNIVERSE_EMPTY" if exc.code == "UNIVERSE_EMPTY_AT_DAY" else (
-                "MARKET_DAY_UNRESOLVED" if exc.code == "MARKET_DAY_UNRESOLVED" else None)
-            if code is None:
+            if exc.code != "UNIVERSE_EMPTY_AT_DAY":
                 raise
-            raise refuse(code, exc.message, missing=exc.missing) from exc
+            raise refuse("UNIVERSE_EMPTY", exc.message, missing=exc.missing) from exc
 
     def export_catalogs(self, market_day: str, symbols: list[str], start_ns: int, end_ns: int, episodes, lifecycle_files,
                         fresh: bool, *, include_quotes: bool = True, include_trades: bool = False,
