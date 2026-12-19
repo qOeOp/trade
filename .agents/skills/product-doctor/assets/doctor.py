@@ -1325,6 +1325,10 @@ def report(args: argparse.Namespace) -> None:
           "seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
+    trees = Counter(row["tree"] for row in found if row.get("tree"))
+    print("Trees: " + (", ".join(f"{name[:9]} {count} rows" for name, count in trees.items()) or "none")
+          + (": more than one, so a reading may differ from another by a change between them" if len(trees) > 1 else "")
+          + ".\n")
     for row in (row for row in found if row["kind"] == "mutate"):
         survivors = "".join(f"; survived line {one['line']}, {one['change']}" for one in row["mutants"]
                             if one["state"] == "survived")
@@ -1592,8 +1596,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     add("sandbox-down", sandbox_down, "remove the sandbox: its Paper containers and networks (by its database's "
                                       "label alone), its ledger services, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
-    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
+    for parsed in (zero, lean):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
+    for parsed in (declared, final, ran, one, two, three, lines, four, five, up):
+        parsed.add_argument("--tree", metavar="REV", help="product tree (default: the one DIR's first row names, else "
+                                                          "origin/main)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
     if given[:1] == ["run"] and "--" in given:
@@ -1610,6 +1617,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):
         raise SystemExit(f"{args.directory} is not under the temporary root")
+    # One audit judges one tree: origin/main moving under it would split its claims and refutations.
+    args.tree = args.tree or next((row["tree"] for row in rows(args.directory) if row.get("tree")), "origin/main")
     args.function(args)
 
 

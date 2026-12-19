@@ -122,8 +122,13 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(row["verdict"], "broken")
 
     def test_a_probe_reads_the_named_tree_and_no_other(self):
-        self.commit({"shop/price.py": "def total(n): return 7\n"})
         text = "from shop import price\ndef probe(): return price.total(2), 4\n"
+        self.assertEqual(self.probed(text)["tree"], self.fixed)
+        later = self.commit({"shop/price.py": "def total(n): return 7\n"})  # origin/main moves during the audit
+        self.assertEqual(self.probed(text)["tree"], self.fixed)  # which the audit's first row pinned
+        self.assertIn(f"Trees: {self.fixed[:9]} 2 rows.", self.call("report"))
+        self.assertEqual(self.probed(text, "--tree", later)["main"]["observed"], "7")
+        self.assertIn("more than one", self.call("report"))
         self.assertEqual(self.probed(text, "--tree", self.broken)["main"]["observed"], "2")
         head = "import subprocess\ndef probe(): return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True), ''\n"
         self.assertIn(self.broken, self.probed(head, "--tree", self.broken)["main"]["observed"])  # a checkout, for git
@@ -444,7 +449,7 @@ class DoctorTests(unittest.TestCase):
         for item, subjects in doctor.items().items():
             for subject in ["shop:x"] if subjects == ["any"] else [f"shop+tests:{scenario}" for scenario in subjects]:
                 doctor.keep(self.evidence, {"kind": "run", "item": item, "subject": subject, "command": ["true"],
-                                            "tree": "c" * 40, "exit": 0, "output_bytes": 1,
+                                            "tree": self.fixed, "exit": 0, "output_bytes": 1,
                                             "output_sha256": subject, "skipped": 0, "artifact": None,
                                             "artifact_sha256": None})
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Full audit"))
@@ -468,7 +473,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn("shop", doctor.covers(subject, doctor.objects("HEAD")))
         self.git("update-ref", "refs/remotes/origin/main", self.broken)  # judged against the tree, not the checkout
         with self.assertRaises(SystemExit):
-            self.call("unexamined", "parity", "tests:x", "no server")
+            self.call("unexamined", "parity", "tests:x", "no server", "--tree", "origin/main")
         self.call("unexamined", "parity", "tests:x", "no server", "--tree", "HEAD")
 
     def test_a_run_exercises_the_tree_it_is_credited_to_not_the_callers_checkout(self):
