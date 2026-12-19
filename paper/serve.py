@@ -48,7 +48,6 @@ from shared.refusals import refuse
 from paper import compare, memory, parity, runs
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
-from crosscheck import comparison
 from runtime import container
 
 
@@ -367,8 +366,7 @@ class Daemon:
         if found.get("state") in ("comparing", "failed"):
             return {"paper_id": paper_id, **found}
         done = sorted(self.compare_root().glob(f"{paper_id}-*/comparison.json"))
-        result = json.loads(done[-1].read_text(encoding="utf-8")) if done else None
-        if result is None or result.get("format") != comparison.FORMAT:  # one of an older format is replayed again
+        if (result := compare.read_result(done[-1]) if done else None) is None:  # it is replayed again
             return {"paper_id": paper_id, "state": "none"}
         return {"paper_id": paper_id, "state": "done", "result": result}
 

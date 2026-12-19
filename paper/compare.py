@@ -26,6 +26,7 @@ from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records, run_journal
 from crosscheck import comparison as shared, rerun
 from shared import paths
+from shared.files import atomic_write
 from shared.refusals import refuse
 
 
@@ -266,6 +267,14 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
                   "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
                   "until": None if until is None else utc_text(until),
                   "replay": replayed, **compared}
-        (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str), encoding="utf-8")
-        return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "summary": result["summary"],
-                "replay": result["replay"]}
+        atomic_write(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
+        return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "until": result["until"],
+                "summary": result["summary"], "replay": result["replay"]}
+
+
+def read_result(path: Path) -> dict | None:
+    """A comparison.json of this format; None for one unread, not an object, or of an older format."""
+    with suppress(OSError, ValueError):
+        result = json.loads(path.read_text(encoding="utf-8"))
+        return result if isinstance(result, dict) and result.get("format") == shared.FORMAT else None
+    return None

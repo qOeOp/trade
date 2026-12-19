@@ -362,7 +362,8 @@ class InputTests(unittest.TestCase):
                 cut.enter_context(mock.patch.object(entry, "replay_unrecorded", unrecorded))
                 cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
             profile = object()
-            found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary, until=until)
+            self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
+                                                 until=until)
             self.overlaid = overlay.call_args
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
             locked.assert_called_once_with(profile, "paper-compare-7")
@@ -404,6 +405,15 @@ class InputTests(unittest.TestCase):
         # #5128: a preliminary market holds the klines of every period the source declares, 4-HOUR with no history too
         self.compared_run(True, preliminary=True)
         self.assertEqual(self.overlaid.args[-1], ("1d", "1h", "4h"))
+
+    def test_the_command_says_where_a_run_was_cut_and_puts_comparison_json_in_place_whole(self):
+        from unittest import mock
+        import os
+        for until, said in ((None, None), (START + 2 * MINUTE, "2026-10-25T17:28:00Z")):
+            with self.subTest(until=until), mock.patch("os.replace", wraps=os.replace) as renamed:
+                self.compared_run(True, preliminary=until is not None, until=until)
+                renamed_onto = [Path(call.args[1]).name for call in renamed.call_args_list]
+                self.assertEqual((self.found.get("until", "absent"), "comparison.json" in renamed_onto), (said, True))
 
     def test_an_in_run_comparison_never_replays_a_killed_stage_at_a_smaller_limit(self):
         """#5236: a pool run's stages were killed at its replay's size and replayed again at 1536 MiB, which could
