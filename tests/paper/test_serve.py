@@ -832,6 +832,13 @@ class CompareOutputTests(unittest.TestCase):
             self.assertEqual(daemon.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": "run-reconcile@2026-11-12"}))
             self.assertEqual(daemon.compared(3)["state"], "none", "an older format is replayed again")
+            for unread in ('{"format": "', "[]"):  # truncated, or not an object
+                (root / "3-20261109T000001Z" / "comparison.json").write_text(unread)
+                try:
+                    state = daemon.compared(3)["state"]
+                except (ValueError, AttributeError) as exc:  # the view refused it, for good
+                    state = type(exc).__name__
+                self.assertEqual(state, "none", "one unread is replayed again")
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT}))
 
             self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"))

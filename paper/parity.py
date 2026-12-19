@@ -19,7 +19,7 @@ import time
 
 from engine.config import utc_text
 from paper import compare, runs
-from crosscheck import comparison, rerun
+from crosscheck import rerun
 from runtime import container
 
 DAY_NS = 86_400 * 10**9
@@ -75,11 +75,7 @@ def root(key: str) -> Path:
 def result(output: Path, boundary: int) -> dict | None:
     """A comparison's verdict from its comparison.json: agrees, diverged (crosscheck.rerun.divergence) or failed (its
     replay did not pass: nothing could be judged); None without one of this format."""
-    try:
-        found = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(found, dict) or found.get("format") != comparison.FORMAT:
+    if (found := compare.read_result(output / "comparison.json")) is None:
         return None
     verdict = {"boundary_ns": boundary, "until": found.get("until"), "path": str(output / "comparison.json"),
                "summary": {key: (found.get("summary") or {}).get(key)
