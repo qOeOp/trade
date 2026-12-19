@@ -205,19 +205,23 @@ class Pairing(unittest.TestCase):
         [group] = compared(side("p", "110.0"), side("r", "104.0"))["groups"]
         self.assertEqual((group["first"], group["orders"][group["first"]]["class"]), (1, "price"))
 
-    def test_trailing_stops_differ_by_their_activation_price_and_offset(self):
-        """#5512: a trailing stop has no price or trigger, its terms are its activation price and offset (Nautilus's
-        OrderInitialized); Paper's journal records neither, so its trailing stops are compared without them."""
-        def trailing(name: str, activation: str | None, offset: str | None) -> dict:
+    def test_trailing_stops_differ_by_their_activation_price_offset_and_offset_type(self):
+        """#5512: a trailing stop has no price or trigger, its terms are its activation price, offset and offset type
+        (Nautilus's OrderInitialized); one whose events carry none (a Paper run without its sealed native events) is
+        compared without them and says so."""
+        def trailing(name: str, activation: str | None, offset: str | None, kind: str = "BASIS_POINTS") -> dict:
             event = order(name, "STOP_LOSS", "SELL", START, kind="TRAILING_STOP_MARKET", price=None)
             return event | ({"activation_price": activation, "trailing_offset": offset,
-                             "trailing_offset_type": "BASIS_POINTS"} if offset else {})
+                             "trailing_offset_type": kind} if offset else {})
         [same] = comparison.orders([trailing("A", "105.00", "100")])
-        for other, expected in ((trailing("B", "120.00", "100"), "price"), (trailing("B", "105.00", "500"), "price"),
-                                (trailing("B", None, "100"), "price"), (trailing("B", "105.0", "100"), "same"),
-                                (trailing("B", None, None), "same")):
+        for other, expected, unknown in (
+                (trailing("B", "120.00", "100"), "price", False), (trailing("B", "105.00", "500"), "price", False),
+                (trailing("B", "105.00", "100", "PRICE"), "price", False), (trailing("B", None, "100"), "price", False),
+                (trailing("B", "105.0", "100"), "same", False), (trailing("B", None, None), "same", True)):
             with self.subTest(other=other):
-                self.assertEqual(comparison._row(same, comparison.orders([other])[0])["class"], expected)
+                row = comparison._row(same, comparison.orders([other])[0])
+                self.assertEqual((row["class"], row.get("trail_unknown", False)), (expected, unknown))
+        self.assertEqual(comparison._view(comparison.orders([trailing("B", None, None)])[0])["trail"], "unknown")
 
     def test_entries_further_apart_than_pair_ns_are_different_trades(self):
         run = bracket("p", close_of(1), close_of(1), "P")

@@ -84,6 +84,8 @@ BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "publi
 METRIC_KINDS = ("missing", "late", "differing")
 CAUSAL_BAR_KINDS = ("missing", "late", "late_aggregate", "differing")  # the bar kinds a group's cause and `first` read
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
+TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")  # the order types whose terms include a trail
+UNKNOWN = "unknown"  # a trailing stop's trail its events do not carry: never compared equal or unequal
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
 
@@ -97,8 +99,8 @@ def text(value: Decimal | None) -> str | None:
 def orders(events: Iterable[Mapping]) -> list[dict]:
     """Each order the native events name, by its first event: {order, instrument, side, type, role (an order that is
     not reduce-only is an entry, engine.order_rules; an exit's from its tags), reduce_only, init_ns, qty (ordered),
-    price (its limit), trigger, trail (a trailing stop's (activation_price, trailing_offset), compared where both
-    sides carry it; else None), status, position (of its fills), parent, filled (None, or {ts_ns of its first fill, seen_ns: when
+    price (its limit), trigger, trail (a trailing stop's (activation_price, trailing_offset, trailing_offset_type);
+    UNKNOWN when its events do not carry them; else None), status, position (of its fills), parent, filled (None, or {ts_ns of its first fill, seen_ns: when
     the run's clock took that fill (its ts_init; else ts_ns), qty, px: the quantity-weighted price, commission})}."""
     found: dict[str, dict] = {}
     for event in events:
@@ -119,9 +121,10 @@ def orders(events: Iterable[Mapping]) -> list[dict]:
                         next((ROLES[tag] for tag in tags if tag in ROLES), (tags[0] if tags else "other").lower()),
                         reduce_only=bool(event.get("reduce_only")), qty=amount(event.get("quantity")),
                         price=amount(event.get("price")), trigger=amount(event.get("trigger_price")),
-                        # Paper's journal (engine.paper_source) records neither: its trailing stops' are unknown.
-                        trail=(amount(event.get("activation_price")), amount(event.get("trailing_offset")))
-                        if event.get("trailing_offset") is not None else None,
+                        # Paper's journal records none (paper.compare adds them from its sealed native events).
+                        trail=(amount(event.get("activation_price")), amount(event.get("trailing_offset")),
+                               event.get("trailing_offset_type")) if event.get("trailing_offset") is not None
+                        else UNKNOWN if str(event.get("order_type")) in TRAILING else None,
                         parent=event.get("parent_order_id"))
         elif kind == "OrderFilled":
             qty, px = amount(event.get("last_qty")), amount(event.get("last_px"))
@@ -272,8 +275,9 @@ def _view(order: Mapping | None) -> dict | None:
     return {"order": order["order"], "type": order["type"], "init": utc_text(order["init_ns"] or 0),
             "init_ns": order["init_ns"], "qty": text(order["qty"]), "price": text(order["price"]),
             "trigger": text(order["trigger"]), "status": order["status"],
-            **({"activation": text(order["trail"][0]), "trailing_offset": text(order["trail"][1])}
-               if order["trail"] else {}),
+            **({"trail": UNKNOWN} if order["trail"] == UNKNOWN else
+               {"activation": text(order["trail"][0]), "trailing_offset": text(order["trail"][1]),
+                "trailing_offset_type": order["trail"][2]} if order["trail"] else {}),
             "fill": None if not filled else {"ts": utc_text(filled["ts_ns"]), "ts_ns": filled["ts_ns"],
                                              "qty": text(filled["qty"]), "px": text(filled["px"]),
                                              "commission": text(filled["commission"])}}
@@ -297,7 +301,8 @@ def _order_rows(run: Mapping | None, replay: Mapping | None) -> list[tuple[dict 
 
 def _row(run: dict | None, replay: dict | None) -> dict:
     """One order pair: its stage (decision, fill, fee) and class (same, time, type, quantity, price, amount,
-    run_only, replay_only) of its first difference."""
+    run_only, replay_only) of its first difference; `trail_unknown` when a side's trailing terms are UNKNOWN, so
+    its terms were not compared."""
     either = run or replay
     assert either is not None
     item = {"role": either["role"], "side": either["side"], "run": _view(run), "replay": _view(replay)}
@@ -310,7 +315,7 @@ def _row(run: dict | None, replay: dict | None) -> dict:
     elif run["qty"] != replay["qty"]:
         stage, kind = "decision", "quantity"
     elif (run["price"], run["trigger"]) != (replay["price"], replay["trigger"]) or (
-            None not in (run["trail"], replay["trail"]) and run["trail"] != replay["trail"]):
+            UNKNOWN not in (run["trail"], replay["trail"]) and run["trail"] != replay["trail"]):
         stage, kind = "decision", "price"
     elif bool(run["filled"]) != bool(replay["filled"]):
         stage, kind = "fill", "run_only" if run["filled"] else "replay_only"
@@ -325,6 +330,8 @@ def _row(run: dict | None, replay: dict | None) -> dict:
     else:
         stage, kind = None, "same"
     item |= {"stage": stage, "class": kind}
+    if any(side and side["trail"] == UNKNOWN for side in (run, replay)):
+        item["trail_unknown"] = True
     if run and replay:
         item["decision_delay_ms"] = ((run["init_ns"] or 0) - (replay["init_ns"] or 0)) // MILLISECOND_NS
         if run["filled"] and replay["filled"]:
@@ -752,7 +759,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     compared = None
     if replay_events is None:
         summary |= dict.fromkeys(("replay_orders", "replay_fills", "groups", "same", "differs", "run_only",
-                                  "replay_only", "consequences", "look_ahead_suspects"))
+                                  "replay_only", "consequences", "look_ahead_suspects", "trail_unknown"))
     else:
         replay_orders = orders(replay_events)
         mine, theirs = run_funding(run.get("settlements") or []), replay_funding(reports)
@@ -767,7 +774,11 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
                     **{kind: sum(group["class"] == kind for group in compared)
                        for kind in ("same", "differs", "run_only", "replay_only")},
                     "consequences": sum(group.get("cause") == "consequence" for group in compared),
-                    "look_ahead_suspects": sum(bool(group.get("look_ahead_suspect")) for group in compared)}
+                    "look_ahead_suspects": sum(bool(group.get("look_ahead_suspect")) for group in compared),
+                    # Order pairs whose trailing terms a side's events did not carry (a Paper run with no sealed
+                    # native events: a crash, a preliminary --until comparison), compared without them.
+                    "trail_unknown": sum(bool(item.get("trail_unknown")) for group in compared
+                                         for item in group["orders"])}
     run_equity = [(minute, value) for minute, value in run.get("equity") or [] if start <= minute < end]
     equity: dict[str, list] = {"run": [[minute, str(value)] for minute, value in run_equity],
               "replay": replay_equity(reports, [minute for minute, _ in run_equity])
