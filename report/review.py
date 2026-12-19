@@ -143,7 +143,9 @@ def _run_findings(conn: db.LedgerConnection, run: Mapping, commit: str,
         found.append(_finding("CAPTURE_MISSING", "run", trial_id, commit, capture.get("reason") or "missing"))
     if run["status"] != "passed":
         return found
-    reading = conn.one("SELECT report FROM run WHERE trial_id = %s", (trial_id,))["report"]
+    row = conn.one("SELECT report FROM run WHERE trial_id = %s", (trial_id,))
+    assert row is not None  # the run was just listed
+    reading = row["report"]
     if reading is None:  # the schema's CHECK refuses this row; a ledger without that CHECK does not
         found.append(_finding("SEALED_RESULT_MISSING", "run", trial_id, commit, "no reading"))
         return found
