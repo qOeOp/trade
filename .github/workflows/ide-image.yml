@@ -43,6 +43,7 @@ on:
       - .github/actions/ci-paths/**
       - .github/scripts/ci-paths.py
       - .github/scripts/replay-changed.py
+      - .github/scripts/replay-pair.py
       - .github/scripts/publish-platform-image.sh
       - .github/scripts/check-native-runtime.py
       - .github/scripts/fresh-install.sh
@@ -95,8 +96,34 @@ jobs:
       - uses: ./.github/actions/ci-paths
         id: paths
 
-  image:
+  # The replay runtime a main commit's service image pairs with, decided before the image is built
+  # (.github/scripts/replay-pair.py): it waits for this commit's runtime-image replay build, or an ancestor's, to
+  # publish. Any other build pairs with none.
+  pair:
     needs: changes
+    if: needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read  # lists the runtime-image runs still building
+    outputs:
+      replay: ${{ steps.pair.outputs.replay }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pair
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime
+          GH_TOKEN: ${{ github.token }}
+        run: IMAGE="${IMAGE,,}" python3 .github/scripts/replay-pair.py
+
+  image:
+    needs: [changes, pair]
     if: needs.changes.outputs.changed == 'true'
     strategy:
       fail-fast: false
@@ -185,6 +212,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ steps.names.outputs.revision }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: TRADE_REPLAY_RUNTIME=${{ needs.pair.outputs.replay }}
           cache-from: type=gha,scope=ide-${{ matrix.arch }}
       - id: docker_api
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -225,6 +253,7 @@ jobs:
           SERVICE: ${{ steps.names.outputs.service_image }}
           REVISION: ${{ steps.names.outputs.revision }}
           ARCH: ${{ matrix.arch }}
+          REPLAY: ${{ needs.pair.outputs.replay }}
         run: |
           test "$(uname -m)" = "$(case "$ARCH" in arm64) echo aarch64;; amd64) echo x86_64;; esac)"
           for kind in service ide; do
@@ -234,7 +263,7 @@ jobs:
             docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
             docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
               --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,size=2147483648 \
-              --env HOME=/tmp --env DOLT_ROOT_PATH=/tmp/dolt-root \
+              --env HOME=/tmp --env DOLT_ROOT_PATH=/tmp/dolt-root --env "TRADE_REPLAY_RUNTIME=$REPLAY" \
               --mount type=bind,src="$PWD",dst=/validation,readonly \
               --entrypoint python "$image" /validation/.github/scripts/check-native-runtime.py "$kind" "$ARCH"
           done
@@ -453,7 +482,7 @@ jobs:
   gate:
     name: ide-image-gate
     if: always()
-    needs: [changes, image, manifest, fresh-install]
+    needs: [changes, pair, image, manifest, fresh-install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

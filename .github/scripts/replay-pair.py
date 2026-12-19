@@ -1,0 +1,187 @@
+"""Decide, before a main commit's service image is built, the replay runtime that image pairs with.
+
+The service image records the replay runtime its release pairs with (docs/plans/product-distribution-20261208.zh.md
+section 7). The pair is the index `trade-runtime:main` names once it holds this commit's replay content, as research
+resolves it (runtime/image.py resolve). A replay image is rebuilt only when a replay input changes
+(replay-changed.py), so that content comes from the main build of this commit or of an earlier one with the same replay
+inputs: the revision `main-built` names once those builds have published. `main` then holds that content when it
+moved to that build, or kept an index equal to it in all but the revision label (publish-platform-image.sh, #4582).
+
+So this first waits while a runtime-image push build of this commit or an ancestor still runs, or, when this commit
+changed a replay input, while its own build has yet to appear; then it reads `main-built` and `main`. Anything else
+pairs with none: `main-built` names a revision with other replay inputs (a build failed, or a later one published),
+`main` holds another content, or the registry or the Actions API cannot be read in time. A service image without a
+pair runs no research from it, and nothing else it serves needs one, so no read failure here fails the build: a
+transient one leaves the commit unpaired.
+
+Writes `replay=<image>@sha256:...` or an empty `replay=` to GITHUB_OUTPUT.
+"""
+
+from collections.abc import Callable
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.request import Request, urlopen
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("replay_changed", HERE / "replay-changed.py")
+assert _spec is not None and _spec.loader is not None
+selector = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(selector)
+
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+REVISION = re.compile(r"[0-9a-f]{40}\Z")
+PAIR = re.compile(r"ghcr\.io/[a-z0-9._-]+/trade-runtime@sha256:[0-9a-f]{64}\Z")
+INDEX_KINDS = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+WORKFLOW = "runtime-image.yml"
+READS = 5  # reads of a tag ghcr may serve late, 3 s apart
+WAIT = 35 * 60  # the longest wait for running runtime builds; the job's timeout is longer
+POLL = 30
+READ_ERRORS = (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError)
+
+
+def warn(message: str) -> None:
+    print(f"::warning title=Replay pair::{message}", file=sys.stderr)
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], check=False, capture_output=True, text=True)
+
+
+def _open(url: str, token: str, accept: str | None = None):
+    headers = {"Authorization": f"Bearer {token}", **({"Accept": accept} if accept else {})}
+    return urlopen(Request(url, headers=headers), timeout=60)
+
+
+def index(image: str, tag: str) -> tuple[str, str, str]:
+    """The manifest index digest `image:tag` names, the revision label of its amd64 image, and its content: both
+    native platforms' configuration, root filesystem, architecture and OS without the revision label, as
+    publish-platform-image.sh compares them. Reads the registry anonymously, as replay-changed.py does."""
+    registry, name = image.split("/", 1)
+    with urlopen(f"https://{registry}/token?scope=repository:{name}:pull", timeout=60) as response:
+        token = json.load(response)["token"]
+    with _open(f"https://{registry}/v2/{name}/manifests/{tag}", token, selector.ACCEPT) as response:
+        raw = response.read()
+        announced = response.headers.get("Docker-Content-Digest")
+    digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    if announced and announced != digest:
+        raise ValueError(f"{image}:{tag} announced {announced} for a manifest whose digest is {digest}")
+    manifest = json.loads(raw)
+    if manifest.get("mediaType") not in INDEX_KINDS or not isinstance(manifest.get("manifests"), list):
+        raise ValueError(f"{image}:{tag} is no manifest index of native platforms")
+    platforms = {}
+    for arch in ("amd64", "arm64"):
+        child = next(item["digest"] for item in manifest["manifests"]
+                     if item.get("platform", {}).get("architecture") == arch)
+        with _open(f"https://{registry}/v2/{name}/manifests/{child}", token, selector.ACCEPT) as response:
+            config = json.load(response)["config"]["digest"]
+        with _open(f"https://{registry}/v2/{name}/blobs/{config}", token) as response:
+            platforms[arch] = json.load(response)
+    revision = platforms["amd64"]["config"]["Labels"]["org.opencontainers.image.revision"]
+    if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+        raise ValueError(f"{image}:{tag} has no valid revision label")
+    for value in platforms.values():
+        value["config"]["Labels"].pop("org.opencontainers.image.revision", None)
+    content = json.dumps([{key: platforms[arch].get(key) for key in ("config", "rootfs", "architecture", "os")}
+                          for arch in ("amd64", "arm64")], sort_keys=True)
+    return digest, revision, content
+
+
+def ancestor(revision: object, head: str) -> bool:
+    return (isinstance(revision, str) and bool(REVISION.fullmatch(revision))
+            and git("merge-base", "--is-ancestor", revision, head).returncode == 0)
+
+
+def same_inputs(base: str) -> bool:
+    """Whether HEAD's replay inputs equal `base`'s in what the replay image reads; False for a revision this
+    history lacks."""
+    if git("cat-file", "-e", f"{base}^{{commit}}").returncode:
+        return False
+    return not selector.differs(base, selector.replay_paths())
+
+
+def building(repository: str, head: str) -> bool:
+    """Whether a runtime-image push build of HEAD or an ancestor still runs, or HEAD changed a replay input and its
+    own build is not listed yet (GitHub creates the runs of one push a moment apart)."""
+    listed = subprocess.run(
+        ["gh", "api", f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=push&branch=main&per_page=100"],
+        check=True, capture_output=True, text=True).stdout
+    runs = json.loads(listed)["workflow_runs"]
+    if any(run["status"] != "completed" and ancestor(run["head_sha"], head) for run in runs):
+        return True
+    parent = git("rev-parse", "--verify", "--quiet", f"{head}^").stdout.strip()
+    changed = not parent or not same_inputs(parent)
+    return changed and not any(run["head_sha"] == head for run in runs)
+
+
+def settle(repository: str, head: str, sleep: Callable[[float], None], clock: Callable[[], float]) -> None:
+    """Wait until no runtime build that can move `main` toward HEAD's content still runs, at most WAIT seconds."""
+    deadline = clock() + WAIT
+    while True:
+        try:
+            if not building(repository, head):
+                return
+        except READ_ERRORS as error:
+            warn(f"cannot tell whether a runtime build still runs ({error}); reading again")
+        if clock() >= deadline:
+            warn(f"runtime builds still ran, or could not be listed, after {WAIT} s: pairing with what is published")
+            return
+        sleep(POLL)
+
+
+def paired(image: str, sleep: Callable[[float], None]) -> str | None:
+    """The replay image reference HEAD pairs with, or None, from what `main-built` and `main` name now."""
+    base = None
+    for attempt in range(READS):  # a `main-built` just moved may be served late
+        base = selector.built_from(f"{image}:main-built")
+        if base and REVISION.fullmatch(base) and same_inputs(base):
+            break
+        base = None
+        if attempt < READS - 1:
+            sleep(3)
+    if base is None:
+        warn(f"{image}:main-built names no build with this commit's replay inputs")
+        return None
+    _, label, content = index(image, f"sha-{base}")
+    if label != base:
+        raise ValueError(f"{image}:sha-{base} was built from {label}")
+    for attempt in range(READS):  # the build of `base` moves `main` with `main-built`, and ghcr may serve it late
+        digest, _, now = index(image, "main")
+        if now == content:
+            return f"{image}@{digest}"
+        if attempt < READS - 1:
+            sleep(3)
+    warn(f"{image}:main holds another content than sha-{base}")
+    return None
+
+
+def decide(image: str, repository: str, head: str, sleep: Callable[[float], None] | None = None,
+           clock: Callable[[], float] | None = None) -> str | None:
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    settle(repository, head, sleep, clock)
+    try:
+        pair = paired(image, sleep)
+    except READ_ERRORS as error:
+        warn(f"cannot read the replay images ({error}): this commit pairs with none")
+        return None
+    if pair is not None and not PAIR.fullmatch(pair):
+        raise ValueError(f"the replay pair {pair!r} is no trade-runtime digest reference")
+    return pair
+
+
+def main() -> None:
+    head = git("rev-parse", "HEAD").stdout.strip()
+    pair = decide(os.environ["IMAGE"], os.environ["GITHUB_REPOSITORY"], head)
+    print(f"{head} pairs with replay image {pair or 'none'}")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"replay={pair or ''}\n")
+
+
+if __name__ == "__main__":
+    main()
