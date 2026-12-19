@@ -285,6 +285,7 @@ def printed_refusal(stderr: str) -> dict | None:
 
 class DockerHost:
     CODE = Path(__file__).resolve().parent  # this control's deploy/: control/<revision>/deploy on a host
+    STOP_SECONDS = "20"  # `docker stop --time` for this host's own containers
 
     def __init__(self, config: Config):
         self.config = config
@@ -594,7 +595,7 @@ class DockerHost:
     def stop(self, name: str) -> None:
         self.checked(name)
         if self.exists(name) and self.inspect(name)["running"]:
-            self.docker("stop", "--time", "20", name)
+            self.docker("stop", "--time", self.STOP_SECONDS, name)
 
     def probe(self, name: str, path: str, routed: bool = False) -> dict:
         return json.loads(
