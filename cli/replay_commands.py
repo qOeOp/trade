@@ -12,7 +12,7 @@ from shared import profiles
 
 
 NOUNS = {"replay": "replays"}
-RUNTIME = option("--runtime", help=RUNTIME_DEFAULT_HELP)
+RUNTIME = option("--runtime", help=RUNTIME_DEFAULT_HELP + "; a CI build of this repository, any branch's")
 
 
 def replay_explore(args):
@@ -58,17 +58,11 @@ def replay_reproduce(args):
 
 COMMANDS = [
     command(replay_explore, "replay", "explore", "replay an unpublished strategy file (not evidence)", (
-        "--strategy-file; the market at --market-day (default the newest day), exported into a reused cache under the temporary "
-        "directory; the runtime image (a tag is pulled)",
         "an explore trial with its start receipt and execution capture; the new --output directory (source, "
-        "reports, audit, fingerprint, process.json)",
+        "reports, audit, fingerprint, process.json); the market export, into a reused cache under the temporary "
+        "directory; a runtime tag is pulled",
         "purpose, status (passed or invalid), problems, path, trial_id, image_ref, market, metrics (unverified), "
-        "metrics_note, next_actions; exit 0 even when invalid",
-        "ENTRY_CLASS_INVALID; NOT_TEMPORARY_PATH, PATH_EXISTS (--output); RUNTIME_UNAVAILABLE; UNIVERSE_EMPTY; "
-        "WINDOW_OUTSIDE_DEVELOPMENT (the trading window leaves --line's development period); LINE_UNKNOWN, "
-        "LINE_ENDED; "
-        "RUNNER_OPTION_RESERVED; RUNTIME_NOT_CI_BUILT (the image is no CI build of this repository; any branch's "
-        "passes)"),
+        "metrics_note, next_actions; exit 0 even when invalid"),
          LEDGER, MARKET, MARKET_DAY,
          option("--strategy-file", required=True, help="the draft strategy source file"),
          option("--strategy-class", required=True, help="its entry class name"),
@@ -78,50 +72,32 @@ COMMANDS = [
          epilog="Records an explore trial in the ledger; the replay counts as prior exposure of that source and is "
                 "never economic evidence."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
-        "the candidate (reader); the market at --market-day, exported fresh; the runtime image",
-        "a precheck trial with its start receipt and execution capture; the new --output directory",
+        "a precheck trial with its start receipt and execution capture; the new --output directory; the market "
+        "exported fresh",
         "purpose, trial_id, source_sha256, image_ref, export_sha256, comparable_config_sha256, status (passed or "
         "failed), problems, path, technical (populations, activity and plan checks, order_funnel; no return, "
         "drawdown, ratio, win rate or cost measure), scope, exposure_exemption {trading_days, "
-        "maximum_exempt_days, note}; exit 1 unless passed",
-        "BAD_REF, UNKNOWN_CANDIDATE; PRECHECK_WINDOW_TOO_LONG (the trading window is over the exemption, refused "
-        "before anything runs); RUNTIME_NOT_CI_BUILT (the image is no CI build of this repository; any "
-        "branch's passes); RUNTIME_UNSUPPORTED (the image's contract is not this release's); "
-        "NOT_TEMPORARY_PATH, PATH_EXISTS; UNIVERSE_EMPTY; "
-        "WINDOW_OUTSIDE_DEVELOPMENT (outside --line's development period, or without --line outside the period a "
-        "line opened today would get or inside an open line's holdout); LINE_HISTORY_SHORT (without --line: no line "
-        "could open on the instruments); LINE_UNKNOWN, LINE_ENDED"),
+        "maximum_exempt_days, note}; exit 1 unless passed"),
          LEDGER, MARKET, market_day(required=True), CANDIDATE,
          RUNTIME,
          option("--line", help="the open research line whose development period the trading window lies in; without "
                                "it (a start candidate's precheck), the period a line opened today on its instruments "
-                               "would get, before any open line's holdout"),
+                               "would get, before any open line's holdout, on instruments covered as a new line needs"),
          OUTPUT, runner=True,
          epilog=f"Exposure exemption permits at most {PRECHECK_MAX_DAYS} trading days (--trade-start, or --start, to "
                 "--end; warm-up is excluded); a longer window is refused before anything runs, since it would expose "
                 "the source and prevent its first research registration. Exemption also requires this precheck to be "
                 "cited with matching execution identity; other prior replays can still expose the source. A precheck "
                 "that failed before any market data reached a strategy (in loading or reading inputs, or because no "
-                "contract's warm-up or lifecycle gave it a strategy instance) is no exposure."),
+                "contract's warm-up or lifecycle gave it a strategy instance) is no exposure. The image's runtime contract "
+                "must be this release's."),
     command(replay_run, "replay", "run", "a sealed research replay (runner arguments as registered)", (
-        "the candidate and the registration (writer, head); the market at --market-day (default: the research "
-        "registration's market day, else head), exported fresh; the runtime image (default: the research "
-        "registration's); "
-        "the checkout's HEAD",
         "the trial naming its research registration, its start receipt and execution capture, one "
         "run row and, when passed, its reading, daily returns and cycles; a "
         "working directory under the temporary directory (TMPDIR, else /tmp), removed once stored unless it is the new --output directory, kept as the "
-        "run's native report cache (kept and named on stderr after a failure)",
+        "run's native report cache (kept and named on stderr after a failure); the market exported fresh",
         "purpose, strategy, trial_id, status, failure_reasons, image_ref, ledger_commit, path (with --output); "
-        "exit 1 unless passed",
-        "REGISTRATION_UNKNOWN; "
-        "EXECUTION_MISMATCH (window, instruments, image, config or inputs differ from the registration); "
-        "SOURCE_MISMATCH (the candidate is not in the grid); SOURCE_PRECHECK_REQUIRED, SOURCE_PRECHECK_FAILED; "
-        "GRID_ALREADY_ATTEMPTED; STALE_CHECKOUT (HEAD is not the fetched "
-        "origin/main or a tracked file has an uncommitted change; in the service image RUNTIME_UNPAIRED, RUNTIME_NOT_PAIRED in "
-        "its place); LINE_ENDED (the registration's line is closed, or its "
-        "closing has begun: it has a history trial); "
-        "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
+        "exit 1 unless passed"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
          CANDIDATE,
          option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
@@ -132,12 +108,12 @@ COMMANDS = [
          epilog="With --output the run's working directory stays as a cache of its native reports: replay report "
                 "--trial-id N --directory DIR reads its orders, fills, account and order events after checking every "
                 "report file against the run's sealed capture. Without it they come only from replay reproduce, which "
-                "records an explore trial."),
+                "records an explore trial. HEAD must be the fetched origin/main with no uncommitted change to a tracked file. "
+                "The runner arguments, image, configuration and inputs must be the registration's; --candidate is one "
+                "of its grid, with a passed precheck, and each grid point runs once; the registration's line is open "
+                "and its closing has not begun (no history trial)."),
     command(replay_report, "replay", "report", "a sealed result, precheck technical facts/cache, or unverified directory",
          (
-        "the trial at --at (reader) and, for a sealed run, market daily returns from its market (a "
-        "failure only empties the market measures); --directory or --reproduction files; --directory alone "
-        "reads no ledger",
         "nothing; --review: a new directory under the temporary root",
         "source (sealed, precheck, directory or review) and that report: sealed gives status, audit, populations, "
         "activity, order_funnel, plans, headline, annual_return_interval (the block-bootstrap interval of the "
@@ -160,13 +136,14 @@ COMMANDS = [
         "limitations, availability (performance null without economic evidence), plus tables with --tables, "
         "--account, --exposures, --directory or --reproduction; precheck gives capture, stages, outcome, "
         "runtime_failures, audit, reports, reports_verified; directory is marked unverified; review gives "
-        "trial_id, candidate, review_directory, files, ledger_commit",
-        "UNKNOWN_RUN (an explore trial or no run); RUN_NOT_PASSED, ECONOMIC_EVIDENCE_UNAVAILABLE (tables); "
-        "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_UNREADABLE"), LEDGER,
-         option("--trial-id", type=int, help="trial holding a sealed result or original precheck"),
+        "trial_id, candidate, review_directory, files, ledger_commit; a market failure only empties the market "
+        "measures"), LEDGER,
+         option("--trial-id", type=int, help="trial holding a sealed result or original precheck (not an explore "
+                                             "trial)"),
          option("--directory", help="original cache with --trial-id (a precheck's, or the one replay run --output "
                                     "kept); otherwise an unverified directory"),
-         AT, option("--tables", action="store_true", help="add the drill-down tables"),
+         AT, option("--tables", action="store_true",
+                   help="add the drill-down tables (a passed run with economic evidence)"),
          option("--reproduction", help="the directory `replay reproduce` wrote"),
          option("--reproduction-trial", type=int, help="the reproduction_trial_id `replay reproduce` returned"),
          option("--account", action="store_true", help="add the native account table"),
@@ -177,29 +154,24 @@ COMMANDS = [
                                  "return only its path"),
          epilog="For a precheck, --directory verifies its original cache; for a run, the directory replay run "
                 "--output kept. When the cache is lost, run replay reproduce and pass its --reproduction "
-                "directory and --reproduction-trial; a reproduction never replaces the original's failures."),
+                "directory and --reproduction-trial; a reproduction never replaces the original's failures. With "
+                "--directory alone no ledger is read."),
     command(replay_reproduce, "replay", "reproduce", "regenerate a sealed result's or precheck's reports into /tmp, recording an explore "
          "trial", (
-        "the original trial, its run or precheck capture and the candidate (writer, head); the market at the "
-        "recorded commit; --image, else the newest image the run reached, else its own (another image must be a "
-        "CI build of main; in the service image its own is the default and another must be the paired replay "
-        "runtime); the runner arguments are rebuilt from the record",
         "an explore trial with its start receipt and capture (committed before the fingerprint check); the new "
-        "--output directory, kept on a mismatch",
-        "directory, trial_id, fingerprints_match (true), reproduction_trial_id, image_ref, tables_differing",
-        "TRIAL_NOT_FINGERPRINTED (the original run or precheck recorded no fingerprint), REPRODUCTION_IMAGE_DIFFERS (a precheck on another "
-        "image), REPRODUCTION_CONFIG_DIFFERS: nothing written; REPRODUCTION_MISMATCH (fingerprints or sealed facts "
-        "differ): the trial is written; RUNTIME_NOT_MAIN; in the service image RUNTIME_UNPAIRED, RUNTIME_NOT_PAIRED; "
-        "UNKNOWN_RUN, "
-        "UNKNOWN_CANDIDATE; NOT_TEMPORARY_PATH, "
-        "PATH_EXISTS"), LEDGER, MARKET,
-         option("--trial-id", required=True, type=int, help="original trial holding a result or precheck"), OUTPUT,
-         option("--image", help="replay on this CI image of main instead (a run after a product update); default: "
-                                "the newest image the run reached, else its own (in the service image: its own)"),
+        "--output directory, kept on a mismatch (refused REPRODUCTION_MISMATCH with the trial written); a "
+        "reproduction refused for a precheck on another image or another configuration writes nothing",
+        "directory, trial_id, fingerprints_match (true), reproduction_trial_id, image_ref, tables_differing"), LEDGER, MARKET,
+         option("--trial-id", required=True, type=int,
+                help="original trial holding a result or precheck, which recorded its fingerprint"), OUTPUT,
+         option("--image", help="replay on this CI image of main instead (a run after a product update; not for a "
+                                "precheck; in the service image only the paired replay runtime); default: the newest "
+                                "image the run reached, else its own (in the service image: its own)"),
          epilog="Records an explore trial in the ledger. Hands over the directory only when its results equal the "
                 "recorded ones: every table on the run's own image; on another image fills, positions, exposures and "
                 "returns_series, with the other tables listed in tables_differing. A match lets the run count that "
                 "image, configuration and inputs as its own too, and adds no exposure; so does identically "
                 "reproducing the precheck a registration cites. Any other exploration of a source counts as its "
-                "prior exposure."),
+                "prior exposure. The runner arguments are rebuilt from the record and the market read at the "
+                "recorded commit."),
 ]

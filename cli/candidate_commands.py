@@ -204,88 +204,73 @@ def judgment_add(args):
 
 COMMANDS = [
     command(candidate_publish, "candidate", "publish", "publish one single-file source as a candidate", (
-        "--file (a regular UTF-8 Python file, parsed and compiled, never run); the parent and existing candidates "
-        "(writer, head)",
         "one candidate row (revision = the strategy ID's highest + 1); the same strategy ID, source, entry class "
         "and parent again is a replay returning the stored record",
-        "candidate, source_sha256, parent, ledger_commit, replayed",
-        "SOURCE_EXISTS (these bytes are already a candidate); SOURCE_SYNTAX, SOURCE_SIZE; ENTRY_CLASS_NOT_UNIQUE "
-        "(not exactly one top-level class of that name); DUTY_HEADER_INVALID (the header lacks one of the 27 duty "
-        "lines or a valid stance); PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or "
-        "on_load); LINEAGE_INCOMPLETE (--parent and --difference go "
-        "together); UNKNOWN_CANDIDATE, BAD_REF (parent); OP_ID_CONFLICT"), LEDGER,
-         option("--file", required=True, help="the UTF-8 strategy source file"),
+        "candidate, source_sha256, parent, ledger_commit, replayed"), LEDGER,
+         option("--file", required=True,
+                help="the UTF-8 strategy source file, a regular file whose bytes are not already a candidate; parsed "
+                     "and compiled, never run; its header carries the 27 duty lines, each with a valid stance, and "
+                     "it names PAPER_RECOVERY, on_save or on_load"),
          option("--strategy-id", required=True, help="strategy ID; a new one starts at revision 1"),
-         option("--entry-class", required=True, help="the entry class name in the file"),
+         option("--entry-class", required=True,
+                help="the entry class name: exactly one top-level class of that name in the file"),
          option("--description", required=True, help="one line on what the candidate does"),
-         option("--parent", help="parent candidate as ID@N (omit for a root)"),
-         option("--difference", help="what changed from the parent"), OP_ID),
+         option("--parent", help="parent candidate as ID@N (omit for a root); given with --difference"),
+         option("--difference", help="what changed from the parent; given with --parent"), OP_ID),
     command(candidate_show, "candidate", "show", "a candidate record without its source", (
-        "the candidate at --at (reader); its source hash is recomputed",
         "nothing",
-        "candidate, strategy_id, revision, source_sha256, entry_class, description, parent, "
-        "difference, created_at, ledger_commit",
-        "BAD_REF (not ID@N); UNKNOWN_CANDIDATE; LEDGER_CORRUPT (source does not match its "
-        "hash)"), LEDGER, CANDIDATE, AT),
+        "candidate, strategy_id, revision, source_sha256 (recomputed from the source), entry_class, description, "
+        "parent, difference, created_at, ledger_commit"), LEDGER, CANDIDATE, AT),
     command(candidate_export, "candidate", "export", "a candidate's source as a temporary working copy", (
-        "the candidate's source at --at (reader); the packaged working directory templates",
         "the source file (--output, new, under the temporary root) and AGENTS.md and strategy-header.md beside "
-        "it; no ledger write",
-        "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS (the source, AGENTS.md or strategy-header.md exists); "
-        "UNKNOWN_CANDIDATE, BAD_REF; LEDGER_CORRUPT (the stored source does not match its hash)"), LEDGER,
+        "it (from the packaged templates); no ledger write",
+        "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)"), LEDGER,
          CANDIDATE,
          option("--output", required=True,
                 help="new source file under the temporary root, in a fresh candidate working directory; "
                      "AGENTS.md and strategy-header.md beside it must also be absent"),
          AT),
     command(_candidate_new, "candidate", "new", "a strategy scaffold in a new temporary directory", (
-        "the packaged strategy header template; no database",
-        "a new directory under the temporary root with strategy.py (an entry class stub), AGENTS.md and "
-        "strategy-header.md; no ledger",
-        "output, files",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; ENTRY_CLASS_INVALID (not a free Python class name)"),
+        "a new directory under the temporary root with strategy.py (an entry class stub with the packaged "
+        "strategy header), AGENTS.md and strategy-header.md; no ledger, no database read",
+        "output, files"),
          OUTPUT, option("--strategy-id", required=True, help="strategy ID for the file header"),
-         option("--entry-class", default="Strategy1", help="entry class name (default: Strategy1)")),
+         option("--entry-class", default="Strategy1",
+                help="entry class name, a free Python class name (default: Strategy1)")),
     command(candidate_list, "candidate", "list", "every candidate with its registration attempts", (
-        "candidates, research trials of registration grid points, runs and source reviews at --at (reader); each "
-        "run's economic evidence availability",
         "nothing",
         "ledger_commit, checker, candidates [{strategy_id, revision, source_sha256, entry_class, "
         "description, parent_source_sha256, parent, difference, created_at, attempts "
-        "[{registration_id, trial_id, run_status, availability}], valid_evidence}]; large",
-        "a run whose records do not verify is listed as unavailable, not refused"), LEDGER, AT),
+        "[{registration_id, trial_id, run_status, availability}], valid_evidence}]; large; a run whose records "
+        "do not verify is listed as unavailable, not refused"), LEDGER, AT),
     command(evidence_add, "evidence", "add", "append an evidence bundle", (
-        "--file paths (a directory is walked; links refused) and --note (stored as note.md)",
-        "one evidence bundle and its files (writer); the same name and content again is a replay",
-        "bundle, files {path: sha256}, write_status (written or replayed), ledger_commit",
-        "EMPTY_EVIDENCE (no files or note, or an empty file); BUNDLE_EXISTS; RESERVED_BUNDLE (a product "
-        "namespace: lifecycle-*, trial-N-*); "
-        "INVALID_EVIDENCE_PATH; MEDIA_NOT_KEPT (video or audio); EVIDENCE_TOO_LARGE (a file over 64 MiB)"), LEDGER,
-         option("--bundle", required=True, help="new bundle name"),
-         option("--file", action="append", dest="files", default=[], help="a file to add (repeatable)"),
-         option("--note", help="text stored as note.md"), OP_ID),
+        "one evidence bundle and its files (writer); --note stored as note.md; the same name and content again is "
+        "a replay",
+        "bundle, files {path: sha256}, write_status (written or replayed), ledger_commit"), LEDGER,
+         option("--bundle", required=True,
+                help="new bundle name, outside the product namespaces lifecycle-* and trial-N-*"),
+         option("--file", action="append", dest="files", default=[],
+                help="a file to add (repeatable); a directory is walked; no links, no video or audio, no empty "
+                     "file, none over 64 MiB"),
+         option("--note", help="text stored as note.md (a bundle needs files or a note)"), OP_ID),
     command(evidence_export, "evidence", "export", "a bundle's files into a new temporary directory", (
-        "any bundle at --at (reader), product namespaces included; every hash is recomputed",
-        "the bundle's files into a new directory under the temporary root; no ledger write",
-        "bundle, at_commit, path, files [{name, sha256, bytes}]",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
-         option("--bundle", required=True, help="bundle name"), OUTPUT, AT),
+        "the bundle's files, each hash recomputed, into a new directory under the temporary root; no ledger write",
+        "bundle, at_commit, path, files [{name, sha256, bytes}]"), LEDGER,
+         option("--bundle", required=True, help="bundle name, product namespaces included"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
-        "--body (a regular UTF-8 file); the line, subjects and superseded judgment (writer, head)",
         "one judgment row and its subject rows; the same content again is a replay",
-        "judgment_id, ledger_commit, replayed",
-        "JUDGMENT_BODY_EMPTY (a blank body); LINE_UNKNOWN; COMMIT_NOT_ANCESTOR (--based-on is not an ancestor of the "
-        "head); COMMIT_BEFORE_LINE; SUPERSEDES_INVALID (missing, another kind or line, or already superseded); "
-        "SEARCH_EXPOSURE_VARIANTS_MISSING (a search_exposure body whose first line is not `Evaluated variants: K`); "
-        "SUBJECT_UNKNOWN, SUBJECT_ROLE_MISMATCH"), LEDGER,
-         option("--kind", required=True, help="recommendation, priority, interpretation or search_exposure"),
+        "judgment_id, ledger_commit, replayed"), LEDGER,
+         option("--kind", required=True,
+                help="recommendation, priority, interpretation or search_exposure (whose body's first line is "
+                     "`Evaluated variants: K`)"),
          option("--line", required=True, help="research line name (its slug)"),
-         option("--based-on", required=True, help="the ledger commit the judgment reads"),
-         option("--body", required=True, help="UTF-8 text file of at most 65,535 bytes"),
+         option("--based-on", required=True,
+                help="the ledger commit the judgment reads: an ancestor of the head, not before the line"),
+         option("--body", required=True, help="UTF-8 regular text file of at most 65,535 bytes, not blank"),
          option("--subject", action="append", dest="subjects", default=[],
                 help=f"{SUBJECT_FORM} (repeatable; {SUBJECT_ROLES_HELP})"),
-         option("--supersedes", type=int, help="the judgment ID this one replaces"), OP_ID,
+         option("--supersedes", type=int,
+                help="the judgment ID this one replaces: of the same kind and line, not already superseded"), OP_ID,
          epilog="A judgment binds to a line, its subjects and the --based-on commit and is never edited. --supersedes "
                 "corrects the same conclusion; an independent conclusion is a new judgment, and both stay readable "
                 "(research state --history)."),
