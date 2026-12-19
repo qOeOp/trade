@@ -129,6 +129,8 @@ class DoctorTests(unittest.TestCase):
         self.assertIn(f"Trees: {self.fixed[:9]} 2 rows.", self.call("report"))
         self.assertEqual(self.probed(text, "--tree", later)["main"]["observed"], "7")
         self.assertIn("more than one", self.call("report"))
+        with self.assertRaisesRegex(SystemExit, "holds no sandbox"):  # a command without a tree
+            self.call("sandbox-down")
         self.assertEqual(self.probed(text, "--tree", self.broken)["main"]["observed"], "2")
         head = "import subprocess\ndef probe(): return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True), ''\n"
         self.assertIn(self.broken, self.probed(head, "--tree", self.broken)["main"]["observed"])  # a checkout, for git
