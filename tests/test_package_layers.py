@@ -26,7 +26,7 @@ LAYERS = (
     ("cli",),
     ("mcp_service",),
 )
-ISOLATED = {"ide": ("shared.http",)}  # a package no product package imports, and the only modules it may import
+ISOLATED = {"ide": ("shared.http",), "entry": ()}  # a package no product package imports, and the only modules it may import
 RANK = {package: rank for rank, layer in enumerate(LAYERS) for package in layer}
 SKIPPED = {"node_modules", ".venv", "__pycache__"}
 
