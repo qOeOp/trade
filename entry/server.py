@@ -1,0 +1,256 @@
+"""The entry container's MCP server over standard input and output (`python -m entry`).
+
+The Agent starts one entry container per session (`docker run -i --rm`, distribution plan §4.2). It answers at once,
+lists the research tools before the services run (`tools.json`, made at image build time by
+`python -m mcp_service.listing`), and forwards each research call to the services' MCP server over the dedicated
+`mcp` network, which it joins through the Docker connection (§5.1). Before forwarding it checks:
+
+- the services run this entry image's version (§5.6): older services wait for an upgrade, newer ones mean this
+  session started before the plugin was upgraded and the Agent restarts;
+- before registration, replay and the history test, that this version is the newest release (§7): the release
+  list is read here, since the service image reads no network. Until the plugin repository exists the list is this
+  repository's GitHub releases.
+
+Its own tool, `status`, reports the three versions. Setup and upgrade are the setup container's (§4.2), not here.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass, field
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import time
+from typing import Any
+import urllib.request
+
+import anyio
+import mcp
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+import mcp_types as types
+
+
+SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
+NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
+SOCKET = "/var/run/docker.sock"
+RELEASES = "https://api.github.com/repos/qOeOp/trade/releases/latest"
+RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
+# §7: these read the release list first. They are the tools of `research register`, `replay run` and `line history`.
+RELEASE_CHECKED = frozenset({"research_register", "replay_run", "line_history"})
+VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
+INSTRUCTIONS = ("Research tools of trade-research, forwarded to the local services, and `status`, which reports this "
+                "plugin's version, the services' and the newest release. A refusal (code, message, next_actions) "
+                "says what to do; an upgrade is the user's, in the IDE or by updating the plugin.")
+
+
+def parse(version: str) -> tuple[int, int, int]:
+    found = VERSION.fullmatch(version.strip())
+    if found is None:
+        raise ValueError(f"not a release version: {version!r}")
+    major, minor, patch = (int(part) for part in found.groups())
+    return major, minor, patch
+
+
+def refusal(code: str, message: str, *actions: str) -> dict:
+    return {"code": code, "message": message, "next_actions": list(actions)}
+
+
+class Refused(Exception):
+    def __init__(self, answer: dict):
+        super().__init__(answer["message"])
+        self.answer = answer
+
+
+def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: str | None = None) -> None:
+    """Connect this container to the services' `mcp` network through the Docker API; already connected is fine."""
+    container = container or socket.gethostname()  # Docker names a container's host after its id
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(30)
+            self.sock.connect(socket_path)
+
+    connection = Connection("docker")
+    try:
+        connection.request("POST", f"/networks/{network}/connect", json.dumps({"Container": container}),
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        body = response.read().decode(errors="replace")
+    except OSError as error:
+        raise Refused(refusal("SERVICES_UNREACHABLE", f"the Docker connection {socket_path} cannot be used: {error}",
+                              "Check the plugin's Docker connection setting, then call `status`.")) from error
+    finally:
+        connection.close()
+    if response.status == 200 or (response.status == 403 and "already exists" in body):
+        return
+    if response.status == 404:
+        raise Refused(refusal("SERVICES_NOT_READY", f"the services' network {network} does not exist yet",
+                              "Start or set up the services, then call `status`."))
+    raise Refused(refusal("SERVICES_UNREACHABLE", f"Docker refused to join {network}: {response.status} {body[:300]}",
+                          "Call `status` again; if it persists, check Docker."))
+
+
+def latest_release(url: str = RELEASES) -> str:
+    """The newest release's version, read from the release list."""
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "trade-entry"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        tag = json.load(response)["tag_name"]
+    parse(tag)
+    return tag.removeprefix("v")
+
+
+@dataclass
+class Entry:
+    """What a session's entry server knows and reaches; tests replace the three callables."""
+    version: str
+    tools: list[dict]
+    service: Callable[[], Any] = lambda: SERVICE  # what `mcp.Client` connects to
+    join: Callable[[], None] = join_network
+    latest: Callable[[], str] = latest_release
+    clock: Callable[[], float] = time.monotonic
+    _release: tuple[float, str] | None = field(default=None, init=False)
+
+    def newest(self) -> str:
+        if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
+            self._release = (self.clock(), self.latest())
+        return self._release[1]
+
+
+def _version_refusal(own: str, services: str) -> dict | None:
+    """Whether the services may run this session's tools (§5.6): None when they run this version."""
+    if services == own:
+        return None
+    try:
+        older = parse(services) < parse(own)
+    except ValueError:
+        older = False
+    if older:
+        return refusal("UPGRADE_REQUIRED", f"the local services run {services}, older than this plugin's {own}",
+                       "Ask the user to upgrade the services (the IDE shows the upgrade), then call the tool again.")
+    return refusal("RESTART_AGENT", f"the local services run {services}, not this session's {own}: this session "
+                                    "started before the plugin changed",
+                   "Ask the user to restart the Agent, so the session runs the plugin's current version.")
+
+
+def _release_refusal(entry: Entry) -> dict | None:
+    """Whether this version is the newest release (§7): None when it is."""
+    try:
+        newest = entry.newest()
+    except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
+        return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
+                       "Check the network, then call the tool again; research waits for the list.")
+    if parse(newest) > parse(entry.version):
+        return refusal("UPGRADE_REQUIRED", f"release {newest} is newer than this plugin's {entry.version}: research "
+                                           "runs on the newest release",
+                       "Ask the user to update the plugin, then restart the Agent.")
+    return None
+
+
+async def _status(entry: Entry) -> dict:
+    answer: dict[str, Any] = {"version": entry.version}
+    try:
+        entry.join()
+        async with mcp.Client(entry.service()) as client:
+            info = client.server_info
+            answer["services"] = info.version if info else None
+    except Refused as refused:
+        answer["services"], answer["services_refusal"] = None, refused.answer
+    except Exception as error:  # noqa: BLE001 - status reports what it cannot reach
+        answer["services"] = None
+        answer["services_refusal"] = refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
+                                             "Start or set up the services, then call `status` again.")
+    try:
+        answer["newest_release"] = entry.newest()
+    except Exception as error:  # noqa: BLE001
+        answer["newest_release"] = None
+        answer["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}")
+    mismatch = _version_refusal(entry.version, answer["services"]) if answer["services"] else None
+    answer["research"] = "ready" if answer["services"] and mismatch is None else "waiting"
+    if mismatch:
+        answer["services_refusal"] = mismatch
+    return answer
+
+
+async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolResult:
+    entry.join()
+    try:
+        client = mcp.Client(entry.service())
+        await client.__aenter__()
+    except Exception as error:  # noqa: BLE001
+        raise Refused(refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
+                              "Call `status`; the services may still be starting.")) from error
+    try:
+        info = client.server_info
+        mismatch = _version_refusal(entry.version, info.version if info else "")
+        if mismatch is None and name in RELEASE_CHECKED:
+            mismatch = _release_refusal(entry)
+        if mismatch is not None:
+            raise Refused(mismatch)
+        return await client.call_tool(name, arguments)
+    finally:
+        await client.__aexit__(None, None, None)
+
+
+def _answer(value: dict, error: bool) -> types.CallToolResult:
+    return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(value, ensure_ascii=False))],
+                                structured_content=value, is_error=error)
+
+
+STATUS = types.Tool(name="status", description=(
+    "This plugin's version, the local services' version and the newest release, and whether research can run "
+    "(`research`: ready or waiting, with the refusal that says why)."),
+    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
+
+
+def build(entry: Entry) -> Server:
+    research = {tool["name"]: tool for tool in entry.tools}
+
+    async def list_tools(context, params) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[STATUS, *(
+            types.Tool(name=tool["name"], description=tool["description"], input_schema=tool["input_schema"],
+                       annotations=types.ToolAnnotations(read_only_hint=not tool["writes"], destructive_hint=False,
+                                                         open_world_hint=False))
+            for tool in research.values())])
+
+    async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
+        if params.name == STATUS.name:
+            return _answer(await _status(entry), False)
+        if params.name not in research:
+            return _answer(refusal("USAGE_ERROR", f"no tool {params.name}", "Call one of the listed tools."), True)
+        try:
+            return await _forward(entry, params.name, dict(params.arguments or {}))
+        except Refused as refused:
+            return _answer(refused.answer, True)
+
+    return Server("trade-research", version=entry.version, instructions=INSTRUCTIONS,
+                  on_list_tools=list_tools, on_call_tool=call_tool)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m entry", description=__doc__)
+    parser.add_argument("--tools", type=Path, default=Path(__file__).with_name("tools.json"),
+                        help="the research tools (python -m mcp_service.listing), made at image build time")
+    parser.add_argument("--version", dest="version", default=os.environ.get("TRADE_VERSION", ""),
+                        help="this plugin's version (default: TRADE_VERSION, which the image sets)")
+    parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", SOCKET),
+                        help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {SOCKET})")
+    args = parser.parse_args(argv)
+    parse(args.version)
+    entry = Entry(args.version, json.loads(args.tools.read_text()),
+                  join=lambda: join_network(args.docker_socket))
+    server = build(entry)
+
+    async def serve() -> None:
+        async with stdio_server() as (read, write):
+            await server.run(read, write, server.create_initialization_options())
+
+    anyio.run(serve)
+    return 0
