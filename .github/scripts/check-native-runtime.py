@@ -315,6 +315,9 @@ def main() -> None:
     elif args.kind == "service":
         version = subprocess.check_output(["dolt", "version"], text=True)
         assert version.startswith("dolt version 2.7.2"), version
+        # The replay pair (deploy/Dockerfile): a replay runtime digest reference, or empty for none.
+        pair = Path("/etc/trade/replay-runtime").read_text(encoding="utf-8")
+        assert pair == os.environ.get("TRADE_REPLAY_RUNTIME", ""), pair
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             "tests.ledger.test_replica", "tests.paper.test_remote_control", "tests.paper.test_serve", "tests.paper.test_release",
             "tests.research_graph.test_research_sync"])

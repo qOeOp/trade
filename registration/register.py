@@ -30,7 +30,7 @@ from ledger import db, evidence, execution as ledger_execution, lines, strategie
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import (availability, comparability, duties, inputs as registration_inputs, precheck, reproduction,
-                          runner, seams)
+                          runner, seams, warmup)
 
 
 METHOD = "paired-circular-log-mean-v1"
@@ -619,7 +619,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     with db.connect(profile, "writer") as conn:
         held = lines.open_line(conn, line)
         lines.require_not_closing(conn, held["line_id"])
-        points, _, _ = _check_plan(conn, plan)
+        points, _, grid_sources = _check_plan(conn, plan)
+        entries = {ref: strategies.read_candidate(conn, ref)["entry_class"] for ref in grid_sources}
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
         stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
                                  "WHERE line_id = %s", (held["line_id"],))
@@ -681,7 +682,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                            attempts=db.WRITE_ATTEMPTS)
     return {"registration_id": written["record"]["registration_id"], "line": held["name"],
             "execution": {**stored, "image_digest": execution["image_digest"]}, "ledger_commit": written["commit"],
-            "replayed": written["replayed"]}
+            "replayed": written["replayed"], "closing_warmup": warmup.closing_warmup(
+                held, identity, market, parsed, {ref: (source, entries[ref]) for ref, source in grid_sources.items()})}
 
 
 REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial_id", "comparison_design_id",

@@ -118,7 +118,7 @@ func create(root string) string {
 
 func TestCreateAsRecordedPassesAndForwardsOnlyWhatWasChecked(t *testing.T) {
 	fake, server, root := newTestProxy(t)
-	if code, text := call(t, server, "POST", "/v1.52/containers/create?name=x", create(root)); code != 200 {
+	if code, text := call(t, server, "POST", "/v1.52/containers/create?name=trade-paper-x&platform=linux%2Famd64", create(root)); code != 200 {
 		t.Fatalf("refused the recorded create: %d %s", code, text)
 	}
 	var forwarded object
@@ -138,7 +138,7 @@ func TestCreateAsRecordedPassesAndForwardsOnlyWhatWasChecked(t *testing.T) {
 func TestCreateWithACpuLimitPassesAndForwardsIt(t *testing.T) {
 	fake, server, root := newTestProxy(t)
 	body := strings.Replace(create(root), `"NanoCpus":0`, `"NanoCpus":500000000`, 1)
-	if code, text := call(t, server, "POST", "/containers/create", body); code != 200 {
+	if code, text := call(t, server, "POST", "/containers/create?name=trade-paper-x", body); code != 200 {
 		t.Fatalf("refused a create with a cpu limit: %d %s", code, text)
 	}
 	if !strings.Contains(fake.bodies[0], `"NanoCpus":500000000`) {
@@ -182,6 +182,14 @@ func TestCreateRefusals(t *testing.T) {
 		"restart":            {`"Name":"no"`, `"Name":"always"`},
 		"log driver":         {`"Type":"json-file"`, `"Type":"syslog"`},
 		"other tmpfs":        {`"Tmpfs":{"/tmp"`, `"Tmpfs":{"/etc"`},
+		"tmp exec":           {`rw,nosuid,noexec,size=1073741824`, `rw,exec,suid,dev`},
+		"tmp unbounded":      {`rw,nosuid,noexec,size=1073741824`, `rw,nosuid,noexec`},
+		"tmp both ways":      {`rw,nosuid,noexec,size=1073741824`, `rw,nosuid,noexec,size=1073741824,exec`},
+		"unlimited swap":     {`"MemorySwap":268435456`, `"MemorySwap":-1`},
+		"no swap limit":      {`"MemorySwap":268435456`, `"MemorySwap":0`},
+		"restart by case":    {`"Name":"no"`, `"Name":"no","name":"always"`},
+		"log driver by case": {`"Type":"json-file"`, `"type":"syslog"`},
+		"log beside by case": {`"Type":"json-file"`, `"Type":"json-file","type":"syslog"`},
 		"root user":          {`"User":"501:20"`, `"User":"0:0"`},
 		"named user":         {`"User":"501:20"`, `"User":"root"`},
 		"another user":       {`"User":"501:20"`, `"User":"1000:1000"`},
@@ -208,7 +216,7 @@ func TestCreateRefusals(t *testing.T) {
 			if !strings.Contains(body, change[0]) {
 				t.Fatalf("the recorded create has no %s", change[0])
 			}
-			code, text := call(t, server, "POST", "/containers/create", strings.Replace(body, change[0], change[1], 1))
+			code, text := call(t, server, "POST", "/containers/create?name=trade-paper-x", strings.Replace(body, change[0], change[1], 1))
 			if code != 403 || !strings.Contains(text, "DOCKER_API_REFUSED") {
 				t.Fatalf("not refused: %d %s", code, text)
 			}
@@ -223,12 +231,12 @@ func TestCreateRefusesWhatCannotBeRead(t *testing.T) {
 	_, server, _ := newTestProxy(t)
 	for name, body := range map[string]string{"empty": "", "text": "x", "list": "[]", "two values": "{} {}",
 		"no host config": `{"Image":"` + pinned + `","User":"501:20"}`} {
-		if code, _ := call(t, server, "POST", "/containers/create", body); code != 403 {
+		if code, _ := call(t, server, "POST", "/containers/create?name=trade-paper-x", body); code != 403 {
 			t.Errorf("%s: not refused: %d", name, code)
 		}
 	}
 	long := `{"Labels":{"x":"` + strings.Repeat("x", maxBody) + `"}}`
-	if code, _ := call(t, server, "POST", "/containers/create", long); code != 403 {
+	if code, _ := call(t, server, "POST", "/containers/create?name=trade-paper-x", long); code != 403 {
 		t.Errorf("a long body was not refused: %d", code)
 	}
 }
@@ -443,5 +451,64 @@ func TestBridgeTakesOnlyAPaperRunsEgress(t *testing.T) {
 	}
 	if len(fake.calls) != 1 {
 		t.Fatalf("a refused connect reached the engine: %v", fake.calls)
+	}
+}
+
+// The engine decodes a mount's fields in any case: what is forwarded is what was checked.
+func TestAMountIsForwardedAsChecked(t *testing.T) {
+	fake, server, root := newTestProxy(t)
+	body := strings.Replace(create(root), `"Target":"/reports"}]`, `"Target":"/inputs","ReadOnly":true,"readonly":false}]`, 1)
+	if code, text := call(t, server, "POST", "/containers/create?name=trade-paper-x", body); code != 200 {
+		t.Fatalf("refused: %d %s", code, text)
+	}
+	if strings.Contains(fake.bodies[0], `"readonly"`) || !strings.Contains(fake.bodies[0], `"ReadOnly":true`) {
+		t.Fatalf("the mount was not forwarded as checked: %s", fake.bodies[0])
+	}
+}
+
+func TestACreateNamesAContainerPaperOwns(t *testing.T) {
+	for _, query := range []string{"", "?name=trade-live-0123456789ab-run1-runner", "?name=trade-ide-ide-1",
+		"?name=trade-paper-x&name=trade-live-x", "?name=trade-paper-x&pull=always"} {
+		fake, server, root := newTestProxy(t)
+		if code, _ := call(t, server, "POST", "/containers/create"+query, create(root)); code != 403 || len(fake.calls) != 0 {
+			t.Errorf("%q: not refused: %d", query, code)
+		}
+	}
+}
+
+// The engine reads a pull's options from a form body before its query.
+func TestAPullHasNoBody(t *testing.T) {
+	for _, body := range []string{"fromImage=&fromSrc=http://192.0.2.1/x.tar&repo=ghcr.io/qoeop/trade-runtime&tag=x",
+		"fromImage=alpine&tag=latest"} {
+		fake, server, _ := newTestProxy(t)
+		request, err := http.NewRequest("POST", server.URL+"/v1.52/images/create?fromImage=ghcr.io/qoeop/trade-runtime&tag=main",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != 403 || len(fake.calls) != 0 {
+			t.Errorf("%q: not refused: %d", body, response.StatusCode)
+		}
+	}
+	fake, server, _ := newTestProxy(t)
+	if code, _ := call(t, server, "POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime&tag=main&tag=x", ""); code != 403 ||
+		len(fake.calls) != 0 {
+		t.Errorf("a repeated option was not refused: %d", code)
+	}
+}
+
+func TestANetworksIPAMIsForwardedAsChecked(t *testing.T) {
+	fake, server, _ := newTestProxy(t)
+	if code, text := call(t, server, "POST", "/networks/create", recordedNetwork); code != 200 {
+		t.Fatalf("refused: %d %s", code, text)
+	}
+	if strings.Contains(fake.bodies[0], `"Options":{},"Config"`) || strings.Contains(fake.bodies[0], `"Config":[]`) {
+		t.Fatalf("IPAM was not forwarded as checked: %s", fake.bodies[0])
 	}
 }
