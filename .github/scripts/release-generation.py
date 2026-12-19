@@ -12,9 +12,9 @@ other version may raise any part.
 
 A version of the line it follows also keeps every open Paper run going on its old runtime image beside the new
 controller (deploy/paper_release.py; deploy/update.py kept_running, the owner 2026-12-12, #5290), so a version
-whose changes hold a breaking Paper entry (a `- Breaking` changelog entry that names Paper anywhere, in any case: the
-version's section of CHANGELOG.md and changelog.d/ at REF) must raise the line as well: an old runner's journal is
-not read by the new controller (#5332).
+whose changes hold a breaking Paper entry (a `- Breaking` changelog entry that names Paper anywhere, on any of its
+lines, in any case: the version's section of CHANGELOG.md and changelog.d/ at REF) must raise the line as well: an
+old runner's journal is not read by the new controller (#5332).
 """
 
 import ast
@@ -25,7 +25,8 @@ import sys
 SOURCES = {"ledger/db.py": {"SCHEMA_VERSION": int, "PAPER_SCHEMA_VERSION": int}, "market/universe.py": {"RULE": str}}
 NAMES = tuple(name for names in SOURCES.values() for name in names)
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
-BREAKING_PAPER = re.compile(r"- Breaking\b.*\bpaper", re.I)
+BREAKING_PAPER = re.compile(r"- Breaking\b.*\bpaper", re.I | re.S)
+ENTRY = re.compile(r"^- .*(?:\n[ \t]+\S.*)*", re.M)  # a list entry: "- " and its indented continuation lines
 
 
 def generations(text: str, source: str = "ledger/db.py") -> dict[str, int | str]:
@@ -73,7 +74,7 @@ def next_line(version: str, previous: str) -> str | None:
 
 def breaking_paper(version: str, previous: str, entries: str) -> str | None:
     """Why `version` may not follow `previous` with these changelog `entries`, or None."""
-    found = [line for line in entries.splitlines() if BREAKING_PAPER.match(line)]
+    found = [" ".join(entry.split()) for entry in ENTRY.findall(entries) if BREAKING_PAPER.match(entry)]
     line = next_line(version, previous)
     if not found or line is None:
         return None
