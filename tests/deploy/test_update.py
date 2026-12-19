@@ -461,6 +461,28 @@ class CutoverTests(unittest.TestCase):
                          "its market data goes, as Binance gives it back")
         self.assertFalse(self.cutover.journal.exists())
 
+    def test_a_local_cutover_resumes_from_its_journal_and_an_env_file_changed_meanwhile_is_refused(self):
+        older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
+        (older / "dolt").mkdir(parents=True)
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        self.docker.stored, self.docker.tracked = None, []
+        self.cutover.assess(self.running)
+        with redirect_stdout(io.StringIO()):
+            journal = self.cutover.begin({}, check=False)
+        self.assertEqual(journal["origin"], generation.LOCAL)
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")  # edited mid-cutover
+        with self.assertRaisesRegex(RuntimeError, "pending for TRADE_RESEARCH_ORIGIN=local, but .* now names"):
+            self.cutover.pending()
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        resumed = self.cutover.pending()
+        assert resumed is not None
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
+            self.cutover.run(resumed, ["compose", "-p", "trade-ide"])
+        self.assertNotIn(PUBLISH, self.docker.calls)
+        self.assertTrue((older / "dolt").is_dir(), "kept on resume too")
+        prunes = [call for call in self.docker.calls if "prune" in call]
+        self.assertEqual([call[-1] for call in prunes], ["ledgers"])
+
     def test_an_unnamed_repository_is_the_one_the_ledger_publishes_to_named_once_checked(self):
         self.env.write_text(f"TRADE_DATA={self.data}\n")
         self.docker.line = "v0.5"

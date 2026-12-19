@@ -274,14 +274,18 @@ class Cutover:
         if not self.journal.exists():
             return None
         value = json.loads(self.journal.read_text())
-        if (not isinstance(value, dict) or set(value) != {"revision", "line", "archive", "phase", "market"}
+        keys = {"revision", "line", "archive", "phase", "market"}
+        if (not isinstance(value, dict) or set(value) not in (keys, keys | {"origin"})
                 or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
                 or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
-                or not isinstance(value["market"], (str, type(None)))):  # market.json's text, put back as it was
+                or not isinstance(value["market"], (str, type(None))) or not isinstance(value.get("origin", ""), str)):  # market.json's text, put back as it was
             raise RuntimeError(f"{self.journal} is not a cutover journal this version writes; left as it is")
+        named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN") or ""
+        if value.get("origin", named) != named:  # a journal from before it named its origin compares nothing
+            raise RuntimeError(f"a data generation cutover is pending for TRADE_RESEARCH_ORIGIN={value['origin']}, but "
+                               f"{self.env} now names {named or 'none'}; put it back to finish the cutover")
         self.docker("pull", "--quiet", self.service)
-        line = generation.version(self.docker, self.service, read_env(self.env).get("TRADE_RESEARCH_ORIGIN") or "")[
-            "line"]
+        line = generation.version(self.docker, self.service, named)["line"]
         if line != value["line"]:  # its archive is that line's ledger, which this version would not start
             raise RuntimeError(f"a data generation cutover to {value['line']} is pending, but version {self.sha} "
                                f"publishes its ledger as {line}; update to a version of {value['line']} to finish it")
@@ -451,7 +455,8 @@ class Cutover:
         market = self.data / "ledgers" / "market.json"
         # Kept here: the archive is root's, which this user may not read.
         journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
-                   "phase": "archiving", "market": market.read_text() if market.exists() else None}
+                   "phase": "archiving", "market": market.read_text() if market.exists() else None,
+                   "origin": origin}
         self.journal.parent.mkdir(parents=True, exist_ok=True)
         write_file(self.journal, json.dumps(journal) + "\n")
         return journal
@@ -482,9 +487,9 @@ class Cutover:
     def run(self, journal: dict, base: list[str]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption."""
         archive = self.data / generation.ARCHIVE / journal["archive"]
-        # A ledger kept here (assess named it in the env file before the journal was written) publishes nothing,
-        # and its archives are the only copy of its earlier lines.
-        local = read_env(self.env).get("TRADE_RESEARCH_ORIGIN") == generation.LOCAL
+        # A ledger kept here publishes nothing, and its archives are the only copy of its earlier lines. The journal
+        # names its origin (pending() refused an env file that changed since); an older journal's is the env file's.
+        local = journal.get("origin", read_env(self.env).get("TRADE_RESEARCH_ORIGIN")) == generation.LOCAL
         if journal["phase"] == "archiving":
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
@@ -519,7 +524,8 @@ class Cutover:
         removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, local)).strip()
         self.journal.unlink()
         print(f"New data generation started; old data in {archive}"
-              + (f"; removed older archives {removed}" if removed else ""), flush=True)
+              + (f"; removed {'the market data of older archives' if local else 'older archives'} {removed}"
+                 if removed else ""), flush=True)
 
 
 HANDED = "TRADE_UPDATE_HANDED_TO"  # set for the update a hand-off runs: it never hands off again

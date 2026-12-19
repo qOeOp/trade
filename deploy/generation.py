@@ -407,7 +407,7 @@ class Generation:
         sha, service = target["revision"], target["service"]
         found = self.release.paper().host.generations(service)
         base = self.host.config.research_origin
-        if not base:
+        if not base or base == LOCAL:  # a mirror copies a repository; only a workstation keeps its ledger local
             if not found:
                 return False
             self.wait(sha, "origin", "/etc/trade/remote.env names no TRADE_RESEARCH_ORIGIN, the DoltHub repository "
