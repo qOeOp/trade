@@ -583,6 +583,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in self.remotes.iterdir()), before, "no remote was written")
         installed = self.service_root / "home" / ".dolt" / "creds"
         self.assertEqual(list(installed.glob("*.jwk")) if installed.exists() else [], [], "no key was installed")
+        named = self.service_root / "home" / ".dolt" / "config_global.json"
+        self.assertNotIn("user.creds", json.loads(named.read_text(encoding="utf-8")) if named.exists() else {})
         self.assertEqual(refused(publish.publish, profile).code, "REMOTE_UNSET")
 
     def test_a_ledger_with_no_remote_is_backed_up_in_the_service_s_rounds(self):

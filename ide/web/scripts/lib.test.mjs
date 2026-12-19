@@ -82,7 +82,7 @@ import { loader, namespace } from "./load.mjs";
     context: createContext({}), sources: [], packages: [], stubs: { "lib/transport": { pageFetch: fetch } },
   });
 
-  const waiting = (repository = null) => ({ state: "waiting", repository, local: false, public_key: "k", step: null, refusal: null });
+  const waiting = (repository = null) => ({ state: "waiting", repository, local: false, public_key: "k", key_refusal: null, step: null, refusal: null });
 
   test("a repository nobody named is asked for; a named one goes on to the key", async () => {
     const { question } = await setupApi();

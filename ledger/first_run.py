@@ -122,7 +122,9 @@ class _Page:
             local = self.origin == LOCAL
             return {"state": self.state,
                     "repository": None if local else (self.origin or "").removeprefix(publish.HOST) or None,
-                    "local": local, "public_key": self.public_key, "step": self.step, "refusal": self.refusal}
+                    "local": local, "public_key": self.public_key, "step": self.step, "refusal": self.refusal,
+                    "key_refusal": None if self.key_refusal is None else {"code": self.key_refusal.code,
+                                                                          "message": self.key_refusal.message}}
 
     def ask(self, repository: str | None, local: bool = False) -> dict:
         """Start with `repository` (None: the one already known), or with no remote (`local`), unless one is running
@@ -130,8 +132,9 @@ class _Page:
         with self.changed:
             known = repository and repository.strip() in (self.origin, (self.origin or "").removeprefix(publish.HOST))
             origin = LOCAL if local else origin_of(repository) if repository and not known else None
-            if self.state == "waiting" and origin != LOCAL and self.public_key is None and self.key_refusal is not None:
-                raise self.key_refusal  # a DoltHub choice needs the key; keeping the ledger here still can start
+            if (self.state == "waiting" and (origin or self.origin) != LOCAL and self.public_key is None
+                    and self.key_refusal is not None):  # a DoltHub choice needs the key; keeping the ledger here still can
+                raise refuse(self.key_refusal.code, self.key_refusal.message, missing=self.key_refusal.missing)
             if self.state == "waiting":
                 if origin is None and self.origin is None:
                     raise refuse("REMOTE_INVALID", "no repository was named", missing=("repository",),
@@ -251,7 +254,13 @@ def serve(address: str, origin: str | None, credentials: Path | None, binary: st
         if credentials is None:
             raise refuse("USAGE_ERROR", "ledger service run --setup needs --credentials, the directory of the DoltHub "
                                         "key, to publish to DoltHub")
-        return public_key(binary, credentials)
+        try:
+            return public_key(binary, credentials)
+        except Refusal:
+            raise
+        except Exception as exc:  # a temporary directory or Dolt itself, which the page must outlive
+            raise refuse("DOLTHUB_CREDENTIALS", f"no key could be made: {type(exc).__name__}: {exc}"[:300],
+                         missing=(str(credentials),)) from exc
 
     try:
         check()

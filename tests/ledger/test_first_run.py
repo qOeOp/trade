@@ -63,9 +63,12 @@ class PageTests(unittest.TestCase):
         page.key_refusal = refuse("DOLTHUB_CREDENTIALS", "the key directory cannot be written")
         self.assertEqual(refused(page.ask, "owner/name").code, "DOLTHUB_CREDENTIALS")
         self.assertEqual(page.answer()["state"], "waiting", "nothing started")
+        self.assertEqual(page.answer()["key_refusal"]["code"], "DOLTHUB_CREDENTIALS", "the key question says why")
         answer = page.ask(None, local=True)
         self.assertEqual((answer["state"], answer["local"], answer["repository"]), ("running", True, None))
         self.assertEqual(page.take(), first_run.LOCAL)
+        page.failed(refuse("BOOTSTRAP_FAILED", "the local start failed"))
+        self.assertEqual(page.ask(None)["state"], "running", "asking again retries the local start, which needs no key")
 
     def test_a_named_repository_reads_as_its_name_and_not_local(self):
         page = first_run._Page(None)

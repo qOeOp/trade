@@ -8,6 +8,8 @@ export type Setup = {
   /** The ledger is kept on this computer only, with no DoltHub repository (yet). */
   local: boolean;
   public_key: string | null;
+  /** Why no key could be made, which refuses only a DoltHub repository. */
+  key_refusal: SetupRefusal | null;
   step: string | null;
   refusal: SetupRefusal | null;
 };

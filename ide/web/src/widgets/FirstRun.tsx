@@ -149,7 +149,8 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
     // A failed start that kept the ledger here added no key, so a repository named after it still asks for one.
     const again = !setup.local && (refusesRepository(setup.refusal) || (pressed && !refusesKey(setup.refusal)));
     const failure = local ?? (setup.local || refusesRepository(setup.refusal) ? setup.refusal : null);
-    const go = () => { if (again) void start(repository); else { setChosen(repository.trim()); setChanging(false); setLocal(null); } };
+    // After a failed start that kept the ledger here, its refusal is not the repository's: it would ask again.
+    const go = () => { if (again) void start(repository); else { setChosen(repository.trim()); setChanging(false); setLocal(null); if (setup.local) setSetup({ ...setup, refusal: null }); } };
     return page(
       <>
         <Answers repository={null} keyAdded={again} />
@@ -174,6 +175,7 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
       <Asked key={text} text={text} seen={seen} onTyped={remember}>
         <p className="text-fg-muted">The ledger made this key on this machine to publish with. Add its public half to your DoltHub account; the private half stays in the service.</p>
         {setup.public_key && <CopyKey text={setup.public_key} />}
+        {!setup.public_key && setup.key_refusal && <Failure refusal={setup.key_refusal} />}
         {refusal && <Failure refusal={refusal} />}
         <div className="flex flex-wrap items-center gap-3">
           <External href="https://www.dolthub.com/settings/credentials">Open DoltHub credentials</External>
