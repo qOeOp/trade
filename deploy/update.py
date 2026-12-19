@@ -200,7 +200,8 @@ def clean(docker: Docker, references: list[str], now: datetime, remove: bool = T
 
 def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> list[str]:
     """The images an update never removes: the definition's, the env file's and the replay image `main` names."""
-    return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
+    return [*filter(None, values.values()), *docker(*base, "config", "--images").split(),
+            "ghcr.io/qoeop/trade-runtime:main"]
 
 
 def run_containers(docker: Docker) -> dict[str, dict]:
@@ -591,7 +592,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         if kept and not args.check:
             # Pulled first, so the move follows the check below within seconds: nothing holds a new start back (no
             # write barrier on a workstation), and the compose pull after the writes finds the images here.
-            for image in values.values():
+            for image in filter(None, values.values()):  # a release with no replay pair names none
                 docker("pull", "--quiet", image)
         reader = None if args.check else profiles(cutover.user, Path(data))
         why = kept_running(docker, how, values["TRADE_RUNTIME_IMAGE"], reader) if kept else None

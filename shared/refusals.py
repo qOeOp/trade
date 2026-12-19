@@ -257,6 +257,11 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
     "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
+    # The service image (runtime/pairing.py)
+    "RUNTIME_UNPAIRED": ("Upgrade to a release whose record pairs a replay runtime; research from this image waits "
+                         "for one.",),
+    "RUNTIME_NOT_PAIRED": ("Rerun without --runtime or --image: in the service image a replay runs on the paired "
+                           "runtime only.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),
     # Export and backup (ledger/admin.py)

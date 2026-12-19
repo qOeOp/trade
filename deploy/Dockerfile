@@ -72,8 +72,9 @@ RUN uv sync --frozen --no-dev --no-cache && git rev-parse HEAD
 RUN python -m compileall -q -j 0 /opt/trade
 # The services run as the host user, not the owner of /opt/trade: git reads the revision there only when it is
 # a safe directory.
+# TRADE_CODE: the code is this image, not a checkout (runtime/pairing.py): research runs on the paired runtime.
 ENV PATH="/opt/trade/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_NO_SYNC=1 \
-    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/trade
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/trade TRADE_CODE=image
 
 # The ledger service and the paper daemon; compose names each one's command, environment and the host paths
 # at their own place. The Dolt data lives in a volume mounted at /var/lib/trade-dolt, and the service files ledger
