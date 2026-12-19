@@ -225,7 +225,7 @@ COMMANDS = [
         "nothing",
         "candidate, strategy_id, revision, source_sha256, entry_class, description, parent, "
         "difference, created_at, ledger_commit",
-        "BAD_REF (not ID@N); UNKNOWN_CANDIDATE; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (source does not match its "
+        "BAD_REF (not ID@N); UNKNOWN_CANDIDATE; LEDGER_CORRUPT (source does not match its "
         "hash)"), LEDGER, CANDIDATE, AT),
     command(candidate_export, "candidate", "export", "a candidate's source as a temporary working copy", (
         "the candidate's source at --at (reader); the packaged working directory templates",
@@ -233,7 +233,7 @@ COMMANDS = [
         "it; no ledger write",
         "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)",
         "NOT_TEMPORARY_PATH; PATH_EXISTS (the source, AGENTS.md or strategy-header.md exists); "
-        "UNKNOWN_CANDIDATE, BAD_REF; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (the stored source does not match its hash)"), LEDGER,
+        "UNKNOWN_CANDIDATE, BAD_REF; LEDGER_CORRUPT (the stored source does not match its hash)"), LEDGER,
          CANDIDATE,
          option("--output", required=True,
                 help="new source file under the temporary root, in a fresh candidate working directory; "
@@ -254,7 +254,7 @@ COMMANDS = [
         "ledger_commit, checker, candidates [{strategy_id, revision, source_sha256, entry_class, "
         "description, parent_source_sha256, parent, difference, created_at, attempts "
         "[{registration_id, trial_id, run_status, availability}], valid_evidence}]; large",
-        "INVALID_REF, UNKNOWN_REF (--at); a run whose records do not verify is listed as unavailable, not refused"), LEDGER, AT),
+        "a run whose records do not verify is listed as unavailable, not refused"), LEDGER, AT),
     command(evidence_add, "evidence", "add", "append an evidence bundle", (
         "--file paths (a directory is walked; links refused) and --note (stored as note.md)",
         "one evidence bundle and its files (writer); the same name and content again is a replay",
@@ -269,7 +269,7 @@ COMMANDS = [
         "any bundle at --at (reader), product namespaces included; every hash is recomputed",
         "the bundle's files into a new directory under the temporary root; no ledger write",
         "bundle, at_commit, path, files [{name, sha256, bytes}]",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
+        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
          option("--bundle", required=True, help="bundle name"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "--body (a regular UTF-8 file); the line, subjects and superseded judgment (writer, head)",

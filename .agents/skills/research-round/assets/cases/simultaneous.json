@@ -1,0 +1,5 @@
+{"id": "simultaneous", "origin": "#5475",
+ "defect": "Several positions' stops are passed in the same minute; a source that handles one passed stop at a time leaves the others without protection.",
+ "generator": "simultaneous", "params": {"k": 2, "min_legs": 3, "max_legs": 8}, "anchor": "the minute with the most positions held from an hour before to 31 minutes after it (3 to 8); each moves 2 stop distances against its position",
+ "counted": ["UNPROTECTED_POSITION", "INTEGRITY_REPORTED_FAILED", "DENIED_REJECTED_COUNT_MISMATCH"],
+ "applies_if": ["stops", "positions_together"], "retired": null}

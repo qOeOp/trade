@@ -31,6 +31,7 @@ def main() -> int:
     checkout = Path(os.environ["CLI_STANDIN_CHECKOUT"])
     with registration_seams.use(resolve_runtime=lambda reference: {**IDENTITY, "build_revision": world.BUILD_REVISION},
                                 inspect_runtime=world.inspect,
+                                declared_warmup=lambda identity, source, entry_class: {},
                                 require_ci_build=lambda identity, inspection: world.BUILD_REVISION,
                                 checkout=lambda: checkout), january(), \
             replay_seams.use(container_command=_command, stop=lambda name: None):

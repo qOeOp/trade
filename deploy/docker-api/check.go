@@ -35,6 +35,7 @@ var (
 	paperNet    = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*$`)
 	nonRoot     = regexp.MustCompile(`^[1-9][0-9]*:[0-9]+$`)
 	pullableTag = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
+	tmpSize     = regexp.MustCompile(`^size=[1-9][0-9]*[kmg]?$`)
 	// What the docker client sets on a container or a network; any other field with a value is refused.
 	containerFields = fields("Image", "Cmd", "Entrypoint", "Env", "User", "Labels", "StopTimeout", "AttachStdout",
 		"AttachStderr", "HostConfig")
@@ -44,6 +45,10 @@ var (
 	networkFields = fields("Name", "Driver", "IPAM", "Internal", "Labels")
 	connectFields = fields("Container", "EndpointConfig")
 	ipamFields    = fields("Driver")
+	restartFields = fields("Name", "MaximumRetryCount")
+	logFields     = fields("Type", "Config")
+	// The /tmp options runtime/container.py sets; nosuid, noexec and a size are required.
+	tmpOptions = fields("rw", "nosuid", "noexec", "nodev")
 )
 
 type object = map[string]any
@@ -104,8 +109,11 @@ func (p *proxy) admit(r *http.Request) error {
 	if r.Method == http.MethodPost {
 		switch route {
 		case "/images/create":
-			return p.rules.pull(r.URL.Query())
+			return p.rules.pull(r)
 		case "/containers/create":
+			if err := named(r.URL.Query()); err != nil {
+				return err
+			}
 			return checked(r, p.rules.container)
 		case "/networks/create":
 			return checked(r, network)
@@ -256,11 +264,24 @@ func (c rules) container(value object) (object, error) {
 	if mode, _ := host["NetworkMode"].(string); mode != "none" && !paperNet.MatchString(mode) {
 		return nil, fmt.Errorf("network %q is neither none nor a paper run's", mode)
 	}
+	// Without a swap limit equal to the memory limit, the engine lets the container swap as much again.
+	if swap, _ := host["MemorySwap"].(json.Number); swap != host["Memory"] {
+		return nil, errors.New("the swap limit is not the memory limit")
+	}
+	// The engine decodes a field's name in any case: an object holding fields is forwarded as checked, like the body.
+	if host["RestartPolicy"], err = sub(host["RestartPolicy"], restartFields, "RestartPolicy."); err != nil {
+		return nil, err
+	}
 	if policy, _ := host["RestartPolicy"].(object); policy != nil && policy["Name"] != "no" && !empty(policy) {
 		return nil, errors.New("a restart policy is set")
 	}
 	if tmpfs, _ := host["Tmpfs"].(object); len(tmpfs) > 1 || (len(tmpfs) == 1 && tmpfs["/tmp"] == nil) {
 		return nil, errors.New("a tmpfs other than /tmp is set")
+	} else if options, ok := tmpfs["/tmp"]; ok && !tmp(options) {
+		return nil, errors.New("/tmp is not nosuid, noexec and of a bounded size")
+	}
+	if host["LogConfig"], err = sub(host["LogConfig"], logFields, "LogConfig."); err != nil {
+		return nil, err
 	}
 	if err := logging(host["LogConfig"]); err != nil {
 		return nil, err
@@ -269,12 +290,13 @@ func (c rules) container(value object) (object, error) {
 	if host["Mounts"] != nil && mounts == nil {
 		return nil, errors.New("Mounts is not a list")
 	}
-	for _, item := range mounts {
+	for i, item := range mounts {
 		given, _ := item.(object)
 		mount, err := keep(given, mountFields, "a mount's ")
 		if err != nil {
 			return nil, err
 		}
+		mounts[i] = mount
 		kind, _ := mount["Type"].(string)
 		source, _ := mount["Source"].(string)
 		target, _ := mount["Target"].(string)
@@ -284,6 +306,40 @@ func (c rules) container(value object) (object, error) {
 		}
 	}
 	return kept, nil
+}
+
+// sub is the checked fields of an object field, or what it was when that is not an object.
+func sub(value any, allowed map[string]bool, where string) (any, error) {
+	if given, ok := value.(object); ok {
+		return keep(given, allowed, where)
+	}
+	return value, nil
+}
+
+func tmp(value any) bool {
+	options, _ := value.(string)
+	set := strings.Split(options, ",")
+	for _, option := range set {
+		if !tmpOptions[option] && !tmpSize.MatchString(option) {
+			return false
+		}
+	}
+	return slices.Contains(set, "nosuid") && slices.Contains(set, "noexec") &&
+		slices.ContainsFunc(set, tmpSize.MatchString)
+}
+
+// named allows a create only under a name the proxy lets paper act on later: any other would take a name paper or
+// Live uses.
+func named(query url.Values) error {
+	for key, values := range query {
+		if key != "name" && key != "platform" || len(values) != 1 {
+			return fmt.Errorf("create option %q is set", key)
+		}
+	}
+	if name := query.Get("name"); !ownedName.MatchString(name) {
+		return fmt.Errorf("container name %q is not one paper names", name)
+	}
+	return nil
 }
 
 func only(value any, want string) bool {
@@ -348,9 +404,16 @@ func under(value, directory string) bool {
 
 // pull allows the runtime repository by tag or digest, and nothing else the same endpoint can do: fromSrc
 // imports an image from the request's body.
-func (c rules) pull(query url.Values) error {
-	for key := range query {
-		if key != "fromImage" && key != "tag" && key != "platform" {
+// The engine reads the options from a form body before the query, so a pull has none.
+func (c rules) pull(r *http.Request) error {
+	if body, err := io.ReadAll(io.LimitReader(r.Body, 1)); err != nil || len(body) != 0 {
+		return errors.New("a pull has a body")
+	}
+	r.Body, r.ContentLength = http.NoBody, 0
+	r.Header.Del("Content-Type")
+	query := r.URL.Query()
+	for key, values := range query {
+		if key != "fromImage" && key != "tag" && key != "platform" || len(values) != 1 {
 			return fmt.Errorf("pull option %q is set", key)
 		}
 	}
@@ -378,10 +441,10 @@ func network(value object) (object, error) {
 	if kept["Internal"] != true {
 		return nil, errors.New("the network is not internal")
 	}
+	if kept["IPAM"], err = sub(kept["IPAM"], ipamFields, "IPAM."); err != nil {
+		return nil, err
+	}
 	if ipam, _ := kept["IPAM"].(object); ipam != nil {
-		if _, err := keep(ipam, ipamFields, "IPAM."); err != nil {
-			return nil, err
-		}
 		if driver := ipam["Driver"]; driver != "default" && !empty(driver) {
 			return nil, errors.New("the IPAM driver is not default")
 		}

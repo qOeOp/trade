@@ -204,7 +204,13 @@ def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, li
     it misses between held ones; None when one has none. `known` holds
     the answers of one caller on one `market` by selection, required tables and `listed`, so runs that read the
     same inputs are covered once."""
-    given = execution.recorded_inputs(execution.recorded_coverage(conn, trial_id))
+    return inputs_covered(execution.recorded_inputs(execution.recorded_coverage(conn, trial_id)), market,
+                          listed=listed, known=known)
+
+
+def inputs_covered(given: Mapping, market: Mapping, *, listed: bool = False, known: dict | None = None) -> date | None:
+    """covered_from of market inputs `given` as registration.inputs.market_inputs takes them (`selection` and the
+    TRACKS flags) on `market`: run_covered of a run that recorded them."""
     symbols = given["selection"].get("symbols")
     tables = tuple(table for key, table in TRACKS.items() if given[key])
     key = (None if symbols is None else tuple(symbols), tables, listed and symbols is not None)
@@ -421,6 +427,66 @@ def history_segments(dev_start: date, dev_end: date, first_day: date, after_last
     return segments
 
 
+SHORT_DAYS = 90  # about three months: a segment with fewer days left to trade is read on its drawdown alone
+FUNDING_INTERVAL = timedelta(hours=8)  # Binance's usual funding interval; a shorter one holds a funding history sooner
+
+
+def trade_window(segment: Mapping, earliest: datetime, warmup: timedelta) -> dict | None:
+    """The window history_plan replays `segment` (history_segments) in: the run's `warmup` before a trade start no
+    earlier than the segment's start or than `earliest` (the run's coverage start plus that warm-up), {input_start,
+    trade_start, trade_end}; None when nothing of the segment is left to trade."""
+    start = max(datetime.combine(segment["start"], time()), earliest)
+    end = datetime.combine(segment["end"], time())
+    return {"input_start": start - warmup, "trade_start": start, "trade_end": end} if start < end else None
+
+
+def declared_holds(input_start: datetime, data_start: datetime, declared: Mapping[str, int]) -> datetime:
+    """By dates alone, the first instant a source's declared WARMUP (`declared`, {period: bars, FUNDING:
+    settlements} as engine.load.load_strategy reads it) can hold in a replay whose input starts at `input_start` on
+    a market holding its contracts from `data_start`: n bars of a period P once floor(T, P) is n P after the first
+    bar's open (engine.warmup.history_range), the 1-MINUTE bars and n funding settlements (the nth settled, one
+    each FUNDING_INTERVAL) from the window's input, a longer period's klines from the contract's start, as an
+    export holds them. Holes and a contract's later listing are not read, so the engine may start later; a contract
+    settling more often holds its funding sooner."""
+    from engine import warmup
+    epoch, microsecond = datetime(1970, 1, 1), timedelta(microseconds=1)
+    window, data = ((moment - epoch) // microsecond * 1000 for moment in (input_start, data_start))  # ns
+    held = window
+    for period, count in declared.items():
+        funding = period == warmup.FUNDING
+        step = FUNDING_INTERVAL // microsecond * 1000 if funding else warmup.period_ns(period)
+        origin = window if funding or period == "1-MINUTE" else data
+        if count > 0:  # the first bar opens, and the first settlement settles, at the first step from the origin
+            held = max(held, -(-origin // step) * step + (count - funding) * step)
+    return epoch + timedelta(microseconds=held // 1000)
+
+
+def warmup_reach(dev_start: date, dev_end: date, first_day: date, after_last: date, covered: date | None,
+                 warmup: timedelta, declared: Mapping[str, int]) -> list[dict]:
+    """The segments of a line's closing history test (history_segments on the market's `first_day` and
+    `after_last`) that a source declaring `declared` cannot trade, or trades fewer than SHORT_DAYS days of, because
+    its history starts before the market's data or the window's input, by dates alone (#5437): each window as
+    history_plan plans it (trade_window from the inputs' coverage start `covered`, else `first_day`, plus the run's
+    `warmup`), traded from declared_holds there. Each {kind, label, start, end, trade_from (None when nothing is
+    left), days}; a segment the calendar or the run's coverage and warm-up alone leave short, or without a window,
+    is not named. A report, refusing nothing: `line history` marks such a veto year untradable or reads it on its drawdown
+    alone."""
+    data_start = datetime.combine(max(first_day, covered or first_day), time())
+    found = []
+    for segment in history_segments(dev_start, dev_end, first_day, after_last):
+        window = trade_window(segment, data_start + warmup, warmup)
+        if window is None:  # no segment to replay (history_plan), whatever the source declares
+            continue
+        held = max(window["trade_start"], declared_holds(window["input_start"], data_start, declared))
+        trade_from = held if held < window["trade_end"] else None
+        days = 0 if trade_from is None else (window["trade_end"] - trade_from).days
+        if days < SHORT_DAYS and (trade_from is None or trade_from > window["trade_start"]):
+            found.append({"kind": segment["kind"], "label": segment["label"], "start": segment["start"].isoformat(),
+                          "end": segment["end"].isoformat(),
+                          "trade_from": None if trade_from is None else trade_from.isoformat(), "days": days})
+    return found
+
+
 def history_participants(conn: db.LedgerConnection, line_id: int) -> list[dict]:
     """The participants of a line's closing history test: every source with a passed research run on the line
     written before the line's first history trial (all of them while it has none), each with its latest such
@@ -558,10 +624,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
         for segment, on in [*((segment, here) for segment in segments), *(
                 ({**segment, "label": f"{segment['label']} on the run's own image"}, trial["image_ref"]) for segment in segments
                 if segment["kind"] == "control" and here != trial["image_ref"])]:
-            start = max(datetime.combine(segment["start"], time()), earliest)
-            end = datetime.combine(segment["end"], time())
-            window = ({"input_start": start - warmup, "trade_start": start, "trade_end": end} if start < end
-                      else None)
+            window = trade_window(segment, earliest, warmup)
+            start, end = (window["trade_start"], window["trade_end"]) if window else (None, None)
             if segment["kind"] == "forward":
                 done = next((row for row in own if row["image_ref"] == on and row["trade_start"] >= datetime.combine(
                     holdout_end(dev_end), time())), None)

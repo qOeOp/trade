@@ -1,1 +1,0 @@
-- Paper: `paper compare` returns `until` on stdout, as its help says; `comparison.json` is put in place whole, and the IDE's comparison view reads an unreadable one as no comparison (it can be run again) instead of refusing it.

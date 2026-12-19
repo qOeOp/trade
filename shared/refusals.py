@@ -275,7 +275,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "BACKUP_DIVERGED": ("Run `ledger review` and report the finding; a backup is replaced "
                         "only with the user's authority.",),
     # Publication (ledger/publish.py)
-    "REMOTE_UNSET": ("Name its DoltHub repository once with `ledger publish --remote URL`.",),
+    "REMOTE_UNSET": ("Name its DoltHub repository once with `ledger publish --remote URL`.",
+                     "A ledger kept on this computer (`--research-origin=local`) has none until the user chooses to "
+                     "publish it: everything it records then becomes public for good, so only the user names one.",),
     "REMOTE_INVALID": ("Pass https://doltremoteapi.dolthub.com/<owner>/<repository>.",),
     "REMOTE_MISMATCH": ("Publish without --remote, or report it: changing the public copy needs the user's "
                         "authority.",),

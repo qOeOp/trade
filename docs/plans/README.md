@@ -74,7 +74,7 @@
 - [回放镜像：换镜像不再整线搬运行（2026-11-11）](replay-image-20261111.zh.md)
 - [研究验收不再用用户目标：产品定标准，用户只给风险预算（2026-12-12）](research-acceptance-without-user-targets-20261212.zh.md)
 - [研究图谱页设计规格（2026-10-24 用户已确认）](research-graph-design-spec.zh.md)
-- [研究流程变更的验收方法（2026-12-14）](research-process-change-method-20261214.zh.md)
+- [研究流程变更的验收方法（2026-12-14）](research-process-change-method-20261214.zh.md)：历史记录，现行规则在 product-doctor 的 `references/experiment-acceptance.md`
 - [8 条研究流程预注册实验记录（#5352，2026-12-13）](research-process-experiments-20261213.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
 - [发布服务与原生运行时配对](runtime-release-pairing.zh.md)

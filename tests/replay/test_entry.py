@@ -23,7 +23,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
 from replay import entry, seams, watchdog
-from report import runs
+from report import measures, runs
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
@@ -551,7 +551,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20), range(20, 21), range(21, 22)):
+                     range(18, 19), range(19, 20), range(20, 21), range(21, 22), range(22, 23)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -625,6 +625,22 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(refused(trials.ingest_run, self.world.conn, stored["trial_id"], self.world.output("removed"),
                                  capture["start"]["input_identity"],
                                  checkout=self.world.checkout).code, "RUN_ALREADY_INGESTED")
+
+    def test_a_sealed_run_keeps_its_daily_exposure_for_the_capital_reading(self):
+        """#5612: a run held over bar closes stores each day's mean gross notional, and capital use reads it back."""
+        held = ["100.00000000", "104.00000000", "96.50000000"]
+        self.world.scenario = {"held_notional": held}
+        stored = self.run_ref(self.refs[21])
+        self.assertEqual(stored["status"], "passed")
+        series = self.rows("SELECT mean_gross_notional FROM run_return WHERE trial_id = %s ORDER BY ts_event_ns",
+                           (stored["trial_id"],))
+        self.assertEqual([str(mean) for mean, in series[:len(held)]], held, "the runner's gross notional per day")
+        self.assertTrue(all(mean == 0 for mean, in series[len(held):]), "flat after the position closed")
+        with db.read_as_of(self.world.profile) as conn:
+            facts = measures.run_facts(conn, stored["trial_id"])
+        derived = measures.derive_measures(facts, wanted=["mean_notional"])["mean_notional"]
+        self.assertIsNone(derived["null_reason"])
+        self.assertAlmostEqual(derived["value"], sum(map(float, held)) / len(series))
 
     def ingest(self, trial_id: int, workdir: Path | None = None) -> dict:
         capture = execution.read_capture(self.world.conn, trial_id)

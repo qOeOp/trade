@@ -295,6 +295,21 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(found["sharpe_lo"]["lags"], 1)
         self.assertIn("sharpe_365", found)
 
+    def test_a_lo_sharpe_prediction_on_a_mean_reverting_candidate_is_checked(self):
+        # The plain bracket of the alternating candidate is negative; its Bartlett one gives the measure (#5592),
+        # so a by_period.sharpe_lo prediction is held or failed instead of UNCHECKABLE.
+        values = [0.01, 0.03, 0.01, 0.03]
+        candidate = {**self.facts, "returns": [(ts, value, mean) for (ts, _, mean), value
+                                                in zip(self.returns, values, strict=True)],
+                     "final_equity": Decimal("1000") * Decimal(repr(math.prod(1 + v for v in values)))}
+        body = {"prediction": {"mechanism": [{"slice": "by_period", "measure": "sharpe_lo", "direction": "up",
+                                              "duty": "A3", "reason": "fixture"}]}}
+        market = {"error": "MARKET_RETURNS_UNAVAILABLE: fixture"}
+        found = attribution.attribute(self.facts, candidate, body, market)["predictions"][0]
+        expected = measures.sharpe_lo(values)["value"] - measures.sharpe_lo([0.01, -0.005, 0.0, 0.02])["value"]
+        self.assertEqual((found["reason"], found["observed_as"], found["same_sign"]), (None, "difference", True))
+        self.assertAlmostEqual(found["observed"], expected, places=12)
+
     def test_the_days_split_by_the_prior_days_basket_volatility(self):
         # History of |r| = 0.01 from 2025-12-02 on; a 0.05 move on 2026-01-02 makes 2026-01-03 the one high day.
         days = [(date(2025, 12, 2) + timedelta(days=k)).isoformat() for k in range(34)]
@@ -563,9 +578,34 @@ class SerialCorrelationTests(unittest.TestCase):
                                places=12, msg="beside the native Sharpe, only the annualisation differs")
         self.assertIsNone(measures.sharpe_lo([0.01] * 10), "returns that do not vary have no Sharpe ratio")
 
-    def test_a_bracket_that_is_not_positive_leaves_the_ratio_empty(self):
-        # Four days alternating: lag_selection(4) = 1 and rho_1 = -0.75, so 365 + 2 (364) (-0.75) = -181.
-        self.assertIsNone(measures.sharpe_lo([0.01, 0.03, 0.01, 0.03]))
+    def test_a_bracket_that_is_not_positive_takes_the_bartlett_weights(self):
+        # Four days alternating: lag_selection(4) = 1 and rho_1 = -0.75, so 365 + 2 (364) (-0.75) = -181 and
+        # the weight 1 - 1/2 gives 365 + 2 (364) (1/2) (-0.75) = 92 (#5592).
+        found = measures.sharpe_lo([0.01, 0.03, 0.01, 0.03])
+        self.assertAlmostEqual(found["eta"], 365 / math.sqrt(92), places=12)
+        # #5592's probe: phi = -0.8 over 365 days, the series of #5521's serial_factor probe.
+        rng = np.random.default_rng(5521)
+        x = np.zeros(565)
+        for t in range(1, 565):
+            x[t] = -0.8 * x[t - 1] + rng.standard_normal()
+        returns = (x[200:] * 0.01 + 0.001).tolist()
+        lags = measures.lag_selection(365)
+        rho = measures.autocorrelations(returns, lags)
+        self.assertLessEqual(365 + 2 * sum((365 - k) * value for k, value in enumerate(rho, 1)), 0)
+        bracket = 365 + 2 * sum((365 - k) * (1 - k / (lags + 1)) * value for k, value in enumerate(rho, 1))
+        self.assertEqual(measures.sharpe_lo(returns)["eta"], 365 / math.sqrt(bracket))
+
+    def test_a_positive_bracket_keeps_the_plain_weights(self):
+        for seed, phi in ((7, 0.0), (8, 0.5), (9, -0.5)):
+            rng = np.random.default_rng(seed)
+            x = np.zeros(1296)
+            for t in range(1, 1296):
+                x[t] = phi * x[t - 1] + rng.standard_normal()
+            returns = (x[200:] * 0.01 + 0.001).tolist()
+            rho = measures.autocorrelations(returns, measures.lag_selection(len(returns)))
+            plain = 365 + 2 * sum((365 - k) * value for k, value in enumerate(rho, 1))
+            self.assertGreater(plain, 0)
+            self.assertEqual(measures.sharpe_lo(returns)["eta"], 365 / math.sqrt(plain), phi)
 
 
 class DeflatedSharpeTests(unittest.TestCase):

@@ -21,9 +21,10 @@ set the two targets, maximum drawdown and minimum annual return.
 
 Know these before you start:
 
-- **Your research can be public and permanent.** A deployment's ledger, and any ledger you give a DoltHub repository,
-  publishes complete strategy source, results and judgments: a deployment soon after every change
-  ([how soon](#the-ledger-and-the-market)). DoltHub history cannot be taken back, and there is no private mode.
+- **Your research can be public and permanent.** A ledger you give a DoltHub repository publishes complete strategy
+  source, results and judgments: a deployment soon after every change ([how soon](#the-ledger-and-the-market)).
+  DoltHub history cannot be taken back. A deployment can instead keep its ledger on your computer only, published
+  nowhere until you connect DoltHub, and then with its whole history.
   Market data comes from Binance's public archives under non-commercial terms, and a public ledger carries readings
   derived from it: [Licence and data attribution](#licence-and-data-attribution).
 - **Binance must answer from your host.** It refuses some regions and hosting providers: see
@@ -37,8 +38,8 @@ Know these before you start:
 You need a `git clone` (a ZIP has no revision for runs to record), Docker with a linux/arm64 or linux/amd64 engine (every
 replay runs in an image), Python 3.14 and [uv](https://docs.astral.sh/uv/).
 
-**With the deployment** (ledger service, market upkeep, IDE, paper trading): you also need a DoltHub account and a
-public repository, which its page asks for on first start. Follow [`deploy/README.md`](deploy/README.md), or for a server
+**With the deployment** (ledger service, market upkeep, IDE, paper trading): its page asks on first start for a
+DoltHub account and a public repository, or keeps the ledger on this computer only. Follow [`deploy/README.md`](deploy/README.md), or for a server
 [`deploy/remote/README.md`](deploy/remote/README.md).
 
 **Command line only**: with [Dolt 2.7.2](https://github.com/dolthub/dolt/releases/tag/v2.7.2), and nothing published until
@@ -161,11 +162,11 @@ uv run --frozen python -m cli.main market init --name market --kind active \
 ```
 
 Research needs no exchange trading credential. Persistent research data lives only in the Dolt research
-ledger, its `dolt_backup` copy and its public DoltHub copy; `/tmp` reports are working copies. A stored
+ledger, its `dolt_backup` copy and its public DoltHub copy, when it has one; `/tmp` reports are working copies. A stored
 run binds the strategy revision, actual image manifest digest, platform, inputs
 and resolved configuration.
 
-Both are public. The research ledger is on DoltHub: after `dolt login`, name its repository once (the
+Both are public, the ledger once it has a DoltHub copy. The research ledger is on DoltHub: after `dolt login`, name its repository once (the
 administrator copies the login key into the service's own Dolt home). Commands that change it only commit
 locally: the compose ledger service publishes what the copy lacks every 5 minutes, retrying a failed publish the
 same way, and `ledger publish` publishes at once, the only publisher without the deployment (the page's status bar

@@ -265,6 +265,11 @@ with what it subtracts or bounds in the code, and each input with the event it i
 the code does not carry out is fixed in the code or the line before publishing.
 
 A draft can be tried before publishing with `replay explore`.
+Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
+denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
+past defects: `uv run --frozen python .agents/skills/research-round/assets/scenarios.py FILE --class
+ENTRY` (no real data; minutes). A case it reports `caught` is a defect at the locators its report gives:
+fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the
