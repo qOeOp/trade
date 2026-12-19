@@ -56,6 +56,18 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(code=code, sites=sites):
                 self.assertIn(code, REASONS)
 
+    def test_a_compose_command_given_names_the_deployment_project(self):
+        """A bare `docker compose` finds no compose file outside deploy/ and names no project (#5540): each one given
+        names the project deploy/compose.yaml declares, as restart, stop, start and logs need without the file."""
+        project = next(line.split(":", 1)[1].strip() for line in (ROOT / "deploy/compose.yaml").read_text().splitlines()
+                       if line.startswith("name:"))
+        bare = [f"{package}/{path.name}:{node.lineno}" for package in PACKAGES
+                for path in sorted((ROOT / package).glob("*.py"))
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and node.value.count("docker compose ") > node.value.count(f"docker compose -p {project} ")]
+        self.assertEqual(bare, [])
+
     def test_a_refusal_raised_in_a_worker_process_reaches_its_caller_whole(self):
         with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
             caught = refused(pool.submit(_refused_in_a_worker, "MONTH_EXISTS").result)
