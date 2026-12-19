@@ -258,6 +258,21 @@ class Compare(unittest.TestCase):
         self.assertEqual((self.found["window"], self.found["unexplained"]),
                          ({"start": "2026-11-11T00:00:00Z", "end": "2026-11-11T00:06:00Z"}, []))
 
+    def test_an_order_event_after_the_windows_last_bar_is_not_compared(self):
+        """#5514: a fill after the last bar the run received (a cut inside a minute, a segment's order that filled after
+        its process) is one its replay cannot have."""
+        pack = Pack(self.root)
+        reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
+        late = fill("L-E", START + 12 * MINUTE + 20 * 10**9, "100.0", "BUY", "P-1", "0.00004")
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, late])
+        for until in (None, START + 12 * MINUTE + 40 * 10**9):
+            with self.subTest(until=until):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                given, result = self.compared(pack, until=until)
+                self.assertEqual(given["end"], START + 12 * MINUTE)
+                self.assertEqual((result["summary"]["same"], result["summary"]["differs"]), (1, 0))
+
     def test_the_entries_the_gate_changed_are_read_from_the_journal(self):
         events = [{"event": "entry_released", "client_order_id": "O-1"},
                   {"event": "entry_cancel_requested", "client_order_id": "O-2", "reason": "disconnected"},

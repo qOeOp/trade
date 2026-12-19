@@ -168,11 +168,12 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
 
 
 class Cut:
-    """A running run's journal lines written before `until` (their writer's `wall_ns`), read again from its file on
-    each pass: never held whole (#4783)."""
+    """A running run's journal lines written (their writer's `wall_ns`) before the minute `until` falls in, read again
+    from its file on each pass: never held whole (#4783). The comparison's window ends a minute before that minute
+    (window); a cut inside it would keep fills its replay cannot have (#5514)."""
 
     def __init__(self, path: Path, until: int):
-        self.lines, self.until = run_journal.JournalFile(path), until
+        self.lines, self.until = run_journal.JournalFile(path), until - until % shared.MINUTE_NS
 
     def __iter__(self):
         for line in self.lines:

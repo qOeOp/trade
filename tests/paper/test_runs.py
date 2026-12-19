@@ -244,7 +244,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(None, budget="4g")["free"], 4096 - 2368)
 
     def test_the_live_reserve_is_the_comparison_the_live_control_sizes_for_its_longest_replay(self):
-        day = memory.DAY_NS
+        day = 86_400 * 10**9  # a day in ns, not memory.DAY_NS: the test would scale with it (#5539)
         now = 400 * day
 
         def runner(limit, since, created):

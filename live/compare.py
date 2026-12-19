@@ -184,16 +184,22 @@ def segment(pack: Mapping, number: int | None) -> tuple[dict, dict]:
             {"number": number, "of": len(found)})
 
 
+def _before(row: Mapping, until: int, *keys: str) -> bool:
+    ns = next((row[key] for key in keys if isinstance(row.get(key), int)), None)
+    return ns is None or ns < until
+
+
+def orders_before(pack: Mapping, until: int) -> dict:
+    """The pack with the order events taken before `until` (their ts_init, else ts_event)."""
+    return {**pack, "orders": [event for event in pack["orders"] if _before(event, until, "ts_init", "ts_event")]}
+
+
 def cut(pack: Mapping, until: int) -> dict:
     """The pack as it stood at `until`: journal lines observed, minutes, evidence rows (by event time when they have
-    one) and order events initialized before it."""
-    def before(row: Mapping, *keys: str) -> bool:
-        ns = next((row[key] for key in keys if isinstance(row.get(key), int)), None)
-        return ns is None or ns < until
-
-    events = [row for row in pack["events"] if before(row, "minute_ns", "observed_ns")]
-    return {**pack, "events": events, "market": pack["market"].where(lambda row: before(row, "ts_event", "wall_ns")),
-            "orders": [event for event in pack["orders"] if before(event, "ts_init", "ts_event")]}
+    one) and order events (orders_before)."""
+    events = [row for row in pack["events"] if _before(row, until, "minute_ns", "observed_ns")]
+    return orders_before({**pack, "events": events,
+                          "market": pack["market"].where(lambda row: _before(row, until, "ts_event", "wall_ns"))}, until)
 
 
 def window(pack: Mapping) -> tuple[int, int]:
@@ -365,6 +371,9 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     image_ref = manifest["runtime"]["image_ref"]
     symbols = list(manifest["symbols"])
     start, end = window(pack)
+    # The replay has no order event past the window: a segment's orders that filled later, or a cut (`until`) inside
+    # a minute, keep none either (#5514).
+    pack = orders_before(pack, end)
     balance, snapshot = wallet(pack)
     market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
     lines = journal(pack, start)
