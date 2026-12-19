@@ -290,6 +290,7 @@ class DoctorTests(unittest.TestCase):
             {"createdAt": today, "body": "Source / lens: doctor (gates/empty)\n"},  # ITEM/SCENARIO counts its item
             {"createdAt": today, "body": "- Cost paid: none. Source / lens: doctor (gates)\n"},  # inside a line
             {"createdAt": today, "body": "Source / lens: doctor (releases)\n"},  # no item lenses.md lists
+            {"createdAt": today, "body": "It quoted 'x. Source / lens: doctor (parity)'.\n- Source / lens: doctor (gates)\n"},
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": today, "body": "# An audit\n```doctor-coverage\n{}\n```"},  # a record, no finding
@@ -307,7 +308,7 @@ class DoctorTests(unittest.TestCase):
 
         found = scan()
         with mock.patch.object(doctor, "ISSUES", len(json.loads(record.read_text()))):
-            self.assertRegex(scan().get("records"), r"^unread: 9 issues reach the limit")
+            self.assertRegex(scan().get("records"), r"^unread: 10 issues reach the limit")
         gh.write_text("#!/bin/sh\necho 'no network' >&2\nexit 1\n")
         unread = scan()
         self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01", today[:10]])
@@ -318,7 +319,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
-        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 2})
+        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 3})
         self.assertEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])

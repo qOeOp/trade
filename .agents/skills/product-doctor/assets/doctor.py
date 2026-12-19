@@ -449,8 +449,10 @@ def groups() -> dict[str, str]:
 
 
 # record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses
-# it and wherever in a line it stands, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item.
-SOURCE = re.compile(r"\bSource / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?")
+# it, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item. One that starts a line goes
+# first, since a body may quote another's; else one after a sentence (`Cost paid: none. Source / lens: ...`).
+SAID = r"Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?"
+SOURCE = (re.compile(r"(?m)^[-*\s]*" + SAID), re.compile(r"(?<=[.;] )" + SAID))
 
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
@@ -469,7 +471,7 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
         return f"unread: {len(issues)} issues reach the limit of {ISSUES} read"
     found, named = [], []
     for issue in issues:
-        said = SOURCE.search(issue.get("body") or "")
+        said = SOURCE[0].search(issue.get("body") or "") or SOURCE[1].search(issue.get("body") or "")
         blocks = re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL)
         named += [(issue["createdAt"][:10], *(said.groups() if said else (None, None)))] if said or not blocks else []  # a record is none
         for block in blocks:

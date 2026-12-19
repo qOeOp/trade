@@ -29,7 +29,7 @@ running, cut short and at a limit.
 
 - **soak** [loopback paper import upgrade ledger ide mcp overview]: deployed-shape strategies on several contracts for accelerated
   hours on the loopback venue (`tests/live_loopback/`), sandbox Paper runs, one per kind of input a source may follow and one
-  of a pool's size, the MCP service, the IDE's market feed, and a market import of its largest month: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
+  of a pool's size, the MCP service, the IDE's overview service (`ide/overview`), and a market import of its largest month: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
   traced to the code that wrote it; a log that starts later leaves the gap unexamined. A finding names a line's
