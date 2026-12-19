@@ -100,9 +100,9 @@ test("a chat answer streams the tool call, its product output, the text and the 
   }) });
   assert.equal(response.status, 200);
   const chunks = (await response.text()).split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)));
-  assert.deepEqual(ran, [["research", "state", "--ledger=research"]]);
+  assert.deepEqual(ran, [["research", "state", "--ledger=research", "--without-image"]]);
   const output = chunks.find((c) => c.type === "tool-output-available");
-  assert.equal(output.output.command, "research state --ledger=research");
+  assert.equal(output.output.command, "research state --ledger=research --without-image");
   assert.deepEqual(output.output.output, state);
   assert.deepEqual(chunks.find((c) => c.type === "start").messageMetadata, { agent: "Claude", provider: "anthropic", model: "m1" });
   const deltas = chunks.filter((c) => c.type === "text-delta");

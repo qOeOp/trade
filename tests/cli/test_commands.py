@@ -309,7 +309,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((page["market_day"], page["bars"]["count"], page["next_start"], page["funding"]["count"]),
                          (commit, 1440, "2026-01-02T00:00:00Z", 3))
         self.assertEqual(page["bars"]["rows"][0], [jan, jan + MINUTE - 1, *["100055.30000000"] * 4, "0.0000"])
-        whole = self.ok(*bars, "--output", str(self.tmp / "bars.json"))
+        whole = self.ok(*bars, "--output", str(self.tmp / "new" / "bars.json"))  # its directory made, as candidate export does
         self.assertEqual((whole["bars"], whole["next_start"]), ({"columns": page["bars"]["columns"], "count": 2880}, None))
         written = json.loads(Path(whole["output"]).read_text(encoding="utf-8"))
         self.assertEqual((len(written["bars"]["rows"]), written["bars"]["rows"][:1440], written["funding"]["count"]),

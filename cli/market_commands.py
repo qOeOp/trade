@@ -153,6 +153,7 @@ def market_bars(args):
                              args.timeframe, args.start, args.end, None if target else args.limit)
     if target is None:
         return {**found, "output": None}
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     target.write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
     return {**found, "output": str(target), "bars": {key: value for key, value in found["bars"].items() if key != "rows"},
             "funding": {key: value for key, value in found["funding"].items() if key != "rows"}}
