@@ -79,6 +79,17 @@ test("unconnected dialog writes stay disabled and credential saving never implie
   assert.doesNotMatch(html, /Start live/, "Details starts no run");
 });
 
+test("while a run of the environment still holds its keys, Save and Remove wait and say which run", () => {
+  const credential = { ref: "cred-fixture", savedAt: "1794000000000000000", selected: true, removed: false, available: true, runIds: ["run-fixture"] };
+  const view = (runs) => ({ ...blank, availability: "ready", credentials: { live: [credential], demo: [] }, runs });
+  const actions = { saveCredentials: async () => null, removeCredential: async () => null };
+  const busy = render("LiveCredentialsDialog", { view: view([{ ...run, environment: "live", running: true }]), actions, close: noOp });
+  assert.match(busy, /<button[^>]* disabled=""[^>]*>Remove local copy…<\/button>/);
+  assert.match(busy, /run-fixture is still running or unresolved and needs its key/);
+  const demoRun = render("LiveCredentialsDialog", { view: view([{ ...run, environment: "demo", running: true }]), actions, close: noOp });
+  assert.match(demoRun, /<button(?![^>]* disabled="")[^>]*>Remove local copy…<\/button>/, "a demo run never holds the live keys");
+});
+
 test("the notifications panel shows status, never a token, and offers test and remove only once a bot is saved", () => {
   const off = render("LiveCredentialsDialog", { view: { ...blank, notify: { configured: false, lastSentNs: null, lastError: null, dropped: 0 } },
     actions: { saveNotify: async () => null, testNotify: async () => null, removeNotify: async () => null }, close: noOp });
