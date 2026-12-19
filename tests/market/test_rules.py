@@ -689,6 +689,7 @@ class LifecycleTests(unittest.TestCase):
         for name, episodes in (
                 ("a held source above the bundle", [episode(sources=["../notice.txt"])]),
                 ("a terminated instrument ID again", [episode(events=[status("CLOSE", 10)]), episode("BBBUSDT", self.AAA)]),
+                ("an active instrument ID of two symbols", [episode(), episode("BBBUSDT", self.AAA)]),
                 ("a decreasing clock", [episode(events=[status("PRE_CLOSE", 10), status("PRE_CLOSE", 5)])]),
                 ("an event after the termination", [episode(events=[status("CLOSE", 5), status("PRE_CLOSE", 10)])])):
             with self.subTest(name):

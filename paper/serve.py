@@ -222,7 +222,9 @@ class Daemon:
         self.listed = None
         return found
 
-    def start(self, body: dict) -> dict:
+    def start(self, body) -> dict:
+        if not isinstance(body, dict):
+            raise Failure(400, "USAGE_ERROR", "the body is a JSON object")
         candidate, symbols, universe, operation = (body.get(k) for k in ("candidate", "symbols", "universe", "op_id"))
         if operation is not None and (not isinstance(operation, str) or not START_ID.fullmatch(operation)):
             raise Failure(400, "USAGE_ERROR", "op_id is paper-web:<UUID v4>")
@@ -572,7 +574,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     raise Failure(415, "USAGE_ERROR", "a POST carries a JSON body of at most 64 KiB")
                 body = json.loads(self.rfile.read(length) or b"{}")
                 found = STREAM.fullmatch(urlsplit(self.path).path)
-                if self.path == f"{PREFIX}/runs" and isinstance(body, dict):
+                if self.path == f"{PREFIX}/runs":
                     self.json(200, daemon.start(body))
                 elif found and found[2] == "stop":
                     self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)

@@ -89,6 +89,10 @@ def combine(found: list[dict]) -> dict:
     def difference(side: str) -> str | None:
         return text(total(lambda item: item[side]["difference"]))
 
+    def change(side: str) -> str | None:  # of every start or none, so run - replay stays the difference
+        values = [item["equity_change"][side] for item in found]
+        return None if None in values else text(sum((Decimal(value) for value in values), Decimal(0)))
+
     return {"groups": sum(item["groups"] for item in found),
             "entries_unfilled": sum(item["entries_unfilled"] for item in found),
             "partial_fills": sum(item["partial_fills"] for item in found), "fills_paired": paired,
@@ -97,8 +101,7 @@ def combine(found: list[dict]) -> dict:
                                      if slipped and sum(count for _, count in slipped) else None),
             "fees": {side: text(total(lambda item, side=side: item["fees"][side])) for side in ("run", "replay")}
             | {"difference": difference("fees")},
-            "equity_change": {side: text(total(lambda item, side=side: item["equity_change"][side]))
-                              for side in ("run", "replay")} | {"difference": difference("equity_change")},
+            "equity_change": {side: change(side) for side in ("run", "replay", "difference")},
             "holds": {"held": sum(item["holds"]["held"] for item in found), "held_ns": held,
                       "held_ns_median": compare._percentile(held, 0.5), "held_ns_p90": compare._percentile(held, 0.9),
                       "ended_runs": sum(item["holds"]["ended_runs"] for item in found)}}

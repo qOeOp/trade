@@ -117,6 +117,11 @@ class GateTests(unittest.TestCase):
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
 
+    def test_a_start_whose_body_is_not_an_object_is_a_usage_error(self):
+        self.daemon.start.side_effect = new_daemon(research="r", cli=mock.Mock()).start
+        status, found = request(self.port, "POST", "/api/paper/runs", b"[]", **{"Content-Type": "application/json"})
+        self.assertEqual((status, found["code"]), (400, "USAGE_ERROR"))
+
     def test_a_stop_of_a_run_already_sealed_is_answered_200_and_a_stop_202(self):
         for state, status in (("sealed", 200), ("stopping", 202)):
             self.daemon.stop.return_value = {"paper_id": 4, "state": state}
