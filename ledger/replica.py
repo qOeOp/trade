@@ -34,6 +34,7 @@ ORIGIN_MAIN = f"{server.REMOTE}/{db.BRANCH}"  # origin's main, as fetched
 
 def start(root: Path, data: Path, backups: Path, origin: str, port: int, readers: Path,
           controllers: Path, binary: str | None = None, log=None):
+    service.apart(root, readers=readers, controllers=controllers)  # before any service.json is read or written (#5522)
     existing = server.service_config(root)
     if existing and set(existing.get("databases", {}).get("research", {})) != {"reader"}:
         raise refuse("REPLICA_REQUIRED", "this service is not a read-only research mirror; it is left unchanged")

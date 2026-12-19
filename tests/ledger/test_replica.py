@@ -227,10 +227,24 @@ class OriginTests(unittest.TestCase):
             for origin in ("https://doltremoteapi.dolthub.com/", "https://doltremoteapi.dolthub.com/a/b/c",
                            "https://doltremoteapi.dolthub.com/a/b?x=1", "https://user@doltremoteapi.dolthub.com/a/b"):
                 with self.subTest(origin=origin):
-                    caught = refused(replica.start, Path(root), Path(root), Path(root), origin, 0, Path(root),
-                                     Path(root))
-                self.assertEqual(caught.code, "USAGE_ERROR")
+                    caught = refused(replica.start, Path(root) / "s", Path(root), Path(root), origin, 0,
+                                     Path(root) / "readers", Path(root) / "controllers")
+                self.assertEqual((caught.code, "origin" in caught.message), ("USAGE_ERROR", True))
             started.assert_not_called()
+
+    def test_service_files_naming_the_service_directory_or_each_other_are_refused_before_serving(self):
+        """#5522: as service.start refuses them, before the mirror's service.json is read or replaced."""
+        with tempfile.TemporaryDirectory() as root, patch.object(replica.service, "start") as started, \
+                patch.object(replica.server, "service_config") as read:
+            base = Path(root)
+            for readers, controllers in ((base / "s", base / "c"), (base / "r", base / "s"),
+                                         (base / "r", base / "r" / "c")):
+                with self.subTest(readers=readers, controllers=controllers):
+                    caught = refused(replica.start, base / "s", base / "d", base / "b",
+                                     "https://doltremoteapi.dolthub.com/a/b", 0, readers, controllers)
+                    self.assertEqual(caught.code, "USAGE_ERROR")
+            started.assert_not_called()
+            read.assert_not_called()
 
 
 class SyncRefusalTests(unittest.TestCase):
