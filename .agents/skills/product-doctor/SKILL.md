@@ -30,7 +30,8 @@ One question: steps 3, 4, 6 and 7, then its issues (step 8), no `report`. Examin
 
 ## Change check
 
-A change before it merges, first in a fresh session given only its base, branch and description. Read what it changes
+A change before it merges, first in a fresh session given only its base, branch and description. Class it by
+[change-classes.md](references/change-classes.md); acceptance short of its class's is a finding. Read what it changes
 and every caller of that; list the states the changed code can meet, and exercise those its tests do not and every
 other path into the same state. A claim is a `doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR: the
 check's evidence directory): `shown` means the base reads otherwise, so the change made it and it is fixed before the
