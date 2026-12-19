@@ -29,7 +29,7 @@ def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
         return
     with stream:
         stream.seek(offset)
-        for data in run_journal.line_blocks(stream.read, CHUNK_BYTES, cut=False):
+        for data in run_journal.line_blocks(stream.read, CHUNK_BYTES, cut=False):  # a cut last line: read next time
             offset += len(data)
             yield offset, data
 

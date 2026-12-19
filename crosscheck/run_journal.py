@@ -102,8 +102,6 @@ def journal_blocks(path: Path) -> Iterator[bytes]:
 
 
 def line_blocks(read: Callable[[int], bytes], size: int | None = None, cut: bool = True) -> Iterator[bytes]:
-    """What `read` gives in blocks of whole lines of about `size` bytes (JOURNAL_BLOCK_BYTES), then any cut last line
-    (`cut`; a running journal's line still being written is read next time)."""
     rest = b""
     while chunk := read(size or JOURNAL_BLOCK_BYTES):
         data = rest + chunk
