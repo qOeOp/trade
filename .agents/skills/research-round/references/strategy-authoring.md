@@ -179,8 +179,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   `init_event.quantity` less its `filled_qty`: Binance resizes nothing, while the replay's and Paper's venue
   grows or shrinks a working reduce-only order to its position after each fill, which its `quantity` and
   `leaves_qty` then show, so a check reading them replaces nothing there that Live must. When the stop
-  holds less than its position
-  (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
+  holds less than its position (check on its `OrderAccepted` and on later fills), replace it at most
+  once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in
   replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`). Under
