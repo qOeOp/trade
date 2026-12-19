@@ -24,6 +24,7 @@
 !deploy/remote/trade-release-tick
 !deploy/remote/trade-release.service
 !deploy/remote/trade-release.timer
+!deploy/remote/trade-release-failed.service
 !deploy/entrypoint.sh
 !deploy/docker-api/
 ide/web/node_modules/

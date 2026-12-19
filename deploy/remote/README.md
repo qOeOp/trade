@@ -275,7 +275,10 @@ explicit request recovery for an uncertain response instead of submitting anothe
 
 ### Notices
 
-The release tick sends to the same chat, from the host, what fails outside Live: a tick that failed; an admitted
+The release tick sends to the same chat, from the host, what fails outside Live: a tick that failed (one that timed
+out after 75 minutes, was killed, or failed outside its own notices, such as at the lock or the env file, is told by
+`trade-release-failed.service`, the unit's `OnFailure=`, once until a tick succeeds; a host that is down or cannot reach
+Telegram sends nothing); an admitted
 version that waits before its new data generation ([above](#a-version-that-starts-a-new-data-generation)), and each
 Paper run its cutover ends; a routed Web
 that does not answer, or whose Live control or Paper controller health fails through the router; a
@@ -700,7 +703,7 @@ to the admitted version, whose control then recovers a pending transaction; with
 it refuses one. On a new host
 the installer runs that handoff itself (`python3 -m deploy.release handoff`) before the first release.
 
-A version that changes the launcher, the unit or the timer needs them reinstalled: the release service cannot write
+A version that changes the launcher, the units or the timer needs them reinstalled: the release service cannot write
 `/opt` or `/etc`, so once that version is routed a Telegram notice names each installed file that differs from the
 version's own copy ([Notices](#notices)). [Pause releases](#pausing-releases). Once `deploy-ready` admits that version, update `/opt/trade-app`
 to its tag (`git fetch --tags && git checkout vX.Y.Z`) and run `sudo sh deploy/remote/install-release.sh control`

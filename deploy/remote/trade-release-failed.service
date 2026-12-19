@@ -1,0 +1,14 @@
+[Unit]
+Description=Send one Telegram notice that trade-release.service failed without its own
+
+[Service]
+Type=oneshot
+# Under the same control as the tick (the fixed launcher), with no Docker: Telegram over HTTPS.
+ExecStart=/opt/trade-release/trade-release-tick failed
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/trade-release

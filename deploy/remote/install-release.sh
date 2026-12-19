@@ -35,7 +35,7 @@ install -m 755 "$source_root/deploy/remote/trade-release-tick" /opt/trade-releas
 install -d -m 700 /var/lib/trade-release
 units() {
   install -m 644 "$source_root/deploy/remote/trade-release.service" "$source_root/deploy/remote/trade-release.timer" \
-    /etc/systemd/system/
+    "$source_root/deploy/remote/trade-release-failed.service" /etc/systemd/system/
   systemctl daemon-reload
 }
 if [ "$mode" = control ]; then
