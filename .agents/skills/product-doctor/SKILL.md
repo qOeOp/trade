@@ -129,7 +129,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    record or order safety, their tests, a test bar or a CI gate is an `authority` item: ask the user; adding or
    tightening a refusal, audit, test, test bar or CI gate, or a restatement keeping every outcome, is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
-   verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
+   verbatim, spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
    need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
