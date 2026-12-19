@@ -30,8 +30,8 @@ def amount(value) -> Decimal | None:
 
 def run_funding(settled: Iterable[Mapping]) -> dict[str, Decimal]:
     """Each position's funding from a run's settlements ({positions: {position ID: signed quantity}, rate, mark}), as
-    the replay settles each position (ledger.run_journal.settle)."""
-    from ledger.run_journal import settle
+    the replay settles each position (crosscheck.run_journal.settle)."""
+    from crosscheck.run_journal import settle
     found: dict[str, Decimal] = {}
     for item in settled:
         if item.get("rate") is None or item.get("mark") is None:

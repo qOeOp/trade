@@ -23,7 +23,8 @@ from pathlib import Path
 import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
-from ledger import db, paper as records, run_journal
+from ledger import db, paper as records
+from crosscheck import run_journal
 from crosscheck import comparison as shared, rerun
 from shared import paths
 from shared.refusals import refuse

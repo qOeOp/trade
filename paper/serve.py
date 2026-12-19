@@ -39,7 +39,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
-from ledger import db, paper as records, run_journal, server
+from ledger import db, paper as records, server
+from crosscheck import run_journal
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
@@ -383,9 +384,8 @@ class Daemon:
     def seal_found(self) -> None:
         """Seal every end but a pause. An interruption continues the same unsealed run, or remains stopped.
 
-        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI
-        serializes resume/stop/seal and counts actual attempts, including failures before journalling.
-        """
+        A missing/inconsistent recovery point never falls back to a fresh Sandbox account. The CLI serializes
+        resume/stop/seal and counts actual attempts, including failures before journalling."""
         if not self.active():
             return
         found = self.runs()
