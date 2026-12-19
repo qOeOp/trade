@@ -73,7 +73,8 @@ header template, the entry class, the two hooks and a sizing helper.
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,
-  StrategyId("CHECK-001"), (), {})`, then call its `__init__(instrument_id, bar_type)`. `candidate publish` refuses a source that never names
+  StrategyId("CHECK-001"), (), {})`, then call its `__init__` with what the runner passes (`engine/run.py`'s
+  `__new__`: the instrument, the bar type and its keywords). `candidate publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
