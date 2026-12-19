@@ -22,8 +22,8 @@ const UP = ["bg-cal-up-1", "bg-cal-up-2", "bg-cal-up-3"], DOWN = ["bg-cal-down-1
 const FLAT = 5e-5;
 const monthOf = (m: string) => new Date(`${m}-01T00:00:00Z`);
 const step = (m: string, by: number) => { const d = monthOf(m); d.setUTCMonth(d.getUTCMonth() + by); return d.toISOString().slice(0, 7); };
-// Signed, as the colour is not the only thing that says up or down.
-const size = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r * 100).toFixed(2)}`;
+// Signed (a flat day not), as the colour is not the only thing that says up or down.
+const size = (r: number) => `${r >= FLAT ? "+" : r <= -FLAT ? "−" : ""}${Math.abs(r * 100).toFixed(2)}`;
 
 /** The stage's month as a card in Details (`stage`: paper or backtest), Monday first, as Binance's P&L
  *  calendar: each day of the run (or the backtest's window) a tile tinted by its return (three steps of size, against the month's largest) with its date over
