@@ -1161,8 +1161,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         """Each history run's segment and what it sealed: status, reasons, fingerprints, reading and returns."""
         rows = world.conn.dicts(
             "SELECT t.trial_id, t.source_sha256, t.trade_start, t.trade_end, r.status, r.failure_reasons, r.fingerprints, "
-            "rr.report FROM trial t JOIN run r ON r.trial_id = t.trial_id LEFT JOIN run_reading rr ON rr.trial_id = "
-            "t.trial_id WHERE t.purpose = 'history' ORDER BY t.source_sha256, t.trade_start")
+            "r.report FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' ORDER BY t.source_sha256, t.trade_start")
         for row in rows:
             row["returns"] = world.conn.rows("SELECT ts_event_ns, native_return FROM run_return WHERE trial_id = %s "
                                              "ORDER BY ts_event_ns", (row.pop("trial_id"),))

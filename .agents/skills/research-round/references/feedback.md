@@ -14,8 +14,8 @@ Before the next registration, interpret the previous completed result with its a
 reassessment conditions. Invalid runs retried through `retry_of` receive repair evidence instead
 (diagnosis.md). Losing, insignificant or zero-activity results do not exclude a direction. Record
 self-computed views as search_exposure, naming each variant compared: analyses of replayed runs,
-skill-required ones included, and views of signals, dates or counts. Its first line is `Evaluated
-variants: K`, K the rule or parameter variants it set against the line's data without a replay (a
+skill-required ones included, and views of signals, dates or counts. Give it `--variants
+K`, K the rule or parameter variants it set against the line's data without a replay (a
 variant's signal dates on known prices count); 0 only when it touches none. Product trial counts,
 these included, come from the ledger.
 
@@ -54,7 +54,7 @@ the user, not an option to close the line. Next name the one bottleneck (opportu
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
-never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list, by id in your message,
+never one an earlier `approach_change` judgment chose unless you name it and the new evidence. First list, by id in your message,
 `research state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
 (added against removed): at least one approach changes one of those duties or removes an adopted one, or say
 in one line why none can act on the bottleneck. Each
@@ -71,7 +71,7 @@ line's source as one change; `rationale.local` names each part and those years, 
 toward its targets. Each approach names the bottleneck it targets, its first experiment and control, the outcome that would change the next step,
 and what its source states apart from your own design.
 Choose the one you rank first and, before its first registration, record the change as a priority
-judgment whose body begins `Change of approach.`, names the bottleneck, ranks the approaches with the reason for the
+judgment with `--decision approach_change` whose body names the bottleneck, ranks the approaches with the reason for the
 choice, names each counted run as a
 subject (`--subject trial=N`): that restarts the
 count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading above, the

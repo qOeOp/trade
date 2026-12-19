@@ -112,6 +112,17 @@ class CaptureTests(LedgerCase):
         self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, EXITED, DONE)),
                          "BUNDLE_EXISTS")
 
+    def test_a_clean_capture_keeps_only_the_hash_of_its_native_log_and_a_failed_one_the_log(self):
+        clean = {stage: {"state": "exited", "exit_code": 0} for stage in execution.STAGES}
+        for stages, status in ((clean, "hashed"), ({**clean, "native": {"state": "exited", "exit_code": 2}}, "captured")):
+            with self.subTest(status=status):
+                workdir = self.workdir({"native.stdout.txt": b"ran\n", problems.FINGERPRINT_RESULT: b'{"fills": 1}'})
+                trial_id = self.trial(workdir)
+                self.seal(trial_id, workdir, stages)
+                read = execution.read_capture(self.conn, trial_id)
+                self.assertEqual((read["statuses"]["native.stdout.txt"], read["listed"]["native.stdout.txt"]["sha256"],
+                                  "native.stdout.txt" in read["files"]), (status, sha(b"ran\n"), status == "captured"))
+
     def test_a_capture_sealed_without_table_hashes_is_no_replay_of_one_with_them(self):
         workdir = self.workdir({"native.stdout.txt": b"ran\n", problems.FINGERPRINT_RESULT: b'{"fills": "a"}'})
         trial_id = self.trial(workdir)
@@ -171,7 +182,7 @@ class CaptureTests(LedgerCase):
         sealed = []
         for purpose, output in (("precheck", b"anchor ran\n"), ("explore", b"explore ran\n")):
             workdir = self.workdir({problems.AUDIT_RESULT: b'{"passed": true}',
-                                    problems.FINGERPRINT_RESULT: b'{"fills": 1}', "native.stdout.txt": output})
+                                    problems.FINGERPRINT_RESULT: b'{"fills": 1}', "native.stderr.txt": output})
             sealed.append(self.trial(workdir, purpose))
             self.seal(sealed[-1], workdir, exited)
         anchor, explore = sealed

@@ -211,8 +211,7 @@ def control_trial(conn: db.LedgerConnection, trial_id: int) -> dict:
 def _parent_failed(conn: db.LedgerConnection, source_sha256: str) -> bool:
     """Whether the parent's research runs show its fault or zero activity: it has at least one, and
     each is invalid or its reading records no fills (real_fills failed)."""
-    runs = conn.rows("SELECT r.trial_id, r.status, g.report FROM run r JOIN trial t ON t.trial_id = r.trial_id "
-                     "LEFT JOIN run_reading g ON g.trial_id = r.trial_id "
+    runs = conn.rows("SELECT r.trial_id, r.status, r.report FROM run r JOIN trial t ON t.trial_id = r.trial_id "
                      "WHERE t.source_sha256 = %s AND t.purpose = 'research'", (source_sha256,))
     for _, status, report in runs:
         if status == "invalid":
@@ -593,16 +592,6 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
     return bundles
 
 
-def write_design(conn: db.LedgerConnection, design: Mapping | None) -> int | None:
-    """Inside a write: the design_id of a new comparison_design row holding `design` (validate_design's)."""
-    if design is None:
-        return None
-    conn.rows(f"INSERT INTO comparison_design ({', '.join(DESIGN_KEYS)}) VALUES ({', '.join(['%s'] * len(DESIGN_KEYS))})",
-              tuple(design[key] for key in DESIGN_KEYS))
-    (design_id,), = conn.rows("SELECT LAST_INSERT_ID()")
-    return design_id
-
-
 def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, runner_argv: list[str],
              source_files: list[Path] | None = None, line: str | None = None) -> dict:
     """Probe the runtime, export the inputs, compose the execution identity and lock the registration on the
@@ -666,11 +655,12 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                     evidence.write_files(c, name, files, kind="source")
             require_line_records(c, held["line_id"], plan["retry_of"])
             points = validate(c, plan, execution, binding=False, line=held)
-            design_id = write_design(c, plan["comparison"])
-            c.rows("INSERT INTO research_registration (line_id, retry_of, control_trial_id, comparison_design_id, "
-                   f"{', '.join(EXECUTION_COLUMNS)}, body, op_id) VALUES ({', '.join(['%s'] * (len(EXECUTION_COLUMNS) + 6))})",
-                   (held["line_id"], plan["retry_of"], plan["control_trial_id"], design_id, *stored.values(),
-                    db.canonical_json(plan["body"]), op))
+            design = plan["comparison"] or {}
+            c.rows("INSERT INTO research_registration (line_id, retry_of, control_trial_id, "
+                   f"{', '.join(DESIGN_KEYS)}, {', '.join(EXECUTION_COLUMNS)}, body, op_id) "
+                   f"VALUES ({', '.join(['%s'] * (len(DESIGN_KEYS) + len(EXECUTION_COLUMNS) + 5))})",
+                   (held["line_id"], plan["retry_of"], plan["control_trial_id"], *(design.get(key) for key in DESIGN_KEYS),
+                    *stored.values(), db.canonical_json(plan["body"]), op))
             (registration_id,), = c.rows("SELECT LAST_INSERT_ID()")
             c.many("INSERT INTO registration_grid_point (registration_id, source_sha256, source_review_id) "
                    "VALUES (%s, %s, %s)", [(registration_id, point["source_sha256"], point["review_id"])
@@ -688,15 +678,13 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                 held, identity, market, parsed, {ref: (source, entries[ref]) for ref, source in grid_sources.items()})}
 
 
-REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial_id", "comparison_design_id",
+REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial_id", *DESIGN_KEYS,
                         *EXECUTION_COLUMNS, "body", "created_at")
 
 
-def read_design(conn: db.LedgerConnection, design_id: int) -> dict:
-    """The DESIGN_KEYS of one comparison_design row."""
-    row = conn.one(f"SELECT {', '.join(DESIGN_KEYS)} FROM comparison_design WHERE design_id = %s", (design_id,))
-    assert row is not None  # every design_id is a foreign key's
-    return row
+def design_of(row: Mapping) -> dict | None:
+    """The DESIGN_KEYS of a research_registration row, None for one that declares no design."""
+    return None if row["method"] is None else {key: row[key] for key in DESIGN_KEYS}
 
 
 def load_registration(conn: db.LedgerConnection, registration_id) -> dict:
@@ -719,10 +707,9 @@ def load_registration(conn: db.LedgerConnection, registration_id) -> dict:
     first = points[0] if points else {}
     parent = strategies.candidate_by_sha(conn, first["parent_source_sha256"]) \
         if first.get("parent_source_sha256") else None
-    design_id = row["comparison_design_id"]
     return {"registration_id": registration_id, "line_id": row["line_id"], "retry_of": row["retry_of"],
             "control_trial_id": row["control_trial_id"],
-            "comparison": read_design(conn, design_id) if design_id is not None else None,
+            "comparison": design_of(row),
             "execution": {**{key: row[key] for key in EXECUTION_COLUMNS},
                           "image_digest": precheck.digest_of(row["image_ref"])},
             "body": db.json_column(row["body"]),

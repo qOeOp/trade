@@ -259,12 +259,12 @@ def annual_return_interval(conn: db.LedgerConnection, trial_id: int) -> dict | N
     """The block-bootstrap interval of a registered run's annual return (the point is the headline's), by its
     registration's declared design on the trial's trading window; computed when read, no verdict. None for a run whose registration
     declares no design (no control), or for a run with no registration."""
-    design_id = (conn.one("SELECT r.comparison_design_id FROM trial t JOIN research_registration r ON "
-                          "r.registration_id = t.research_registration_id WHERE t.trial_id = %s", (trial_id,))
-                 or {}).get("comparison_design_id")
-    if design_id is None:
+    row = conn.one(f"SELECT {', '.join(f'r.{key}' for key in register.DESIGN_KEYS)} FROM trial t JOIN "
+                   "research_registration r ON r.registration_id = t.research_registration_id WHERE t.trial_id = %s",
+                   (trial_id,))
+    design = register.design_of(row) if row is not None else None
+    if design is None:
         return None
-    design = register.read_design(conn, design_id)
     series = trade_window_series(measures.run_facts(conn, trial_id), "run")
     values = np.log1p(_series([value for _, value, _ in series], "returns"))
     days, block, resamples, alpha = len(values), design["block_days"], design["resamples"], design["alpha"]
@@ -341,7 +341,7 @@ def compare(profile, registration_id: int, trial_id: int, at: str | None = None,
         return {**identity, "evidence": None, "attribution": attributed}
     evidence = paired(left, right, plan["comparison"], len(plan["grid"]))
     return {**identity, "evidence": evidence, "attribution": attributed,
-            "limitations": runs.dedupe(evidence["limitations"], *(facts[side]["sealed"].get("limitations")
+            "limitations": runs.dedupe(evidence["limitations"], *(runs.sealed_limitations(facts[side])
                                                                   for side in ("control", "candidate")),
                                        *(found["availability"][side]["limitations"] for side in ("control", "candidate")))}
 

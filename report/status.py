@@ -16,7 +16,7 @@ import json
 import math
 import statistics
 
-from ledger import db, evidence, judgments, lines, problems
+from ledger import db, evidence, lines, problems
 from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
@@ -295,12 +295,12 @@ def _overlapping_line(conn: db.LedgerConnection, line: str | int, counted: Itera
 def sweeps(conn: db.LedgerConnection, line_id: int, found: Sequence[Mapping]) -> int:
     """The variants assessed without a replay on the lines behind `found` (the line itself and the lines of
     its overlapping trials): the sum over their current search_exposure judgments of the largest
-    `Evaluated variants: K` along each one's supersession chain, so a supersession never lowers it."""
+    `variants` along each one's supersession chain, so a supersession never lowers it."""
     ids = sorted({trial["trial_id"] for trial in found})
     owners = {line_id}
     owners |= {owner for (owner,) in conn.rows_in("SELECT DISTINCT line_id FROM trial WHERE line_id IS NOT NULL AND "
                                                   "trial_id IN ()", ids)}
-    rows = conn.dicts("SELECT judgment_id, supersedes, body FROM judgment WHERE kind = 'search_exposure' AND line_id IN "
+    rows = conn.dicts("SELECT judgment_id, supersedes, variants FROM judgment WHERE kind = 'search_exposure' AND line_id IN "
                       f"({db.marks(owners)}) ORDER BY judgment_id", tuple(sorted(owners)))
     by_id = {row["judgment_id"]: row for row in rows}
     superseded = {row["supersedes"] for row in rows if row["supersedes"] is not None}
@@ -311,7 +311,7 @@ def sweeps(conn: db.LedgerConnection, line_id: int, found: Sequence[Mapping]) ->
         declared: list[int] = []
         link: Mapping | None = row
         while link is not None:
-            declared.append(judgments.declared_variants(link["body"]))
+            declared.append(link["variants"])
             link = by_id.get(link["supersedes"])
         total += max(declared)
     return total
@@ -565,7 +565,7 @@ def _judgment_history(conn: db.LedgerConnection, line_id: int, include: bool, be
     result = {"total": int(total), "superseded": int(replaced or 0), "entries": [], "next_before": None}
     if not include:
         return result
-    rows = conn.dicts("SELECT j.judgment_id, j.kind, j.based_on_commit, j.body, j.created_at, j.supersedes, "
+    rows = conn.dicts("SELECT j.judgment_id, j.kind, j.based_on_commit, j.body, j.variants, j.decision, j.created_at, j.supersedes, "
                       "n.judgment_id AS superseded_by FROM judgment j LEFT JOIN judgment n "
                       "ON n.supersedes = j.judgment_id WHERE j.line_id = %s "
                       "AND (%s IS NULL OR j.judgment_id < %s) ORDER BY j.judgment_id DESC LIMIT 21",
@@ -598,7 +598,8 @@ def line_subjects(conn: db.LedgerConnection, line_id: int) -> dict[int, list[dic
 
 def _judgments(conn: db.LedgerConnection, line_id: int) -> dict[str, list[dict]]:
     found: dict[str, list[dict]] = {kind: [] for kind in (*SINGLE_KINDS, *MANY_KINDS)}
-    rows = conn.dicts("SELECT judgment_id, kind, based_on_commit, body, created_at FROM judgment j WHERE "
+    rows = conn.dicts("SELECT judgment_id, kind, based_on_commit, body, variants, decision, created_at FROM judgment j "
+                      "WHERE "
                       "line_id = %s AND NOT EXISTS (SELECT 1 FROM judgment n WHERE n.supersedes = j.judgment_id) "
                       "ORDER BY judgment_id", (line_id,))
     subjects = line_subjects(conn, line_id)

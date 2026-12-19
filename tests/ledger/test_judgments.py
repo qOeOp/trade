@@ -150,12 +150,13 @@ class JudgmentTests(unittest.TestCase):
         second = self.add("priority", body="second", supersedes=first["judgment_id"])
         self.assertEqual(self.code(kind="priority", body="third", supersedes=first["judgment_id"]),
                          "SUPERSEDES_INVALID")
-        self.assertEqual(self.code(kind="search_exposure", body="Evaluated variants: 1\nx", supersedes=second["judgment_id"]),
+        self.assertEqual(self.code(kind="search_exposure", variants=1, body="x", supersedes=second["judgment_id"]),
                          "SUPERSEDES_INVALID")
         self.assertEqual(self.code(kind="priority", body="x", supersedes=10**9), "SUPERSEDES_INVALID")
         current = {row[0] for row in self.service.sql(self.profile, "SELECT judgment_id FROM judgment j WHERE "
-                                                                    "kind = 'priority' AND NOT EXISTS (SELECT 1 FROM "
-                                                                    "judgment n WHERE n.supersedes = j.judgment_id)")}
+                                                                    "judgment_id IN (%s, %s) AND NOT EXISTS (SELECT 1 "
+                                                                    "FROM judgment n WHERE n.supersedes = j.judgment_id)",
+                                                      (first["judgment_id"], second["judgment_id"]))}
         self.assertEqual(current, {second["judgment_id"]})
         self.assertEqual(refused(self.add, "verdict", body="not a judgment kind").code, "DOLT_SQL_ERROR")
 
@@ -165,35 +166,45 @@ class JudgmentTests(unittest.TestCase):
                 with self.subTest(kind=kind, body=body):
                     self.assertEqual(self.code(kind=kind, body=body), "JUDGMENT_BODY_EMPTY")
 
-    def test_a_search_exposure_declares_its_variants_on_the_first_line(self):
-        for body in ("x", "Evaluated variants: 01", "evaluated variants: 3", " Evaluated variants: 3",
-                     "Evaluated variants: -1", "Evaluated variants: 3 views", "Notes\nEvaluated variants: 3"):
-            with self.subTest(body=body):
-                self.assertEqual(self.code(kind="search_exposure", body=body), "SEARCH_EXPOSURE_VARIANTS_MISSING")
-        first = self.add("search_exposure", body="Evaluated variants: 0\nsignal dates only")
-        self.add("search_exposure", body="Evaluated variants: 12\r\ngrid", supersedes=first["judgment_id"])
-        self.add("interpretation", body="no variants line needed")
-        self.assertEqual(judgments.declared_variants("Evaluated variants: 7"), 7)
+    def test_a_search_exposure_stores_its_variants_and_no_other_kind_does(self):
+        for kind, variants in (("search_exposure", None), ("search_exposure", -1), ("search_exposure", "3"),
+                               ("search_exposure", True), ("interpretation", 0), ("priority", 2)):
+            with self.subTest(kind=kind, variants=variants):
+                self.assertEqual(self.code(kind=kind, variants=variants, body="grid"),
+                                 "SEARCH_EXPOSURE_VARIANTS_MISSING")
+        first = self.add("search_exposure", variants=0, body="signal dates only")
+        second = self.add("search_exposure", variants=12, body="grid", supersedes=first["judgment_id"])
+        self.assertEqual(self.service.sql(self.profile, "SELECT variants FROM judgment WHERE judgment_id IN (%s, %s) "
+                                                        "ORDER BY judgment_id",
+                                          (first["judgment_id"], second["judgment_id"])), [(0,), (12,)])
+        self.add("search_exposure", variants=3, body="views", op_id="variants-replay")
+        self.assertTrue(self.add("search_exposure", variants=3, body="views", op_id="variants-replay")["replayed"])
+        self.assertEqual(self.code(kind="search_exposure", variants=4, body="views", op_id="variants-replay"),
+                         "OP_ID_CONFLICT")
 
-    def test_a_decision_opening_is_exact(self):
-        for kind, body in (("priority", "Change of approach. Trials 1-5 undistinguished; chosen by the user."),
-                           ("priority", "Line decision. Old line stopped; the user delegated the switch."),
-                           ("priority", "Priority after trial 6: exits first"),
-                           ("interpretation", "Line of the decision rule held"),
-                           ("priority", "Exits next; the approach stays until trial 9"),
-                           ("interpretation", "Trial 7 held the edge; no change of approach.")):
+    def test_a_decision_is_stored_on_a_priority_and_one_named_on_its_first_line_must_be(self):
+        for decision, body in (("approach_change", "Trials 1-5 undistinguished; chosen by the Agent."),
+                               ("line_decision", "Old line stopped; the user delegated the switch."),
+                               (None, "Priority after trial 6: exits first"),
+                               (None, "Exits next; the approach stays until trial 9")):
             with self.subTest(accepted=body):
-                self.assertIsNone(judgments.check_decision_opening(kind, body))
-        for kind, body in (("priority", "change of approach: chosen by the Agent"),
-                           ("priority", "Line Decision. delegated"), ("priority", " Change of approach. chosen by the user"),
-                           ("interpretation", "Change of approach. chosen by the Agent"),
-                           ("priority", "Next priority (change of approach): wider legs; chosen by the Agent"),
-                           ("priority", "Next priority: change of approach. chosen by the user"),
-                           ("priority", "Next priority: change-of-approach, wider legs; chosen by the user"),
-                           ("priority", "Round 4 [Line decision] stop; the user delegated it")):
-            with self.subTest(kind=kind, body=body):
-                self.assertEqual(self.code(kind=kind, body=body), "DECISION_OPENING_INVALID")
-        self.assertIsNone(judgments.check_decision_opening("priority", "Change of approach. Exits next."))
+                written = self.add("priority", decision=decision, body=body)
+                self.assertEqual(self.service.sql(self.profile, "SELECT decision FROM judgment WHERE judgment_id = %s",
+                                                  (written["judgment_id"],)), [(decision,)])
+        self.add("interpretation", body="Trial 7 held the edge; no change of approach.")
+        for kind, decision, body in (("priority", None, "Change of approach. chosen by the Agent"),
+                                     ("priority", None, "Line Decision. delegated"),
+                                     ("priority", None, "Next priority (change-of-approach): wider legs"),
+                                     ("priority", None, "Round 4 [Line decision] stop; the user delegated it"),
+                                     ("interpretation", None, "Change of approach. chosen by the Agent"),
+                                     ("recommendation", None, "line decision: a@1 replaces the old line"),
+                                     ("priority", "change", "wider legs"),
+                                     ("interpretation", "approach_change", "chosen by the Agent"),
+                                     ("search_exposure", "line_decision", "grid")):
+            with self.subTest(kind=kind, decision=decision, body=body):
+                variants = 1 if kind == "search_exposure" else None
+                self.assertEqual(self.code(kind=kind, decision=decision, variants=variants, body=body),
+                                 "DECISION_OPENING_INVALID")
 
     def test_an_oversized_body_is_refused_with_the_cause_in_the_message(self):
         caught = refused(self.add, body="x" * 70_000)
