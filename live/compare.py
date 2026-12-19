@@ -190,13 +190,15 @@ def _before(row: Mapping, until: int, *keys: str) -> bool:
 
 
 def in_window(orders: list[dict], end: int) -> list[dict]:
-    """The order events (their ts_init, else ts_event) a replay to `end` can have: those before it, and those of an
-    order decided on the window's last bar, which reached the run after `end`, up to the next bar's close. An order
-    the run decided earlier keeps none after `end`, a fill of the minute after it included (#5514)."""
+    """The order events a replay to `end` can have, by their ts_event (a decision's is its ts_init, a fill's the
+    venue's: one received after `end` may have been made before it): those before `end`, and those of an order decided
+    on the window's last bar, which reached the run after `end`, up to the next bar's close. An order the run decided
+    earlier keeps none after `end`, a fill of the minute after it included (#5514)."""
+    def before(event: Mapping, until: int) -> bool:
+        return _before(event, until, "ts_event", "ts_init")
     last = {event["client_order_id"] for event in orders if event.get("type") == "OrderInitialized"
-            and not _before(event, end, "ts_init", "ts_event") and _before(event, end + shared.MINUTE_NS, "ts_init", "ts_event")}
-    return [event for event in orders
-            if _before(event, end + shared.MINUTE_NS if event.get("client_order_id") in last else end, "ts_init", "ts_event")]
+            and not before(event, end) and before(event, end + shared.MINUTE_NS)}
+    return [event for event in orders if before(event, end + shared.MINUTE_NS if event.get("client_order_id") in last else end)]
 
 
 def cut(pack: Mapping, until: int) -> dict:

@@ -275,7 +275,8 @@ class Compare(unittest.TestCase):
 
     def test_a_decision_on_the_windows_last_bar_is_compared_though_it_reached_the_run_after_its_close(self):
         """The window ends at the last bar's close; Live decides on that bar when it arrives, after the close, the
-        replay at it. Its fill up to the next close counts with it, an earlier order's after the window does not."""
+        replay at it. Its fill up to the next close counts with it, and a fill the venue made in the window that reached
+        the run after it counts too."""
         pack = Pack(self.root)
         last = close_of(pack.minutes - 1)
         reports = self.root / "runs" / pack.run_id / "out" / "evidence" / "reports-9" / "order_events.jsonl.gz"
@@ -285,6 +286,16 @@ class Compare(unittest.TestCase):
             stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *decided])
         replay = [*trade("R", "R-1", "0.00004"), order("R2-E", "ENTRY", "BUY", last),
                   fill("R2-E", last, "100.0", "BUY", "R-2", "0.00004")]
+        _, result = self.compared(pack, replay_events=replay)
+        self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
+        # An earlier order the venue filled in the last minute, its fill received after the window's end.
+        shutil.rmtree(self.root / "out")
+        late = [order("L3-E", "ENTRY", "BUY", close_of(pack.minutes - 3)),
+                fill("L3-E", last - 50 * 10**6, "100.0", "BUY", "P-3", "0.00004") | {"ts_init": last + 100 * 10**6}]
+        with gzip.open(reports, "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *late])
+        replay = [*trade("R", "R-1", "0.00004"), order("R3-E", "ENTRY", "BUY", close_of(pack.minutes - 3)),
+                  fill("R3-E", last, "100.0", "BUY", "R-3", "0.00004")]
         _, result = self.compared(pack, replay_events=replay)
         self.assertEqual((result["summary"]["same"], result["summary"]["groups"]), (2, 2))
 
