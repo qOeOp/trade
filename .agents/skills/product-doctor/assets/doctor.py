@@ -1596,7 +1596,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                       "label alone), its ledger services, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
     for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
-        parsed.add_argument("--tree", metavar="REV", help="product tree (default: DIR's first row's, else origin/main)")
+        parsed.add_argument("--tree", metavar="REV", help="product tree (default: origin/main; with DIR, its first row's)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
     if given[:1] == ["run"] and "--" in given:
@@ -1605,10 +1605,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args.command = command
     if args.function is run and not command:
         raise SystemExit("run needs `-- COMMAND`")
-    # One audit judges one tree: origin/main moving under it would split its claims and refutations.
-    found = rows(args.directory.resolve()) if hasattr(args, "directory") else []
-    args.tree = getattr(args, "tree", None) or next((row["tree"] for row in found if row.get("tree")), "origin/main")
     if args.function in (scan, slim):
+        args.tree = args.tree or "origin/main"
         return args.function(args)
     # A stopped command unwinds, so that it stops what it started and removes its worktrees.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -1616,6 +1614,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):
         raise SystemExit(f"{args.directory} is not under the temporary root")
+    # One audit judges one tree: origin/main moving under it would split its claims and refutations.
+    found = (row.get("tree") for row in rows(args.directory))
+    args.tree = getattr(args, "tree", None) or next(filter(None, found), "origin/main")
     args.function(args)
 
 
