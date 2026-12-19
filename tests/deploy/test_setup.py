@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy import generation, setup
+from deploy.images import write_env
 from deploy.update import PROJECT, read_env
 
 DIGEST = "@sha256:" + "a" * 64
@@ -247,6 +248,15 @@ class SetupTests(unittest.TestCase):
         self.docker.containers["paper"]["hash"] = "newer"  # a newer session's update stopped partway
         _, state = self.prepare(task="t2")
         self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.assertEqual(len(self.ups()), 1, "nothing moved back")
+
+    def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):
+        """A patch release often keeps compose.yaml: only the env file's images tell the two apart."""
+        self.prepare()
+        write_env(self.env, {"TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64})
+        _, state = self.prepare(task="t2")
+        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.assertIn("TRADE_SERVICE_IMAGE", state["message"])
         self.assertEqual(len(self.ups()), 1, "nothing moved back")
 
     def test_an_update_whose_ledger_line_cannot_be_read_is_refused(self):

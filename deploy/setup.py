@@ -208,10 +208,13 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                                           f"{data / 'deploy' / 'current'} names no release")
     values = {key: release[key] for key in KEYS[3:]}
     if how == "same":
-        # Only what stopped starts again; a service on another definition is an update another session did not
-        # finish (its release is newer than `current`): moving it back here would be the backward move refused above.
+        # Only what stopped starts again; images in the env file other than `current`'s, or a service on another
+        # definition, are an update another session did not finish (a newer release than `current`, which writes the
+        # env file before it moves anything): moving them back here would be the backward move refused above.
+        named = read_env(env) if env.exists() else {}
+        moved = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
         current = hashes(docker, [*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE])
-        moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
+        moved += sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
         if moved:
             raise Refused("UPDATE_UNFINISHED", f"{', '.join(moved)} run another definition than {before and before['version']}: "
                                                "an update from a newer session did not finish; prepare from that session "
