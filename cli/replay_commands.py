@@ -165,7 +165,8 @@ COMMANDS = [
          option("--trial-id", required=True, type=int,
                 help="original trial holding a result or precheck, which recorded its fingerprint"), OUTPUT,
          option("--image", help="replay on this CI image of main instead (a run after a product update; not for a "
-                                "precheck); default: the newest image the run reached, else its own"),
+                                "precheck; in the service image only the paired replay runtime); default: the newest "
+                                "image the run reached, else its own (in the service image: its own)"),
          epilog="Records an explore trial in the ledger. Hands over the directory only when its results equal the "
                 "recorded ones: every table on the run's own image; on another image fills, positions, exposures and "
                 "returns_series, with the other tables listed in tables_differing. A match lets the run count that "

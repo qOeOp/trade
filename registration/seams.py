@@ -22,11 +22,13 @@ from shared.refusals import refuse
 
 
 # Runtime (runtime.resolve, runtime.inspect_runtime, runtime.declared_warmup, runtime.require_ci_build,
-# runtime.require_main_build)
+# runtime.require_main_build); in a product image the paired runtime stands for CI's and main's (runtime.pairing)
 
 
 def _resolve_runtime(reference: str | None) -> dict:
-    from runtime import image
+    from runtime import image, pairing
+    if reference is None and pairing.in_image():  # the image's default is its paired runtime, not the main tag
+        reference = pairing.paired()
     return image.resolve(reference)
 
 
@@ -56,12 +58,16 @@ def _build_identity(identity: dict) -> dict:
 
 
 def _require_ci_build(identity: dict, inspection: dict) -> str:
-    from runtime import image
+    from runtime import image, pairing
+    if pairing.in_image():
+        return pairing.require_paired(_build_identity(identity))
     return image.require_ci_build(_build_identity(identity), inspection)
 
 
 def _require_main_build(identity: dict, inspection: dict) -> str:
-    from runtime import image
+    from runtime import image, pairing
+    if pairing.in_image():
+        return pairing.require_paired(_build_identity(identity))
     return image.require_main_build(_build_identity(identity), inspection)
 
 
