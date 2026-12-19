@@ -78,6 +78,15 @@ class Missing(Engine):
         return out
 
 
+class Unpulled(Engine):
+    """A registry that does not answer."""
+
+    def __call__(self, *args: str, check: bool = True) -> str:
+        if args[0] == "pull":
+            raise RuntimeError("docker pull failed: connection refused")
+        return super().__call__(*args, check=check)
+
+
 class SetupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -232,6 +241,44 @@ class SetupTests(unittest.TestCase):
                                str(image / setup.RELEASE), "--definition", str(image / "compose.yaml")], self.docker)
         state = json.loads((self.data / "deploy" / "setup" / "t1.json").read_text())
         self.assertEqual((code, state["state"], state["code"]), (2, "refused", "RELEASE_UNREADABLE"))
+
+    def test_the_same_release_never_moves_services_an_unfinished_newer_update_left(self):
+        self.prepare()
+        self.docker.containers["paper"]["hash"] = "newer"  # a newer session's update stopped partway
+        _, state = self.prepare(task="t2")
+        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.assertEqual(len(self.ups()), 1, "nothing moved back")
+
+    def test_an_update_whose_ledger_line_cannot_be_read_is_refused(self):
+        self.prepare()
+        del self.docker.containers["ledger"]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.side_effect = RuntimeError("the ledger has data but no container")
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual((state["state"], state["code"]), ("refused", "LEDGER_UNCHECKED"))
+
+    def test_a_ledger_this_setup_did_not_install_is_not_taken_over(self):
+        (self.data / "dolt").mkdir()
+        (self.data / "dolt" / "service.json").write_text("{}")
+        _, state = self.prepare()
+        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        self.assertFalse(self.env.exists())
+
+    def test_an_update_whose_images_do_not_pull_leaves_the_env_file_as_it_was(self):
+        self.prepare()
+        before = self.env.read_text()
+        self.docker = Unpulled(self.env)
+        self.docker.containers = {name: {"state": "running", "env": str(self.env.resolve()), "hash": "h1"}
+                                  for name in setup.FIRST}
+        _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual(state["state"], "failed")
+        self.assertEqual(self.env.read_text(), before)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+
+    def test_a_task_id_is_checked_before_anything(self):
+        with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), \
+                patch("sys.stderr", new_callable=io.StringIO):
+            setup.main(["prepare", "--data", str(self.data), "--task", "../x"], self.docker)
 
     def test_an_engine_the_images_are_not_built_for_is_refused(self):
         self.docker.architecture = "armv7l"

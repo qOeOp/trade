@@ -81,6 +81,12 @@ def release_of(path: Path) -> dict:
     return value
 
 
+def task_id(text: str) -> str:
+    if not TASK.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a task id")
+    return text
+
+
 def version_key(version: str) -> tuple[int, int, int]:
     found = generation.VERSION.fullmatch(version)
     assert found is not None  # release_of checked it
@@ -195,19 +201,39 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     running = manager(docker, env)
     before = installed(data)
     how = direction(before, release)
-    if before is None and running and not any((data / "deploy").glob(f"*/{RELEASE}")):
-        # Containers from this env file with no release written: not a first install of this code's that failed.
-        raise Refused("NOT_MANAGED_HERE", f"{PROJECT} has containers but {data / 'deploy' / 'current'} names no release")
+    resumed = before is None and any((data / "deploy").glob(f"*/{RELEASE}"))  # a first install of this code's
+    if before is None and not resumed and (running or (data / "dolt" / "service.json").exists()):
+        # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
+        raise Refused("NOT_MANAGED_HERE", f"{data} holds {PROJECT} containers or a ledger, but "
+                                          f"{data / 'deploy' / 'current'} names no release")
+    values = {key: release[key] for key in KEYS[3:]}
+    if how == "same":
+        # Only what stopped starts again; a service on another definition is an update another session did not
+        # finish (its release is newer than `current`): moving it back here would be the backward move refused above.
+        current = hashes(docker, [*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE])
+        moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
+        if moved:
+            raise Refused("UPDATE_UNFINISHED", f"{', '.join(moved)} run another definition than {before and before['version']}: "
+                                               "an update from a newer session did not finish; prepare from that session "
+                                               "(restart the Agent to get it)")
+    if how == "update" and not check:
+        # The images first, before the checks, so the move follows them closely; nothing is written yet.
+        progress.step("pull", images=sorted(values.values()))
+        for image in values.values():
+            docker("pull", "--quiet", image)
     if how == "update":
         idle(docker, running)
         if running.get("ledger", {}).get("state") not in (None, "running"):
             raise Refused("LEDGER_STOPPED", "the ledger is not running, so its line cannot be compared with the "
                                             "version's; prepare again to start it as it is, then update")
-        if running.get("ledger") and not check:
+        if not check:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
-            with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
-                _, placed = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"]).assess(
-                    running)
+            try:
+                with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
+                    _, placed = Cutover(docker, env, data, release["revision"],
+                                        release["TRADE_SERVICE_IMAGE"]).assess(running)
+            except RuntimeError as refused:  # its refusals (a ledger with data but no container, for one)
+                raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
             if placed == "cutover":
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
                                                 "moving to it is the user's to confirm in the IDE")
@@ -219,7 +245,6 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         first_env(env, data)
     target = data / "deploy" / release["revision"]
     target.mkdir(parents=True, exist_ok=True)
-    values = {key: release[key] for key in KEYS[3:]}
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
@@ -253,7 +278,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "check"))
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
-    parser.add_argument("--task", required=True, help="the task id its progress file is named by")
+    parser.add_argument("--task", required=True, type=task_id, help="the task id its progress file is named by")
     here = Path(__file__).resolve().parent
     parser.add_argument("--release", type=Path, default=here / RELEASE, help="the release this image carries")
     parser.add_argument("--definition", type=Path, default=here / "compose.yaml", help="its compose.yaml")
@@ -268,8 +293,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         unreadable.end("refused", refused.code, str(refused))
         return 2
     progress = Progress(data, args.task, args.action, release["version"])
-    progress.write()
     try:
+        progress.write()
         how = prepare(docker or Docker(), data, release, args.definition.read_text(), progress, args.action == "check")
     except Refused as refused:
         progress.end("refused", refused.code, str(refused))

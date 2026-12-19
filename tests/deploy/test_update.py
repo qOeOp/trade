@@ -15,7 +15,7 @@ from deploy import generation, update
 from deploy.paper_host import CONTROLLER_PROBE, CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
-from deploy.update import (FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
+from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
                            clean, stale_replays)
 
 
@@ -460,6 +460,30 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse((older / generation.MARKET).exists() or (older / generation.RETIRED).exists(),
                          "its market data goes, as Binance gives it back")
         self.assertFalse(self.cutover.journal.exists())
+
+    def test_archives_made_while_local_are_kept_after_a_repository_is_connected(self):
+        """A local ledger's archives are the only copy of its earlier lines; connecting DoltHub later publishes only the
+        ledger then in use (plan §4.5), so a later cutover with a repository keeps them too."""
+        older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
+        (older / "dolt").mkdir(parents=True)
+        (older / generation.MARKET).mkdir()
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={generation.LOCAL}\n")
+        self.docker.stored, self.docker.tracked = None, []
+        self.cutover.assess(self.running)
+        with redirect_stdout(io.StringIO()):
+            self.cutover.begin({}, check=False)
+        self.assertTrue((self.data / "deploy" / ARCHIVES_KEPT).exists())
+        self.cutover.journal.unlink()  # say it ended; the repository is connected, .env names it
+        self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")
+        self.docker.stored, self.docker.tracked = BASE, ["main"]
+        self.cutover.assess(self.running)
+        with redirect_stdout(io.StringIO()):
+            journal = self.cutover.begin({}, check=False)
+        with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
+            self.cutover.run(journal, ["compose", "-p", "trade-ide"])
+        self.assertIn(PUBLISH, self.docker.calls, "with a repository it publishes as before")
+        self.assertTrue((older / "dolt").is_dir(), "the archive made while local is kept")
+        self.assertFalse((older / generation.MARKET).exists())
 
     def test_a_local_cutover_resumes_from_its_journal_and_an_env_file_changed_meanwhile_is_refused(self):
         older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
