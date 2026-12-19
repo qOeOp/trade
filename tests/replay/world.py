@@ -7,7 +7,7 @@ active ledger.
 The stand-in runner writes a small native report set for its --symbols: one closed long cycle on the
 first symbol (buy 1 at 100, sell at 110, 0.1 commission each side), daily returns compounding to the
 final equity (`scenario["returns"]` sets the trade-window days, cycling), an empty exposure table
-(flat at every bar close) and order events. `scenario` bends it.
+(flat at every bar close; `scenario["exposures"]` adds CSV rows) and order events. `scenario` bends it.
 """
 
 from __future__ import annotations
@@ -128,7 +128,8 @@ table("fill_volumes.csv", [{"event_id": event, "instrument_id": iid, "ts_event_n
                             "bar_volume": ""} for event, at in (("E-1", buy), ("E-2", sell))])
 (out / "returns_series.csv").write_text("ts_event_ns,native_return\n" + "".join(f"{ts},{value!r}\n" for ts, value in returns))
 (out / "exposures.csv.gz").write_bytes(b"not gzip" if scenario.get("corrupt_exposures") else
-                                       gzip.compress(b"ts_event_ns,position_id,notional_value,unrealized_pnl\n"))
+                                       gzip.compress(("ts_event_ns,position_id,notional_value,unrealized_pnl\n"
+                                                      + scenario.get("exposures", "")).encode()))
 (out / "order_events.jsonl.gz").write_bytes(gzip.compress(b"".join(
     json.dumps({"client_order_id": o["client_order_id"], "type": "OrderInitialized"}).encode() + b"\n" for o in orders)))
 summary = {"source_sha256": option("--strategy-sha256"), "integrity_passed": True, "integrity_findings": [],

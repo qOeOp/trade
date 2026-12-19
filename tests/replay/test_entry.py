@@ -19,11 +19,12 @@ import unittest.mock
 from unittest.mock import patch
 
 from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, strategies, trials
+from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
 from replay import entry, seams, watchdog
-from report import runs
+from report import measures, runs
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
@@ -580,6 +581,9 @@ class SealedReplayTests(unittest.TestCase):
 
     def test_a_research_replay_is_stored_as_a_run_and_its_directory_removed(self):
         before = self.kept()
+        day, held = 86_400 * 10**9, metrics.Decimal("110.00000000")
+        first = clock.utc_ns("2026-01-01T00:00:00Z")  # the trade window's first day; its one bar closes 1 ms early
+        self.world.scenario = {"exposures": f"{first + day - 1_000_000},AAAUSDT-PERP.BINANCE-P,{held} USDT,0 USDT\n"}
         stored = self.run_ref(self.refs[0])
         self.assertEqual((stored["purpose"], stored["status"], stored["failure_reasons"]), ("research", "passed", []))
         self.world.publish("after-the-seal", parent=None)  # a later commit does not become the run's (#4968)
@@ -613,8 +617,11 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(("product_commit" in json.loads(report), json.loads(report)["activity"]["real_fills"]["count"]),
                          (False, 2))
         self.assertEqual(sealed_runs.load_run(self.world.conn, stored["trial_id"])["sealed"]["product_commit"], revision)
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM run_return WHERE trial_id = %s", (stored["trial_id"],)),
-                         [(31,)])
+        loaded = sealed_runs.load_run(self.world.conn, stored["trial_id"])
+        self.assertEqual([mean for _, _, mean in loaded["returns"]], [held] + [metrics.Decimal(0)] * 30,
+                         "each stored day keeps the runner's mean gross notional (#5612)")
+        capital = measures.derive_measures(measures.facts_of(loaded), wanted={"mean_notional"})["mean_notional"]
+        self.assertAlmostEqual(capital["value"], float(held) / 31, msg=capital["null_reason"])
         self.assertEqual(self.rows(f"SELECT instrument_id, realized_pnl, {sealed_runs.PRICE_PNL} FROM run_cycle "
                                    "WHERE trial_id = %s", (stored["trial_id"],)),
                          [("AAAUSDT-PERP.BINANCE", metrics.Decimal("9.8"), metrics.Decimal("10"))])
