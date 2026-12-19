@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -21,7 +22,9 @@ from unittest.mock import patch
 
 import pymysql
 
-from ledger import db, server
+from engine import config as engine_config
+from ledger import db, evidence, execution, server, trials
+from registration import precheck
 from shared import paths, profiles as profile_directory
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
@@ -51,6 +54,33 @@ def trial_insert(conn, op, purpose="explore", source_sha256="e" * 64, market_day
               (purpose, source_sha256, "img@sha256:" + "a" * 64, market_day, "e" * 64, "c" * 64, op))
     (trial_id,), = conn.rows("SELECT LAST_INSERT_ID()")
     return trial_id
+
+
+class SchemaSpellingTests(unittest.TestCase):
+    """No Dolt: the schema's ENUMs read as text."""
+
+    def test_the_python_spellings_of_the_schema_enums_agree_with_it(self):
+        schema = (Path(__file__).parents[2] / "ledger" / "schema.sql").read_text()
+        tables = dict(re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", schema, re.S))
+
+        def values(table: str, column: str) -> tuple[str, ...]:
+            spelled, = re.findall(rf"^  {column} ENUM\(([^)]*)\)", tables[table], re.M)
+            return tuple(re.findall(r"'(\w+)'", spelled))
+
+        statuses = [values("source_review", f"{item}_status") for item in ("api", "causal", "activity", "readiness")]
+        pairs = [(evidence.KINDS, values("evidence_bundle", "kind")),
+                 (execution.OUTCOMES, values("trial_capture", "outcome_kind")),
+                 *((execution.STATES, values("trial_capture", f"{stage}_state"))
+                   for stage in ("native", "audit", "fingerprint")),
+                 (trials.PURPOSES, values("trial", "purpose")), (trials.PURPOSES, values("source_review", "purpose")),
+                 (trials.EXECUTIONS, values("trial", "execution")), (engine_config.EXECUTIONS, values("trial", "execution")),
+                 *((precheck.ITEM_STATUSES, spelled) for spelled in statuses),
+                 (precheck.VERDICTS, values("source_review", "verdict"))]
+        for python, sql in pairs:
+            self.assertEqual(python, sql)
+        trial_kinds, = re.findall(r"CHECK \(\(kind IN \(([^)]*)\)\) = \(trial_id IS NOT NULL\)\)",
+                                  tables["evidence_bundle"])
+        self.assertEqual(evidence.TRIAL_KINDS, tuple(re.findall(r"'(\w+)'", trial_kinds)))
 
 
 @unittest.skipUnless(BINARY, SKIP)

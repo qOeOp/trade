@@ -44,7 +44,7 @@ TRIAL_COLUMNS = "trial_id, purpose, source_sha256, image_ref, platform, build_re
 def runtime_identity(trial: Mapping) -> dict:
     """The runtime identity a trial row records (the digest read from its image reference); its contract is the
     one this ledger's generation runs (a contract change starts a new ledger)."""
-    identity = {"image_ref": trial["image_ref"], "image_digest": trial["image_ref"].rsplit("@", 1)[-1],
+    identity = {"image_ref": trial["image_ref"], "image_digest": db.image_digest(trial["image_ref"]),
                 "platform": trial["platform"], "runtime_contract": RUNTIME_CONTRACT}
     if trial.get("build_revision"):
         identity["build_revision"] = trial["build_revision"]
