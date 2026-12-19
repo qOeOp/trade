@@ -538,6 +538,12 @@ class WriterTests(unittest.TestCase):
         assert_refused(self, "EXPORT_INEXACT", export.write_bars, catalog, bar_type,
                        bars([(T0, 123_456_789, 123_456_789, 123_456_789, 123_456_789, 1)]), MINUTE, 2, 3)
         self.assertEqual(export.write_bars(catalog, bar_type, fine, MINUTE, 2, 3), 1)
+        # a volume finer than the size step is written at the instrument's size precision, which Nautilus's matching
+        # engine requires of every bar (#5613); half up
+        finer = f"{iid}-5-MINUTE-LAST-EXTERNAL"
+        export.write_bars(catalog, finer, bars([(T0, *[1_000_000_000] * 4, 12_345), (T0 + MINUTE, *[1_000_000_000] * 4, 15_000)]),
+                          MINUTE, 2, 0)
+        self.assertEqual([(str(bar.volume), bar.volume.precision) for bar in catalog.query_bars([finer])], [("1", 0), ("2", 0)])
         assert_refused(self, "SERIES_UNSORTED", export.write_marks, catalog, iid, backwards, MINUTE, 8)
         assert_refused(self, "EXPORT_INEXACT", export.write_marks, catalog, iid, bars([(T0, 1, 1, 1, 123_456_789, 0)]),
                        MINUTE, 2)
