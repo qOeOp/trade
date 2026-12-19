@@ -169,7 +169,9 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
             starts.append(line["wall_ns"])
         elif kind == "order":
-            known = (trailing or {}).get(line.get("client_order_id")) if line.get("type") == "OrderInitialized" else None
+            # Only an OrderInitialized carries the terms; an event without a client order ID has none to take.
+            name = line.get("client_order_id")
+            known = (trailing or {}).get(name) if line.get("type") == "OrderInitialized" and isinstance(name, str) else None
             events.append({**line, **known} if known else line)
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
             taken[line["minute_ns"]] = line["wall_ns"]
