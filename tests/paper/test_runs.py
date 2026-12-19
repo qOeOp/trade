@@ -404,6 +404,57 @@ class SealCollectTests(unittest.TestCase):
             self.run_with(root, {"status": "complete"}, [])
             self.assertFalse(root.exists())
 
+    def test_a_seal_captures_what_docker_reports_and_writes_it(self):
+        """#5618: the capture gets the runner's log, its OOM kill (#5107) and the settlements read before the lock
+        (#4787), as a run that started; the seal writes it and answers what it wrote."""
+        def fake(*args, **_):
+            out = b""
+            if args[:3] == ("inspect", "--format", "{{.State.Running}}"):
+                out = b"false\n"
+            elif args[:3] == ("inspect", "--format", "{{json .State}}"):
+                out = json.dumps({"Running": False, "OOMKilled": True, "ExitCode": 137}).encode()
+            elif args[0] == "logs":
+                return subprocess.CompletedProcess(args, 0, b"runner said\n", b"runner warned\n")
+            return subprocess.CompletedProcess(args, 0, out, b"")
+
+        asked = {("published",): []}
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name) / "7"
+            (root / "out").mkdir(parents=True)
+            profile = SimpleNamespace(database="paper", service_root=Path(name))
+            with mock.patch.object(runs.db, "connect"), \
+                    mock.patch.object(runs.records, "read_paper_run", return_value={"paper_id": 7}), \
+                    mock.patch.object(runs.records, "seal_of", return_value=None), \
+                    mock.patch.object(runs.run_journal, "capture", return_value={"seal.json": b"{}"}) as capture, \
+                    mock.patch.object(runs.records, "seal_paper_run",
+                                      return_value={"write_status": "written", "seal": {"status": "complete"}}) as wrote, \
+                    mock.patch.object(runs, "run_dir", return_value=root), \
+                    mock.patch.object(runs, "containers", return_value=[]), \
+                    mock.patch.object(runs, "_docker", side_effect=fake), \
+                    mock.patch.object(runs, "operation", side_effect=lambda *_: contextlib.nullcontext()), \
+                    mock.patch.object(recovery, "operation", side_effect=lambda *_: contextlib.nullcontext()), \
+                    mock.patch.object(runs, "_published", return_value=asked) as published, \
+                    mock.patch.object(runs, "require_held"):
+                answer = runs.seal(profile, 7)
+        published.assert_called_once_with(profile, 7)
+        (row, out, egress, log, exit_code), kwargs = capture.call_args
+        self.assertEqual((row, out, log, exit_code), ({"paper_id": 7}, root / "out", b"runner said\nrunner warned\n", 137))
+        self.assertEqual(kwargs, {"start_failed": False, "oom_killed": True, "asked": asked})
+        wrote.assert_called_once_with(mock.ANY, 7, {"seal.json": b"{}"})
+        self.assertEqual(answer, {"paper_id": 7, "write_status": "written", "seal": {"status": "complete"}})
+
+    def test_a_stop_request_for_a_sealed_run_answers_it_sealed(self):
+        """The IDE's stop reads the answer's state (paper.serve stop): a sealed run's is `sealed`, and no STOP file."""
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name) / "7"
+            with mock.patch.object(runs.db, "connect"), \
+                    mock.patch.object(runs.records, "read_paper_run", return_value={"paper_id": 7}), \
+                    mock.patch.object(runs.records, "seal_of", return_value={"status": "complete"}), \
+                    mock.patch.object(runs, "run_dir", return_value=root):
+                answer = runs.request_stop(SimpleNamespace(database="paper", service_root=Path(name)), 7)
+            self.assertEqual(answer, {"paper_id": 7, "state": "sealed", "write_status": "replayed"})
+            self.assertFalse(root.exists())
+
     def test_a_directory_stays_while_the_containers_or_network_cannot_be_removed(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name) / "7"
@@ -631,12 +682,13 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         """A paused run (its runner exited, unsealed, awaiting the daemon's resume) holds its source like a running one
         (#4132); the same run once stopped by the user (STOP: the daemon seals it) does not."""
         paused = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": self.sha, "running": False}]
+        out = runs.run_dir(self.profile, 1) / "out"
+        (out / "recovery").mkdir(parents=True)
+        (out / "recovery" / "current.json").write_text("{}")  # the clean checkpoint a resume continues from
         with mock.patch.object(runs, "oom_killed", return_value=False):
             caught = refused(self.start, present=paused)
             self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
             self.assertEqual(self.copies(), 0)
-            out = runs.run_dir(self.profile, 1) / "out"
-            out.mkdir(parents=True)
             (out / "STOP").touch()
             with self.assertRaises(RuntimeError):
                 self.start(present=paused, declared=RuntimeError("declared"))

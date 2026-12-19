@@ -24,17 +24,16 @@ def selected(path: Path | None, name: str | None) -> bool:
 
 
 def barrier(profile: db.LedgerProfile) -> None:
-    """The host owns stdin; EOF releases the DB lock. Every ping checks the owning DB connection."""
-    with recovery.operation(profile) as conn:
+    """The host owns stdin; EOF releases the DB lock. Every ping checks the owning DB connection (require_held)."""
+    with recovery.operation(profile):
         print("locked", flush=True)
         while select.select([sys.stdin], [], [], 900)[0]:
             command = sys.stdin.readline()
             if not command:
                 return
-            if command.strip() != "held" or conn is None:
+            if command.strip() != "held":
                 raise RuntimeError("invalid release lock protocol")
-            if conn.rows("SELECT IS_USED_LOCK(%s) = CONNECTION_ID()", (recovery.lock_name(profile),)) != [(1,)]:
-                raise RuntimeError("release lifecycle lock was lost")
+            recovery.require_held(profile)
             print("held", flush=True)
         raise RuntimeError("release lifecycle lock holder timed out")
 

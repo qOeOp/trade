@@ -132,11 +132,9 @@ class Market:
         try:
             return universe.membership_path(self._open(), market_day, window_end)
         except Refusal as exc:
-            code = "UNIVERSE_EMPTY" if exc.code == "UNIVERSE_EMPTY_AT_DAY" else (
-                "MARKET_DAY_UNRESOLVED" if exc.code == "MARKET_DAY_UNRESOLVED" else None)
-            if code is None:
+            if exc.code != "UNIVERSE_EMPTY_AT_DAY":
                 raise
-            raise refuse(code, exc.message, missing=exc.missing) from exc
+            raise refuse("UNIVERSE_EMPTY", exc.message, missing=exc.missing) from exc
 
     def export_catalogs(self, market_day: str, symbols: list[str], start_ns: int, end_ns: int, episodes, lifecycle_files,
                         fresh: bool, *, include_quotes: bool = True, include_trades: bool = False,

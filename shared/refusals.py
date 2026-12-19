@@ -5,7 +5,9 @@ message says what was refused. Every code a product package raises is listed her
 codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
 itself, such as `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
 FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
-such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE.
+such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE. Nor the LiveRefusal codes live/
+raises (LIVE_CONFIG, LIVE_ACCOUNT_RESPONSE, ...): engine/live_errors.REFUSALS lists them. Each code listed is one a
+product package can refuse with: a test walks both ways.
 """
 
 from __future__ import annotations
@@ -203,8 +205,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                          "and cite their bundle names.",),
     "RESEARCH_LINE_REQUIRED": ("Select a research line with `line select`, then register.",),
     "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`).",),
-    "CONFIG_MISMATCH": ("Replay through the product entry point, which writes the configuration the runner reads; a "
-                        "run whose native summary names another configuration stays invalid.",),
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
                                "actually consumed this source; such a rebuild on another image cites a new precheck "
                                "on that image. Without retry_of only the cited precheck is exempt, so a new precheck "

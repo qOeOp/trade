@@ -327,7 +327,7 @@ def _unchanged(item: dict, image: str, replaced: dict | None, export: str, effec
     if replaced is None:
         return None
     reasons = db.json_column(replaced["failure_reasons"]) or []
-    found = {"export_sha256": export, "image_digest": image.rsplit("@", 1)[-1],
+    found = {"export_sha256": export, "image_digest": db.image_digest(image),
              "comparable_config_sha256": trials.comparable_config_sha256(effective)}
     codes = {reason.get("code") for reason in reasons}
     if codes & UNSETTLED or not codes & JUDGED or any(replaced[key] != value for key, value in found.items()):

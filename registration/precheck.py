@@ -47,7 +47,7 @@ REVIEW_COLUMNS = (*REVIEW_HEADER, *(f"{item}_{part}" for item in ITEMS for part 
 
 
 def digest_of(image_ref: object) -> str | None:
-    return image_ref.rsplit("@", 1)[1] if isinstance(image_ref, str) and "@sha256:" in image_ref else None
+    return db.image_digest(image_ref) if isinstance(image_ref, str) and "@sha256:" in image_ref else None
 
 
 def trial_identity(conn: db.LedgerConnection, trial_id) -> dict:

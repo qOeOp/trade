@@ -46,11 +46,6 @@ def _print(stream, value) -> None:
     stream.flush()
 
 
-def refusal_json(exc: Refusal) -> dict:
-    """The printed form of a refusal: its fields and its catalogue repair commands."""
-    return {**exc.as_dict(), "next_actions": list(exc.next_actions)}
-
-
 # Small argument helpers
 
 def _regular_file(path: str, code: str = "SOURCE_UNREADABLE") -> bytes:
