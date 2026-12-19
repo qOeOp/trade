@@ -217,8 +217,9 @@ class GateTests(unittest.TestCase):
                           missing=("paper-7-capture",), write_status="written").as_dict() \
             | {"next_actions": ["Read the error, repair the runtime or Docker, then start a new run."]}
         warning = "warning: `VIRTUAL_ENV=/opt/venv` does not match the project environment path `.venv`\n"
-        done = subprocess.CompletedProcess([], 1, stdout="", stderr=warning + json.dumps(printed, indent=2) + "\n")
-        with mock.patch.object(serve.subprocess, "run", return_value=done):
+        child = f"import sys; sys.stderr.write({warning + json.dumps(printed, indent=2) + chr(10)!r}); sys.exit(1)"
+        run = subprocess.run  # a real child, run as cli runs it (its check= included): it exits 1 with the refusal
+        with mock.patch.object(serve.subprocess, "run", side_effect=lambda _, **kw: run([sys.executable, "-c", child], **kw)):
             caught = refused(daemon.cli, "start", "--candidate", "a@1", error=serve.Failure)
         self.assertEqual((caught.status, caught.body), (409, {
             "code": "PAPER_START_FAILED", "message": "paper run 7 did not start and was sealed with START_FAILED",
@@ -252,7 +253,8 @@ class GateTests(unittest.TestCase):
 
     def test_a_start_names_a_candidate_and_binance_symbols(self):
         daemon = new_daemon(research="r", cli=mock.Mock())
-        for body in ({}, {"candidate": "a@1", "symbols": ["btc usdt"]}, {"candidate": "a@1", "symbols": []},
+        for body in ({}, {"candidate": "a@1", "op_id": "paper-web:not-a-uuid"},
+                     {"candidate": "a@1", "symbols": ["btc usdt"]}, {"candidate": "a@1", "symbols": []},
                      {"candidate": "a@1", "universe": "all"},
                      {"candidate": "a@1", "symbols": ["BTCUSDT"], "universe": "pool"}):
             with self.subTest(body):
@@ -495,13 +497,14 @@ class RestartTests(unittest.TestCase):
             {"paper_id": i, "state": "sealed" if i == 4 else "running" if i == 6 else "ended"}
             for i in range(1, 7)]}), cli=mock.Mock(), start=mock.Mock(), write_months=mock.Mock())
 
-    def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
-        """A pause is SIGTERM/SIGINT that left a clean checkpoint, unless the runner was killed at its memory limit. A source without PAPER_RECOVERY cancels its orders
-        on SIGTERM and cuts none, so `resume` refused it forever (finding 20261117-04); a runner refusal or a node
-        that stopped on its own leaves a dirty checkpoint. Those, STOP and DURATION seal; the run being stopped is
+    def test_only_a_clean_checkpoint_resumes_every_other_end_seals(self):
+        """A pause is SIGTERM/SIGINT, or an interruption before the summary, that left a clean checkpoint, unless the
+        runner was killed at its memory limit. Without one `resume` refuses forever (finding 20261117-04, #5621): a
+        source without PAPER_RECOVERY cancels its orders on SIGTERM and cuts none; a runner refusal or a node that
+        stopped on its own leaves a dirty checkpoint. Those, STOP and DURATION seal; the run being stopped is
         left alone, and only a running run gets its months."""
         ends = {  # paper_id: (stop_reason, what the runner left in out/, the daemon's action)
-            1: ("SIGTERM", "paused", "resume"), 2: ("SIGINT", "paused", "resume"), 3: (None, "", "resume"),
+            1: ("SIGTERM", "paused", "resume"), 2: ("SIGINT", "paused", "resume"), 3: (None, "", "seal"),
             4: (None, "STOP", "seal"), 5: ("DURATION", "", "seal"), 6: ("TERMS_CHANGED", "", "seal"),
             7: ("node_stopped", "", "seal"), 8: ("SIGTERM", "", "seal"),
             9: ("SIGTERM", "dirty", "seal"),  # no recovery protocol: the marker and no cut
@@ -510,7 +513,7 @@ class RestartTests(unittest.TestCase):
             15: ("SIGTERM", "paused OOM", "seal"),
             16: (None, "refused", "seal"),  # refused before its node ran: the journal ends in it (#4163)
             17: (None, "refused paused", "resume"),  # a clean cut after a held recovery's refusal, then a kill
-            18: (None, "refused bar", "resume"),  # a refusal the run went on after
+            18: (None, "refused bar", "seal"),  # a refusal the run went on after, then a kill without a cut
             19: (None, "orphan", "seal"),  # no runner container, which `resume` needs (#4163)
             20: ("SIGTERM", "paused orphan", "seal"),  # a pause whose containers were removed
         }
@@ -556,7 +559,7 @@ class RestartTests(unittest.TestCase):
             daemon = self.daemon(root)
             daemon.market = "/data/market"
             daemon.runs.return_value = {"runs": [{"paper_id": 1, "state": "ended"}]}
-            (root / "1" / "out").mkdir(parents=True)
+            paused(root / "1" / "out")
             with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
                 daemon.seal_found()
                 daemon.resume_run(1)
@@ -582,11 +585,12 @@ class RestartTests(unittest.TestCase):
             self.assertEqual(daemon.cli.call_count, 4, "a failed removal is tried again")
             self.assertEqual(err.getvalue().count("docker-api unavailable"), 2, "and reported once per run")
 
-    def test_missing_or_dirty_checkpoint_retains_the_run_and_exposes_failure(self):
+    def test_a_refused_resume_retains_the_run_and_exposes_failure(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
             daemon.runs.return_value = {"runs": [{"paper_id": 1, "state": "ended"}]}
+            paused(root / "out")  # a cut `resume` then finds the journal does not match
             daemon.cli.side_effect = serve.Failure(409, "PAPER_RECOVERY_UNAVAILABLE", "journal has a tail")
             with mock.patch.object(runs, "run_dir", return_value=root), redirect_stderr(io.StringIO()):
                 daemon.seal_found()
@@ -637,6 +641,7 @@ class RestartTests(unittest.TestCase):
             del daemon.cli  # the real one
             daemon.ledger, daemon.product = "isolated", Path(name)
             daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in (1, 2)]}
+            paused(Path(name) / "out")
             for error in (subprocess.TimeoutExpired(["paper", "--secret"], 1), OSError("no process")):
                 with self.subTest(error=error), redirect_stderr(io.StringIO()), \
                         mock.patch.object(runs, "run_dir", return_value=Path(name)), \
@@ -1309,10 +1314,12 @@ class StreamTests(unittest.TestCase):
         write(self.out / "events.jsonl", journal())
         position = {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE", "signed_qty": "0.002",
                     "avg_px_open": "100000", "mark": "100100", "unrealized_pnl": "0.2", "realized_pnl": "-0.04"}
-        (self.out / "state.json").write_text(json.dumps({"minute_ns": START, "positions": [position], "orders": []}),
-                                             encoding="utf-8")
+        stop = {"client_order_id": "O-1", "instrument_id": "BTCUSDT-PERP.BINANCE", "side": "SELL", "type": "STOP_MARKET",
+                "quantity": "0.002", "price": "None", "trigger_price": "99000", "reduce_only": True}  # the held run's protective stop
+        held = {"minute_ns": START, "positions": [position], "orders": [stop]}
+        (self.out / "state.json").write_text(json.dumps(held), encoding="utf-8")
         _, listed = request(self.port, "GET", "/api/paper/runs")
-        self.assertEqual(listed["runs"][0]["readings"]["held"], {"minute_ns": START, "positions": [position], "orders": []})
+        self.assertEqual(listed["runs"][0]["readings"]["held"], held)
 
     def test_an_outline_keeps_the_ends_and_at_most_its_points(self):
         path = [[minute, float(minute)] for minute in range(1000)]
