@@ -1,5 +1,0 @@
-- MCP service: option descriptions read as `--help` prints them (`15%`, not `15%%`), and `replay_report` requires `trial_id`, its only selector.
-- IDE chat service: a partial `PUT /api/agent/agents/:id` keeps the models and default model it does not name, and a key shorter than 8 characters is refused.
-- IDE Market data: a null WebSocket frame or answer no longer stops `ide/overview`.
-- IDE with `--dev-assets`: an unknown path outside `/api/` is a 404, not the page without its token.
-- IDE Live: Run in Paper waits, saying why, while a Paper start could only be refused, and Reconcile account… is off, saying why, while the run's process runs or once it ended.

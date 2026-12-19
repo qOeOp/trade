@@ -1,1 +1,0 @@
-- IDE (Live settings): Save credentials and Remove local copy wait, naming the run, while a run of that environment is still running or unresolved; a refusal such as `LIVE_CREDENTIAL_BUSY` is shown in the dialog, and the typed key and secret stay until Live has answered without refusing.
