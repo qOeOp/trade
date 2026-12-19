@@ -13,6 +13,8 @@ Dolt 2.4.2 and 2.7.2).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -137,19 +139,40 @@ def _check_destination(profile: db.LedgerProfile, destination: Path) -> Path:
     return destination
 
 
+@contextmanager
+def _backup_lock(target: Path):
+    """One sync of `target` at a time (`ledger export` and the service's rounds both sync the research ledger's): two
+    first backups would remove each other's `.partial` copy. An flock beside it, waited for; it reaches only the
+    processes of one kernel (a Docker Desktop bind mount does not carry it to the host, as for Dolt's own lock)."""
+    with open(target.with_name(f".{target.name}.lock"), "a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> str:
-    """Sync the whole history to `target` and return the backup's head; a first backup is made beside it and renamed
+    """Sync the whole history to `target` and return the backup's head (one sync of it at a time: _backup_lock); a
+    first backup is made beside it and renamed
     once whole, since Dolt leaves files without a manifest when its sync is interrupted or fails, which backup_head
     refuses. An existing backup whose head is no commit of the branch's history (a rewritten commit, or another
     database's backup) is BACKUP_DIVERGED: dolt_backup would overwrite it silently. A commit landing after `head` was
     read leaves a newer head in the backup; the backup is accepted when `head` is in that head's history."""
     try:
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        existing = target.is_dir() and any(target.iterdir())
+        if target.is_dir():
+            next(target.iterdir(), None)  # readable
     except OSError as exc:
         raise refuse("EXPORT_PATH_INVALID", f"the backup directory {target} cannot be created or read "
                                             f"({type(exc).__name__}: {exc.strerror})",
                      missing=(str(target),)) from exc
+    with _backup_lock(target):
+        return _sync_backup(profile, target, head)
+
+
+def _sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> str:
+    existing = target.is_dir() and any(target.iterdir())  # again, under the lock
     previous = backup_head(target) if existing else None
     made = target if existing else target.with_name(target.name + ".partial")
     if not existing:

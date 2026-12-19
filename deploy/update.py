@@ -52,6 +52,10 @@ FIRST_START = ("import http.client, json\nc = http.client.HTTPConnection('ledger
                "c.request('GET', '/api/setup/')\nprint(json.load(c.getresponse())['state'])")
 MOVE_SECONDS, MOVE_POLL = 1800, 20  # how long a wait for the ledger lasts, and how often it looks
 PORT_SECONDS = 60  # how long a ledger container just started may take to open its first-start port or be healthy
+# In $TRADE_DATA/deploy: written by the first cutover of a ledger kept here. Its archives are the only copy of those
+# lines, and a repository connected later publishes only the ledger then in use (plan §4.5), so from then on every
+# cutover keeps every archive's ledgers, whatever the origin.
+ARCHIVES_KEPT = "archives-kept"
 
 
 class Docker:
@@ -454,6 +458,9 @@ class Cutover:
         self.seal_paper()
         market = self.data / "ledgers" / "market.json"
         # Kept here: the archive is root's, which this user may not read.
+        if local:  # before the journal: from its archive on, nothing removes an earlier line's ledger
+            (self.data / "deploy").mkdir(parents=True, exist_ok=True)
+            write_file(self.data / "deploy" / ARCHIVES_KEPT, f"{generation.LOCAL}\n")
         journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
                    "phase": "archiving", "market": market.read_text() if market.exists() else None,
                    "origin": origin}
@@ -521,10 +528,11 @@ class Cutover:
         market = self.data / "ledgers" / "market.json"
         if journal["market"] is not None and not market.exists():
             write_file(market, journal["market"])
-        removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, local)).strip()
+        kept = local or (self.data / "deploy" / ARCHIVES_KEPT).exists()
+        removed = self.docker(*generation.pruner(self.data, journal["archive"], self.service, kept)).strip()
         self.journal.unlink()
         print(f"New data generation started; old data in {archive}"
-              + (f"; removed {'the market data of older archives' if local else 'older archives'} {removed}"
+              + (f"; removed {'the market data of older archives' if kept else 'older archives'} {removed}"
                  if removed else ""), flush=True)
 
 
