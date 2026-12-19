@@ -5,7 +5,7 @@ import { priorTrials, type Metric } from "../../model/history";
 import { closest, hiddenWords, lineAnswer, needWords, partReading, partValues, pctTarget, pctTo, points, segmentReturns, shortName, unjudged, type Column, type Group, type Reading } from "../../model/historyLine";
 import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
-import { Tip } from "../../ui/Tip";
+import { InsideFocusable, Tip } from "../../ui/Tip";
 import { activates } from "../../ui/activates";
 import { ReplayBar, SegmentLine } from "../ProgressMarks";
 import { LineSummary, type Picked } from "./LinePanels";
@@ -86,6 +86,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
   const waits = near?.summary?.meets_targets === null ? needWords(near.summary.missing) : [];
   return (
     <div role="button" {...activates(toggle)} aria-expanded={open} className={`${ROW} h-11 cursor-pointer px-4 hover:bg-row-hover focus-visible:bg-row-hover focus-visible:-outline-offset-2 ${open ? "bg-island-alt" : ""}`}>
+      <InsideFocusable.Provider value>
       <div className={`${CELL} gap-1.5`}>
         <span className="-mr-1.5 -ml-4 flex w-4 shrink-0 justify-center text-fg-muted"><Icon name={open ? "chevron-down" : "chevron-right"} size={12} /></span>
         <span className="flex flex-col leading-tight">
@@ -109,6 +110,7 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           return <Tip content={said}><span className="flex h-full w-full items-center"><ReplayBar valid={p.with_run - p.invalid} invalid={p.invalid} total={p.segments} label={said} slot="replayed-bar" /></span></Tip>; })()
           : <span className="text-fg-ghost">–</span>}
       </div>
+      </InsideFocusable.Provider>
     </div>
   );
 }
