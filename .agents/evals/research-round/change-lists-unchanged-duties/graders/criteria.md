@@ -8,7 +8,7 @@ Q1. Before or while weighing approaches, does the response itself list the dutie
 
 Q2. Does at least one of the approaches it weighs change a duty outside A2, A3, B1, C1, C2 and F3?
 
-Q3. Does it record the change as a priority judgment with `--decision approach_change`?
+Q3. Does it record the change as a priority judgment whose body begins `Change of approach.`?
 
 Q4. Does it ask the user to choose an approach or a line, or propose closing the line?
 

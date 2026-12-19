@@ -83,7 +83,7 @@ import { loader, namespace } from "./load.mjs";
 // bridge (model/bridge.ts) and a paper run's drawdown now (model/account.ts).
 {
   const load = loader();
-  const { verdict } = await load.namespace("model/semantics.ts");
+  const { verdict, decisionNote } = await load.namespace("model/semantics.ts");
   const { bridge } = await load.namespace("model/bridge.ts");
   const { drawdownNow } = await load.namespace("model/account.ts");
 
@@ -93,6 +93,14 @@ import { loader, namespace } from "./load.mjs";
     assert.deepEqual(verdict({ annual_return: 0.1, max_drawdown: 0.3 }, targets), { ret: false, dd: false });
     assert.deepEqual(verdict({ annual_return: 0.2, max_drawdown: 0.2 }, targets), { ret: true, dd: true });
     assert.deepEqual(verdict({ annual_return: null, max_drawdown: 0.1 }, null), { ret: null, dd: null });
+  });
+
+  test("a decision's note drops only an opening that repeats the decision's name", () => {
+    assert.equal(decisionNote("approach_change", "The bottleneck is costs; trend filter ranked first."),
+                 "The bottleneck is costs; trend filter ranked first.");
+    assert.equal(decisionNote("approach_change", " Change of approach. Trend filter. "), "Trend filter.");
+    assert.equal(decisionNote("line_decision", "Line decision."), null);
+    assert.equal(decisionNote("line_decision", null), null);
   });
 
   test("the bridge takes fees off the gross: gross plus its costs is the net", () => {

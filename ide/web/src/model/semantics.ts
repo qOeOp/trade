@@ -35,3 +35,12 @@ export function verdict(reading: Reading, targets: Targets | null) {
 export const tone = (ok: boolean | null): "misses" | "fg" => (ok === false ? "misses" : "fg");
 
 export const PURPOSE: Record<string, string> = { research: "Research", precheck: "Precheck", explore: "Explore", history: "History" };
+
+/** A decision's name, as the Agent's judgment may still open with it. */
+export const DECISION = { approach_change: "Change of approach", line_decision: "Line decision" } as const;
+
+/** A decision judgment's text as its note: without an opening that repeats the decision's name and a full stop. */
+export function decisionNote(kind: keyof typeof DECISION, text: string | null): string | null {
+  const note = text?.trim() ?? "", name = `${DECISION[kind]}.`;
+  return (note.startsWith(name) ? note.slice(name.length).trim() : note) || null;
+}

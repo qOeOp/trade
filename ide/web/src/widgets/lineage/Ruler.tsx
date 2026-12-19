@@ -1,7 +1,7 @@
 import { useId, useMemo } from "react";
 import type { LineageWidget, SummaryWidget } from "../../model/types";
 import { useWidget } from "../../model/view";
-import { PURPOSE } from "../../model/semantics";
+import { DECISION, PURPOSE, decisionNote } from "../../model/semantics";
 import { runs, steps } from "../../lib/range";
 import { v, wash } from "../../theme/roles";
 import { hoverProps, requestFocus, useAxisView, useCrosshair } from "../../state/linking";
@@ -11,8 +11,6 @@ import { EventTip } from "../../ui/EventTip";
 import { RULER, UNIT } from "./geometry";
 
 const BLOCK_Y = 4, BLOCK_H = RULER - 8, NUM_Y = RULER / 2 + 3.5;
-/** A decision's name; its judgment's text opens with it and a full stop. */
-const DECISION = { approach_change: "Change of approach", line_decision: "Line decision" } as const;
 
 /** The trial axis: every trial of the line, by its number, over its column, the trial where a version sits on the canvas
  *  in the text colour and the rest faint; the trials that ran one version on a rounded tinted block
@@ -73,10 +71,9 @@ export function Ruler({ lineage, inset }: { lineage: LineageWidget; inset: numbe
           const diamond = `M${cx} ${cy - 4.5}L${cx + 4.5} ${cy}L${cx} ${cy + 4.5}L${cx - 4.5} ${cy}Z`;
           if (cx < -UNIT || cx > width + UNIT) return null;
           return (
-            <Tip key={x} content={<div className="space-y-2">{group.map((d) => {
-              const name = DECISION[d.kind];
-              return <EventTip key={d.ref ?? d.at} kind={name} version={d.ref} note={d.text?.trim().slice(name.length + 1).trim() || null} />;
-            })}</div>}>
+            <Tip key={x} content={<div className="space-y-2">{group.map((d) => (
+              <EventTip key={d.ref ?? d.at} kind={DECISION[d.kind]} version={d.ref} note={decisionNote(d.kind, d.text)} />
+            ))}</div>}>
               <g>
                 <rect x={cx - 6} y={0} width={12} height={RULER} fill="transparent" />
                 <path d={diamond} fill="none" stroke={v("island")} strokeWidth={5} />
