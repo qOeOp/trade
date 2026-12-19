@@ -57,7 +57,7 @@ PATHS = INPUTS | {"--output"}
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 CALL_FILES = 10_000
-CALL_DEPTH = 64  # directory levels below a directory input or output
+CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
 # Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
 # directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
 # needs --ledger), and --workers would let one call start any number of processes.
@@ -97,10 +97,8 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
                         and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
-        reads, changes, returns, refuses = command.contract
-        tools[name] = Tool(name, command.noun, command.verb,
-                           f"{command.help}.\nreads: {reads}\nwrites: {changes}\nreturns: {returns}\nrefuses: {refuses}"
-                           + (f"\n{verb.epilog}" if verb.epilog else ""),
+        # The verb's epilog carries the command's contract (reads, writes, returns, refuses) and its notes.
+        tools[name] = Tool(name, command.noun, command.verb, f"{command.help}.\n{verb.epilog}",
                            _schema(actions), actions, profiles, writes)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
@@ -274,6 +272,8 @@ class Staging:
                 continue
             self._measure(staged.parent, 0)
             parts = wanted.relative_to(root).parts
+            for _ in parts[:-1]:  # each parent directory it may make, counted before any is made
+                self._count(0, "--output")
             with _walk(root, parts[:-1], "--output", create=True) as parent:
                 if parent is None:  # the Agent removed a directory just made
                     raise refuse("TOOL_FAILED", f"{wanted.parent} went away while the output was copied in")
@@ -340,25 +340,30 @@ def _exists(parent: int, name: str) -> bool:
 @contextlib.contextmanager
 def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> Iterator[int | None]:
     """The directory `parts` below `root`, opened without following a link, made where missing with `create`; None
-    when it is missing without `create`."""
-    descriptors = [os.open(root, os.O_RDONLY | os.O_DIRECTORY)]
+    when it is missing without `create`. A path deeper than CALL_DEPTH is refused before anything is opened or made;
+    each parent is closed once its child is open, so a walk holds two descriptors at most."""
+    if len(parts) > CALL_DEPTH:
+        raise refuse("USAGE_ERROR", f"{option} is more than {CALL_DEPTH} directories deep in the workspace",
+                     missing=(option,))
+    current = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in parts:
-            if create and not _exists(descriptors[-1], part):
+            if create and not _exists(current, part):
                 with contextlib.suppress(FileExistsError):
-                    os.mkdir(part, 0o755, dir_fd=descriptors[-1])
+                    os.mkdir(part, 0o755, dir_fd=current)
             try:
-                descriptors.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptors[-1]))
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
             except FileNotFoundError:
                 yield None
                 return
             except OSError as exc:
                 raise refuse("USAGE_ERROR", f"{option}: {part} is no directory of the workspace ({exc.strerror}); a "
                                             f"link is refused", missing=(option,)) from exc
-        yield descriptors[-1]
+            os.close(current)
+            current = child
+        yield current
     finally:
-        for descriptor in descriptors:
-            os.close(descriptor)
+        os.close(current)
 
 
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
