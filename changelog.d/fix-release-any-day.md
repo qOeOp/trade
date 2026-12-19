@@ -1,1 +1,0 @@
-- Release: the release workflow no longer refuses a second version on one UTC day, and its `emergency` input is gone; the 24-hour watch after each release is unchanged (the owner, 2026-12-19).
