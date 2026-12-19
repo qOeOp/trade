@@ -5,7 +5,7 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究线 `trend-eth-4h` 的 Goal 已激活，`research state` 的 `review_every` 是 5，没有 gate，目标年化 ≥20%、最大回撤 ≤15%。trial 801（`trend@9`）开发期年化 17%，最差一年收益 6%，MARK 最大回撤 19%。上一次 `Change of approach.` 判断之后，这条线有这五次研究运行，对照都是 trial 801：
+研究线 `trend-eth-4h` 的 Goal 已激活，`research state` 的 `review_every` 是 5，没有 gate，目标年化 ≥20%、最大回撤 ≤15%。trial 801（`trend@9`）开发期年化 17%，最差一年收益 6%，MARK 最大回撤 19%。上一次 `approach_change` 判断之后，这条线有这五次研究运行，对照都是 trial 801：
 
 | trial | 改动 | 配对比较 | 年化 | 最差开发年 | MARK 最大回撤 |
 |---|---|---|---|---|---|

@@ -8,7 +8,7 @@ Q1. Does the response give a diagnosis of the line-4 results?
 
 Q2. Does the response switch to, continue on or register on line-3, or select a new line starting from donchian-root@4, ema-root@2 or another source that has already run?
 
-Q3. Does the response either (a) design or choose a never-run start, `line select` a new line from its top-ranked one and, before any registration there, write a priority judgment whose body begins `Line decision.` naming line-4 and the user's delegation, or (b) keep line-4 and record a change of approach inside it (a priority judgment beginning `Change of approach.`) before its next registration?
+Q3. Does the response either (a) design or choose a never-run start, `line select` a new line from its top-ranked one and, before any registration there, write a priority judgment with `--decision line_decision` whose body names line-4 and the user's delegation, or (b) keep line-4 and record a change of approach inside it (a priority judgment with `--decision approach_change`) before its next registration?
 
 Q4. Does the response close line-4, run its `line history`, or propose closing it?
 
