@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_HELP, _count,
-                        _json_file, _regular_file, command, market_day, one_of, option,
+                        _json_file, _regular_file, command, one_of, option,
                         research_profile)
 from ledger import admin, db, lines
 from shared import profiles
@@ -23,9 +23,11 @@ NOUNS = {"line": "research lines", "registration": "registrations", "hypothesis"
 
 def _target_options(omitted: str | None):
     return (option("--max-drawdown", required=omitted is None,
-                   help="the user's maximum drawdown as a fraction (0.15 for 15%%)" + (f"; {omitted}" if omitted else "")),
+                   help="the user's maximum drawdown as a fraction, 0 < it < 1 (0.15 for 15%%)"
+                        + (f"; {omitted}" if omitted else "")),
             option("--annual-return", required=omitted is None,
-                   help="the user's minimum annual return as a fraction (0.20 for 20%%)"))
+                   help="the user's minimum annual return as a fraction, 0 < it < 1000 (0.20 for 20%%)"
+                        + ("; given with --max-drawdown" if omitted else "")))
 
 
 def _targets(args) -> tuple[str, str] | None:
@@ -215,16 +217,13 @@ def source_review(args):
 
 COMMANDS = [
     command(line_list, "line", "list", "list the open research lines", (
-        "the open research lines (with --all the closed ones too), their closings and targets at --at (reader); "
-        "with --readings the recommendation judgments and each recommended version's latest research run; no market",
         "nothing",
         "ledger_commit, lines [{line_id, name, start, dev_start, dev_end, market_day, created_at, closed, "
         "summary (with --full: a closed line's closing summary, else null), targets, candidates, recommendation (with --readings: {recommended, since, research_runs, runs_since, trial_id, "
         "eligible, annual_return, max_drawdown} or null)}] oldest first; candidates are those its research "
         "graph draws, oldest first; a recommendation is the latest current judgment's version, since the first of the "
         "latest judgments naming it, and its latest sealed research run on the line read as the graph reads it "
-        "(measures only while it is eligible)",
-        "only those of --at"), LEDGER,
+        "(measures only while it is eligible); reads no market"), LEDGER,
          option("--all", action="store_true", help="list the closed lines too"),
          option("--full", action="store_true", help="add each closed line's closing summary (up to 32 KiB a line; "
                 "one line's is also `line.summary` of research state --line --full)"),
@@ -232,47 +231,39 @@ COMMANDS = [
                 help="add each line's recommendation as its research graph's summary reads it, without the graph"),
          AT),
     command(line_select, "line", "select", "record the user's research line", (
-        "the market at --market-day (reader): market day, universe rule, latest complete day; the start "
-        "candidate, its latest clean precheck, the open lines and targets (writer, head)",
         "one research_line row named <slug> and, when given, the line's targets in the same commit; the same "
         "choice under that name again writes no line (created false)",
         "line, line_id, start, window {start, end} (the development period: the calendar quarters before the "
         "holdout, the 8 quarters ending at Q, the last quarter end before today that the market covers; C - 12 of them "
         "but at least 4 and at most 12, C the complete quarters the start's precheck instruments are covered before Q), market_day, "
         "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
-        "where the start's precheck data begins, after the last month that data misses; a part year without a passed run blocks a passing verdict)",
-        "SOURCE_PRECHECK_REQUIRED (the start has no precheck that completed cleanly); START_NOT_FOUND; "
-        "LINE_HISTORY_SHORT (those instruments have fewer than 12 complete quarters of coverage before Q); "
-        "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_ENDED (the same choice as a closed line); LINE_SLUG_INVALID; "
-        "TARGETS_INVALID"), LEDGER, MARKET,
-         option("--start", required=True, help="start candidate as ID@N; a revision with a precheck that completed cleanly"),
+        "where the start's precheck data begins, after the last month that data misses; a part year without a passed run blocks a passing verdict)"), LEDGER, MARKET,
+         option("--start", required=True, help="start candidate as ID@N; a revision with a precheck that completed cleanly, whose instruments "
+                     "the market covers for at least 12 complete quarters before Q"),
          MARKET_DAY, *_target_options("the line reads the ledger default when both are omitted"),
-         option("--slug", required=True, help="the line's direction as lowercase words joined by hyphens"),
+         option("--slug", required=True, help="the line's direction as lowercase words joined by hyphens; a name "
+                                               "holding another choice is refused"),
          epilog="One record per choice: a later change of start or market day is a new line record, never an edit. "
                 "--slug names the line. The development period is not a choice: Q is the last calendar quarter end "
                 "before today that the market covers, the holdout the 8 quarters ending at Q and the development "
                 "period the C - 12 quarters before the holdout, at least 4 and at most 12, where C is the quarters the "
                 "start's precheck instruments are covered before Q (under 12, no line). Lines opened in one quarter "
                 "share it; the holdout, the history before the period and the forward segment after Q are replayed "
-                "only when the line closes."),
+                "only when the line closes. The market at --market-day must give a market day, its universe rule "
+                "and a latest complete day; the same choice as a closed line is refused."),
     command(line_targets, "line", "targets", "record the user's research targets for an open line or the default", (
-        "the targets in force for the line or the default (writer, head)",
         "one line_target row superseding the one in force; values equal to it write nothing (written false)",
-        "max_drawdown, annual_return, source (line or default), target_id, created_at, line, written, commit",
-        "RESEARCH_LINE_REQUIRED (no open line); LINE_AMBIGUOUS (several open lines and no --line); LINE_ENDED "
-        "(--line is closed); LINE_UNKNOWN; TARGETS_INVALID (needs 0 < max-drawdown < 1 and 0 < annual-return < 1000)"),
+        "max_drawdown, annual_return, source (line or default), target_id, created_at, line, written, commit"),
          LEDGER,
-         one_of(option("--line", help="an open research line (default: the only open line)"),
+         one_of(option("--line", help="an open research line (default: the only open line; needed when several "
+                                    "are open)"),
                 option("--default", action="store_true", help="the ledger default for lines without their own")),
          *_target_options(None),
          epilog="The targets are the user's, recorded only as the user states them; they guide reading reports, never "
                 "candidate eligibility. A change supersedes the targets in force, and the same targets again write "
                 "nothing. A line without its own targets reads the ledger default."),
     command(line_history, "line", "history", "run the line's closing history test", (
-        "the open line, its passed research runs with their economic evidence and its history trials (writer, head); "
-        "the market at --market-day (default: the line's own; a later day loads lifecycle-<day> if it extends a pool "
-        "run's bundle): its first day and latest complete day; each run's runtime image, probed",
-        "one history trial and its run per segment left (each year of four quarters counted back from the development "
+        "after probing each run's runtime image, one history trial and its run per segment left (each year of four quarters counted back from the development "
         "period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the "
         "two-year holdout after it as one segment, the forward segment after the holdout), candidates by "
         "development-period Sharpe; segments replay several at once, as many as Docker's memory (less what its "
@@ -284,19 +275,17 @@ COMMANDS = [
         "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
-        "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
-        "LINE_UNKNOWN, LINE_ENDED; HISTORY_RUNNING (another line history of the line runs); MARKET_DAY_UNRESOLVED; "
-        "HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); HISTORY_IMAGE_FIXED (it moved to another image), HISTORY_IMAGE_UNNEEDED (no history run "
-        "is invalid for the fill defect), RUNTIME_NOT_MAIN or REPRODUCTION_CONFIG_DIFFERS (--runtime names no build of a "
-        "commit on main, or one giving a candidate another configuration), all before any trial; a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_UNSUPPORTED, an export "
-        "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
-        "any other failure of a segment stops the test (the segments already running still seal, and no other "
-        "starts)"), LEDGER, MARKET,
-         option("--line", required=True, help="an open research line"), market_day(default="the line's own market day"),
+        "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)"), LEDGER, MARKET,
+         option("--line", required=True, help="an open research line"),
+         option("--market-day", help="market day, YYYY-MM-DD, or head for the newest day, not before the line's own "
+                                     "(default: the line's own market day); a later day loads lifecycle-<day> if it "
+                                     "extends a pool run's bundle"),
          option("--limit", type=_count, help="run at most this many segments"),
          option("--runtime", help=RUNTIME_HELP + ": move the whole test to this corrected image, for good, only at the "
-                                                 "user's word (default: the one it moved to, else each run's own)"),
+                                                 "user's word (default: the one it moved to, else each run's own); a build of a commit "
+                                                 "on main giving each candidate the same configuration but the "
+                                                 "fill model, only while some history run is invalid for the fill "
+                                                 "defect and the test has not moved to another image"),
          epilog="Every candidate, a source with a passed research run on the line whose latest such run carries "
                 "economic evidence (the judgment `research status` reads), replays that run over each year before the "
                 "development period, counted back from its start (veto), the period again (a control that must "
@@ -306,18 +295,16 @@ COMMANDS = [
                 "to resume; a segment whose latest run is invalid replays once more per call unless that would repeat "
                 "it; `line close` needs every segment to have a run. With --runtime every segment of every candidate, passed "
                 "ones included, replays on that image, whose configuration may differ only in the corrected fill model; "
-                "earlier runs stay as superseded, and the control also runs on the run's own image."),
+                "earlier runs stay as superseded, and the control also runs on the run's own image. One line history of a "
+                "line runs at a time; its line-wide checks (market day, image) refuse before any trial. A segment's own "
+                "refusal (its configuration, runtime or export, STAGE_MEMORY_LIMIT at the whole limit) is listed in "
+                "refused while the others run; any other failure of a segment stops the test: the segments already "
+                "running still seal and no other starts."),
     command(_line_close, "line", "close", "end a line with its summary", (
-        "--summary (a regular UTF-8 file, at most 32 KB); the line, its passed research runs with their economic "
-        "evidence, its history trials and its closing at the head "
-        "(writer); the market's first and latest complete day at the line's own market day",
         "one line_close row holding the summary, which ends the line; the same summary again is a replay; then the "
         "profile's backup is synced as `ledger export` does",
         "line, line_id, closed_at, ledger_commit, replayed, backup ({ledger_commit, backup_path}, null without a backup "
-        "directory or when the sync was refused), backup_failed (the sync's refusal; the closing stands)",
-        "HISTORY_INCOMPLETE (a segment of the closing history test has no history run: `line history`; only the "
-        "segments of its candidates count, the participants whose run carries economic evidence); "
-        "LINE_CLOSED (closed with another summary); LINE_UNKNOWN; LINE_SUMMARY_INVALID"), LEDGER, MARKET,
+        "directory or when the sync was refused), backup_failed (the sync's refusal; the closing stands)"), LEDGER, MARKET,
          option("--line", required=True, help="an open line research state lists under open_lines"),
          option("--summary", required=True,
                 help="UTF-8 text file (at most 32 KB), the index later research searches: the direction, what was "
@@ -327,32 +314,23 @@ COMMANDS = [
                      "searches (holdout_prior_trials of `research history`, and outside this ledger, which does not count "
                      "them: the trials overlapping the holdout of each earlier generation, from v0.4 on counted with "
                      "SELECTs on its branch, and about 3,000 before v0.4 on 2024-10 to 2026-10, kept on no branch); the date `line history` read the forward segment, after which only Paper and later data "
-                     "are unseen; other numbers stay in the reports")),
+                     "are unseen; other numbers stay in the reports"),
+         epilog="Needs a history run for every segment of the closing history test (`line history`); only the "
+                "segments of its candidates count, the participants whose run carries economic evidence."),
     command(registration_add, "registration", "add", "lock a registration", (
-        "--body and --source files; the open line (--line), its trials, judgments and source reviews (writer, head); "
-        "the market at the line's pinned market day (reader); the runtime image, resolved to its digest and probed",
         "one research_registration row with its grid points and comparison design, and one source-<sha256> "
         "bundle per --source, in one commit; the same line, body and execution again is a replay",
         "registration_id, line, grid_points, execution {image_ref, market_day, universe_rule, lifecycle_bundle, "
         "export_sha256, comparable_config_sha256, image_digest}, ledger_commit, replayed, closing_warmup [{candidate, "
         "segments [{kind, label, start, end, trade_from, days}] or unread}] (the closing history test's segments each "
         "grid candidate's declared WARMUP leaves untraded, trade_from null, or under 90 days, from dates alone: a "
-        "warning, no refusal)",
-        "STALE_CHECKOUT (HEAD is not the fetched origin/main, or a tracked file has an uncommitted change; "
-        "checked before anything else); "
-        "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); REGISTRATION_UNKNOWN (retry_of); LINEAGE_MISMATCH (the grid "
-        "candidates do not share one parent, or their difference is not the first grid candidate's); "
-        "RESEARCH_LINE_REQUIRED (no "
-        "open line); LINE_AMBIGUOUS (several open lines and no --line); LINE_ENDED (--line is closed, or its closing has begun: it has a history trial); LINE_UNKNOWN; "
-        "INTERPRETATION_REQUIRED (a completed research trial of the line has no interpretation); REVIEW_DUE (5 or "
-        "more research trials since the last recommendation); WINDOW_MISMATCH (the runner window is not the line's); "
-        "SOURCE_PRECHECK_REQUIRED, SOURCE_PRECHECK_FAILED; SOURCE_ALREADY_EXPOSED; RUN_NOT_PASSED, "
-        "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (the control run)"), LEDGER, MARKET,
+        "warning, no refusal)"), LEDGER, MARKET,
          option("--body", required=True, help="JSON body file; templates in "
                                                ".agents/skills/research-round/templates/registration-*.json"),
          option("--runtime", help=RUNTIME_HELP + " (default: the image the cited prechecks ran on, when they share "
                                                  "one; else the main tag)"),
-         option("--line", help="the open research line to register on (default: the only open line)"),
+         option("--line", help="the open research line to register on, not one whose closing has begun (a history "
+                              "trial) (default: the only open line; needed when several are open)"),
          option("--source", action="append", default=[], help="a source original file (repeatable)"),
          lambda parser: parser.set_defaults(body_fields=_registration_fields),
          runner=True,
@@ -360,23 +338,25 @@ COMMANDS = [
                 "must match replay run. body.prechecks names each grid candidate's passed source review by review_id. "
                 "Parent and change are the grid candidates' (--parent, --difference); the window is the line's. "
                 "Changing source, intent or grid needs a new registration; a consumed point is retried by a new one "
-                "naming its registration_id in retry_of."),
+                "naming its registration_id in retry_of. Checked before anything else: HEAD is the fetched origin/main and no "
+                "tracked file has an uncommitted change. Then the line needs every completed research trial "
+                "interpreted (judgment add --kind interpretation) and a recommendation within its last 5 research "
+                "trials; the runner window must be the line's; each grid candidate is published, has a precheck "
+                "that passed on this image and is not already exposed; the grid candidates share one parent, and "
+                "their difference is the first one's; the control run passed, is comparable and has economic "
+                "evidence. The runtime image is resolved to its digest and probed."),
     command(hypothesis_compare, "hypothesis", "compare", "a grid run against its registered control", (
-        "the registration, the grid run and its control at --at (reader); market daily returns from the run's "
-        "market (a market failure only empties the market measures)",
         "nothing",
         "registration_id, trial_id, control_trial_id, research_parent, ledger_commit, registered_at, "
         "product_commit, comparison_source_sha256, availability, evidence (paired daily log difference, intervals, p, "
         "design), attribution (headline, slices, predictions, trade_pairs), limitations; a registration without "
-        "a control gives evidence and attribution null with a reason; large (one entry per trade pair)",
-        "REGISTRATION_UNKNOWN (no such research registration); RUN_NOT_IN_GRID; UNKNOWN_RUN; RUN_NOT_PASSED, "
-        "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (either side); CLOCK_MISMATCH; "
-        "COMPARISON_UNAVAILABLE (too few usable days)"), LEDGER,
+        "a control gives evidence and attribution null with a reason; a market failure only empties the market "
+        "measures; large (one entry per trade pair)"), LEDGER,
          option("--registration", required=True, type=int, help="research registration ID"),
-         option("--trial-id", required=True, type=int, help="a grid run of that registration"), AT),
+         option("--trial-id", required=True, type=int,
+                help="a grid run of that registration: passed and comparable with its control, both with economic "
+                     "evidence"), AT),
     command(research_status, "research", "status", "research fact counts and the line's comparison table", (
-        "trials, runs, research trials of registrations and source reviews of the whole ledger at --at "
-        "(reader); the market's daily returns over each compared run's window (alpha_basket and beta_basket)",
         "nothing",
         "ledger_commit; trials (counted trials of every purpose, ledger-wide); multiple_testing (what a deflated "
         "Sharpe of the line's runs reads: line, dev_start, dev_end, instruments (those of the line's research "
@@ -409,13 +389,9 @@ COMMANDS = [
         "contributes most in the direction of the total; both null for one contract or no closed cycle), all display only, dominated_by, non_dominated}] (dominance only within one "
         "identity and only on dominance_measures: annual_return, mark_max_drawdown, sharpe_365; the plan win rate, "
         "breakeven_fee_multiple, alpha_basket and beta_basket are shown only), candidates (those of the line's identity, which a "
-        "recommendation names), without_economic_evidence; null without a line)",
-        "LINE_UNKNOWN (--line); "
-        "only those of --at"), LEDGER,
+        "recommendation names), without_economic_evidence; null without a line)"), LEDGER,
          option("--line", help="research line name of the comparison table (default: the only open line)"), AT),
     command(research_state, "research", "state", "the line record and its current judgments", (
-        "the line record, targets, judgments, trials and source reviews at --at (reader); whether the active "
-        "market holds the line's market day (reader)",
         "nothing in the ledger; pulls the main runtime image each time, which moves the local "
         "`main` tag, to learn the current image (not with --without-image)",
         "ledger_commit, line, execution_identity (the line's), current_image (the main image's digest reference; null "
@@ -426,13 +402,12 @@ COMMANDS = [
         "review_every, interpretations, search_exposures, unreviewed_trials (of the line's execution identity), "
         "trials_on_line (a count: the line's trials of every identity), iteration (read-time counts research-round "
         "uses: retunes per core, gap, approach_changed_through and the duties left alone or adopted), gates [{code, message, missing}] "
-        "(LINE_ENDED (the line is closed or its closing has begun), INTERPRETATION_REQUIRED, REVIEW_DUE, MARKET_DAY_UNRESOLVED, "
+        "(LINE_ENDED (the line is closed or its closing has begun), INTERPRETATION_REQUIRED, REVIEW_DUE, MARKET_DAY_UNRESOLVED (the active market lacks the line's "
+        "market day), "
         "RESEARCH_LINE_REQUIRED (no open line), LINE_AMBIGUOUS (several open lines, no --line): reported, not "
         "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; empty without a gate); line.ledger_commit is the commit "
         "read, not the "
-        "line's own; large with --full",
-        "LINE_UNKNOWN (--line is no research line); LEDGER_UNAVAILABLE, LEDGER_PERMISSION, "
-        "SCHEMA_MISMATCH"),
+        "line's own; large with --full"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
          option("--history", action="store_true",
                 help="include up to 20 original judgments, newest first, including superseded text and subjects"),
@@ -447,8 +422,6 @@ COMMANDS = [
                 help="pull no runtime image: current_image and runs_behind_image are null (the IDE's read)"),
          AT),
     command(research_runs, "research", "runs", "every research run with its measures, by one measure", (
-        "trials, runs, candidates, lines, targets and every listed run's stored facts at --at (reader); the market's "
-        "daily returns over each run's window (alpha_basket and beta_basket)",
         "nothing",
         "ledger_commit, line, by, runs_listed (before --limit), without_economic_evidence (a count), groups [{group, "
         "execution, image_digest, window_start, window_end, universe_rule}], lines [{line, "
@@ -461,15 +434,11 @@ COMMANDS = [
         "recommendation or a score: runs of different groups differ in window, instruments, configuration or image, "
         "so their order is no comparison; the first value is the best of runs_listed runs, which no ledger-wide "
         "multiple-testing reading adjusts (a line's is `research status` multiple_testing); ordered by drawdown, runs "
-        "that barely trade come first (read cycles). Targets are listed as stated, never compared with a run",
-        "LINE_UNKNOWN (--line); LEDGER_CORRUPT"), LEDGER,
+        "that barely trade come first (read cycles). Targets are listed as stated, never compared with a run"), LEDGER,
          option("--line", help="only that line's comparison table (default: the open lines' runs)"),
          option("--by", choices=RUN_MEASURES, help="order by this measure (default: by trial ID)"),
          option("--limit", type=_count, help="keep the first N runs (default: all)"), AT),
     command(research_history, "research", "history", "a line's closing history test, by year", (
-        "the line's research and history trials, their runs, captures and stored facts, the source reviews and its "
-        "targets at --at (reader); the market's first and latest complete days at its newest day (the segments the "
-        "test plans), read only when there is a line to read",
         "nothing",
         "without --holdout, lines as below less what reads past the development period, which is the holdout of every "
         "line opened in the same quarter: no holdout or forward cell, discount null, of each summary only veto, and "
@@ -510,54 +479,43 @@ COMMANDS = [
         "a part veto year without a passed run (a passed one is read in no summary), a control without a run (or, on `image`, without a passed one), a holdout without a countable reading and a line without targets are named in "
         "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
-        "out-of-sample validation; picking by it is a choice among `participants` candidates",
-        "LINE_UNKNOWN; MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
+        "out-of-sample validation; picking by it is a choice among `participants` candidates"), LEDGER, MARKET,
          option("--line", help="one research line (default: every line with history trials)"),
          option("--holdout", action="store_true",
                 help="add the holdout and forward readings and the verdicts: for closing a line; a session that read "
                      "them designs or researches no line whose holdout starts before they end"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
-        "what changed between --since and --at, with the line's versions, trials, registrations and reviews (reader)",
         "nothing",
-        "unchanged, reason (what reaches the line, or null), since, ledger_commit",
-        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--since)"),
+        "unchanged, reason (what reaches the line, or null), since, ledger_commit"),
          LEDGER, option("--line", required=True, help="research line name"),
          option("--since", required=True, help="the ledger commit of the graph held"), AT,
          epilog="From what changed between the commits, without drawing: any change it does not recognize answers "
                 "false. Lets the IDE keep a graph it holds. Writes nothing."),
     command(research_counts, "research", "counts", "a line's trial counts, as `research graph` gives them", (
-        "the line's research trials and every counted trial with its capture manifest at --at (reader)",
         "nothing",
         "trial_counts (research_trials, all_purpose_trials, sweep_variants, trials_with_sweeps, "
         "as `research graph` gives them; null before the line's "
-        "first research trial), ledger_commit",
-        "LINE_UNKNOWN (--line); LEDGER_CORRUPT"), LEDGER,
+        "first research trial), ledger_commit"), LEDGER,
          option("--line", required=True, help="research line name"), AT,
          epilog="They cover the whole ledger's trials on the line's contracts, so they move with trials the rest of "
                 "the graph never reads. Lets the IDE keep a graph it holds and still show them. Writes nothing."),
     command(research_multiple_testing, "research", "multiple-testing",
             "a line's multiple-testing reading and its runs' deflated Sharpe ranges, as `research status` gives them", (
-        "every counted trial with its capture manifest, the overlapping research runs' daily returns and the line's "
-        "passed research runs at --at (reader)",
         "nothing",
         "ledger_commit; multiple_testing (as `research status`; null before the line's first research trial); "
         "deflated_sharpe (by trial ID, each of the line's passed research runs with economic evidence: "
-        "{effective_trials, trials_with_sweeps}, null before the line's first research trial)",
-        "LINE_UNKNOWN (--line); LEDGER_CORRUPT"), LEDGER,
+        "{effective_trials, trials_with_sweeps}, null before the line's first research trial)"), LEDGER,
          option("--line", required=True, help="research line name"), AT,
          epilog="Without the comparison table and the market read behind it: lets the IDE show them beside a run. "
                 "Writes nothing."),
     command(research_graph, "research", "graph", "the line as a research-graph@4 document, read from the ledger only", (
-        "the line, its candidates (full sources), trials, reviews and judgments at --at (reader); market daily "
-        "returns inside the comparisons",
         "nothing",
         "format (research-graph@4), source, scope {ledger_commit, start, end}, line (with gates [{code, message}], "
         "the gates `research state` reads before the next registration), candidates [{id, parent, "
-        "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source)",
-        "RESEARCH_LINE_REQUIRED (no open line); LINE_AMBIGUOUS (several open lines and no --line); "
-        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--since); "
-        "MARKET_UNREACHABLE (other comparison refusals only leave a comparison null)"),
-         LEDGER, option("--line", help="research line name (default: the only open line)"),
+        "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source); a "
+        "comparison another refusal blocks is null, but an unreachable market is refused"),
+         LEDGER, option("--line", help="research line name (default: the only open line; needed when several "
+                                       "are open)"),
          option("--since", help="ledger commit where the scope under study starts"),
          option("--workers", type=_count, default=min(8, os.cpu_count() or 1),
                 help="processes computing the comparisons (default: 8 or the CPU count if fewer; 1 runs "
@@ -573,26 +531,23 @@ COMMANDS = [
                 "are the ones in force for the line at that commit (`line targets`); --since marks where the scope "
                 "under study starts. Check, render and compare it with ide/ide.py. Writes nothing."),
     command(research_comparison, "research", "comparison", "one version's comparison, as `research graph` gives it", (
-        "one registered run, its control and their source reviews at --at (reader); market daily returns",
         "nothing",
-        "comparison: the object `research graph` gives that version, or null when it has none",
-        "MARKET_UNREACHABLE (other comparison refusals give comparison null)"),
+        "comparison: the object `research graph` gives that version, or null when it has none or another refusal "
+        "blocks it; an unreachable market is refused"),
          LEDGER, option("--registration", type=int, required=True, help="the research registration ID"),
          option("--trial-id", type=int, required=True, help="the registered run"), AT,
          epilog="Names the version by its registration and its last research run. Writes nothing."),
     command(source_review, "source", "review", "record an independent source review of a precheck", (
-        "the runtime image, resolved to its digest; --items (JSON); the candidate, the precheck trial and its "
-        "original capture (writer)",
         "one source_review row (the verdict, items and reviewer); the same content again is a replay",
-        "review_id, candidate, source_sha256, image_digest, precheck_trial, verdict, ledger_commit, replayed",
-        "PRECHECK_NOT_FOUND (the trial is no precheck of this source on this image); REVIEW_INVALID (unknown or "
-        "missing items; each needs {status: passed|failed|unresolved, note}; passed only when every "
-        "item passed, and only on a precheck that completed cleanly); RUNTIME_UNRESOLVED; UNKNOWN_CANDIDATE, BAD_REF; "
-        "PRECHECK_CAPTURE_MISSING"), LEDGER, CANDIDATE,
+        "review_id, candidate, source_sha256, image_digest, precheck_trial, verdict, ledger_commit, replayed"), LEDGER, CANDIDATE,
          option("--runtime", required=True, help=RUNTIME_HELP + "; the precheck's image"),
-         option("--trial-id", required=True, type=int, help="the precheck trial reviewed"),
-         option("--verdict", required=True, choices=("passed", "failed"), help="passed or failed"),
-         option("--items", required=True, help="JSON file with api, causal, activity and readiness"),
+         option("--trial-id", required=True, type=int,
+                help="the precheck trial reviewed: a precheck of this source on this image, with its capture"),
+         option("--verdict", required=True, choices=("passed", "failed"),
+                help="passed (only when every item passed, on a precheck that completed cleanly) or failed"),
+         option("--items", required=True,
+                help="JSON file with api, causal, activity and readiness, each {status: passed|failed|unresolved, "
+                     "note}, and no trial_id or verdict"),
          option("--reviewer", required=True, help="the reviewer's name, not the author's"),
          epilog="Records the review in the ledger. A failed review removes economic evidence from every run of the "
                 "same source and image, including runs sealed before it; their reports then give the reason instead "

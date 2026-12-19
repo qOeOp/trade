@@ -126,13 +126,14 @@ Option = Callable[[Any], object]  # a parser or a mutually exclusive group
 
 @dataclass(frozen=True)
 class Command:
-    """One command, declared once: its noun and verb, help line, --help contract (what it reads, writes and
-    returns, its main refusals), options, handler (args -> result, or (result, exit code)) and notes for its
-    --help; a `runner` command takes runner arguments after `--` (args.runner_argv)."""
+    """One command, declared once: its noun and verb, help line, --help contract (what it writes and what it
+    returns; how it refuses is the same for every command, cli.main.REFUSES), options, handler (args -> result,
+    or (result, exit code)) and notes for its --help (prerequisites not about one option, behavior); a `runner`
+    command takes runner arguments after `--` (args.runner_argv)."""
     noun: str
     verb: str
     help: str
-    contract: tuple[str, str, str, str]
+    contract: tuple[str, str]
     options: tuple[Option, ...]
     run: Callable[[argparse.Namespace], dict | tuple[dict, int]]
     epilog: str | None = None
@@ -140,7 +141,7 @@ class Command:
 
 
 def command(run: Callable[[argparse.Namespace], dict | tuple[dict, int]], noun: str, verb: str, help: str,
-            contract: tuple[str, str, str, str], *options: Option, epilog: str | None = None,
+            contract: tuple[str, str], *options: Option, epilog: str | None = None,
             runner: bool = False) -> Command:
     """One row of a group's COMMANDS table (the --help order): `run` handles `noun verb`."""
     return Command(noun, verb, help, contract, options, run, epilog, runner)
