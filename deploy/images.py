@@ -165,7 +165,7 @@ def replay_of(source: GitSource, record: dict) -> str:
     needs no choosing."""
     value = record.get("replay")
     if "replay" not in record:
-        staged = next((item for item in records(source, CHANNELS["main"])
+        staged: dict = next((item for item in records(source, CHANNELS["main"])
                        if item.get("revision") == record["revision"]), {})
         value = staged.get("replay") if staged.get("image") else None
     if value is None:
