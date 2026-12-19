@@ -121,7 +121,8 @@ def registration_add(args):
                                    [Path(item) for item in args.source or ()], args.line)
     return {"registration_id": registered["registration_id"], "line": registered["line"],
             "grid_points": len(plan["grid"]), "execution": registered["execution"],
-            "ledger_commit": registered["ledger_commit"], "replayed": registered["replayed"]}
+            "ledger_commit": registered["ledger_commit"], "replayed": registered["replayed"],
+            "closing_warmup": registered["closing_warmup"]}
 
 
 def hypothesis_compare(args):
@@ -333,7 +334,10 @@ COMMANDS = [
         "one research_registration row with its grid points and comparison design, and one source-<sha256> "
         "bundle per --source, in one commit; the same line, body and execution again is a replay",
         "registration_id, line, grid_points, execution {image_ref, market_day, universe_rule, lifecycle_bundle, "
-        "export_sha256, comparable_config_sha256, image_digest}, ledger_commit, replayed",
+        "export_sha256, comparable_config_sha256, image_digest}, ledger_commit, replayed, closing_warmup [{candidate, "
+        "segments [{kind, label, start, end, trade_from, days}] or unread}] (the closing history test's segments each "
+        "grid candidate's declared WARMUP leaves untraded, trade_from null, or under 90 days, from dates alone: a "
+        "warning, no refusal)",
         "STALE_CHECKOUT (HEAD is not the fetched origin/main, or a tracked file has an uncommitted change; "
         "checked before anything else); "
         "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); REGISTRATION_UNKNOWN (retry_of); LINEAGE_MISMATCH (the grid "

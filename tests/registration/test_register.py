@@ -87,6 +87,36 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual((again["registration_id"], again["replayed"], again["ledger_commit"]),
                          (self.root, True, registered["ledger_commit"]))
 
+    def test_a_registration_names_the_closing_segments_its_declared_warmup_leaves_short_and_refuses_nothing(self):
+        """#5437: from dates alone, before any run, the segments of the line's closing history test a grid
+        candidate's declared WARMUP cannot trade (trade_from None) or trades under 90 days of, on the market's first
+        day (2025-11-01 here) and the runner window's one-day warm-up; a warning only, the registration stands."""
+        body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
+
+        def warned(declared) -> list:
+            self.world.warmup = declared
+            try:
+                registered = self.world.register(body)
+            finally:
+                self.world.warmup = {}
+            self.assertEqual((registered["registration_id"], registered["replayed"]), (self.root, True))
+            return registered["closing_warmup"]
+
+        self.assertEqual(warned({}), [], "no declared history: nothing is cut, and the calendar alone names nothing")
+        self.assertEqual(warned({"1-MINUTE": 60, "1-HOUR": 24}), [], "held within the run's own day of warm-up")
+        self.assertEqual(warned({"1-DAY": 10}), [{"candidate": "rsi@1", "segments": [
+            {"kind": "veto", "label": "2025-01", "start": "2025-11-01", "end": "2026-01-01",
+             "trade_from": "2025-11-11T00:00:00", "days": 51}]}], "longer klines from the contract's start")
+        self.assertEqual([(item["label"], item["trade_from"], item["days"]) for item in warned(
+            {"1-MINUTE": 2880})[0]["segments"]], [("2025-01", "2025-11-03T00:00:00", 59),
+            ("development", "2026-01-02T00:00:00", 30), ("holdout", "2026-02-02T00:00:00", 58)],
+            "the minutes from each window's input, one day before its trading")
+        self.assertEqual([(item["label"], item["trade_from"], item["days"]) for item in warned(
+            {"1-DAY": 90, "FUNDING": 3})[0]["segments"]],
+            [("2025-01", None, 0), ("development", "2026-01-30T00:00:00", 2)], "untradable, or two days left")
+        self.assertEqual(warned(Refusal("RUNTIME_PROBE_INVALID", "no WARMUP")),
+                         [{"candidate": "rsi@1", "unread": "RUNTIME_PROBE_INVALID"}], "an unread WARMUP refuses nothing")
+
     def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
         asked = []
         body = self.derived(conditions="the full pool, registered without a runtime")
