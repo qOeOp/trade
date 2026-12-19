@@ -1,6 +1,6 @@
 # 判断字段的评分标准改写（2026-12-19）
 
-#5610 把判断的两项事实存成字段（`judgment.variants`、`judgment.decision`，所有者 2026-12-19「Approve」，见 `stored-fields.zh.md`），实现在 #5636。原来写在正文里的格式不再被代码读，技能改成让 Agent 用 `judgment add --variants K` 和 `--decision approach_change|line_decision`。下列评分标准仍按旧格式问，按 product-doctor 的变更分类属 M 类（评分标准），单独成 PR，需所有者批准。
+#5610 把判断的两项事实存成字段（`judgment.variants`、`judgment.decision`，所有者 2026-12-19「Approve」，见 `stored-fields.zh.md`），实现在 #5636。原来写在正文里的格式不再被代码读，技能改成让 Agent 用 `judgment add --variants K` 和 `--decision approach_change|line_decision`。下列评分标准仍按旧格式问，按 product-doctor 的变更分类属 M 类（评分标准），单独成 PR。所有者 2026-12-19「批准 (Recommended)」，回答“批准 #5644 吗？它只把 7 个 eval 评分标准里的旧正文格式换成新参数，通过条数不变，和 #5636 在 0.9.0 换线时一起合入。”。
 
 ## 改了什么
 
