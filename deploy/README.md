@@ -71,7 +71,8 @@ the two things it lacks: a DoltHub repository (an empty one starts a new ledger,
 a key on your DoltHub account. **Keep it on this computer** needs neither: the ledger is new, has no remote and is never
 published, and the service backs it up every 5 minutes to `$D/dolt-backups/research/backup` instead, on this same
 disk (it survives a mistake, not a lost disk). `TRADE_RESEARCH_ORIGIN=local` in `.env` makes the same choice without
-the page. `deploy/update.py` does not update such a deployment yet. The ledger service makes that key in the empty `$D/dolthub` and shows its public half;
+the page. An update names it in `.env` once (`TRADE_RESEARCH_ORIGIN=local`), publishes nothing, and when a version
+starts a new line keeps every archive of the earlier lines' ledgers (Updating, below), but for their market data. The ledger service makes that key in the empty `$D/dolthub` and shows its public half;
 the private half never leaves the service. Pressing **Set up public ledger** publishes a new ledger at once. `up -d`
 then finishes by itself. If you interrupted it, or it gave up after 6 hours, the services it had started keep waiting:
 finish on the page, then run `up -d` again to start paper.
@@ -287,7 +288,12 @@ forced: a branch of that name holding other history stops it, `main` unchanged),
 its head, and only then makes the new ledger, pushes its line tag and force-pushes it to `main` in place of the old
 line's, checking that `main` now holds its head. The owner starting the release workflow for the version is the
 authority for that rewrite. When another workstation already put the line's ledger on `main`, it fetches that instead.
-The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above. The
+The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above.
+A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
+and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
+line's ledger; only its market data (`market`, `market-retired`) goes. That holds for good: once a local ledger has
+started a new line (`$TRADE_DATA/deploy/archives-kept`), a repository connected later publishes only the ledger then
+in use, so later new lines keep every archive's ledgers too. The
 market directory stays, unless its members were recorded under another universe rule than the version's (a rule is
 raised only with a new line) or the version's line is the one whose import stores held months differently
 (`market/files.py` `REBUILT_LINE`, v0.7; a deployment that skips that line keeps its market): then its contents but the lock go into the same archive, as `market`, and market import
