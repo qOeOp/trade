@@ -1,0 +1,1 @@
+- Audit (fix): fills of one position in the same nanosecond are summed before the position is judged, so an entry and its stop filling together no longer refuse a sound run with `REPORT_PAYLOAD_INVALID` when the stop's order ID sorts first; no uncovered interval changes (#5477).
