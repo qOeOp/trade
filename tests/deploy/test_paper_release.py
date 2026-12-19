@@ -11,7 +11,7 @@ from deploy.paper_host import PAPER, PaperHost, held_starts, route_config
 from deploy.paper_release import PaperRelease
 from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, Config
 from deploy.refusals import HostCondition
-from tests.deploy._fakes import A, PaperStandIn
+from tests.deploy._fakes import PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
 TARGET = {
