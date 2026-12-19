@@ -457,7 +457,8 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
     one whose body names them otherwise; or why they could not be read."""
     try:
         done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
-                               "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
+                               "--limit", "100000", "--json", "createdAt,body"], capture_output=True, text=True,
+                              timeout=600)
         issues = json.loads(done.stdout) if not done.returncode else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return f"unread: {error}"
