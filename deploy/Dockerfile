@@ -88,6 +88,11 @@ RUN mkdir -p /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controlle
     && chmod 1777 /var/lib/trade-dolt /var/lib/trade-readers /var/lib/trade-controllers /var/lib/trade-researchers
 EXPOSE 8767 13330
 LABEL org.opencontainers.image.title="Trade services"
+# The replay runtime this build pairs with (docs/plans/product-distribution-20261208.zh.md section 7): a main build in
+# CI writes the `trade-runtime@sha256:` reference .github/scripts/replay-pair.py decided before it; empty, as in every
+# other build, means none, and no research may run from an image without one. Last, so it changes no other layer.
+ARG TRADE_REPLAY_RUNTIME=
+RUN mkdir -p /etc/trade && printf '%s' "$TRADE_REPLAY_RUNTIME" > /etc/trade/replay-runtime
 
 # The IDE service (the default target).
 FROM product AS ide

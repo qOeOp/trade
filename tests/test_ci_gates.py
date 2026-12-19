@@ -1,5 +1,8 @@
 """Exercise the actual path selector and gate commands at their failure boundaries."""
 
+import datetime
+import hashlib
+import http.client
 import importlib.util
 import itertools
 import json
@@ -12,6 +15,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -548,6 +552,219 @@ class ReplaySelectorTests(unittest.TestCase):
         self.assertTrue(self.select("workflow_dispatch"))
         with self.assertRaises(ValueError):
             self.select("pull_request")
+
+
+class ReplayPairTests(unittest.TestCase):
+    """.github/scripts/replay-pair.py: the replay runtime a main commit's service image pairs with, decided before the
+    image is built, with fakes for gh (the runtime-image runs) and the registry (`main-built`, `main`, `sha-REV`)."""
+
+    IMAGE = "ghcr.io/o/trade-runtime"
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("replay_pair", ROOT / ".github/scripts/replay-pair.py")
+        self.pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.pair)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name) / "repo"
+        self.bin = Path(self.temp.name) / "bin"
+        self.bin.mkdir()
+        self.repo.mkdir()
+        self.git("init", "-q")
+        dockerfile = self.repo / "engine/runtime/replay.Dockerfile"
+        dockerfile.parent.mkdir(parents=True)
+        dockerfile.write_text("FROM scratch\nCOPY engine/run.py ./\n")
+        self.built = self.commit("engine/run.py")
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{self.bin}:{path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        self.sleeps = []
+        self.now = 0.0
+        self.reads = []
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{name} {len(list(self.repo.rglob('*')))}\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    BUILDING = [("changes", "completed", "success"), ("replay-image (amd64, ubuntu-24.04)", "in_progress", None)]
+
+    def runs(self, *listings):
+        """The fake gh answers each listing call with the next listing (None fails the call), and each jobs call with
+        that run's jobs in the last listing. A run is (head, status[, jobs[, minutes since GitHub created it]]); an
+        unfinished run is by default still building its replay image."""
+        for path in self.bin.glob("*"):
+            if path.name != "gh":
+                path.unlink()
+        now = datetime.datetime.now(datetime.UTC)
+        for number, listing in enumerate(listings):
+            found = []
+            for id_, (head, status, *rest) in enumerate(listing or []):
+                jobs = rest[0] if rest else self.BUILDING
+                created = (now - datetime.timedelta(minutes=rest[1] if len(rest) > 1 else 1)).isoformat()
+                found.append({"id": id_, "head_sha": head, "status": status, "created_at": created})
+                (self.bin / f"jobs-{number}-{id_}").write_text(json.dumps({"jobs": [
+                    {"name": name, "status": state, "conclusion": conclusion} for name, state, conclusion in jobs]}))
+            (self.bin / f"runs-{number}").write_text("" if listing is None else json.dumps({"workflow_runs": found}))
+        (self.bin / "gh").write_text(textwrap.dedent(f"""\
+            #!/usr/bin/env bash
+            echo "$*" >> "{self.bin}/calls"
+            n=$(cat "{self.bin}/count" 2>/dev/null || echo 0)
+            case "$2" in
+              */jobs*) id="${{2%/jobs*}}"; cat "{self.bin}/jobs-$((n - 1))-${{id##*/}}"; exit;;
+            esac
+            echo $((n + 1)) > "{self.bin}/count"
+            last=$(( {len(listings)} - 1 )); [ "$n" -gt "$last" ] && n=$last
+            [ -s "{self.bin}/runs-$n" ] || exit 1
+            cat "{self.bin}/runs-$n"
+            """))
+        (self.bin / "gh").chmod(0o755)
+
+    def registry(self, built, tags):
+        """`main-built` names `built` (a list: one revision per read, the last one from then on); `tags` maps a tag to
+        (digest, revision label, content), or to an error."""
+        named = list(built) if isinstance(built, list) else [built]
+        self.pair.selector.built_from = lambda image: named.pop(0) if len(named) > 1 else named[0]
+
+        def index(image, tag):
+            self.reads.append(tag)
+            found = tags[tag]
+            if isinstance(found, Exception):
+                raise found
+            return found
+        self.pair.index = index
+
+    def decide(self):
+        def sleep(seconds):
+            self.sleeps.append(seconds)
+            self.now += seconds
+        return self.pair.decide(self.IMAGE, "o/r", self.git("rev-parse", "HEAD"), sleep, lambda: self.now)
+
+    def digest(self, name):
+        return "sha256:" + hashlib.sha256(name.encode()).hexdigest()
+
+    def test_it_waits_for_its_own_replay_build_then_pairs_with_the_main_it_published(self):
+        before = self.built
+        self.commit("README.md")
+        head = self.commit("engine/run.py")  # pushed with the commit before it: HEAD^ changed no replay input
+        self.runs([], [(head, "in_progress")], [(head, "completed")])
+        self.registry([before, head], {f"sha-{head}": (self.digest("new"), head, "C"), "main": (self.digest("new"), head, "C")})
+        self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('new')}")
+        self.assertEqual(self.sleeps, [self.pair.POLL, self.pair.POLL],
+                         "a build not listed yet and one still running are both waited for")
+        self.assertIn("repos/o/r/actions/workflows/runtime-image.yml/runs?event=push&branch=main",
+                      (self.bin / "calls").read_text())
+
+    def test_an_ancestors_running_build_is_waited_for_and_a_later_commits_is_not(self):
+        later = "f" * 40  # a commit this history lacks
+        self.commit("README.md")  # HEAD changes no replay input: no build of its own
+        self.runs([(self.built, "queued"), (later, "in_progress")], [(self.built, "completed"), (later, "in_progress")])
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
+                                   "main": (self.digest("a"), self.built, "C")})
+        self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+        self.assertEqual(self.sleeps, [self.pair.POLL])
+
+    def test_only_an_unfinished_run_that_can_still_publish_a_replay_image_is_waited_for(self):
+        old = (self.built, "queued", [], 60 * 24 * 12)  # created 12 days ago and never given a job
+        execution = (self.built, "in_progress", [("changes", "completed", "success"), ("replay-image", "completed", "skipped"),
+                                                 ("image (amd64, ubuntu-24.04)", "in_progress", None)])
+        failed = (self.built, "in_progress", [("changes", "completed", "success"),
+                                              ("replay-image (amd64, ubuntu-24.04)", "completed", "failure")])
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
+                                   "main": (self.digest("a"), self.built, "C")})
+        for case, run in {"never started": old, "builds only the execution image": execution,
+                          "its replay build failed": failed}.items():
+            self.runs([run])
+            self.sleeps.clear()
+            with self.subTest(case):
+                self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+                self.assertEqual(self.sleeps, [])
+        for case, jobs in {
+            "just created": [],
+            "selecting its builds": [("changes", "in_progress", None)],
+            "publishing": [("changes", "completed", "success"), ("replay-image (amd64, x)", "completed", "success"),
+                           ("replay-image (arm64, x)", "completed", "success")],
+        }.items():
+            self.runs([(self.built, "in_progress", jobs)], [(self.built, "completed")])
+            self.sleeps.clear()
+            with self.subTest(case):
+                self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+                self.assertEqual(self.sleeps, [self.pair.POLL])
+
+    def test_main_kept_for_the_same_content_is_the_pair_and_another_content_is_none(self):
+        # #4582: a build equal to `main` in all but its revision label leaves `main` at the earlier index.
+        self.runs([(self.built, "completed")])
+        kept = self.digest("kept")
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("own"), self.built, "C"),
+                                   "main": (kept, "e" * 40, "C")})
+        self.assertEqual(self.decide(), f"{self.IMAGE}@{kept}")
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("own"), self.built, "C"),
+                                   "main": (self.digest("later"), "e" * 40, "D")})
+        self.assertIsNone(self.decide(), "a later build moved main to another content")
+        self.assertEqual(self.sleeps[-4:], [3, 3, 3, 3], "main is read again before pairing with none")
+
+    def test_a_main_built_with_other_replay_inputs_pairs_with_none(self):
+        head = self.commit("engine/run.py")  # its build failed: main-built still names the earlier one
+        self.runs([(head, "completed")])
+        self.registry(self.built, {})
+        self.assertIsNone(self.decide())
+        self.assertEqual(self.reads, [], "no image is read once main-built names other inputs")
+        self.registry("f" * 40, {})
+        self.assertIsNone(self.decide(), "a revision this history lacks")
+
+    def test_a_registry_or_actions_failure_leaves_the_commit_without_a_pair_and_fails_nothing(self):
+        self.runs([(self.built, "completed")])
+        self.registry(self.built, {f"sha-{self.built}": OSError("502 Bad Gateway"), "main": OSError("502")})
+        self.assertIsNone(self.decide())
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("x"), "d" * 40, "C")})
+        self.assertIsNone(self.decide(), "an index built from another revision than its tag says")
+        self.registry(self.built, {f"sha-{self.built}": http.client.IncompleteRead(b"")})
+        self.assertIsNone(self.decide(), "a truncated response")
+        self.runs(None)  # the Actions API never answers: decide from what is published once the wait is over
+        self.registry(self.built, {f"sha-{self.built}": (self.digest("a"), self.built, "C"),
+                                   "main": (self.digest("a"), self.built, "C")})
+        self.sleeps.clear()
+        self.assertEqual(self.decide(), f"{self.IMAGE}@{self.digest('a')}")
+        self.assertEqual(sum(self.sleeps), self.pair.WAIT)
+
+    def test_main_writes_the_pair_or_an_empty_one_to_the_step_output(self):
+        self.runs([(self.built, "completed")])
+        self.registry(None, {})
+        output = Path(self.temp.name) / "output"
+        with unittest.mock.patch.object(self.pair.time, "sleep"), unittest.mock.patch.dict(os.environ, {"IMAGE": self.IMAGE, "GITHUB_REPOSITORY": "o/r",
+                                                   "GITHUB_OUTPUT": str(output)}):
+            self.pair.main()
+        self.assertEqual(output.read_text(), "replay=\n")
+
+    def test_the_service_image_is_built_after_its_pair_and_carries_it(self):
+        workflow = (ROOT / ".github/workflows/ide-image.yml").read_text()
+        image = section(workflow, "\n  image:\n")
+        self.assertIn("    needs: [changes, pair]\n", image)
+        service = section(image, "      - id: service\n", "\n      - ")
+        self.assertIn("build-args: TRADE_REPLAY_RUNTIME=${{ needs.pair.outputs.replay }}\n", service)
+        self.assertNotIn("build-args", section(image, "      - id: build\n", "\n      - "),
+                         "the IDE image carries no pair")
+        check = section(image, "      - name: Exercise the built native service and IDE without venue access\n",
+                        "\n      - ")
+        self.assertIn("REPLAY: ${{ needs.pair.outputs.replay }}", check)
+        self.assertIn('--env "TRADE_REPLAY_RUNTIME=$REPLAY"', check)
+        pair = section(workflow, "\n  pair:\n")
+        self.assertIn("python3 .github/scripts/replay-pair.py", pair)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", pair)
+        stage = (ROOT / "deploy/Dockerfile").read_text().split("\nFROM product AS service\n", 1)[1].split("\nFROM ")[0]
+        self.assertIn('ARG TRADE_REPLAY_RUNTIME=\nRUN mkdir -p /etc/trade && printf '
+                      "'%s' \"$TRADE_REPLAY_RUNTIME\" > /etc/trade/replay-runtime\n\n", stage)
+        self.assertIn('Path("/etc/trade/replay-runtime")',
+                      (ROOT / ".github/scripts/check-native-runtime.py").read_text())
 
 
 class PublishPlatformImageTests(unittest.TestCase):
