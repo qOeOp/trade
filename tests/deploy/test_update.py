@@ -413,11 +413,16 @@ class CutoverTests(unittest.TestCase):
         (self.data / "dolt/service.json").unlink()
         self.assertEqual(self.cutover.assess({}), ({}, "first"), "a first start has nothing to compare")
         (self.data / "dolt/service.json").write_text("{}")
-        with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
-            self.cutover.assess({"other": {"state": "running"}})
-        # The command it gives works as printed, from any directory (#5540).
-        self.assertIn(f"docker compose -p trade-ide --env-file {self.env.resolve()} -f "
-                      f"{(self.data / 'deploy/current/compose.yaml').resolve()} up -d ledger", str(refused.exception))
+        # The command it gives works as printed, from any directory: the current definition, else (before a first
+        # update) the checkout's (#5540).
+        current = self.data / "deploy/current/compose.yaml"
+        for definition in (Path(__file__).resolve().parents[2] / "deploy/compose.yaml", current):
+            with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
+                self.cutover.assess({"other": {"state": "running"}})
+            self.assertIn(f"docker compose -p trade-ide --env-file {self.env.resolve()} -f {definition.resolve()} "
+                          "up -d ledger", str(refused.exception))
+            current.parent.mkdir(parents=True, exist_ok=True)
+            current.write_text("services: {}\n")
         with self.assertRaisesRegex(RuntimeError, "not running"):
             self.cutover.assess({"ledger": {"state": "exited"}})
         self.env.write_text(f"TRADE_DATA={self.data}\n")

@@ -32,8 +32,8 @@ Five services on one Docker engine:
   writer of the market directory `$TRADE_DATA/market`, mounted read-write. Its market profile is the
   compose config `market`, mounted at `/run/trade/market-import.json`. It reaches `data.binance.vision` and `fapi.binance.com` for bars. Its archive cache
   (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `trade-market-import` volume.
-  `docker compose ps market-import` shows unhealthy while anything is stopped or lagging, and
-  `docker compose logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
+  `docker compose -p trade-ide ps market-import` shows unhealthy while anything is stopped or lagging, and
+  `docker compose -p trade-ide logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
   `TRADE_MARKET_IMPORT_MEMORY` (default `3g`, sized from the code in `compose.yaml`, not measured at its peak).
 - **paper**: the paper daemon behind the Paper panel. Same image; reached only by ide. It writes its runs into
   the `paper` database (`ledger/paper.sql`), which ledger makes beside the research ledger at a start that lacks
@@ -137,7 +137,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time
 
 The host's command line reads the same market directory: the active market profile
 (`$TRADE_DATA/ledgers/market.json`) names it as `root` and nothing else, so the host never fetches. Market
-writes run in market-import (`docker compose exec market-import python -m cli.main market
+writes run in market-import (`docker compose -p trade-ide exec market-import python -m cli.main market
 ... --market /run/trade/market-import.json`): the import lock excludes only processes that share the Docker
 VM's kernel.
 
@@ -161,7 +161,7 @@ has its `funding/` file.
 
 The ledger service, the paper daemon and the market import restart with Docker. A service whose
 `service.json` has no socket is run this way: host commands reach it over TCP, and `ledger service stop`
-refuses it (`docker compose stop ledger`).
+refuses it (`docker compose -p trade-ide stop ledger`).
 
 ### The research tools over MCP
 

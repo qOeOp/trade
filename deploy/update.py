@@ -294,9 +294,10 @@ class Cutover:
         item = running.get("ledger")
         if item is None:
             if (self.data / "dolt" / "service.json").exists():  # only whether it exists: it holds passwords
+                current = self.data / "deploy" / "current" / "compose.yaml"  # none before a first update
+                definition = current if current.exists() else Path(__file__).with_name("compose.yaml")
                 raise RuntimeError(f"the ledger has data ({self.data / 'dolt'}) but no container, so its line cannot "
-                                   "be compared with the version's; start it with the current definition (docker "
-                                   f"{' '.join(compose(self.env, self.data / 'deploy' / 'current' / 'compose.yaml'))} "
+                                   f"be compared with the version's; start it (docker {' '.join(compose(self.env, definition))} "
                                    "up -d ledger) and update again")
             return {}, "first"  # a first start: there is nothing to compare
         if item["state"] != "running":
