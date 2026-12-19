@@ -1,0 +1,266 @@
+"""The setup container's engine: first install and updates within a version line of a distribution machine
+(docs/plans/product-distribution-20261208.zh.md §4.2, §4.3, §4.7, §4.8).
+
+The entry container starts it in the background (`docker run -d --name trade-setup`, the fixed name being the lock
+between Agent sessions) on its own image, which carries this version's release (RELEASE: the images by digest, the
+revision, the version and its line) and its compose.yaml. So an update reads nothing from GitHub: the release and
+the definition are the ones the image was built with, and `deploy.update`'s rules do the rest, imported unchanged:
+
+- One definition owns the deployment, as `deploy.update` keeps it: `$TRADE_DATA/deploy/<revision>/compose.yaml` with
+  `images.env` and RELEASE beside it, and `current` naming the last one; every compose call names it, the env file
+  `$TRADE_DATA/deploy/.env` (ENV) and the project `trade-ide`.
+- One manager: a project whose containers were made from another env file (a workstation's `deploy/.env`, which
+  `deploy/update.sh` moves) is refused, never taken over.
+- Forward only: a release older than the installed one is refused (the session is older than its services: restart
+  the Agent), and so is one of another version line, which ends the ledger in use and Paper's runs and needs the
+  user's confirmation in the IDE (§4.4); the ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
+- Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
+- A first install starts every service but market-import (§4.3: it has no range yet and would restart failing), with
+  the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local, ledger/service.py LOCAL); an update moves those and
+  market-import when it exists.
+
+Each step is a line of JSON on stdout and the whole task's state in `$TRADE_DATA/deploy/setup/<task>.json`
+(`Progress`), which outlives the container, written whole each time: the entry container answers from it.
+`check` runs the checks and changes nothing. Standard library only, like the rest of deploy/.
+"""
+
+import argparse
+from datetime import datetime, UTC
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+
+from . import generation
+from .images import ARCHITECTURES, write_env, write_file
+from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
+
+RELEASE = "release.json"  # beside the definition, in the image and in each `$TRADE_DATA/deploy/<revision>/`
+KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
+IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
+REVISION = re.compile(r"[0-9a-f]{40}\Z")
+TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
+FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # market-import waits for a range (§4.3)
+MARKET_IMPORT = "market-import"
+PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
+DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp")  # README.md here
+WAIT_SECONDS = 1800
+
+
+class Refused(RuntimeError):
+    """A step that must not run here now; `code` says which (the entry container passes it on)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def release_of(path: Path) -> dict:
+    """The release the image carries, checked: anything else would name what this code cannot vouch for."""
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise Refused("RELEASE_UNREADABLE", f"{path} is not a release: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != set(KEYS):
+        raise Refused("RELEASE_UNREADABLE", f"{path} names {sorted(value) if isinstance(value, dict) else value}, "
+                                            f"not {list(KEYS)}")
+    if (not isinstance(value["version"], str) or not generation.VERSION.fullmatch(value["version"])
+            or not isinstance(value["revision"], str) or not REVISION.fullmatch(value["revision"])
+            or value["line"] != generation.line(value["version"])
+            or not all(isinstance(value[key], str) and IMAGE.fullmatch(value[key]) and
+                       value[key].startswith(f"ghcr.io/qoeop/trade-{key.split('_')[1].lower()}@") for key in KEYS[3:])):
+        raise Refused("RELEASE_UNREADABLE", f"{path} does not hold a version, a revision, its line and the three "
+                                            "images by digest")
+    return value
+
+
+def version_key(version: str) -> tuple[int, int, int]:
+    found = generation.VERSION.fullmatch(version)
+    assert found is not None  # release_of checked it
+    return int(found[1]), int(found[2]), int(found[3])
+
+
+class Progress:
+    """A task's state, written whole at each step to `<data>/deploy/setup/<task>.json` and printed as a line."""
+
+    def __init__(self, data: Path, task: str, action: str, version: str):
+        if not TASK.fullmatch(task):
+            raise ValueError(f"{task!r} is not a task id")
+        self.path = data / "deploy" / "setup" / f"{task}.json"
+        self.steps: list[dict] = []
+        self.state: dict = {"task": task, "action": action, "version": version, "state": "running", "steps": self.steps,
+                      "code": None, "message": None, "started_at": now(), "updated_at": now()}
+
+    def write(self) -> None:
+        self.state["updated_at"] = now()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_file(self.path, json.dumps(self.state) + "\n")
+        print(json.dumps(self.steps[-1] if self.steps else self.state), flush=True)
+
+    def step(self, name: str, **facts) -> None:
+        self.steps.append({"step": name, **facts})
+        self.write()
+
+    def end(self, state: str, code: str | None = None, message: str | None = None) -> None:
+        self.state.update(state=state, code=code, message=message)
+        self.write()
+
+
+def now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def engine(docker: Docker) -> dict:
+    """What the Docker engine is (§4.3): its CPU must be one the images are built for."""
+    info = json.loads(docker("info", "--format", "{{json .}}"))
+    architecture = ARCHITECTURES.get(str(info.get("Architecture", "")).lower())
+    if info.get("OSType") != "linux" or architecture is None:
+        raise Refused("ENGINE_UNSUPPORTED", f"the Docker engine is {info.get('OSType')}/{info.get('Architecture')}; "
+                                            "the images are built for linux/arm64 and linux/amd64")
+    return {"architecture": architecture, "memory_bytes": info.get("MemTotal"), "cpus": info.get("NCPU")}
+
+
+def installed(data: Path) -> dict | None:
+    """The release `current` names, None before a first install; one installed by another manager has none."""
+    current = data / "deploy" / "current"
+    if not current.exists():
+        return None
+    path = current / RELEASE
+    if not path.exists():
+        raise Refused("NOT_MANAGED_HERE", f"{current} was installed by deploy/update.sh, which still updates it")
+    return release_of(path)
+
+
+def manager(docker: Docker, env: Path) -> dict[str, dict]:
+    """The project's containers, refused when another env file made them: that deployment has its own manager."""
+    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
+    others = sorted({labels.get("com.docker.compose.project.environment_file", "")
+                     for labels in ((item["Config"]["Labels"] or {}) for item in docker.inspect("container", ids))}
+                    - {str(env.resolve())})
+    if others:
+        raise Refused("NOT_MANAGED_HERE", f"the {PROJECT} services here were started from {', '.join(others) or 'no env file'}, "
+                                          f"not {env}; that deployment is updated where it was installed")
+    return services(docker)
+
+
+def direction(before: dict | None, release: dict) -> str:
+    """"first", "same" (nothing to move but what is stopped) or "update"; anything else is refused."""
+    if before is None:
+        return "first"
+    if version_key(before["version"]) > version_key(release["version"]):
+        raise Refused("RESTART_AGENT", f"the services run version {before['version']}, newer than this session's "
+                                       f"{release['version']}; restart the Agent to use the newer one")
+    if before["line"] != release["line"]:
+        raise Refused("CONFIRM_IN_IDE", f"version {release['version']} starts line {release['line']}, which ends the "
+                                        f"ledger of line {before['line']} in use and Paper's runs; that is the user's "
+                                        "to confirm in the IDE")
+    return "same" if before["revision"] == release["revision"] else "update"
+
+
+def idle(docker: Docker, running: dict[str, dict]) -> None:
+    """Nothing a move would interrupt: Paper runs, a comparison, another Paper operation, a replay."""
+    busy = paper_busy(docker)
+    replays = docker("ps", "-q", "--filter", "label=trade.runtime.contract", "--filter", "name=replay-").split()
+    busy += ["a replay"] * len(replays)
+    if not busy and running.get("paper", {}).get("state") == "running":
+        stirring = in_progress(docker, None)
+        busy += [stirring] if stirring else []
+    if busy:
+        raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
+
+
+def first_env(env: Path, data: Path) -> None:
+    """The env file of a first install: the data directory, its owner as the services' user, the ledger kept here."""
+    owner = data.stat()
+    named = read_env(env) if env.exists() else {}
+    write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
+                    **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL})})
+    for name in DIRECTORIES:
+        (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
+    """Install or update to `release`; what it did ("first", "update", "same"), or with `check` what it would do."""
+    env = data / "deploy" / ".env"
+    progress.step("engine", **engine(docker))
+    usage = shutil.disk_usage(data)
+    progress.step("disk", free_bytes=usage.free)
+    running = manager(docker, env)
+    before = installed(data)
+    how = direction(before, release)
+    if before is None and running:
+        raise Refused("NOT_MANAGED_HERE", f"{PROJECT} has containers but {data / 'deploy' / 'current'} names no release")
+    if how != "first":
+        idle(docker, running)
+        if running.get("ledger"):
+            # The ledger's own line, read by the version's own code: the version check above only compared releases.
+            _, placed = Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"]).assess(
+                running, check)
+            if placed == "cutover":
+                raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
+                                                "moving to it is the user's to confirm in the IDE")
+    progress.step("plan", action=how, installed=None if before is None else before["version"],
+                  version=release["version"])
+    if check:
+        return how
+    if how == "first":
+        first_env(env, data)
+    target = data / "deploy" / release["revision"]
+    target.mkdir(parents=True, exist_ok=True)
+    values = {key: release[key] for key in KEYS[3:]}
+    write_file(target / "compose.yaml", definition)
+    write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
+    write_file(target / RELEASE, json.dumps(release) + "\n")
+    write_env(env, values)
+    base = [*compose(env, target / "compose.yaml"), *PROFILE]
+    names = [*FIRST, *([MARKET_IMPORT] if MARKET_IMPORT in running else [])]
+    progress.step("pull", services=names)
+    docker(*base, "pull", "--quiet", *names)
+    progress.step("start", services=names)
+    docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *names)
+    after, wanted = services(docker), hashes(docker, base)
+    stale = [name for name in names if after.get(name, {}).get("hash") != wanted.get(name)]
+    if stale:
+        raise Refused("SERVICES_FAILED", f"{', '.join(stale)} did not take the definition {target / 'compose.yaml'}")
+    health = docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", LEDGER).strip()
+    if health not in ("", "healthy"):
+        raise Refused("SERVICES_FAILED", f"the ledger is {health} after the wait; its log says why")
+    staged = data / "deploy" / "current.pending"
+    staged.unlink(missing_ok=True)
+    staged.symlink_to(release["revision"])
+    os.replace(staged, data / "deploy" / "current")
+    progress.step("ready", version=release["version"])
+    return how
+
+
+def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "check"))
+    parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
+    parser.add_argument("--task", required=True, help="the task id its progress file is named by")
+    here = Path(__file__).resolve().parent
+    parser.add_argument("--release", type=Path, default=here / RELEASE, help="the release this image carries")
+    parser.add_argument("--definition", type=Path, default=here / "compose.yaml", help="its compose.yaml")
+    args = parser.parse_args(argv)
+    data = args.data.resolve()
+    if not data.is_dir():
+        raise SystemExit(f"{data} is not a directory")
+    release = release_of(args.release)
+    progress = Progress(data, args.task, args.action, release["version"])
+    progress.write()
+    try:
+        how = prepare(docker or Docker(), data, release, args.definition.read_text(), progress, args.action == "check")
+    except Refused as refused:
+        progress.end("refused", refused.code, str(refused))
+        return 2
+    except Exception as error:  # the entry container reads the file, not this container's log
+        progress.end("failed", "SETUP_FAILED", f"{type(error).__name__}: {error}"[:2000])
+        return 1
+    progress.end("done", message=how)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
