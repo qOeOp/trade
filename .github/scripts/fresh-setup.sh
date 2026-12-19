@@ -14,7 +14,8 @@ set -euo pipefail
 entry="$1" ide="$2" service="$3" runtime="$4"
 D="${RUNNER_TEMP:?}/trade-setup-data"
 project=trade-ide
-if [ -e "$D" ] || [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
+existing=$(docker ps -aq --filter "label=com.docker.compose.project=$project")  # set -e: a failing docker ps stops here
+if [ -e "$D" ] || [ -n "$existing" ]; then
   echo "fresh-setup: $D or compose project $project exists; this needs an empty host state" >&2
   exit 2
 fi
