@@ -252,7 +252,84 @@ def passed_stop(close: bool, thin: int, side: OrderSide, recovered: bool = False
         engine.dispose()
 
 
+def held(order) -> Decimal:
+    """What Binance holds of a working order: its submitted quantity less its fills."""
+    return order.init_event.quantity.as_decimal() - order.filled_qty.as_decimal()
+
+
+class GrowingEntry(Strategy):
+    """A limit entry that fills in parts over several minutes, its stop submitted for the first part; with `replace`,
+    a stop whose submitted quantity less its fills (what Binance holds) is less than the position is canceled on the
+    next bar and one for the position submitted on its OrderCanceled, as research-round's authoring rules say."""
+
+    def __init__(self, replace: bool):
+        super().__init__(StrategyConfig(strategy_id=StrategyId("R1-AAA")))
+        self.replace, self.count = replace, 0
+
+    def on_start(self):
+        self.subscribe_bars(BAR_TYPE)
+
+    def stops(self, position_id):
+        return [order for order in self.cache.orders_for_position(position_id) if order.is_reduce_only and order.is_open]
+
+    def protect(self, position_id, quantity):
+        self.submit_order(self.order_factory.stop_market(INSTRUMENT_ID, OrderSide.SELL, quantity, Price.from_str("90.00"),
+                                                         reduce_only=True), position_id=position_id)
+
+    def on_bar(self, bar):
+        self.count += 1
+        if self.count == 2:
+            self.submit_order(self.order_factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("3.000"),
+                                                       Price.from_str("100.50")))
+        for position in self.cache.positions_open() if self.replace else ():
+            stops = self.stops(position.id)
+            if stops and sum(map(held, stops)) < position.quantity.as_decimal():
+                for order in stops:
+                    self.cancel_order(order.client_order_id)
+
+    def on_order_canceled(self, event):
+        for position in self.cache.positions_open():
+            if not self.stops(position.id):
+                self.protect(position.id, position.quantity)
+
+    def on_order_filled(self, event):
+        if not self.cache.order(event.client_order_id).is_reduce_only and not self.stops(event.position_id):
+            self.protect(event.position_id, event.last_qty)
+
+
+def growing_entry(replace: bool) -> tuple[Decimal, Decimal, Decimal, list[dict]]:
+    """(the open stop's native quantity, what Binance would hold of it, the position's quantity, uncovered intervals)
+    after an entry filled 0.500 a minute while bars alternate."""
+    engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(ACCOUNT_CONTRACT["trader_id"]),
+                                                 logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+    try:
+        add_venue(engine, fees())
+        engine.add_instrument(INSTRUMENT)
+        engine.add_strategy(GrowingEntry(replace))
+        data = []
+        for index in range(12):
+            ts = START + (index + 1) * BAR_NS - 1_000_000
+            close = ("100.00", "100.20")[index % 2]
+            prices = [Price.from_str(value) for value in (close, "101.00", "99.00", close)]
+            data += [Bar(BAR_TYPE, *prices, Quantity.from_str("2.000"), ts, ts), MarkPriceUpdate(INSTRUMENT_ID, prices[3], ts, ts)]
+        engine.add_data(data)
+        engine.run()
+        events = [event.to_dict() for order in engine.cache.orders() for event in order.events()]
+        stop = next(order for order in engine.cache.orders() if order.is_reduce_only and order.is_open)
+        return (stop.quantity.as_decimal(), held(stop), engine.cache.positions_open()[0].quantity.as_decimal(),
+                uncovered_intervals(events, ts))
+    finally:
+        engine.dispose()
+
+
 class FillModelTests(unittest.TestCase):
+    def test_the_venue_resizes_a_working_stop_that_binance_would_not(self):
+        """research-round's authoring rules: the replay's venue grows a working reduce-only stop to its position after
+        each fill (OrderUpdated), so the audit finds no gap; Binance resizes nothing, so Live would hold 0.500 of a
+        1.500 position. Judged by its submitted quantity less its fills, the stop is replaced as Live needs."""
+        self.assertEqual(growing_entry(replace=False), (Decimal("1.500"), Decimal("0.500"), Decimal("1.500"), []))
+        self.assertEqual(growing_entry(replace=True), (Decimal("1.500"), Decimal("1.500"), Decimal("1.500"), []))
+
     def test_the_passed_stop_template_never_leaves_a_position_unprotected(self):
         """#5475: one minute runs past a stop's limit; left alone the position stays open with no stop."""
         for side in (OrderSide.SELL, OrderSide.BUY):
