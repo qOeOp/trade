@@ -124,8 +124,25 @@ class EntryTests(unittest.TestCase):
             error, answer = self.call(built, "research_status")
             status_error, status = self.call(built, "status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
-        self.assertEqual((status_error, status["code"]), (True, "SERVICES_FAILED"))
+        self.assertFalse(status_error, "status reports what it reached")
+        self.assertEqual((status["services"], status["services_refusal"]["code"], status["newest_in_line"]),
+                         (None, "SERVICES_NOT_READY", "0.9.0"), "the release list still answers")
         self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_a_hung_release_read_hides_neither_the_services_version_nor_blames_them(self):
+        built = self.entry(released=lambda: time.sleep(3) or [(0, 9, 0)])
+        started = time.monotonic()
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, status = self.call(built, "status")
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(error)
+        self.assertEqual((status["services"], status["research"], status["release_refusal"]["code"]),
+                         ("0.9.0", "ready", "RELEASE_LIST_UNREADABLE"))
+        self.assertNotIn("services_refusal", status)
+
+    def test_status_says_when_the_list_names_nothing_of_this_line(self):
+        status = self.call(self.entry(released=lambda: [(0, 8, 9)]), "status")[1]
+        self.assertEqual(status["release_refusal"]["code"], "RELEASE_NOT_LISTED")
 
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
@@ -233,6 +250,49 @@ class ReleaseTests(unittest.TestCase):
         for bad in ("0.9", "v0.9.0-rc1", ""):
             with self.subTest(bad), self.assertRaises(ValueError):
                 entry.parse(bad)
+
+
+class TimeLeftTests(unittest.TestCase):
+    """A thread a timed-out call leaves behind ends with the call: its socket waits no longer than the time left."""
+
+    def silent(self, family, address):
+        server = socket.socket(family, socket.SOCK_STREAM)
+        self.addCleanup(server.close)
+        server.bind(address)
+        server.listen()
+        accepted: list = []
+        threading.Thread(target=lambda: accepted.append(server.accept()), daemon=True).start()
+        self.addCleanup(lambda: [connection.close() for connection, _ in accepted])
+        return server.getsockname()
+
+    def bounded(self, call):
+        token = entry.DEADLINE.set(time.monotonic() + 0.5)
+        started = time.monotonic()
+        try:
+            with self.assertRaises((OSError, entry.Refused)):
+                call()
+        finally:
+            entry.DEADLINE.reset(token)
+        return time.monotonic() - started
+
+    def test_the_release_read_waits_no_longer_than_the_call_has_left(self):
+        host, port = self.silent(socket.AF_INET, ("127.0.0.1", 0))
+        self.assertLess(self.bounded(lambda: entry.releases(f"http://{host}:{port}/releases")), 2)
+
+    def test_the_docker_join_waits_no_longer_than_the_call_has_left(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "docker.sock")
+            self.silent(socket.AF_UNIX, path)
+            self.assertLess(self.bounded(lambda: entry.join_network(path, container="c")), 2)
+
+    def test_no_time_left_is_a_timeout_and_without_a_call_the_caps_hold(self):
+        self.assertEqual(entry._left(15), 15)
+        token = entry.DEADLINE.set(time.monotonic() - 1)
+        try:
+            with self.assertRaises(TimeoutError):
+                entry._left(15)
+        finally:
+            entry.DEADLINE.reset(token)
 
 
 class ListingTests(unittest.TestCase):
