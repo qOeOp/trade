@@ -325,5 +325,44 @@ class DemoProbeTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in venue.sent][-2:], ["/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders"])
 
 
+class HedgeVenue(FakeVenue):
+    """FakeVenue in Hedge mode: fills every order at once, takes every stop and triggers none."""
+
+    def get(self, path, **params):
+        if path == "/fapi/v1/accountConfig":
+            return {"dualSidePosition": True}
+        if path == "/fapi/v1/algoOrder":
+            return {"algoStatus": "NEW"}
+        return super().get(path, **params)
+
+    def send(self, method, path, params):
+        self.sent.append((method, path, params))
+        if path == "/fapi/v1/order":
+            self.position += Decimal(params["quantity"]) * (1 if params["side"] == "BUY" else -1)
+            return {"sent": {}, "status": 200, "answer": {"orderId": len(self.sent), "status": "FILLED"}}
+        return {"sent": {}, "status": 200, "answer": {"algoId": len(self.sent)}}
+
+
+class HedgeLegProbeTests(unittest.TestCase):
+    def test_a_one_way_account_or_a_leg_over_the_ceiling_sends_nothing(self):
+        for venue, quantity in ((FakeVenue(), "1000"), (HedgeVenue(), "200000"), (HedgeVenue("0.001"), "60000")):
+            self.assertEqual(refused(lambda: demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(quantity)),
+                                     error=LiveRefusal).code, "LIVE_DEMO_PROBE")
+            self.assertEqual(venue.sent, [])
+
+    def test_every_close_names_the_long_leg_and_the_account_ends_flat(self):
+        venue, ticks = HedgeVenue(), iter(range(10**6))
+        result = demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(50000), sleep=lambda seconds: None,
+                                      clock=lambda: next(ticks))
+        calls = [(method, params.get("type"), params.get("side"), params.get("positionSide"), params.get("quantity"),
+                  params.get("reduceOnly")) for method, path, params in venue.sent if method == "POST" or "algoId" in params]
+        self.assertEqual(calls, [("POST", "LIMIT", "BUY", "LONG", "100000", None),
+                                 ("POST", "STOP_MARKET", "SELL", "LONG", "100000", None),
+                                 ("POST", "MARKET", "SELL", "LONG", "50000", None),
+                                 ("POST", "STOP_MARKET", "SELL", "LONG", "150000", None),
+                                 ("DELETE", None, None, None, None, None),
+                                 ("POST", "LIMIT", "SELL", "LONG", "50000", None)])
+        self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,7 +64,7 @@ def live_release_inspect(args):
 
 def live_demo_probe(args):
     from live import demo_probe
-    return demo_probe.probe(args.configuration, args.environment, args.symbol, args.quantity)
+    return demo_probe.probe(args.configuration, args.environment, args.symbol, args.quantity, args.kind)
 
 
 def live_status(args):
@@ -143,7 +143,12 @@ COMMANDS = [
         "position read after it], note; never a credential"),
          CONFIGURATION, option("--environment", required=True, help="demo; any other is refused"),
          option("--symbol", required=True, help="a USD-M perpetual whose MARKET_LOT_SIZE.maxQty is below its LOT_SIZE.maxQty"),
-         option("--quantity", required=True, help="the position, above the market cap"),
+         option("--quantity", required=True, help="market-cap: the position, above the market cap; hedge-leg: half "
+                "the LONG leg"),
+         option("--kind", choices=("market-cap", "hedge-leg"), default="market-cap",
+                help="market-cap (default): the orders above; hedge-leg: in Hedge mode a LONG leg of twice the "
+                     "quantity, a closing STOP_MARKET of all of it, a MARKET SELL halving the leg, a closing "
+                     "STOP_MARKET of three times the quantity (canceled if placed), the first stop left to trigger"),
          epilog="Only on a workstation's Demo-only control (deploy/live_demo.py): reads its snapshot and its selected "
                 "Demo key under its account lock; the account's mode and holdings must admit the probe."),
     command(live_status, "live", "status", "read private execution and unresolved account custody", (

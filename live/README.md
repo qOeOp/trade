@@ -413,6 +413,19 @@ prints each request (no timestamp or signature) and Binance's answer, at placeme
 else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
 `LIVE_RELEASE_UNAVAILABLE`).
 
+`probe SYMBOL QUANTITY --kind hedge-leg` asks instead what Binance does, in Hedge mode, with a closing stop larger than
+its leg. It needs the account in Hedge mode with nothing on the contract, and twice the quantity within the market cap
+and 100 USDT.
+
+- It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
+  rc7 sends one) for all of it, two ticks under the price.
+- A MARKET SELL then halves the leg, and the stop's state is read.
+- A second stop of three times the quantity is placed, and canceled if Binance takes it.
+- The first stop is left to trigger, up to 15 minutes.
+- Then it cleans up like the other probe.
+
+The loopback venue expires such a stop at trigger (#5281); Binance's documentation does not say.
+
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the
 available-balance basis, liquidation and real depth still need the real account.
