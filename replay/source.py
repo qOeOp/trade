@@ -1,9 +1,9 @@
 """`replay source`: read the replay code inside a runtime image a run recorded (MCP `replay_source`).
 
 A Live step checks a run's or a candidate's code against the runtime it ran on, which need not be the runtime this
-service pairs with: a line registered on an older pair keeps that image. The image is one of two only, which a caller
-cannot widen: the paired runtime (in a product image), or an image reference a trial or a research registration of
-the research ledger recorded. The file is read inside that image by the analysis container (replay.analysis: no
+service pairs with: a line registered on an older pair keeps that image. The image is one of two only: the paired
+runtime (in a product image), or a digest reference of the runtime repository that a trial or a research registration
+of the research ledger recorded. The file is read inside that image by the analysis container (replay.analysis: no
 network, a read-only root, nothing mounted but the reader and its /reports), from its code root (engine/run.py,
 pyproject.toml, uv.lock) or its Nautilus package (nautilus_trader/…). Nothing is written but a temporary copy.
 """
@@ -33,7 +33,7 @@ path, suffixes, limit = sys.argv[1], tuple(sys.argv[2].split(",")), int(sys.argv
 nautilus = Path(importlib.util.find_spec("nautilus_trader").submodule_search_locations[0]).resolve()
 root = nautilus.parent if path.split("/")[0] == "nautilus_trader" else Path.cwd().resolve()
 target = (root / path).resolve() if path else root
-if target != root and root not in target.parents or target.is_symlink():
+if target != root and root not in target.parents:  # resolved: a link leaving the root is refused
     answer = {"refused": "outside"}
 elif target.is_dir():
     answer = {"entries": sorted(child.name + ("/" if child.is_dir() else "") for child in target.iterdir()
@@ -50,6 +50,9 @@ def allowed(profile: db.LedgerProfile, reference: str) -> None:
     """The paired runtime or an image reference the ledger recorded, else IMAGE_NOT_RECORDED."""
     if pairing.in_image() and reference == pairing.paired():
         return
+    if image.repository(reference) != image.REPOSITORY or "@sha256:" not in reference:
+        raise refuse("IMAGE_NOT_RECORDED", f"{reference} is no digest reference of {image.REPOSITORY}",
+                     missing=(reference,))
     with db.connect(profile, "reader") as conn:
         if conn.rows("SELECT 1 FROM trial WHERE image_ref = %s LIMIT 1", (reference,)) or conn.rows(
                 "SELECT 1 FROM research_registration WHERE image_ref = %s LIMIT 1", (reference,)):
@@ -74,9 +77,12 @@ def source(profile: db.LedgerProfile, reference: str, path: str, offset: int = 1
                                    [path, ",".join(SUFFIXES), str(FILE_BYTES)])
         if code != 0:
             raise refuse("TOOL_FAILED", f"the reader in {reference} failed: {found['stderr_tail'][-500:]}")
-        descriptor = os.open(work / "out" / "source.json", os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "rb") as handle:
-            answer = json.loads(handle.read(FILE_BYTES * 2))
+        try:
+            descriptor = os.open(work / "out" / "source.json", os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, "rb") as handle:
+                answer = json.loads(handle.read(FILE_BYTES * 8))
+        except (OSError, ValueError) as exc:
+            raise refuse("TOOL_FAILED", f"the reader in {reference} left no answer: {exc}") from exc
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if "refused" in answer:

@@ -36,6 +36,8 @@ class SourceTests(unittest.TestCase):
         source.allowed(None, RECORDED)
         self.ledger.held = {"trial": set(), "research_registration": {RECORDED}}
         source.allowed(None, RECORDED)
+        self.assertEqual(refused(source.allowed, None, "docker.io/other@sha256:" + "b" * 64).code, "IMAGE_NOT_RECORDED")
+        self.assertEqual(refused(source.allowed, None, "ghcr.io/qoeop/trade-runtime:main").code, "IMAGE_NOT_RECORDED")
         with patch.object(image, "resolve", lambda *a, **k: self.fail("resolved")):
             self.assertEqual(refused(source.source, None, "ghcr.io/qoeop/trade-runtime@sha256:" + "d" * 64,
                                      "engine/run.py").code, "IMAGE_NOT_RECORDED")
