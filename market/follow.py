@@ -19,7 +19,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from market import files, klines, metrics, schema, sources, store, tradeimport, universe
+from market import archives, files, klines, metrics, schema, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
 from shared import clock
 from shared.files import atomic_write
@@ -383,8 +383,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                 out = _published(cache, symbol, month, earlier)
                 passed = not out and _overtaken(cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
-                if not _stop(kind, symbol, exc, memory):
-                    entries[symbol]["retry"] = _refusal(exc)
+                _contract_failed(kind, symbol, exc, memory, entries[symbol])
                 out = passed = False
             if out:
                 ready.append(symbol)
@@ -422,8 +421,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                     past(symbol, month)
                     continue
                 del pending[symbol]
-                if not _stop(kind, symbol, exc, memory):
-                    entries[symbol]["retry"] = _refusal(exc)
+                _contract_failed(kind, symbol, exc, memory, entries[symbol])
                 if "*" in memory.stopped or (kind, "*") in memory.stopped:
                     return
 
@@ -479,56 +477,6 @@ def _stop(kind: str, symbol: str, exc: BaseException, memory: Memory) -> bool:
         return False
     memory.stopped[{"all": "*", "kind": (kind, "*"), "contract": (kind, symbol)}[action]] = _refusal(exc)
     return True
-
-
-# The archive cache: what no later import reads is dropped
-
-def _bars_done(through: dict[date, date], month: date) -> bool:
-    """The bars hold `month` through its end and the month after has begun: no import or wait reads its archives."""
-    after = clock.next_month(month)
-    return through.get(month) == after and after in through
-
-
-def _spent(kind: str, symbol: str, day: str, listing: dict, interval: str = "1m") -> bool:
-    """Whether the stored market already holds what an archive of `kind` for `day` (YYYY-MM or YYYY-MM-DD) gives, so
-    that no later import reads it: a metrics day held; an aggTrades day (or a raw trades day, which fills one) of a
-    held month, the last one only once the month after is held too (its import reads it as the eve), so a hole's
-    archives and its eve stay for its retry; a
-    bars archive of a month the bars hold through its end once the month after has begun, of a longer kline interval
-    only once the contract's file holds its klines (#5126)."""
-    month = date.fromisoformat(day[:7] + "-01")
-    if kind == "metrics":
-        return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
-    if kind in ("aggTrades", "trades"):
-        held = listing["trades"].get(symbol, set())
-        last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)
-        return month in held and (not last or clock.next_month(month) in held)
-    return _bars_done(listing["bars"], month) and (interval == "1m" or interval in listing["klines"](month).get(symbol, ()))
-
-
-def evict(cache: Path, listing: dict) -> int:
-    """Drop from the cache each archive (and its .CHECKSUM) whose data the market holds and no later import reads
-    (`_spent`); the bytes freed. A month imported again (a re-download, a hole filled) downloads them again."""
-    freed = 0
-    root = Path(cache) / sources.UM
-    for kind, frequency in (("aggTrades", "daily"), ("trades", "daily"), ("metrics", "daily"),
-                            *((kind, frequency) for kind in sources.KINDS for frequency in ("monthly", "daily"))):
-        folder = root / frequency / kind
-        if not folder.is_dir():
-            continue
-        for path in folder.rglob("*"):
-            name = path.name.removesuffix(".CHECKSUM")
-            if not name.endswith(".zip") or not path.is_file():
-                continue
-            try:
-                symbol, *interval = path.relative_to(folder).parts[:-1]
-                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing, *interval)
-            except ValueError:  # not an archive name this cache writes
-                continue
-            if spent:
-                freed += path.stat().st_size
-                path.unlink(missing_ok=True)
-    return freed
 
 
 # A round
@@ -591,15 +539,79 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["state"] = ("caught_up" if closed > today else "lagging" if closed < lag else "waiting")
 
 
+def _contract_failed(kind: str, key: str, exc: BaseException, memory: Memory, entry: dict) -> None:
+    """A refusal of one contract's kind (of the bar list for bars): the stop it calls for, else retried next round."""
+    if not _stop(kind, key, exc, memory):
+        entry["retry"] = _refusal(exc)
+
+
+def _kind_failed(kind: str, exc: BaseException, memory: Memory, entries) -> None:
+    """A listing or download failure between a kind's imports: all stops if it is about the whole market; next round."""
+    if sort(kind, exc) == "all":
+        memory.stopped["*"] = _refusal(exc)
+    for entry in entries:
+        entry.setdefault("retry", _refusal(exc))
+
+
+def _round_bars(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    if not memory.stop("bars", BARS):
+        try:
+            _bars(profile, listing, scope, cache, today, log, kinds["bars"][BARS], spend)
+        except Exception as exc:
+            _contract_failed("bars", BARS, exc, memory, kinds["bars"][BARS])
+
+
+def _round_klines(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    if not memory.stop("klines", "*"):
+        try:
+            _klines(profile, listing, cache, memory, log, kinds["klines"], spend)
+        except Exception as exc:
+            _kind_failed("klines", exc, memory, [kinds["klines"]["*"]])
+
+
+def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    for symbol, first in _metrics_from(listing, scope).items():
+        if "*" in memory.stopped:
+            return
+        entry = kinds["metrics"].setdefault(symbol, {"rows": 0})
+        if memory.stop("metrics", symbol):
+            continue
+        for month, days in missing(listing["metrics"][symbol], first, today, _passed(memory, symbol)).items():
+            try:  # a refusal, or a day whose archive may still come, leaves the later months to the next round
+                published, waiting = _fetched(cache, symbol, days, today, memory)
+                if published:
+                    entry["rows"] += metrics.import_month(profile, month, cache, [symbol], log=log, first=first)["rows"]
+            except Exception as exc:
+                _contract_failed("metrics", symbol, exc, memory, entry)
+                break
+            if waiting:
+                break
+
+
+def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    holes_due = memory.holes_tried != _month(today)
+    for step, kind in [(_monthly, kind) for kind in MONTHLY] + [(_holes, kind) for kind in MONTHLY if holes_due]:
+        if "*" in memory.stopped:
+            return
+        try:
+            if step is _monthly:
+                _monthly(kind, profile, scope.trades_from, scope.symbols, cache, memory, today, log, kinds[kind], spend)
+            else:
+                _holes(kind, profile, scope.trades_from, scope.symbols, cache, memory, log, kinds[kind])
+        except Exception as exc:
+            _kind_failed(kind, exc, memory, kinds[kind].values())
+    if "*" not in memory.stopped and holes_due:
+        memory.holes_tried = _month(today)
+
+
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> dict:
-    """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a refusal of one never
-    keeps another from importing), the holes once a month, and the status."""
+    """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a
+    refusal of one never keeps another from importing), the holes once a month, and the status."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
                                                                   ["*"] if kind == "klines" else symbols)}
                               for kind in KINDS}
-    firsts = {"trades": scope.trades_from}
     status: dict = {"at": now.isoformat(), "last_closed_day": (today - timedelta(days=1)).isoformat(),
                     "kinds": kinds, "round_refusal": None}
     listing: dict | None = None
@@ -608,7 +620,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         """Drop the archives the market now holds (evict) after each import, so a round catching up many months never
         holds them all."""
         try:
-            if freed := evict(cache, _listings(profile, scope)):
+            if freed := archives.evict(cache, _listings(profile, scope)):
                 log(f"archive cache: dropped {freed} bytes the market holds")
         except Exception as exc:  # the cache is a working copy: a failure to drop it never fails the round
             log(f"archive cache: {exc}")
@@ -619,56 +631,10 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         status["round_refusal"] = _refusal(exc)
         if sort("bars", exc) == "all":
             memory.stopped["*"] = status["round_refusal"]
-    if listing is not None and not memory.stop("bars", BARS):
-        try:
-            _bars(profile, listing, scope, cache, today, log, kinds["bars"][BARS], spend)
-        except Exception as exc:
-            if not _stop("bars", BARS, exc, memory):
-                kinds["bars"][BARS]["retry"] = _refusal(exc)
-    if listing is not None and "*" not in memory.stopped and not memory.stop("klines", "*"):
-        try:
-            _klines(profile, listing, cache, memory, log, kinds["klines"], spend)
-        except Exception as exc:  # a listing or download failure between imports: next round
-            if sort("klines", exc) == "all":
-                memory.stopped["*"] = _refusal(exc)
-            kinds["klines"]["*"]["retry"] = _refusal(exc)
-    firsts_of_metrics, held_metrics = ({}, {}) if listing is None else (_metrics_from(listing, scope), listing["metrics"])
-    for symbol, first in firsts_of_metrics.items():
+    for step in (_round_bars, _round_klines, _round_metrics, _round_trades) if listing is not None else ():
         if "*" in memory.stopped:
             break
-        kinds["metrics"].setdefault(symbol, {"rows": 0})
-        if memory.stop("metrics", symbol):
-            continue
-        left = missing(held_metrics[symbol], first, today, _passed(memory, symbol))
-        for month, days in left.items():
-            waiting = False
-            try:
-                published, waiting = _fetched(cache, symbol, days, today, memory)
-                if published:
-                    found = metrics.import_month(profile, month, cache, [symbol], log=log, first=first)
-                    kinds["metrics"][symbol]["rows"] += found["rows"]
-            except Exception as exc:  # stopped, or retried next round: the later months wait either way
-                if not _stop("metrics", symbol, exc, memory):
-                    kinds["metrics"][symbol]["retry"] = _refusal(exc)
-                break
-            if waiting:  # the later months wait for it, as the days after it in its month do (metrics._import)
-                break
-    holes_due = memory.holes_tried != _month(today)
-    for step, kind in [(_monthly, kind) for kind in MONTHLY] + [(_holes, kind) for kind in MONTHLY if holes_due]:
-        if listing is None or "*" in memory.stopped:
-            break
-        try:
-            if step is _monthly:
-                _monthly(kind, profile, firsts[kind], symbols, cache, memory, today, log, kinds[kind], spend)
-            else:
-                _holes(kind, profile, firsts[kind], symbols, cache, memory, log, kinds[kind])
-        except Exception as exc:  # a listing or download failure between imports: next round
-            if sort(kind, exc) == "all":
-                memory.stopped["*"] = _refusal(exc)
-            for entry in kinds[kind].values():
-                entry.setdefault("retry", _refusal(exc))
-    if listing is not None and "*" not in memory.stopped and holes_due:
-        memory.holes_tried = _month(today)
+        step(profile, listing, scope, cache, memory, today, log, kinds, spend)
     try:
         listing = _listings(profile, scope)
     except Exception as exc:

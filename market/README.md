@@ -28,6 +28,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `gapfill.py` | a day's exchange-level aggTrades break filled from its raw trades archive (`day_fill`): the break's range, the fill rows, the coverage and quote identity checks |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
 | `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
+| `archives.py` | the archive cache `market follow` downloads into: each archive whose data the market holds and no later import reads is dropped (`evict`) |
 
 ## The market directory
 
