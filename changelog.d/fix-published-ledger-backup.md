@@ -1,0 +1,1 @@
+- Ledger: the ledger service's rounds sync the research ledger's local backup on a published ledger too, so `ledger review` no longer reports `BACKUP_BEHIND` between line closes on a ledger with a DoltHub copy, and a published ledger keeps a local restore copy at its head.
