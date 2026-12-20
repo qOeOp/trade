@@ -76,14 +76,12 @@ not a substitute for the disposition.
 - The market-import service imports without asking; the user authorized it. It keeps bars through
   the last closed day, and for its contracts the metrics daily and the aggTrades of each closed month
   (quotes are inferred from them at export), over the range `market_follow` last set. For what it
-  keeps, never offer a manual import. A `market_follow` task shows its state while it waits
-  (`task_status`) and its first round's status when done (`task_result`: `kinds` by contract, months
-  it `skipped` are archive gaps no import fills); no tool reads a later round or the range itself
-  yet, so report a gap by `market_coverage` and say the import's state is unread. Other contracts
+  keeps, never offer a manual import. `market_import_state` reads the range (`scope`) and its latest
+  round (`status`: `kinds` by contract, `caught_up`, `lagging` or stopped; months it `skipped` are
+  archive gaps no import fills). Other contracts
   and kinds, and months before its range, you add with `market_follow`: at once for what the line
-  already uses, a new contract or kind only with a chosen line's start. A call replaces the range and no tool reads it:
-  name every contract and kind `market_coverage` shows and only widen, never narrow what the user
-  authorized. Bars of a month the market holds take
+  already uses, a new contract or kind only with a chosen line's start. A call replaces the range: start from `market_import_state`'s `scope`
+  and only widen it, never narrow what the user authorized. Bars of a month the market holds take
   no added contract (`MONTH_EXISTS`), so name the contracts `market_coverage` holds.
 
 ## Inferred quotes and low activity

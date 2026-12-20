@@ -16,8 +16,8 @@
      nothing; without one, end the turn blocked.
   2. Once the ledger answers, continue only if it is the same ledger and `research_state` with `line` and `history` holds what
      you last read; otherwise say what changed once and stop.
-- **Import lagging:** wait the same way while `market_coverage` lacks months the import keeps and
-  a line needs, telling the user once the months left.
+- **Import lagging:** wait the same way while `market_import_state` shows the import `lagging` on
+  months a line needs, telling the user once the months left.
 - **Background work:** while subagents you started run in the background and nothing else can go
   on, end the turn to wait for their completion notice (with the host's `blocked` state or wait
   tool, if it has one). Never poll their status or output, and end a continuation that comes
