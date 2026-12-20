@@ -247,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
         except OSError as failed:  # a leftover it cannot read is no reason not to serve
             print(f"sweep of {tempfile.gettempdir()} stopped: {failed}", file=sys.stderr)
+        try:
+            print(f"removed {sweep.containers(Path(tempfile.gettempdir()))} containers of an earlier run",
+                  file=sys.stderr)
+        except (OSError, subprocess.SubprocessError) as failed:  # an engine not reachable yet is no reason either
+            print(f"removing containers of an earlier run stopped: {failed}", file=sys.stderr)
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())
