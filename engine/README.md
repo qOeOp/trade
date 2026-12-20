@@ -621,7 +621,7 @@ When the contract changes, the source must accept both constructors, and the ref
 checkout of the reference commit, whose `replay explore` passes that runner its own arguments. Inspect orders, fills, positions, fees, funding
 adjustments, account rows, returns and per-coin diagnostics, plus each run's audit. A clean exit is
 not parity. Brackets, OTO children and other order lists, whose native handling changed between
-Nautilus releases, are refused (`FORBIDDEN_ORDER_APIS` in `engine/load.py` and `engine/order_rules.py`), so no
+Nautilus releases, are refused (`FORBIDDEN_ORDER_APIS` in `engine/source_check.py` and `engine/order_rules.py`), so no
 run reaches them.
 
 ## History
