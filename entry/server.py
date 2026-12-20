@@ -70,7 +70,9 @@ INTERNAL_ERROR = -32603
 SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
-# services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one.
+# services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaces
+# the checkout's STALE_CHECKOUT one for one (§12.2): `registration.runner.require_current` guards exactly registration
+# add and the sealed `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
