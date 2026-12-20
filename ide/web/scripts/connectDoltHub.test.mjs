@@ -41,7 +41,7 @@ async function load(react, answer, asked) {
       namesRepository: (t) => t.includes("/"), stepLine: (s) => s },
     "ui/Field": { FormButton: function FormButton() { return null; }, TextField: function TextField() { return null; } },
     "ui/primitives": { External: () => null, PANEL: "", SCRIM: "" }, "ui/Typing": { Typing: function Typing() { return null; } },
-    "widgets/FirstRun": { CopyKey: function CopyKey() { return null; }, Failure: function Failure() { return null; } },
+    "state/ledgerPages": { showLedger() {} }, "widgets/FirstRun": { CopyKey: function CopyKey() { return null; }, Failure: function Failure() { return null; } },
     "radix-ui": { Dialog: { Root: "root", Portal: "portal", Overlay: "overlay", Content: "content", Title: "title", Description: "description" } } } });
 }
 

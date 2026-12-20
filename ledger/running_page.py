@@ -6,7 +6,10 @@ the IDE, which forwards `/api/setup/` to it, can ask the running ledger:
 
 - `GET /api/setup/`: `state` "done" (how the page tells it needs no first start), whether the ledger is kept on this
   computer only (`local`: no remote), the repository it publishes to, the public half of the DoltHub key once one is
-  made, and where a connection to DoltHub stands (`connect`).
+  made, where a connection to DoltHub stands (`connect`), and for a ledger kept here its backups (`backups`,
+  ledger.second_backup.status).
+- `POST /api/setup/backup` with `{"path": ...}`: name the second backup location of a ledger kept here
+  (ledger.second_backup.choose) and sync it once; the service's rounds keep it in step from then on.
 - `POST /api/setup/key`: make the DoltHub key when its directory is empty (never one holding someone's `dolt login`
   home) and answer as GET does, now with its public half. A ledger that publishes already needs none.
 - `POST /api/setup/connect` with `{"repository": ...}`: connect a ledger kept here to DoltHub. In the background, one
@@ -30,13 +33,14 @@ from pathlib import Path
 import subprocess
 import threading
 
-from ledger import db, first_run, publish, server
+from ledger import db, first_run, publish, second_backup, server
 from shared.errors import Refusal
 from shared.http import body_length, encode, send_json, trusted
 from shared.refusals import refuse
 
 KEY = first_run.PATH + "key"
 CONNECT = first_run.PATH + "connect"
+BACKUP = first_run.PATH + "backup"
 UNSEALED = ("SELECT COUNT(*) FROM paper_run WHERE paper_id NOT IN (SELECT paper_id FROM paper_seal)")
 
 
@@ -124,8 +128,9 @@ class Page:
     """What the running ledger's port answers and does; `ledger` and `paper` are the profiles' names."""
 
     def __init__(self, service_root: Path, credentials: Path | None, binary: str, running: Running,
-                 ledger: str, paper: str | None):
+                 ledger: str, paper: str | None, backup_root: Path | None = None, media: Path | None = None):
         self.service_root, self.credentials, self.binary = service_root, credentials, binary
+        self.backup_root, self.media = backup_root, media
         self.running, self.ledger, self.paper = running, ledger, paper
         self.changed = threading.Lock()
         self.public_key: str | None = None
@@ -143,10 +148,36 @@ class Page:
         except Exception as exc:  # the server is restarting, say
             remote, refusal = None, ({"code": exc.code, "message": exc.message} if isinstance(exc, Refusal)
                                      else {"code": "LEDGER_UNAVAILABLE", "message": f"{type(exc).__name__}: {exc}"[:300]})
+        local = remote is None and refusal is None
+        try:
+            backups = second_backup.status(self.profile(), self.service_root, self.media) if local else None
+        except Exception:  # noqa: BLE001 (the page shows the rest; the rounds log a backup's failure)
+            backups = None
         with self.changed:
-            return {"state": "done", "local": remote is None and refusal is None,
+            return {"state": "done", "local": local,
                     "repository": None if remote is None else remote.removeprefix(publish.HOST),
-                    "public_key": self.public_key, "connect": dict(self.connect), "refusal": refusal}
+                    "public_key": self.public_key, "connect": dict(self.connect), "refusal": refusal,
+                    "backups": backups}
+
+    def back_up(self, path: str) -> dict:
+        """Name `path` the second backup location of a ledger kept here and sync it once in the background."""
+        if self.remote() is not None:
+            raise refuse("REMOTE_MISMATCH", "this ledger publishes to DoltHub, its public copy")
+        if self.backup_root is None:
+            raise refuse("BACKUP_TARGET_UNSET", "this service names no backup root")
+        second_backup.choose(self.service_root, self.media, self.backup_root, path)
+        threading.Thread(target=self._sync_second, daemon=True).start()
+        return self.answer()
+
+    def _sync_second(self) -> None:
+        try:
+            profile = self.profile()
+            with db.read_as_of(profile) as conn:
+                head = db.head_commit(conn)
+            if second_backup.sync(profile, self.service_root, head):
+                first_run.log(f"synced the second backup to {head}")
+        except Exception as exc:  # the rounds try again
+            first_run.log(f"second backup failed: {type(exc).__name__}: {exc}")
 
     def key(self) -> dict:
         if self.credentials is None:
@@ -223,7 +254,7 @@ def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
                 self.reply(200, page.answer())
 
         def do_POST(self) -> None:
-            if not self.admitted((KEY, CONNECT)):
+            if not self.admitted((KEY, CONNECT, BACKUP)):
                 return
             try:
                 length = body_length(self)
@@ -233,15 +264,19 @@ def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError("the body is not an object")
-                repository = body.get("repository")
+                repository, path = body.get("repository"), body.get("path")
                 if self.path == CONNECT and not isinstance(repository, str):
                     raise ValueError("repository is not a string")
+                if self.path == BACKUP and not isinstance(path, str):
+                    raise ValueError("path is not a string")
             except ValueError as exc:
                 self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
                 return
             try:
                 if self.path == KEY:
                     self.reply(200, page.key())
+                elif self.path == BACKUP:
+                    self.reply(200, page.back_up(str(path)))
                 else:
                     self.reply(202, page.ask(str(repository)))
             except Refusal as exc:

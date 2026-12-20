@@ -28,7 +28,7 @@ SERVICE_PORT = 13330
 # The options of `ledger service` each action reads; any other given is refused, not ignored.
 SERVICE_OPTIONS = {"start": ("ledger",), "stop": ("ledger",), "status": ("ledger",), "check": ("ledger", "controllers"),
                    "run": ("service_root", "data_dir", "backup_root", "credentials", "research_origin", "port",
-                           "readers", "controllers", "researchers", "setup")}
+                           "readers", "controllers", "researchers", "setup", "backup_media")}
 
 
 def ledger_service(args):
@@ -45,7 +45,7 @@ def ledger_service(args):
             raise refuse("USAGE_ERROR", "ledger service run needs --service-root, --data-dir and --backup-root")
         return service.run(args.service_root, args.data_dir, args.backup_root, args.credentials, args.research_origin,
                            SERVICE_PORT if args.port is None else args.port, args.readers, args.setup, args.controllers,
-                           args.researchers)
+                           args.researchers, args.backup_media)
     profile = db.profile(args.ledger, holds=None)  # a profile of either content
     return {"start": control.start, "stop": control.stop, "status": control.status}[args.action](profile)
 
@@ -144,6 +144,8 @@ COMMANDS = [
                 "that service.json's accounts, as the Paper controller does"),
          option("--researchers", type=Path, help="run: a directory for the service.json of the service that "
                 "writes research (the research ledger's writer and reader only)"),
+         option("--backup-media", type=lambda text: Path(text) if text else None, help="run: the directory removable disks are mounted under, at the "
+                "path the host has it; a second backup location named on the IDE's page must be a directory under it"),
          option("--setup", metavar="HOST:PORT", help="run: how the IDE reaches this service's setup port, as "
                 "host:port: its first start while there is no service.json, then the running ledger's page (connecting "
                 "DoltHub later); needs --credentials"),

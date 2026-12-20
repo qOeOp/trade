@@ -85,6 +85,13 @@ the empty `$D/dolthub`, and once you have added it to your account and named an 
 with it (refused while a Paper run is not sealed or a command writes) and publishes the whole ledger. Only the page
 does this, and only you press it.
 
+Until then the IDE's status bar says **Your research exists only on this computer**, beside **Add a backup location**:
+a second copy of the whole ledger in a directory you name on another disk, synced at once and then every 5 minutes
+whenever the disk is there. The directory must exist under `TRADE_BACKUP_MEDIA`, the directory disks are mounted
+under (`/Volumes` on macOS), which `.env` names and compose shares with the ledger at the same path; the service never
+makes it, so an unplugged disk is never stood in for. While it is unplugged the first backup goes on and the status
+bar says when the second one last synced. Naming one, or connecting DoltHub, takes the line away.
+
 One repository holds the ledger: its `main` is always the ledger in use, and the local `main` is pushed as `main`.
 A ledger belongs to a version line, `v0.<minor>` before 1.0, `v<major>` from 1.0 (the line is raised exactly when the
 previous version's ledger can no longer be used; patch versions keep `main`), named by the tag `line/<line>` on its

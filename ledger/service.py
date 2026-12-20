@@ -52,7 +52,8 @@ change the ledger only commit locally, so these rounds (and `ledger publish`) ar
 lags the ledger by up to one round and a push. What is still behind shows on the IDE's page. In the same rounds it syncs
 the Paper database's backup when Paper's head moved (`ledger mirror` too): Paper's containers hold no administrator,
 and dolt_backup needs one. A ledger with no remote has no public copy, so the same rounds sync its own backup
-(`<backup-root>/research/backup`, the one `ledger export` writes) when its head moved.
+(`<backup-root>/research/backup`, the one `ledger export` writes) when its head moved, and the second location the
+user named on the IDE's page whenever it is reachable (ledger.second_backup).
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ import threading
 import pymysql
 
 from deploy.generation import order
-from ledger import admin, db, first_run, publish, running_page, server
+from ledger import admin, db, first_run, publish, running_page, second_backup, server
 from shared import paths, profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -493,21 +494,44 @@ def _back_up(name: str, synced: dict, holds: str) -> None:
         first_run.log(f"{name} backup failed: {type(exc).__name__}: {exc}")
 
 
+def _back_up_second() -> None:
+    """Sync the second backup location of a ledger kept here (ledger.second_backup) when it is reachable and behind.
+    It never raises, as _publish_if_behind."""
+    try:
+        profile = db.profiles().get(LEDGER)
+        if profile is None or profile.kind is None:
+            return
+        with db.connect(profile, "reader") as branch:
+            if publish.state(branch)["remote"] is not None:
+                return
+        with db.read_as_of(profile) as conn:
+            head = db.head_commit(conn)
+        if second_backup.sync(profile, Path(profile.service_root), head):
+            first_run.log(f"synced the second backup to {head}")
+    except Refusal as exc:
+        first_run.log(f"second backup refused: {exc}")
+    except Exception as exc:
+        first_run.log(f"second backup failed: {type(exc).__name__}: {exc}")
+
+
 def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
     """Every PUBLISH_RETRY seconds until `stop`: publish the ledger when origin is behind (`publishing`), or back it up
-    when it has no remote, then the Paper backup."""
+    when it has no remote, to its second location too, then the Paper backup."""
     synced: dict = {}
     while not stop.wait(PUBLISH_RETRY):
         if publishing:
             _publish_if_behind()
             _back_up(LEDGER, synced, "research")
+            _back_up_second()
         _back_up(PAPER, synced, "paper")
 
 
 def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path | None, origin: str | None,
         port: int = PORT, readers: Path | None = None, setup: str | None = None,
-        controllers: Path | None = None, researchers: Path | None = None) -> tuple[dict, int]:
-    """ledger service run: serve until the server exits; SIGTERM and SIGINT are passed to it."""
+        controllers: Path | None = None, researchers: Path | None = None,
+        backup_media: Path | None = None) -> tuple[dict, int]:
+    """ledger service run: serve until the server exits; SIGTERM and SIGINT are passed to it. `backup_media` is the
+    directory a second backup location must be under (ledger.second_backup)."""
     leave_on_signal()
     if setup is not None and server.service_config(Path(service_root).absolute()) is None:
         process = _first_start(service_root, data_dir, backup_root, credentials, origin, port, readers, setup,
@@ -523,7 +547,8 @@ def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path
         if setup is not None:
             running_page.serve(setup, running_page.Page(
                 Path(service_root).absolute(), None if credentials is None else Path(credentials), binary, running,
-                LEDGER, PAPER), LISTEN)
+                LEDGER, PAPER, Path(backup_root).absolute() / LEDGER,
+                None if backup_media is None else Path(backup_media)), LISTEN)
         return serve("run", running)
     except BaseException:
         if running.process is not None:

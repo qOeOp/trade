@@ -11,7 +11,7 @@ import { executionPlane, RESEARCH_ELSEWHERE } from "./lib/plane";
 import { researchLines } from "./state/researchLines";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
 import { firstRun } from "./state/firstRun";
-import { openLinkedLedgerPage } from "./state/ledgerPages";
+import { detectLedger, openLinkedLedgerPage } from "./state/ledgerPages";
 import { detectOverview } from "./state/market";
 import { detectStatus } from "./state/about";
 import { detectMarketImport } from "./state/marketImport";
@@ -103,7 +103,7 @@ function serveExecution(): void {
   paperRuns.subscribe(land);
 }
 
-if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); }
+if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); detectLedger(); }
 void detectPaperService();
 void detectMarketImport();
 detectStatus();

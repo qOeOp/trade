@@ -76,6 +76,14 @@ export type RunningLedger = {
   connect: Connect;
   /** Why the ledger could not be read just now (its server restarting, say). */
   refusal: SetupRefusal | null;
+  /** A ledger kept here: its backup beside it and the second location the user named; null once published. */
+  backups: Backups | null;
+};
+export type Backups = {
+  first: { path: string | null; synced_at: string | null };
+  second: { path: string; available: boolean; synced_at: string | null } | null;
+  /** The directory removable disks are mounted under, shared with the ledger; null when none is. */
+  media: string | null;
 };
 const isRunning = (value: unknown): value is RunningLedger => typeof (value as RunningLedger | null)?.connect === "object";
 
@@ -104,5 +112,7 @@ async function post(path: string, body: object): Promise<RunningLedger | SetupRe
 
 /** Makes the DoltHub key (only into an empty key directory) and answers with its public half. */
 export const makeKey = () => post("key", {});
+/** Names `path` the second backup location of the ledger kept here, synced at once and in the service's rounds. */
+export const addBackup = (path: string) => post("backup", { path });
 /** Connects the ledger kept here to `repository`: checked idle, restarted with the key, published. */
 export const connectDoltHub = (repository: string) => post("connect", { repository });
