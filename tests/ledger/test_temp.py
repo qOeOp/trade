@@ -22,8 +22,9 @@ from tests.helpers import refused
 
 class FailedStartTests(unittest.TestCase):
     def test_the_end_of_the_service_log_reaches_stderr_before_the_root_is_removed(self):
-        root = Path(tempfile.gettempdir()) / "ledger-failed-start-test"
-        self.addCleanup(shutil.rmtree, root, True)
+        parent = tempfile.TemporaryDirectory()
+        self.addCleanup(parent.cleanup)
+        root = Path(parent.name) / "ledger"
 
         def failed(name, kind, service_root):
             service_root.mkdir(parents=True)
