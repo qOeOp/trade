@@ -285,7 +285,7 @@ class Staging:
                                  missing=(option,))
                 target.mkdir()
                 self._count(0, option)
-                for entry in sorted(os.listdir(source)):
+                for entry in sorted(os.listdir(source)):  # listing it is also what _refresh does
                     self._copy_in(source, entry, target / entry, option, f"{shown}/{entry}", depth + 1)
                 return
             if not stat.S_ISREG(mode):
@@ -297,6 +297,8 @@ class Staging:
                     if copied > INPUT_BYTES:
                         raise refuse("USAGE_ERROR", f"{option} {shown} is over {INPUT_BYTES} bytes", missing=(option,))
                     writer.write(chunk)
+            if copied != os.fstat(source).st_size:  # written while it was read
+                raise refuse("INPUT_CHANGED", f"{option} {shown} changed while it was read", missing=(option,))
             self._count(copied, option)
         finally:
             os.close(source)
@@ -387,6 +389,14 @@ def _exists(parent: int, name: str) -> bool:
     return True
 
 
+def _refresh(directory: int) -> None:
+    """Have the file system look again at what `directory` holds. On Docker Desktop's file sharing (VirtioFS) the
+    service's container keeps a name, size and file it saw a moment ago for seconds after the Agent rewrote, renamed
+    or made it on the host, and a read then gives the new bytes cut at the old size, or the old file (#5831); listing
+    the directory brings in each entry as the host has it now."""
+    os.listdir(directory)
+
+
 @contextlib.contextmanager
 def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> Iterator[int | None]:
     """The directory `parts` below `root`, opened without following a link, made where missing with `create`; None
@@ -397,6 +407,7 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
                      missing=(option,))
     current = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        _refresh(current)
         for part in parts:
             if create and not _exists(current, part):
                 with contextlib.suppress(FileExistsError):
@@ -411,6 +422,7 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
                                             f"link is refused", missing=(option,)) from exc
             os.close(current)
             current = child
+            _refresh(current)
         yield current
     finally:
         os.close(current)
