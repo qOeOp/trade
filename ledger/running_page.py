@@ -42,13 +42,15 @@ UNSEALED = ("SELECT COUNT(*) FROM paper_run WHERE paper_id NOT IN (SELECT paper_
 
 class Running:
     """The server a running service waits on, which a connection to DoltHub restarts in place. `wait` returns only
-    when the server exits on its own (or a restart failed to start one), never at a restart's stop."""
+    when the server exits on its own (or a restart failed to start one), never at a restart's stop. A signal that
+    arrives during a restart reaches the server it starts."""
 
     def __init__(self, process: subprocess.Popen, relaunch: Callable[[], subprocess.Popen]):
         self.process: subprocess.Popen | None = process
         self.relaunch = relaunch
         self.changed = threading.Condition()
         self.restarting = False
+        self.signalled: int | None = None  # a signal passed on while restarting, for the server the restart starts
 
     def restart(self) -> None:
         with self.changed:
@@ -65,10 +67,14 @@ class Running:
             raise
         with self.changed:
             self.process, self.restarting = new, False
+            if self.signalled is not None:
+                new.send_signal(self.signalled)
             self.changed.notify_all()
 
     def send_signal(self, signum: int) -> None:
         with self.changed:
+            if self.restarting:
+                self.signalled = signum
             if self.process is not None:
                 self.process.send_signal(signum)
 

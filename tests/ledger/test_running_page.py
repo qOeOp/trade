@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import signal
 import threading
 from pathlib import Path
 import time
@@ -115,6 +116,27 @@ class ConnectTests(unittest.TestCase):
         self.running.process.terminate()
         waiting.join(60)
         self.assertEqual(len(codes), 1)
+
+    def test_a_signal_during_a_restart_reaches_the_server_it_starts(self):
+        """`docker compose stop` while a connection restarts the server still stops the service."""
+        relaunch = self.running.relaunch
+        started = threading.Event()
+
+        def slow():
+            self.running.send_signal(signal.SIGTERM)  # between the old server's stop and the new one's start
+            started.set()
+            return relaunch()
+
+        self.running.relaunch = slow
+        codes: list[int] = []
+        waiting = threading.Thread(target=lambda: codes.append(self.running.wait()))
+        waiting.start()
+        self.running.restart()
+        waiting.join(60)
+        self.assertTrue(started.is_set())
+        self.assertEqual(len(codes), 1, "the wait ended")
+        assert self.running.process is not None
+        self.assertIsNotNone(self.running.process.poll(), "the new server was stopped")
 
     def test_a_writing_session_or_an_unsealed_paper_run_refuses_and_changes_nothing(self):
         self.call("POST", running_page.KEY)
