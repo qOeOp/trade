@@ -15,10 +15,11 @@ the definition are the ones the image was built with, and `deploy.update`'s rule
   the Agent), and so is one of another version line, which ends the ledger in use and Paper's runs and needs the
   user's confirmation in the IDE (§4.4); the ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
 - Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
-- A first install starts every service but market-import (§4.3: it has no range yet and would restart failing), with
-  the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local, ledger/service.py LOCAL); an update moves those and
-  market-import when it exists, without waiting on market-import's health (a long first round, or Binance refusing
-  this host, keeps it starting for hours). A first install that failed after writing its release is resumed.
+- A first install starts every service, with the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local,
+  ledger/service.py LOCAL); market-import waits, healthy, until market_follow sets a range. Every move starts them all
+  and makes the host directories they mount, without waiting on market-import's health (a long first round, or
+  Binance refusing this host, keeps it starting for hours). A first install that failed after writing its release is
+  resumed.
 - The same release again only starts what stopped: nothing it runs changes, so nothing is checked for idleness.
 
 Each step is a line of JSON on stdout and the whole task's state in `$TRADE_DATA/deploy/setup/<task>.json`
@@ -46,12 +47,14 @@ KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE",
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
-FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # market-import waits for a range (§4.3)
+FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # waited on; market-import starts with them, unwaited
 MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
-# README.md here; mcp's workspace too (compose.yaml), which dockerd would otherwise make as root.
-DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote")
+# README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
+# dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
+DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
+               "market-scope", "mcp-tmp")
 WAIT_SECONDS = 1800
 
 
@@ -225,8 +228,6 @@ def first_env(env: Path, data: Path) -> None:
     named = read_env(env) if env.exists() else {}
     write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
                     **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL})})
-    for name in DIRECTORIES:
-        (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
@@ -327,20 +328,23 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         return how
     if how == "first":
         first_env(env, data)
+    for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
+        (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     target.mkdir(parents=True, exist_ok=True)
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, values)
     base = [*compose(env, target / "compose.yaml"), *PROFILE]
-    later = [MARKET_IMPORT] if MARKET_IMPORT in running else []
+    # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
+    # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
+    later = [MARKET_IMPORT]
     names = [*FIRST, *later]
     progress.step("pull", services=names)
     docker(*base, "pull", "--quiet", *names)
     progress.step("start", services=names)
     docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
-    if later:
-        docker(*base, "up", "-d", "--no-deps", *later)
+    docker(*base, "up", "-d", "--no-deps", *later)
     after, wanted = services(docker), hashes(docker, base)
     stale = [name for name in names if name not in wanted or after.get(name, {}).get("hash") != wanted[name]
              or after[name]["state"] != "running"]
