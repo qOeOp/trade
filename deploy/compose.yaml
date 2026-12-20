@@ -149,6 +149,10 @@ services:
       TMPDIR: ${TRADE_DATA}/mcp-tmp
       HOME: ${TRADE_DATA}/mcp-tmp
       DOCKER_HOST: tcp://docker-api-mcp:2375
+      # market lifecycle reads Binance's announcements through market-import (market/notices.py): it asks for them in
+      # notice-requests and reads market-import's copies from notices, read-only here.
+      TRADE_NOTICE_REQUESTS: ${TRADE_DATA}/notice-requests/requests.json
+      TRADE_NOTICE_CACHE: ${TRADE_DATA}/notices
     # A stop sends running replays SIGTERM and waits 50 s for them to seal their trials as interrupted (tasks.py).
     stop_grace_period: 60s
     configs:
@@ -163,6 +167,8 @@ services:
       - ${TRADE_DATA}/market-scope:${TRADE_DATA}/market-scope
       - trade-market-import:/run/trade/market-import:ro
       - ${TRADE_DATA}/mcp-tmp:${TRADE_DATA}/mcp-tmp
+      - ${TRADE_DATA}/notice-requests:${TRADE_DATA}/notice-requests
+      - ${TRADE_DATA}/notices:${TRADE_DATA}/notices:ro
     networks: [mcp, research, docker-api-mcp]
     depends_on:
       ledger:
@@ -185,7 +191,7 @@ services:
     # The range is the one mcp's market_follow tool last wrote to TRADE_DATA/market-scope (read-only here), else
     # TRADE_MARKET_ARGS in .env, split by the shell (deploy/README.md); with neither it waits, healthy, rather than
     # download a range nobody chose.
-    command: ["sh", "-c", "exec python -m cli.main market follow --market /run/trade/market-import.json --scope-file ${TRADE_DATA}/market-scope/scope.json $$TRADE_MARKET_ARGS"]
+    command: ["sh", "-c", "exec python -m cli.main market follow --market /run/trade/market-import.json --scope-file ${TRADE_DATA}/market-scope/scope.json --notice-requests ${TRADE_DATA}/notice-requests/requests.json --notice-cache ${TRADE_DATA}/notices $$TRADE_MARKET_ARGS"]
     environment:
       TRADE_MARKET_ARGS: ${TRADE_MARKET_ARGS:-}
     configs:
@@ -194,6 +200,9 @@ services:
     volumes:
       - ${TRADE_DATA}/market:${TRADE_DATA}/market
       - ${TRADE_DATA}/market-scope:${TRADE_DATA}/market-scope:ro
+      # mcp's requests for Binance announcements, and the copies fetched for it (market/notices.py serve)
+      - ${TRADE_DATA}/notice-requests:${TRADE_DATA}/notice-requests:ro
+      - ${TRADE_DATA}/notices:${TRADE_DATA}/notices
       # The archive cache (the archives a later import still reads; market.follow.evict drops the rest) and the status file, on a volume: a host
       # directory refuses the chmod of multiprocessing's forkserver socket (macOS bind mounts), and a new
       # volume mounted elsewhere belongs to root, which TRADE_UID cannot write.

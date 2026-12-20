@@ -54,7 +54,8 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"))
 WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
-          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
+          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"),
+          ("market", "lifecycle"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
 # else. A read-only tool takes none of them, so it changes no file either.
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
@@ -65,9 +66,9 @@ CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
 CALL_FILES = 10_000
 CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
-# Options no tool takes: the service reads its own ledger and market profiles, --lifecycle-bundle would name a file of
-# the service, not of the Agent's workspace, and --workers would let one call start any number of processes.
-WITHHELD = frozenset({"--ledger", "--market", "--lifecycle-bundle", "--workers"})
+# Options no tool takes: the service reads its own ledger and market profiles, and --workers would let one call start
+# any number of processes.
+WITHHELD = frozenset({"--ledger", "--market", "--workers"})
 # Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
 PROFILES = ("--ledger", "--market")
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd

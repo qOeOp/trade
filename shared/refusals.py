@@ -400,6 +400,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SOURCE_CONFLICT": ("Report the contract, price type and time named; the import stops rather than choose.",),
     "SOURCE_SHAPE": ("Rerun the import after the cache is refreshed; report the archive if it persists.",),
     "SOURCE_UNREACHABLE": ("Rerun the same import later; nothing was committed.",),
+    "NOTICE_PENDING": ("Run the same command again in a minute: market-import fetches the announcements named, "
+                       "3 s apart; nothing was written.",),
     "SOURCE_UNKNOWN_SYMBOL": ("Report the contract named; rerun the import once exchangeInfo and the endpoint "
                               "agree.",),
     "PRICE_TYPE_UNKNOWN": ("Stitch LAST or MARK series only.",),

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import threading
 
 from cli.common import (LEDGER, MARKET, MARKET_DAY, OP_ID, Option, _count, _new_temporary, command, option,
                         research_profile)
@@ -83,11 +84,16 @@ def _month_import(module: str, *between: str):
 def market_follow(args):
     """Keep the configured range of the market's bars and the named contracts' metrics and complete aggTrades
     imported, unattended; runs until stopped."""
-    from market import follow, scope as ranges
+    from market import follow, notices, scope as ranges
     if args.bars_from is None and args.scope_file is None:
         raise refuse("USAGE_ERROR", "market follow needs --bars-from or --scope-file", missing=("--bars-from",))
+    if (args.notice_requests is None) != (args.notice_cache is None):
+        raise refuse("USAGE_ERROR", "--notice-requests and --notice-cache go together", missing=("--notice-cache",))
     scope = None if args.bars_from is None else ranges.scope_of(
         args.bars_from, args.symbols, args.metrics_from, args.trades_from, args.bar_symbols, args.metrics_pool)
+    if args.notice_requests is not None:
+        threading.Thread(target=notices.serve, args=(Path(args.notice_requests), Path(args.notice_cache)),
+                         name="notices", daemon=True).start()
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
                          Path(args.status) if args.status else follow.default_status(),
                          scope_file=Path(args.scope_file) if args.scope_file else None, log=_market_log,
@@ -269,6 +275,10 @@ COMMANDS = [
          option("--scope-file", help="a file holding the range instead (the MCP service's market_follow tool writes "
                                      "it): once it exists it replaces the range options, and it is read again every "
                                      "30 s between rounds, a change starting a round; without --bars-from, wait for it"),
+         option("--notice-requests", help="a file of Binance announcement codes the MCP service, which has no "
+                "internet, asks for (market lifecycle there): each is fetched from the CMS API into --notice-cache, "
+                "3 s apart, beside the rounds"),
+         option("--notice-cache", help="where the requested announcements go (with --notice-requests)"),
          epilog="Imports through market import, import-metrics, import-klines and import-trades; adds no import rule. "
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "

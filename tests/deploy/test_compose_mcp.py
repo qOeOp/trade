@@ -74,6 +74,14 @@ class McpServiceTests(unittest.TestCase):
                          {"mcp": [False], "market-import": [True]})
         self.assertIn("--market-scope=/data/market-scope/scope.json", services["mcp"]["command"])
         self.assertIn("--scope-file /data/market-scope/scope.json", services["market-import"]["command"][-1])
+        for directory, writer in (("/data/notice-requests", "mcp"), ("/data/notices", "market-import")):
+            modes = {name: [volume.get("read_only", False) for volume in service.get("volumes", [])
+                            if volume.get("source") == directory] for name, service in services.items()}
+            self.assertEqual({name: found for name, found in modes.items() if found},
+                             {"mcp": [writer != "mcp"], "market-import": [writer != "market-import"]})
+        self.assertEqual(services["mcp"]["environment"]["TRADE_NOTICE_CACHE"], "/data/notices")
+        self.assertIn("--notice-requests /data/notice-requests/requests.json --notice-cache /data/notices",
+                      services["market-import"]["command"][-1])
         status = {volume["target"]: volume for volume in services["mcp"]["volumes"]}["/run/trade/market-import"]
         self.assertEqual((status["source"], status.get("read_only")), ("trade-market-import", True))
 

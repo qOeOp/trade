@@ -32,16 +32,21 @@ market day's bundle reads them all again.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import html
 import json
+import os
 import re
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
+from shared.errors import Refusal
+from shared.files import atomic_write
 from shared.refusals import refuse
 
 
@@ -85,13 +90,98 @@ def fetch_notice(code: str) -> bytes:
 
 
 def read_notices(codes: list[str]) -> dict[str, Notice]:
-    """{code: Notice} of each code, read one after another, PACE_S seconds apart; the first failure stops it."""
+    """{code: Notice} of each code, read one after another, PACE_S seconds apart; the first failure stops it. Where
+    CACHE names a directory (a service without internet: the MCP service), each is read from the CMS API response the
+    market-import service fetched there (serve), and those not fetched yet are NOTICE_PENDING, all of them named."""
+    cache = os.environ.get(CACHE)
+    if cache:
+        return _cached(Path(cache), codes)
     found: dict[str, Notice] = {}
     for index, code in enumerate(codes):
         if index:
             time.sleep(PACE_S)
         found[code] = parse_notice(code, fetch_notice(code))
     return found
+
+
+# A service without internet (the MCP service) asks the market-import service, which reaches Binance, for the
+# notices it needs: read_notices adds the codes it lacks to a request file (REQUESTS) and reads each CMS API response
+# market-import fetched into a cache (CACHE, serve), so the clocks still come only from the CMS API. The cache is
+# read-only where it is read: the requester cannot write a response. Both are the service's settings, never a caller's.
+CACHE = "TRADE_NOTICE_CACHE"
+REQUESTS = "TRADE_NOTICE_REQUESTS"
+REQUEST_POLL = 5
+
+
+def _fetched(cache: Path, code: str) -> Path:
+    return cache / f"binance-{code}.json"
+
+
+def _refused(cache: Path, code: str) -> Path:
+    return cache / f"binance-{code}.refused.json"
+
+
+def _requested(path: Path) -> list[str]:
+    try:
+        codes = json.loads(path.read_text(encoding="utf-8"))["codes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [code for code in codes if isinstance(code, str) and CODE.fullmatch(code)] if isinstance(codes, list) else []
+
+
+def _cached(cache: Path, codes: list[str]) -> dict[str, Notice]:
+    """read_notices from the cache: a code market-import refused since it was last requested is that refusal; the
+    codes not fetched yet are requested again (a refused one fetched anew) and NOTICE_PENDING, all of them named."""
+    found: dict[str, Notice] = {}
+    pending = []
+    for code in codes:
+        if not CODE.fullmatch(code):
+            raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
+                         missing=(code,))
+        try:
+            found[code] = parse_notice(code, _fetched(cache, code).read_bytes())
+        except FileNotFoundError:
+            pending.append(code)
+    if not pending:
+        return found
+    requests = Path(os.environ[REQUESTS])
+    asked = _requested(requests)
+    for code in pending:
+        refused = _refused(cache, code)
+        if code in asked and refused.is_file() and refused.stat().st_mtime >= requests.stat().st_mtime:
+            answer = json.loads(refused.read_text(encoding="utf-8"))
+            raise refuse(answer["code"], f"market-import could not fetch it: {answer['message']}", missing=(code,))
+    atomic_write(requests, json.dumps({"codes": sorted({*asked, *pending})}).encode("utf-8"))
+    raise refuse("NOTICE_PENDING", f"{len(pending)} announcements are not fetched yet: market-import fetches them, "
+                 f"{PACE_S} s apart", missing=tuple(pending))
+
+
+def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.sleep) -> None:
+    """market-import's side, until `stopped`: every REQUEST_POLL seconds, fetch each requested announcement that is
+    neither fetched nor refused since the request file last changed, PACE_S seconds apart, into `cache`: the CMS API
+    response once it parses as that announcement, else the refusal."""
+    while not stopped():
+        try:
+            written = requests.stat().st_mtime
+        except OSError:
+            written = None
+        for code in _requested(requests) if written is not None else ():
+            refused = _refused(cache, code)
+            if _fetched(cache, code).exists() or (refused.exists() and refused.stat().st_mtime >= written):
+                continue
+            try:
+                raw = fetch_notice(code)
+                parse_notice(code, raw)
+            except Refusal as exc:
+                answer = {"code": exc.code, "message": exc.message}
+                with contextlib.suppress(OSError):  # a full disk: asked again at the next poll
+                    atomic_write(refused, json.dumps(answer).encode("utf-8"))
+            else:
+                with contextlib.suppress(OSError):
+                    atomic_write(_fetched(cache, code), raw)
+                    refused.unlink(missing_ok=True)
+            sleep(PACE_S)
+        sleep(REQUEST_POLL)
 
 
 def parse_notice(code: str, raw: bytes) -> Notice:

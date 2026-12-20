@@ -119,10 +119,17 @@ class ArgvTests(unittest.TestCase):
     def required(tool: tools.Tool, *given: str) -> dict[str, str]:
         return {name: "x" for name in tool.schema["required"] if name not in given}
 
+    def test_a_lifecycle_bundle_is_a_ledger_bundle_name(self) -> None:
+        tool = registry()["market_coverage"]
+        self.assertEqual(tool.schema["properties"]["lifecycle_bundle"]["type"], "string")
+        self.assertIn("--lifecycle-bundle=lifecycle-2025-03-01", tools.argv(tool, {"lifecycle_bundle": "lifecycle-2025-03-01",
+                                                         **self.required(tool, "lifecycle_bundle")}))
+        self.assertIn("market_lifecycle", registry())
+
     def test_no_tool_takes_a_service_path(self) -> None:
         for name in ("replay_report", "market_coverage", "research_graph"):
             properties = registry()[name].schema["properties"]
-            for withheld in ("lifecycle_bundle", "workers", "market"):
+            for withheld in ("workers", "market"):
                 self.assertNotIn(withheld, properties, name)
             # `ledger` names only a temporary ledger of the service's own (ledgers.py), never a profile file.
             self.assertEqual(properties.get("ledger", temporary.ARGUMENT), temporary.ARGUMENT, name)
