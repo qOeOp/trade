@@ -1181,6 +1181,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
             "handle.write('1'); handle.flush(); print('held', flush=True); sys.stdin.read()"),
             str(folder / "segment-other")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.enterContext(holder)  # closes its pipes and waits for it
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
         record: list[int] = []
