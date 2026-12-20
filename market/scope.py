@@ -8,7 +8,7 @@ from datetime import date
 import json
 from pathlib import Path
 
-from market import store
+from market import importers
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -36,9 +36,9 @@ def scope_of(bars_from: date, symbols: list[str], metrics_from: date | None, tra
     elif metrics_from is None or trades_from is None:
         raise refuse("USAGE_ERROR", "--symbols needs --metrics-from and --trades-from",
                      missing=("--metrics-from", "--trades-from"))
-    store._scope(bar_symbols)
+    importers.scope_of(bar_symbols)
     if symbols:
-        store._scope(symbols)
+        importers.scope_of(symbols)
     return Scope(symbols=list(symbols), bars_from=bars_from, metrics_from=metrics_from, trades_from=trades_from,
                  bar_symbols=bar_symbols, metrics_pool=metrics_pool)
 

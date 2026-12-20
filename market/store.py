@@ -13,7 +13,7 @@ market-import names its contracts the same way (market.follow).
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -21,15 +21,14 @@ from pathlib import Path
 import shutil
 import tempfile
 import time
-from typing import Any, NoReturn
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, instrument, schema, series, sources, universe
+from market import files, importers, instrument, schema, series, sources, universe
 from market.sources import DAY, MINUTE
-from engine.config import SYMBOL
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -301,58 +300,6 @@ def funding(cache: Path, symbol: str, start: int, end: int, *, trading: bool) ->
 
 # The import (market.import_month)
 
-def _scope(symbols) -> list[str] | None:
-    if symbols is None:
-        return None
-    if (not isinstance(symbols, (list, tuple)) or not symbols or len(set(symbols)) != len(symbols)
-            or any(not isinstance(item, str) or not SYMBOL.fullmatch(item) for item in symbols)):
-        raise refuse("EMPTY_SYMBOLS",
-                     "the engineering symbol allowlist is empty, repeats a contract or names a malformed one",
-                     missing=("--symbols",))
-    return sorted(symbols)
-
-
-def month_bounds(month: date) -> tuple[int, int]:
-    """[start, end) of an import of `month`: the month through the last closed UTC day (MONTH_INVALID for
-    a malformed or future month)."""
-    if not isinstance(month, date) or isinstance(month, datetime) or month.day != 1:
-        raise refuse("MONTH_INVALID", f"{month!r} is not the first day of a month", missing=(str(month),))
-    start = clock.day_ms(month)
-    end = min(clock.day_ms(clock.next_month(month)), clock.day_ms(datetime.now(UTC).date()))
-    if start > end:
-        raise refuse("MONTH_INVALID", f"{month:%Y-%m} has not begun", missing=(f"{month:%Y-%m}",))
-    return start, end
-
-
-def closed_month(month: date) -> tuple[int, int]:
-    """[start, end) of a month an import takes only whole, once it has ended: its file is never written again, and
-    nothing says a shorter one is short (MONTH_INVALID)."""
-    start, end = month_bounds(month)
-    if end < clock.day_ms(clock.next_month(month)):
-        raise refuse("MONTH_INVALID", f"{month:%Y-%m} has not ended; this table is imported a whole month at a time",
-                     missing=(f"{month:%Y-%m}",))
-    return start, end
-
-
-def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: str | None = None) -> dict:
-    """The skeleton of the imports (bars, aggTrades, metrics, klines): the contracts named (`symbols`, None for
-    the default; EMPTY_SYMBOLS), the month's [start, end) (`bounds(month)`, refusing MONTH_INVALID), the market under
-    its import lock (MARKET_EMPTY with the message `empty` when it holds no bars), `run(market, scope, start, end)`
-    -> {per_symbol: {symbol: {rows, ...}}, ...} and one result: {month, per_symbol, the kind's own fields, rows (all
-    contracts), market_day, seconds}."""
-    started = time.monotonic()
-    scope = _scope(symbols)
-    start, end = bounds(month)
-    market = files.open_market(profile, "import")
-    with files.lock(market):
-        if empty is not None and market.empty:
-            raise refuse("MARKET_EMPTY", empty)
-        found = run(market, scope, start, end)
-        market_day = files.latest_market_day(market)
-    return {"month": f"{month:%Y-%m}", **found, "rows": sum(item["rows"] for item in found["per_symbol"].values()),
-            "market_day": market_day, "seconds": round(time.monotonic() - started, 1)}
-
-
 def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4, symbols: list[str] | None = None,
                  log=print) -> dict:
     """market.import_month: one UTC month (the current month through the last closed day), after the latest stored
@@ -364,7 +311,7 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
             return _import(market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-    return import_contracts(profile, month, symbols, month_bounds, run)
+    return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
 
 
 def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache: Path, workers: int,
@@ -745,50 +692,3 @@ def _fill_universe(market: files.Market, month: date, earliest: date, latest: da
         filled[at] = _universe(market, at, month, items)[1]
         at = clock.next_month(at)
     return filled
-
-
-# One file per contract and month (complete aggTrades)
-
-def worker_market(job: dict) -> files.Market:
-    """The market a worker process writes one contract's file into: the calling process holds the import lock."""
-    return files.Market(Path(job["root"]), "import", locked=True)
-
-
-def contract_files(market: files.Market, jobs: list[dict], write, workers: int, log) -> dict[str, dict]:
-    """{symbol: result} of each job's file written by `write(job)` -> {written, result} (and `first`, files placed
-    before it), in a process pool when there are several, and placed in job order. A refused contract leaves the other contracts' files; the refusal raised is
-    the first contract's, naming the contracts placed."""
-    done: dict[str, dict] = {}
-    failed: tuple[str, BaseException] | None = None
-    pool = ProcessPoolExecutor(min(workers, len(jobs))) if workers > 1 and len(jobs) > 1 else None
-    try:
-        futures = [pool.submit(write, job) for job in jobs] if pool is not None else None
-        for index, job in enumerate(jobs):
-            try:
-                found = futures[index].result() if futures is not None else write(job)
-                files.place(market, [*found.get("first", ()), found["written"]])
-            except Exception as exc:  # the other contracts go on; raised below
-                failed = failed or (job["symbol"], exc)
-                continue
-            done[job["symbol"]] = found["result"]
-            log(f"{job['symbol']}: {found['written'].relative}")
-    finally:
-        if pool is not None:
-            pool.shutdown(wait=True, cancel_futures=True)  # no worker writes past the lock
-    if failed is not None:
-        symbol, error = failed
-        reraise_naming(error, symbol, list(done))
-    return done
-
-
-def reraise_naming(error: BaseException, symbol: str, placed: list[str]) -> NoReturn:
-    """Raise the error of `symbol`, a refusal naming the contracts whose files the import placed before it."""
-    if placed and isinstance(error, Refusal):
-        raise refuse(error.code, f"{symbol}: {error.message}; written meanwhile: {', '.join(placed)}",
-                     missing=error.missing) from error
-    raise error
-
-
-def earlier_file(market: files.Market, table: str, symbol: str, start_ms: int) -> bool:
-    """Whether the market holds a file of `table` for `symbol` starting before `start_ms`."""
-    return any(entry.start_ms < start_ms for entry in files.entries(market, table, [symbol]))

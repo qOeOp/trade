@@ -23,7 +23,7 @@ import zlib
 
 import pyarrow as pa
 
-from market import files, schema, sources, store
+from market import files, importers, schema, sources, store
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -78,7 +78,7 @@ def rows(path: Path, symbol: str, day: str) -> tuple[list[tuple], dict]:
                         tzinfo=UTC).timestamp() * 1000)
                     if item["symbol"] != symbol:
                         raise ValueError(f"a row names {item['symbol']!r}")
-                    if moment % STEP or not low <= moment < low + store.DAY:
+                    if moment % STEP or not low <= moment < low + sources.DAY:
                         raise ValueError(f"create_time {item['create_time']} is off the five-minute grid of its day")
                     if not item["sum_open_interest"]:
                         raise ValueError(f"create_time {item['create_time']} has no open interest")
@@ -106,17 +106,17 @@ def held_days(market: files.Market, symbol: str, month: date | None = None) -> s
     for entry in files.entries(market, "metrics", [symbol], low, high):
         for batch in files.file_batches(files.file_bytes(market, entry), schema.METRICS):
             stamps = batch.column("create_time").to_numpy(zero_copy_only=False)
-            found.update(date(1970, 1, 1) + timedelta(days=int(day)) for day in set((stamps // store.DAY).tolist()))
+            found.update(date(1970, 1, 1) + timedelta(days=int(day)) for day in set((stamps // sources.DAY).tolist()))
     return found
 
 
 def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | None = None, log=print,
                  first: date | None = None) -> dict:
     """market.import_metrics: add each contract's days of `month` (from `first`) not yet held, through the last closed
-    UTC day, one file per contract (default: the month's universe members; store.import_contracts). A refused
+    UTC day, one file per contract (default: the month's universe members; importers.import_contracts). A refused
     contract leaves the earlier contracts' files in place; its refusal names them."""
     def bounds(month: date) -> tuple[int, int]:
-        start, end = store.month_bounds(month)
+        start, end = importers.month_bounds(month)
         if start >= end:
             raise refuse("MONTH_INVALID", f"{month:%Y-%m} has no closed UTC day yet", missing=(f"{month:%Y-%m}",))
         return start if first is None else max(start, clock.day_ms(first)), end
@@ -133,16 +133,16 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str] | N
             try:
                 per_symbol[symbol] = _import(market, month, start, end, cache, symbol, log)
             except Refusal as exc:
-                store.reraise_naming(exc, symbol, list(per_symbol))
+                importers.reraise_naming(exc, symbol, list(per_symbol))
         return {"per_symbol": per_symbol}
-    return store.import_contracts(profile, month, symbols, bounds, run, "the market holds no bars yet")
+    return importers.import_contracts(profile, month, symbols, bounds, run, "the market holds no bars yet")
 
 
 def _import(market: files.Market, month: date, start: int, end: int, cache: Path, symbol: str, log) -> dict:
     """One contract's published days in [start, end) the file does not hold, added to the stored rows."""
     label = f"{month:%Y-%m}"
     held = held_days(market, symbol, month)
-    days = [day for at in range(start, end, store.DAY) if (day := clock.ms_day(at)) not in held]
+    days = [day for at in range(start, end, sources.DAY) if (day := clock.ms_day(at)) not in held]
     if not days:
         raise refuse("MONTH_EXISTS",
                      f"the market already holds every closed day of {label} metrics of {symbol}", missing=(label,))

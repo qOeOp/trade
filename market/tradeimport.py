@@ -11,24 +11,24 @@ from datetime import date
 from pathlib import Path
 import time
 
-from market import aggtrades, files, gapfill, store
+from market import aggtrades, files, gapfill, importers
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:
-    """One ended month of each contract in `symbols`, each its own file (store.import_contracts). The contracts are
+    """One ended month of each contract in `symbols`, each its own file (importers.import_contracts). The contracts are
     written at once, each in its own worker process (parsing a day's CSV is the work), while this process holds the
     import lock and places their files in contract order. A contract's refusal leaves the other contracts' files in
     place; the refusal raised is that of the first refused contract, and its message names the others written."""
     def run(market: files.Market, scope: list[str], start: int, end: int) -> dict:
         jobs = [{"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start, "end": end,
                  "held": bool(files.entries(market, "agg_trade", [symbol], start, end)),
-                 "earlier": store.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
-        return {"codec": aggtrades.CODEC, "per_symbol": store.contract_files(market, jobs, trade_month, len(jobs), log)}
+                 "earlier": importers.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
+        return {"codec": aggtrades.CODEC, "per_symbol": importers.contract_files(market, jobs, trade_month, len(jobs), log)}
     # an empty, repeated or malformed list is EMPTY_SYMBOLS
-    return store.import_contracts(profile, month, symbols or [], store.closed_month, run,
+    return importers.import_contracts(profile, month, symbols or [], importers.closed_month, run,
                                   "the market holds no bars yet")
 
 
@@ -64,7 +64,7 @@ def trade_month(job: dict) -> dict:
     if job["held"]:  # this contract only: the others of the call go on
         raise refuse("MONTH_EXISTS", f"the market already holds {clock.ms_day(start):%Y-%m} aggTrades of {symbol}",
                      missing=(f"{clock.ms_day(start):%Y-%m}",))
-    market, month = store.worker_market(job), clock.ms_day(start)
+    market, month = importers.worker_market(job), clock.ms_day(start)
     total = 0
 
     def write(found):

@@ -14,7 +14,7 @@ import numpy as np
 import pyarrow.compute as pc
 
 from cli import main
-from market import coverage, files, metrics, sources, store
+from market import coverage, files, metrics, sources
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, zipped
 from tests.helpers import refused
@@ -37,7 +37,7 @@ def day_text(day: date, symbol="BTCUSDT", skip=()) -> str:
     low = day_ms(day)
     # The archive's rows are not in time order.
     return HEADER + "".join(line(at, oi=f"{1000 + (at - low) // metrics.STEP}.5", symbol=symbol)
-                            for at in reversed(range(low, low + store.DAY, metrics.STEP)) if at not in skip)
+                            for at in reversed(range(low, low + sources.DAY, metrics.STEP)) if at not in skip)
 
 
 def put(exchange: Exchange, day: date, text: str, symbol="BTCUSDT") -> None:
@@ -81,7 +81,7 @@ class ParseTests(unittest.TestCase):
         cases = {
             "two rows differ": HEADER + line(START) + line(START, oi="1"),
             "off the grid": HEADER + line(START + 60_000),
-            "another day": HEADER + line(START + store.DAY),
+            "another day": HEADER + line(START + sources.DAY),
             "another contract": HEADER + line(START, symbol="ETHUSDT"),
             "no open interest": HEADER + line(START, oi=""),
             "a negative ratio": HEADER + line(START, ratios=("-1", "1", "1")),
@@ -105,14 +105,14 @@ class ImportTests(unittest.TestCase):
     def market(self):
         profile = directory(self.addCleanup)
         # The eve and first day of the month: data_tests checks a member traded on its eve.
-        times = START - store.DAY + np.arange(2880, dtype=np.int64) * 60_000
+        times = START - sources.DAY + np.arange(2880, dtype=np.int64) * 60_000
         price = np.full(2880, 100 * 10**8, dtype=np.int64)
         columns = {"ts_open": times, **{name: price for name in ("open", "high", "low", "close")},
                    "volume": np.full(2880, 10000, dtype=np.int64)}
         seed(profile, month="2025-01", through="2025-02-01",
              terms=[("BTCUSDT", {"price_increment": "0.01", "size_increment": "0.001"})],
              bars={("BTCUSDT", "LAST"): columns, ("BTCUSDT", "MARK"): {**columns, "volume": np.zeros(2880, np.int64)}},
-             funding={"BTCUSDT": [(START - store.DAY + 8 * 3_600_000 * i, Decimal("0.0001")) for i in range(6)]},
+             funding={"BTCUSDT": [(START - sources.DAY + 8 * 3_600_000 * i, Decimal("0.0001")) for i in range(6)]},
              members=[(JAN, "BTCUSDT")])
         return profile
 
@@ -145,12 +145,12 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(read(profile, "metrics", market_day=JAN.isoformat()).num_rows, 287)  # the first day alone
         market = files.open_market(profile, "reader")
         facts = coverage.metrics_facts(market, date(2025, 1, 31).isoformat(), "BTCUSDT", START,
-                                       day_ms(date(2025, 2, 1)) + store.DAY)
+                                       day_ms(date(2025, 2, 1)) + sources.DAY)
         part, = facts["months"]
         self.assertEqual((part["rows"], part["missing_rows"], part["empty"]["count_long_short_ratio"]),
                          (31 * 288 - 1, 1, 0))
         self.assertEqual((facts["first_ms"], facts["uncovered_intervals_ms"]),
-                         (START, [[day_ms(date(2025, 2, 1)), day_ms(date(2025, 2, 1)) + store.DAY]]))
+                         (START, [[day_ms(date(2025, 2, 1)), day_ms(date(2025, 2, 1)) + sources.DAY]]))
         with serving(self.exchange(days)):
             caught = refused(metrics.import_month, profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
         self.assertEqual(caught.code, "MONTH_EXISTS")
@@ -162,7 +162,7 @@ class ImportTests(unittest.TestCase):
         profile = self.market()
         with serving(self.exchange([JAN])):
             metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
-        low, high = START * 10**6, (START + store.DAY) * 10**6
+        low, high = START * 10**6, (START + sources.DAY) * 10**6
         found = export.export_catalogs(profile, None, ["BTCUSDT"], low, high, fresh=True, root=self.cache, workers=1,
                                        include_metrics=True)
         receipt = found["receipts"]["BTCUSDT"]
@@ -184,7 +184,7 @@ class ImportTests(unittest.TestCase):
                                                  Decimal("2.5"), Decimal("0.7501"), low + 5 * 60 * 10**9,
                                                  low + 10 * 60 * 10**9))
         self.assertEqual(run.months_missing(row, "Metrics", low, high), [])
-        noon = low + store.DAY * 10**6 // 2
+        noon = low + sources.DAY * 10**6 // 2
         later = export.export_catalogs(profile, None, ["BTCUSDT"], noon, high, fresh=True, root=self.cache, workers=1,
                                        include_metrics=True)
         path, = (Path(later["root"]) / "BTCUSDT" / "data" / "metrics").rglob("*.parquet")
