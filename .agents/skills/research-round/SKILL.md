@@ -79,8 +79,9 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   grows with the history. Nautilus is compiled: `__doc__` and `inspect.getsource` give nothing; its
   signatures are in the `.pyi` stubs of the `nautilus_trader` package, which `source_search`
   searches and `source_read` reads as the service's own image holds them, the image new
-  registrations pair with; a line registered on an older image keeps it: while the served image is not the line's,
-  Api is `unresolved` and the review `failed`; write the defect report.
+  registrations pair with; a line registered on an older image keeps it: then read its stubs in that image with
+  `replay_source` (`image` the line's full `image_ref` from `ledger_sql`, `path` under
+  `nautilus_trader/`; a task).
 - **Causal:** inputs precede submission.
 - **Activity:** the precheck filled orders on every order path the change adds or alters; while one
   never ran, activity is `unresolved` and the review `failed`.
