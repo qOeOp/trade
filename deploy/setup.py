@@ -51,7 +51,7 @@ MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
 # README.md here; mcp's workspace too (compose.yaml), which dockerd would otherwise make as root.
-DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace")
+DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote")
 WAIT_SECONDS = 1800
 
 
@@ -269,35 +269,24 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                                            f"{release['version']}, did not finish; prepare from a session of "
                                            f"{stopped['version']} or later")
     # An update of this very release that stopped after it wrote the env file (its checks had passed then), say on a
-    # ledger that did not start on its definition: it goes on from there rather than check a ledger it stopped.
+    # ledger that did not start on its definition: it goes on from there rather than check a ledger it stopped. A
+    # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
+    # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
     if how == "update":
         idle(docker, running)
     if how == "update" and not resumed_update:
         assert before is not None  # an update has an installed release
-        if stopped is not None and not check:
-            # An earlier release's update stopped partway: its checks were its own, not this release's. The env file
-            # goes back to the installed images, so the ledger is read as installed before this release's checks.
-            progress.step("unfinished", version=stopped["version"], restored=before["version"])
-            write_env(env, {key: before[key] for key in KEYS[3:]})
-        state = running.get(LEDGER_SERVICE, {}).get("state")
-        if not check and (state not in (None, "running") or (stopped is not None and state is not None)):
-            # Stopped, or perhaps on the unfinished release's images: start it on the installed definition as it is
-            # (compose leaves one already there alone), so its line can be read.
-            progress.step("start", services=[LEDGER_SERVICE], definition=before["version"])
-            docker(*compose(env, data / "deploy" / before["revision"] / "compose.yaml"), *PROFILE,
+        named = stopped or before
+        if running.get(LEDGER_SERVICE, {}).get("state") != "running" and not check:
+            progress.step("start", services=[LEDGER_SERVICE], definition=named["version"])
+            docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml"), *PROFILE,
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
             if running.get(LEDGER_SERVICE, {}).get("state") != "running":
-                if stopped is not None:
-                    # Hand the env file back to the unfinished update, so its own session resumes it as before and
-                    # every session says the same thing: the ledger does not start, on either.
-                    write_env(env, {key: stopped[key] for key in KEYS[3:]})
-                raise Refused("LEDGER_STOPPED", f"the ledger does not start on the installed version "
-                                                f"{before['version']}"
-                                                f"{f' nor on {stopped['version']}, whose update did not finish' if stopped else ''}"
-                                                f", so its line cannot be compared with {release['version']}'s; its "
-                                                "log says why; prepare again once it can start")
+                raise Refused("LEDGER_STOPPED", f"the ledger does not start on version {named['version']}'s "
+                                                f"definition, so its line cannot be compared with "
+                                                f"{release['version']}'s; its log says why; prepare again once it can")
         if not check:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
             try:
@@ -312,10 +301,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     ledger = running.get(LEDGER_SERVICE, {}).get("state")
     progress.step("plan", action=how, installed=None if before is None else before["version"],
                   version=release["version"], **({"resumed": True} if resumed_update else {}),
-                  **({"ledger": f"{ledger}: started on the installed version first"}
-                     if check and how == "update" and ledger not in (None, "running") else {}),
-                  **({"unfinished": f"{stopped['version']}: the env file goes back to the installed images first"}
-                     if check and stopped is not None and not resumed_update else {}))
+                  **({"ledger": f"{ledger or 'missing'}: started first, as the env file names it"}
+                     if check and how == "update" and not resumed_update and ledger != "running" else {}))
     if check:
         return how
     if how == "first":

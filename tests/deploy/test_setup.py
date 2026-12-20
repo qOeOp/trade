@@ -306,7 +306,7 @@ class SetupTests(unittest.TestCase):
     def test_a_later_release_goes_on_from_an_earlier_update_that_did_not_finish(self):
         """N to N+1 failed after writing the env file and the N+1 ledger keeps restarting; N+2 is out. Its session
         must move forward, not refuse LEDGER_STOPPED for a ledger only that update stopped, and still run its own
-        checks of the ledger, on the installed release's images."""
+        checks of the ledger, where it stands: nothing moves back to N first."""
         self.prepare()
         self.docker.hash = "h2"
         middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
@@ -323,7 +323,7 @@ class SetupTests(unittest.TestCase):
                 (running["ledger"]["state"], read_env(self.env)["TRADE_SERVICE_IMAGE"])) or ({}, "same")
             code, state = self.prepare(latest, task="t3")
         self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(seen, [("running", release()["TRADE_SERVICE_IMAGE"])], "its own checks, on the installed")
+        self.assertEqual(seen, [("running", middle["TRADE_SERVICE_IMAGE"])], "its own checks, the ledger as it stands")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
         self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], latest["TRADE_SERVICE_IMAGE"])
 
@@ -340,9 +340,9 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(state["code"], "LEDGER_UNCHECKED")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
-    def test_when_the_ledger_starts_on_neither_the_unfinished_update_still_resumes_from_its_session(self):
-        """N to N+1 failed after writing the env file; N+2 puts it back to N and N's ledger does not start (say on what
-        N+1's left). N+2 hands the env file back, so N+1's session resumes, and no refusals point at each other."""
+    def test_a_ledger_that_does_not_start_after_an_unfinished_update_is_said_alike_and_nothing_moves_back(self):
+        """N to N+1 failed after writing the env file and the ledger does not start on N+1's definition: N+2 says so
+        and leaves the env file to N+1, N refuses to move it back, and once the ledger starts N+2 goes on."""
         self.prepare()
         self.docker.hash = "h2"
         middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
@@ -355,16 +355,25 @@ class SetupTests(unittest.TestCase):
             engine = self.docker
             self.docker = Dead(self.env)
             self.docker.containers, self.docker.hash = engine.containers, "h2"
+            self.docker.containers["ledger"]["state"] = "exited"
             _, state = self.prepare(latest, task="t3")
             self.assertEqual(state["code"], "LEDGER_STOPPED")
             self.assertIn("0.8.6", state["message"])
             self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], middle["TRADE_SERVICE_IMAGE"])
             self.assertEqual(self.prepare(task="t4")[1]["code"], "UPDATE_UNFINISHED")
             self.docker = engine
-            self.docker.containers["ledger"]["state"] = "running"
-            code, state = self.prepare(middle, task="t5")
+            code, state = self.prepare(latest, task="t5")
         self.assertEqual((code, state["message"]), (0, "update"))
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+
+    def test_a_missing_ledger_container_is_started_as_the_env_file_names_it(self):
+        self.prepare()
+        del self.docker.containers["ledger"]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            code, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        self.assertEqual(self.ups()[1][-1], "ledger")
 
     def test_a_first_install_that_did_not_finish_is_moved_on_from_only_forward_and_within_its_line(self):
         self.docker.health = "unhealthy"
