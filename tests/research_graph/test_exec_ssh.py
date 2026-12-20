@@ -342,7 +342,7 @@ class EndToEndTests(Sockets):
         self.addCleanup(run.stop)
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
             self.server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                                                      remote=self.remote))
+                                                      serve.Options(remote=self.remote)))
 
     def token(self):
         page = ask(self, self.server, "GET", "/").read().decode()
@@ -370,7 +370,7 @@ class EndToEndTests(Sockets):
 
     def test_no_registration_answers_unconfigured(self):
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"})))
+            server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options()))
         result = ask(self, server, "GET", "/api/exec/remote/paper/runs")
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (503, "EXEC_REMOTE_UNCONFIGURED"))
         self.assertEqual(self.sent, [])

@@ -40,7 +40,7 @@ class LiveProxyTests(unittest.TestCase):
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
             self.server = started(self, serve.handler(
                 serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                live_socket=path, live_router="ide-router"))
+                serve.Options(live_socket=path, live_router="ide-router")))
         self.router_address = "127.0.0.1"
         lookup = patch.object(live_proxy.socket, "getaddrinfo", side_effect=self.resolve)
         lookup.start()
