@@ -78,7 +78,7 @@ class StoppedBeforeStrategyTests(unittest.TestCase):
                  (capture(outcome="interrupted"), None, False), (None, None, False)]
         for found, failures, expected in cases:
             with self.subTest(capture=found, failures=failures):
-                self.assertIs(status.stopped_before_strategy(found, failures), expected)
+                self.assertIs(testing.stopped_before_strategy(found, failures), expected)
 
 
 class UnresolvedMarketTests(unittest.TestCase):
@@ -207,7 +207,7 @@ class TrialCountTests(unittest.TestCase):
         world.seal_run(other)
         again = world.open_precheck(data, effective_config=base, purpose="explore")
         with db.connect(world.profile, "reader") as conn:
-            found = status.counted_trials(conn)
+            found = testing.counted_trials(conn)
         counted = {row["trial_id"] for row in found["counted"]}
         self.assertEqual((first in counted, other in counted, found["reproductions"]), (True, True, [again]))
 
@@ -232,7 +232,7 @@ class MultipleTestingTests(unittest.TestCase):
                  (trial("2025-10-01", "2026-10-01", ("ETHUSDT", "BTCUSDT")), True, "a basket holding the contract")]
         for item, expected, note in cases:
             with self.subTest(note):
-                self.assertEqual(status.overlapping_trials([item], {"BTCUSDT"}, *self.WINDOW) == [item], expected)
+                self.assertEqual(testing.overlapping_trials([item], {"BTCUSDT"}, *self.WINDOW) == [item], expected)
 
     def test_the_mean_squared_correlation_and_effective_trials_match_a_hand_computed_matrix(self):
         # On days 1-4, corr(x, y) = 4/5, corr(x, z) = 3/5 and corr(y, z) = 0; over four days r² - (1 - r²)/2 is

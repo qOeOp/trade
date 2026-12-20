@@ -27,7 +27,7 @@ from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
 from replay import entry, history, seams as replay_seams
-from report import closing_rule, graph, history as report_history, measures, runs, single, status
+from report import closing_rule, graph, history as report_history, measures, runs, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -1261,7 +1261,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
         days = report_history.market_days(world.market)
         checker, records = report_history.availability.check_identity(), precheck.review_records(world.conn)
-        whole = report_history.line_history(world.conn, world.line["line"], status.counted_trials(world.conn)["counted"],
+        whole = report_history.line_history(world.conn, world.line["line"], testing.counted_trials(world.conn)["counted"],
                                             checker, records, days)
         self.assertEqual(len(whole["rows"]), 2)
         holdouts = {row["source_sha256"]: next(cell["trial_id"] for cell in row["cells"] if cell["kind"] == "holdout")

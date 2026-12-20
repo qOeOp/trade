@@ -15,7 +15,7 @@ from ledger import db, execution, judgments, lines, problems, strategies
 from shared.refusals import refuse
 from registration import precheck
 from replay import entry
-from report import graph, seams, status
+from report import graph, seams, testing
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, market as line_market, pinned
 from tests.registration.world import RUNNER_ARGV, capture, config, source
 from tests.replay.world import ReplayWorld, registered_grid
@@ -150,7 +150,7 @@ class UnchangedTests(unittest.TestCase):
 
     def test_counts_refuse_what_a_graph_with_them_refuses(self):
         refusal = refuse("LEDGER_CORRUPT", "a capture fails its hash")
-        with patch.object(status, "counted_trials", side_effect=refusal):
+        with patch.object(testing, "counted_trials", side_effect=refusal):
             for read in (lambda: graph.research_graph(self.world.profile, self.line, workers=1),
                          lambda: graph.line_counts(self.world.profile, self.line)):
                 caught = refused(read)

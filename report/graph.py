@@ -19,7 +19,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import availability, precheck, register
 from report import candidates as report_candidates
-from report import comparison, measures, seams, status
+from report import comparison, measures, seams, status, testing
 
 FORMAT = "research-graph@4"
 # How a capture ends without a run: the trial stays retryable and carries no evidence (ledger.execution).
@@ -229,7 +229,7 @@ def line_counts(profile, line: str, at: str | None = None) -> dict:
     They cover the whole ledger's trials on the line's contracts, so they move with trials the rest of its graph never
     reads, and this reads them on their own."""
     with db.read_as_of(db.profile(profile), at) as conn:
-        return {"trial_counts": status.trial_counts(conn, line, status.counted_trials(conn)["counted"]),
+        return {"trial_counts": testing.trial_counts(conn, line, testing.counted_trials(conn)["counted"]),
                 "ledger_commit": db.head_commit(conn)}
 
 
@@ -432,7 +432,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         text_of = {r["source_sha256"]: bytes(r["source"]).decode() for r in conn.dicts(
             f"SELECT source_sha256, source FROM candidate WHERE source_sha256 IN ({', '.join(['%s'] * len(wanted))})",
             tuple(wanted))} if wanted else {}
-        trial_counts = status.trial_counts(conn, line, status.counted_trials(conn)["counted"]) if counts else None
+        trial_counts = testing.trial_counts(conn, line, testing.counted_trials(conn)["counted"]) if counts else None
         # the gates the next registration would meet (register.require_line_records: LINE_ENDED first) only;
         # `research state` also gives MARKET_DAY_UNRESOLVED
         try:
