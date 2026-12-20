@@ -28,14 +28,18 @@ var (
 	ofNetwork   = regexp.MustCompile(`^/networks/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
 	// The containers paper names: its runs' runner and egress and a comparison's stages (paper/runs.py,
 	// paper/compare.py), and the image probes (runtime/image.py). None of these can be read as an ID.
-	ownedName   = regexp.MustCompile(`^(trade-paper|runtime)-[a-zA-Z0-9_.-]+$`)
-	anID        = regexp.MustCompile(`^[0-9a-f]{1,64}$`)             // a container's ID or a prefix of one
-	liveName    = regexp.MustCompile(`^trade-live-[a-zA-Z0-9_.-]+$`) // inspected and measured, never acted on
-	egress      = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*-egress$`)
-	paperNet    = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*$`)
-	nonRoot     = regexp.MustCompile(`^[1-9][0-9]*:[0-9]+$`)
-	pullableTag = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
-	tmpSize     = regexp.MustCompile(`^size=[1-9][0-9]*[kmg]?$`)
+	ownedName = regexp.MustCompile(`^(trade-paper|runtime)-[a-zA-Z0-9_.-]+$`)
+	// The containers the MCP service names (--research): a research replay's stages (replay/entry.py container_name)
+	// and the image probes. runtime/image.py names every probe runtime-*, so each instance can stop the other's
+	// probes too; a create still gets only its own instance's rules.
+	researchName = regexp.MustCompile(`^(replay|runtime)-[a-zA-Z0-9_.-]+$`)
+	anID         = regexp.MustCompile(`^[0-9a-f]{1,64}$`)             // a container's ID or a prefix of one
+	liveName     = regexp.MustCompile(`^trade-live-[a-zA-Z0-9_.-]+$`) // inspected and measured, never acted on
+	egress       = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*-egress$`)
+	paperNet     = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*$`)
+	nonRoot      = regexp.MustCompile(`^[1-9][0-9]*:[0-9]+$`)
+	pullableTag  = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
+	tmpSize      = regexp.MustCompile(`^size=[1-9][0-9]*[kmg]?$`)
 	// What the docker client sets on a container or a network; any other field with a value is refused.
 	containerFields = fields("Image", "Cmd", "Entrypoint", "Env", "User", "Labels", "StopTimeout", "AttachStdout",
 		"AttachStderr", "HostConfig")
@@ -66,9 +70,13 @@ type rules struct {
 	image      *regexp.Regexp
 	user       string
 	roots      []string
+	// The MCP service's own instance: replays and image probes only, with no network (a replay stage's is none),
+	// no paper container, and the engine's memory and any container's use, which its replays size their width by.
+	research bool
+	names    *regexp.Regexp // the container names its caller acts on: ownedName, or researchName
 }
 
-func newRules(repository, user string, roots []string) (rules, error) {
+func newRules(repository, user string, roots []string, research bool) (rules, error) {
 	if repository == "" || len(roots) == 0 {
 		return rules{}, errors.New("--image and at least one --mount-root are required")
 	}
@@ -81,7 +89,11 @@ func newRules(repository, user string, roots []string) (rules, error) {
 		}
 	}
 	image := regexp.MustCompile("^" + regexp.QuoteMeta(repository) + "@sha256:[0-9a-f]{64}$")
-	return rules{repository, image, user, roots}, nil
+	names := ownedName
+	if research {
+		names = researchName
+	}
+	return rules{repository, image, user, roots, research, names}, nil
 }
 
 // admit decides one request. A create that passes leaves in r.Body what was checked, not what arrived.
@@ -91,11 +103,20 @@ func (p *proxy) admit(r *http.Request) error {
 		return err
 	}
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if p.rules.research && (route == "/networks" || strings.HasPrefix(route, "/networks/")) {
+		return errors.New("a research replay uses no network")
+	}
 	if read && readable.MatchString(route) {
 		return nil
 	}
+	if read && p.rules.research && route == "/info" {
+		return nil // the engine's memory (mcp_service/tasks.py, replay/history.py engine_memory)
+	}
 	if found := ofContainer.FindStringSubmatch(route); found != nil && containerCalls[r.Method][found[3]] {
-		if read && (found[3] == "json" || found[3] == "stats") && liveName.MatchString(found[1]) {
+		if read && p.rules.research && found[3] == "stats" {
+			return nil // what each running container holds: `docker stats` of them all (replay/history.py engine_memory)
+		}
+		if read && !p.rules.research && (found[3] == "json" || found[3] == "stats") && liveName.MatchString(found[1]) {
 			return nil // paper's memory accounting reads the Live runners beside it (paper/runs.py memory_state)
 		}
 		return p.owned(found[1], found[3] == "start")
@@ -111,7 +132,7 @@ func (p *proxy) admit(r *http.Request) error {
 		case "/images/create":
 			return p.rules.pull(r)
 		case "/containers/create":
-			if err := named(r.URL.Query()); err != nil {
+			if err := p.rules.named(r.URL.Query()); err != nil {
 				return err
 			}
 			return checked(r, p.rules.container)
@@ -121,7 +142,7 @@ func (p *proxy) admit(r *http.Request) error {
 			return checked(r, connect)
 		}
 	}
-	return errors.New("this call is not one the paper daemon makes")
+	return errors.New("this call is not one its caller makes")
 }
 
 // What paper does to one container, by method and the path's last segment ("" for the container itself).
@@ -261,7 +282,7 @@ func (c rules) container(value object) (object, error) {
 	if limit, ok := host["Memory"].(json.Number); !ok || strings.HasPrefix(limit.String(), "-") || empty(limit) {
 		return nil, errors.New("there is no memory limit")
 	}
-	if mode, _ := host["NetworkMode"].(string); mode != "none" && !paperNet.MatchString(mode) {
+	if mode, _ := host["NetworkMode"].(string); mode != "none" && (c.research || !paperNet.MatchString(mode)) {
 		return nil, fmt.Errorf("network %q is neither none nor a paper run's", mode)
 	}
 	// Without a swap limit equal to the memory limit, the engine lets the container swap as much again.
@@ -330,14 +351,14 @@ func tmp(value any) bool {
 
 // named allows a create only under a name the proxy lets paper act on later: any other would take a name paper or
 // Live uses.
-func named(query url.Values) error {
+func (c rules) named(query url.Values) error {
 	for key, values := range query {
 		if key != "name" && key != "platform" || len(values) != 1 {
 			return fmt.Errorf("create option %q is set", key)
 		}
 	}
-	if name := query.Get("name"); !ownedName.MatchString(name) {
-		return fmt.Errorf("container name %q is not one paper names", name)
+	if name := query.Get("name"); !c.names.MatchString(name) {
+		return fmt.Errorf("container name %q is not one its caller names", name)
 	}
 	return nil
 }
