@@ -6,13 +6,12 @@
 #
 # It makes the trade-exec account (no password, no sudo, not in the docker group, a home it cannot write), the
 # trade-exec-api group that may connect to the execution interface's socket, /var/lib/trade-exec/run (root, which the
-# Web runs as with DAC_OVERRIDE; group trade-exec-api, set-group-ID so the socket takes the group), the root-owned
+# compose service exec runs as; group trade-exec-api, set-group-ID so the socket takes the group), the root-owned
 # /etc/trade-exec/authorized_keys, the forced command /opt/trade-exec/exec-gateway, root's /var/lib/trade-exec/passphrase
 # and the owner's commands exec-passphrase and live-key under /opt/trade-exec, then checks and reloads sshd.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-env_file=/etc/trade/remote.env
 grep -qx 'Include /etc/ssh/sshd_config.d/\*.conf' /etc/ssh/sshd_config \
   || { echo "install-exec: /etc/ssh/sshd_config must Include /etc/ssh/sshd_config.d/*.conf" >&2; exit 1; }
 
@@ -62,7 +61,6 @@ done
 sshd -T -C user=root,host=workstation,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | grep -q '^forcecommand /opt/trade-exec/' \
   && { echo "install-exec: the trade-exec Match block applies to other users too" >&2; exit 1; }
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
-grep -q '^TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run$' "$env_file" \
-  || echo "install-exec: set TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run in $env_file; the next release binds the socket"
+echo "install-exec: start the compose service exec once (README.md, Execution over SSH); the release moves it after"
 echo "install-exec: add the workstation's key to /etc/trade-exec/authorized_keys as the line" \
      "python3 -m deploy.exec_register printed"

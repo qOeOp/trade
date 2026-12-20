@@ -153,8 +153,12 @@ class WebHost:
             raise RuntimeError("protected identity changed")
         self.readings.append(("warm", name, paper))
 
-    def health(self, name, routed=False, paper=True):
+    def health(self, name, paper=True):
         self.readings.append(("health", name, paper))
+
+    def exec_health(self, live=True):
+        """The committed release through the execution interface: the Web the route names."""
+        self.readings.append(("exec", self.disk, live))
 
     def switch(self, name):
         self.calls.append(("route", name))

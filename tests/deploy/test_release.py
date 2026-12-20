@@ -1,15 +1,18 @@
 """Deployment control tests use temporary files and stand-ins, never an active ledger or engine."""
 
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -166,11 +169,11 @@ class JointReleaseTests(unittest.TestCase):
         self.assertFalse(self.controller.running[PAPER + A])
         self.assertEqual([call for call in self.controller.calls if call[0] == "switch"], [("switch", PAPER + B, None)])
         self.assertIn(("warm", WEB + B, False), self.host.readings, "the candidate Web does not read Paper N-1")
-        self.assertEqual(self.host.readings[-1], ("health", WEB + B, True), "it reads Paper N once routed")
+        self.assertEqual(self.host.readings[-1], ("exec", WEB + B, True), "it reads Paper N once committed")
 
     def test_a_committed_release_whose_routed_read_fails_stays_and_says_so(self):
         errors = io.StringIO()
-        with patch.object(self.host, "health", side_effect=RuntimeError("Paper unreachable")), \
+        with patch.object(self.host, "exec_health", side_effect=RuntimeError("Paper unreachable")), \
                 redirect_stderr(errors):
             self.release.apply(TARGET)
         self.settled(B)
@@ -984,32 +987,40 @@ class SelectionTests(unittest.TestCase):
                 host.stop(name)
         host.docker.assert_not_called()
 
-    def test_the_web_binds_the_execution_socket_only_where_the_host_installed_it(self):
-        """Execution over SSH (deploy/remote/README.md): TRADE_EXEC_SOCKET_DIR mounts the directory install-exec.sh
-        made and binds the execution interface there; without it the Web has no such socket."""
+    def test_the_release_reads_its_health_through_the_execution_interface_and_names_one_not_running(self):
+        """E1 (docs/plans/remote-execution-removal-20261220.zh.md): the Web neither binds nor mounts the execution
+        socket; the release reads Paper and Live through the compose service exec, as the trade-exec account does,
+        and one that is not running is a named reader failure, never a read of the Web."""
         env, base = Path("/etc/trade/remote.env"), "TRADE_DOMAIN=x.test\nTRADE_DATA=/data\n"
         compose = lambda stdout: Mock(return_value=Mock(returncode=0, stdout=stdout, stderr=""))
-        self.assertIsNone(Config.installed(env, compose(base)).exec_socket_dir)
-        installed = Config.installed(env, compose(base + "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\n"))
-        self.assertEqual(installed.exec_socket_dir, Path("/var/lib/trade-exec/run"))
-        with self.assertRaisesRegex(RuntimeError, "TRADE_EXEC_SOCKET_DIR"):
-            Config.installed(env, compose(base + "TRADE_EXEC_SOCKET_DIR=relative\n"))
-        # Execution only (live/configuration.py) only beside the socket the workstation reaches it through.
-        self.assertFalse(installed.live_execution_only)
-        executing = base + "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\nTRADE_LIVE_EXECUTION_ONLY=1\n"
-        self.assertTrue(Config.installed(env, compose(executing)).live_execution_only)
-        for wrong in ("TRADE_LIVE_EXECUTION_ONLY=1\n", "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\nTRADE_LIVE_EXECUTION_ONLY=yes\n"):
-            with self.subTest(env=wrong), self.assertRaisesRegex(RuntimeError, "TRADE_LIVE_EXECUTION_ONLY"):
-                Config.installed(env, compose(base + wrong))
-        for config, expected in ((Config(), False), (installed, True)):
-            host = DockerHost(config)
-            host.docker, host.discard_failed = Mock(return_value=""), Mock()
-            host.create(WEB + B, TARGET["image"])
-            create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-            self.assertEqual("--exec-socket=/run/trade-exec/api.sock" in create, expected)
-            self.assertEqual("type=bind,src=/var/lib/trade-exec/run,dst=/run/trade-exec" in create, expected)
-            if expected:
-                self.assertGreater(create.index("--exec-socket=/run/trade-exec/api.sock"), create.index(TARGET["image"]))
+        self.assertFalse(Config.installed(env, compose(base)).live_execution_only)
+        self.assertTrue(Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=1\n")).live_execution_only)
+        with self.assertRaisesRegex(RuntimeError, "TRADE_LIVE_EXECUTION_ONLY"):
+            Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=yes\n"))
+        host = DockerHost(Config())
+        host.docker, host.discard_failed = Mock(return_value=""), Mock()
+        host.create(WEB + B, TARGET["image"])
+        create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
+        self.assertFalse([arg for arg in create if "trade-exec" in arg])
+        host.follower = Mock(return_value={"image": TARGET["service"]})
+        host.docker = Mock(side_effect=lambda *args, timeout=None: json.dumps(
+            {"status": 200, "ok": True} if args[-3] in ("/api/paper/health", "/api/live") else {"status": 503}))
+        host.exec_health()
+        self.assertEqual([call.args[:2] + call.args[-3:] for call in host.docker.call_args_list],
+                         [("exec", release_host.EXEC, "/api/paper/health", "exec", release_host.EXEC_SOCKET),
+                          ("exec", release_host.EXEC, "/api/live", "exec", release_host.EXEC_SOCKET)])
+        host.docker.reset_mock()
+        host.exec_health(live=False)
+        self.assertEqual(len(host.docker.call_args_list), 1, "no Live listing under the account lock")
+        host.docker = Mock(return_value=json.dumps({"status": 503}))
+        with self.assertRaises(RuntimeError) as raised:
+            host.exec_health()
+        self.assertEqual(failure_summary(raised.exception), "execution interface unhealthy at /api/paper/health: HTTP 503")
+        host.follower, host.docker = Mock(return_value=None), Mock()
+        with self.assertRaises(RuntimeError) as raised:
+            host.exec_health()
+        self.assertEqual(failure_summary(raised.exception), "execution interface unhealthy at /api/paper/health: not running")
+        host.docker.assert_not_called()
 
     def test_web_reads_market_imports_status_file_as_the_workstations_ide_does(self):
         """#4248: deploy/compose.yaml gives the ide market-import's volume and --market-import; a remote Web had
@@ -1031,9 +1042,9 @@ class SelectionTests(unittest.TestCase):
         host = DockerHost(Config())
         answers = {"/api/lines": {"status": 200, "lines": 0}}
         host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
-        host.health(WEB + B, routed=True, paper=False)
+        host.health(WEB + B, paper=False)
         asked = [call.args[1] for call in host.probe.call_args_list]
-        self.assertEqual(asked, ["/api/lines", "/api/live"], "only the line list and Live to probe on the release host")
+        self.assertEqual(asked, ["/api/lines"], "only the line list to probe on the release host's Web")
         self.assertFalse(any("/api/view" in path for path in asked))
         for refused in ({"status": 409}, {"status": 200, "lines": None}):
             answers["/api/lines"] = refused
@@ -1127,12 +1138,15 @@ class FollowHost(WebHost):
         self.stamp = moment(AFTER)  # the creation time of what recreate makes
         self.live_locked = False  # whether the release holds the Live account lock
         self.readers = []
+        self.exec_absent = False  # whether the execution interface Paper is read through is not running
 
     def created(self, name):
         assert name == WEB + A
         return moment(WEB_CREATED)
 
     def follower(self, name):
+        if name == release_host.EXEC:  # running, and on no definition the tests compare
+            return None if self.exec_absent else running(TARGET["service"], BEFORE, "exec")
         return self.services.get(name)
 
     def definition(self, service, sha):
@@ -1161,16 +1175,18 @@ class FollowHost(WebHost):
             raise ReleaseRefusal("compose service did not start on its image: " + service,
                                              f"{service} did not start on its image")
 
-    def probe(self, name, path, routed=False):
-        assert (name, path, routed) == (WEB + A, "/api/paper/runs", True)
+    def exec_probe(self, path):
+        assert path == "/api/paper/runs"
+        if self.exec_absent:
+            raise ReaderFailure("execution interface", path, "not running")
         return json.loads(json.dumps(self.runs))
 
-    def health(self, name, routed=False, live=True, paper=True):
-        # The Web's /api/live lists under the Live account lock (live/state.py reading): while the release holds it
+    def exec_health(self, live=True):
+        # The Live listing reads under the Live account lock (live/state.py reading): while the release holds it
         # (RecordingLive.barrier) that read waits until the probe times out, as on the host (doctor 20261117-02).
-        if routed and live and self.live_locked:
-            raise ReaderFailure("routed Web", "/api/live", "TimeoutError")
-        self.readers.append((name, routed, live))
+        if live and self.live_locked:
+            raise ReaderFailure("execution interface", "/api/live", "TimeoutError")
+        self.readers.append(live)
 
 
 class RecordingLive(IdleLive):
@@ -1240,6 +1256,18 @@ class FollowTests(unittest.TestCase):
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
+
+    def test_without_the_execution_interface_nothing_moves_and_paper_is_never_paused(self):
+        """E1: Paper's listing is read through the compose service exec; until the owner starts it the services wait,
+        without freezing Paper's writes for a read that cannot answer, and say why."""
+        self.host.exec_absent = True
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.release.follow(WEB + A)
+        self.assertEqual(self.host.recreated, [])
+        self.assertEqual(self.controller.live, paper_route(PAPER + A), "never paused")
+        self.assertIn("unreadable through the execution interface: execution interface /api/paper/runs: not running",
+                      out.getvalue())
 
     def test_a_follow_that_moves_nothing_hands_its_reads_to_the_settled_and_drift_checks(self):
         # #4270: Follow.run, settled and drift each read all seven services and two of them the compose definition.
@@ -1407,7 +1435,7 @@ class FollowTests(unittest.TestCase):
         with patch("deploy.services.until_ready", side_effect=lambda check, *args, **kwargs: check()):
             self.release.follow(WEB + A)
         self.assertEqual([image for _, image, _ in self.host.recreated], [TARGET["service"]] * 2, "nothing undone")
-        self.assertEqual(self.host.readers, [(WEB + A, True, False)])
+        self.assertEqual(self.host.readers, [False])
 
     def test_unreadable_readers_after_the_move_put_the_services_back(self):
         self.controller.controller_health = Mock(side_effect=RuntimeError("Paper controller cannot read its database"))
@@ -1547,13 +1575,34 @@ class ReaderDiagnosisTests(unittest.TestCase):
 
     SECRET = "fake-paper-token-in-a-body"
 
-    def run_probe(self, script, argv, urlopen):
+    def run_probe(self, script, argv, urlopen=None):
         out = io.StringIO()
         with patch("urllib.request.urlopen", urlopen), patch.object(sys, "argv", ["-c", *argv]), \
                 redirect_stdout(out):
             exec(script, {})
         self.assertNotIn(self.SECRET, out.getvalue())
         return json.loads(out.getvalue())
+
+    def exec_socket(self, status: int, body: bytes) -> str:
+        """A Unix socket answering every GET with `status` and `body`, as the execution interface does."""
+        directory = Path(tempfile.mkdtemp(dir="/tmp"))  # a socket path must stay short
+        self.addCleanup(shutil.rmtree, directory, True)
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = socketserver.ThreadingUnixStreamServer(str(directory / "api.sock"), Answer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return str(directory / "api.sock")
 
     def test_probes_give_the_status_or_error_class_of_a_reader_that_did_not_answer_200(self):
         def refused(request, timeout):
@@ -1562,11 +1611,13 @@ class ReaderDiagnosisTests(unittest.TestCase):
         def hung(request, timeout):
             raise TimeoutError(self.SECRET)
 
-        for script, argv in ((PROBE, ["/api/paper/health", "trade.example.com", "ide-router"]),
-                             (CONTROLLER_PROBE, ["/api/paper/runs"])):
-            with self.subTest(argv=argv):
-                self.assertEqual(self.run_probe(script, argv, refused), {"status": 502})
-                self.assertEqual(self.run_probe(script, argv, hung), {"status": None, "error": "TimeoutError"})
+        self.assertEqual(self.run_probe(CONTROLLER_PROBE, ["/api/paper/runs"], refused), {"status": 502})
+        self.assertEqual(self.run_probe(CONTROLLER_PROBE, ["/api/paper/runs"], hung),
+                         {"status": None, "error": "TimeoutError"})
+        socket_path = self.exec_socket(502, self.SECRET.encode())
+        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", "exec", socket_path]), {"status": 502})
+        self.assertEqual(self.run_probe(PROBE, ["/api/paper/health", "exec", socket_path + ".gone"]),
+                         {"status": None, "error": "FileNotFoundError"})
 
     def test_the_runs_probe_passes_unprotected_position_ids_a_scheduled_start_and_a_seals_end_only(self):
         seal = {"stop_reason": "PAPER_CACHE_UNAVAILABLE", "stopped_ns": 5, "reasons": ["STOPPED:PAPER_CACHE_UNAVAILABLE"],
@@ -1576,26 +1627,20 @@ class ReaderDiagnosisTests(unittest.TestCase):
                              "readings": {"last_bar_ns": None, "input_start_ns": 7}},
                             {"paper_id": 4, "candidate": None, "state": "sealed", "seal": seal}], "starting": []}
 
-        class Reply(io.BytesIO):
-            status = 200
-
-        def answered(request, timeout):
-            return Reply(json.dumps(listing).encode())
-
-        found = self.run_probe(PROBE, ["/api/paper/runs", "trade.example.com", "ide-router"], answered)
+        found = self.run_probe(PROBE, ["/api/paper/runs", "exec", self.exec_socket(200, json.dumps(listing).encode())])
         self.assertEqual([run["unprotected"] for run in found["runs"]], [["P-1"], []])
         self.assertEqual([[run["last"], run["start"]] for run in found["runs"]], [[None, 7], [None, None]])
         self.assertEqual([[run[key] for key in ("stop_reason", "stopped_ns", "reasons")] for run in found["runs"]],
                          [[None, None, None], ["PAPER_CACHE_UNAVAILABLE", 5, ["STOPPED:PAPER_CACHE_UNAVAILABLE"]]])
         self.assertNotIn("daily_returns", found["runs"][1])
 
-    def test_a_routed_web_health_failure_names_the_reader_path_and_status(self):
+    def test_a_web_health_failure_names_the_reader_path_and_status(self):
         host = DockerHost(Config())
         host.probe = Mock(side_effect=lambda name, path, routed=False:
                           {"status": 503} if path == "/api/lines" else {"status": 200, "ok": True})
         with self.assertRaises(RuntimeError) as raised:
-            host.health(WEB + A, routed=True)
-        self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/lines: HTTP 503")
+            host.health(WEB + A)
+        self.assertEqual(failure_summary(raised.exception), "Web unhealthy at /api/lines: HTTP 503")
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):
         controller = PaperHost(Config(state=Path(tempfile.mkdtemp())))

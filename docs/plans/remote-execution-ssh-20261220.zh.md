@@ -42,7 +42,7 @@
 |---|---|---|---|
 | 本地传输（`ide/research_graph/exec_remote.py`） | 本地 IDE 容器 | IDE 镜像 | 起 `ssh`，固定主机密钥、只用指定私钥、`BatchMode`，把一个请求写进 stdin，读回一个应答 |
 | 网关（`deploy/remote/exec-gateway`） | 远程主机，sshd 的强制命令 | 主机管理账户，按第 7 节 | 只认一种帧格式；只连 `/var/lib/trade-exec/run/api.sock`（`/run` 开机即清空，所以不放那里）；不解析业务，不读任何文件；上限放宽到 32 MiB，按路由的上限由执行接口管 |
-| 执行接口（`ide/research_graph/exec_listener.py`） | 远程 Web 容器里多开的一个 Unix 套接字，随版本发布 | 发布控制（`--exec-socket`） | 路径白名单：`/api/live/*` 转 Live 控制套接字，`/api/paper/*` 转 `paper-router:8767`；其余一律 404。远程 Web 今天已经能连到这两处；撤掉 Web 时（PR E）这个容器只剩这个套接字 |
+| 执行接口（`ide/research_graph/exec_listener.py`） | 服务镜像里的独立进程（compose 服务 `exec`，E1 起），随版本移动 | 发布控制 | 路径白名单：`/api/live/*` 转 Live 控制套接字，`/api/paper/*` 转 `paper-router:8767`；其余一律 404。远程 Web 今天已经能连到这两处；撤掉 Web 时（PR E）这个容器只剩这个套接字 |
 
 网关只用 Python 标准库，一个文件，装好以后很少变；业务白名单放在随版本发布的执行接口里。这样主机配置改动只有第 7 节那一次，以后的版本只换容器。
 

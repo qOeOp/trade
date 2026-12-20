@@ -22,6 +22,8 @@ MARKET_IMPORT = "trade-ide-market-import-1"
 ROUTER = "trade-ide-ide-router-1"
 PAPER_ROUTER = "trade-ide-paper-router-1"
 DOCKER_API = "trade-ide-docker-api-1"
+EXEC = "trade-ide-exec-1"  # the execution interface for the trade-exec SSH account (remote/compose.yaml `exec`)
+EXEC_SOCKET = "/run/trade-exec/api.sock"  # its socket, in its container
 OAUTH2, EDGE = "trade-ide-oauth2-1", "trade-ide-edge-1"
 DOCKER_API_NETWORK = "trade-ide_docker-api"
 BACKEND = "trade-ide_default"
@@ -188,7 +190,7 @@ INSTALLED = (("remote/trade-release-tick", Path("/opt/trade-release/trade-releas
 DEFINITION = (*COMPOSE, "remote/Caddyfile", "remote/oauth2-proxy.cfg", *(name for name, _ in INSTALLED))
 # The compose services of the service image: each one, its container, and whether its health check says the image
 # works (market-import's says whether the data lags, so it is only seen running).
-FOLLOWERS = (("ledger", LEDGER, True), ("market-import", MARKET_IMPORT, False))
+FOLLOWERS = (("ledger", LEDGER, True), ("market-import", MARKET_IMPORT, False), ("exec", EXEC, False))
 # Every long-lived compose service of the host the release keeps on the routed version's definition
 # (deploy/services.py), its container, and whether compose waits for its health check.
 SERVICES = (*FOLLOWERS, ("docker-api", DOCKER_API, False), ("ide-router", ROUTER, False),
@@ -219,8 +221,6 @@ def deployment_env(path: Path, run=subprocess.run) -> dict[str, str]:
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-# Where install-exec.sh makes the execution interface's socket directory, which the gateway names.
-EXEC_SOCKET_DIR = Path("/var/lib/trade-exec/run")
 
 
 @dataclass(frozen=True)
@@ -230,9 +230,6 @@ class Config:
     domain: str = "trade.example.com"
     paper_memory: str = ""  # TRADE_PAPER_MEMORY for the Paper controllers it creates; empty: paper/runs.py's default
     research_origin: str = ""  # TRADE_RESEARCH_ORIGIN: the DoltHub repository each generation's is named after
-    # TRADE_EXEC_SOCKET_DIR: where the Web binds the execution interface's socket for the trade-exec SSH account
-    # (install-exec.sh makes it); None: no execution over SSH (deploy/remote/README.md, Execution over SSH)
-    exec_socket_dir: Path | None = None
     # TRADE_LIVE_EXECUTION_ONLY=1: its Live controls read no research ledger or market directory; the workstation
     # sends each run's material over SSH, and a first start names the host's passphrase (live/configuration.py)
     live_execution_only: bool = False
@@ -248,32 +245,36 @@ class Config:
         memory = values.get("TRADE_PAPER_MEMORY", "")
         if memory and not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", memory):  # what paper/runs.py mib() accepts
             raise RuntimeError(f"{path} must leave TRADE_PAPER_MEMORY empty or set it to a size such as 3584m or 4g")
-        exec_dir = values.get("TRADE_EXEC_SOCKET_DIR", "")
-        if exec_dir not in ("", str(EXEC_SOCKET_DIR)):  # mounted writable: only the directory install-exec.sh made
-            raise RuntimeError(f"{path} must leave TRADE_EXEC_SOCKET_DIR empty or set it to {EXEC_SOCKET_DIR}")
         execution_only = values.get("TRADE_LIVE_EXECUTION_ONLY", "")
-        if execution_only not in ("", "1") or execution_only and not exec_dir:
-            raise RuntimeError(f"{path} must leave TRADE_LIVE_EXECUTION_ONLY empty or set it to 1 beside "
-                               "TRADE_EXEC_SOCKET_DIR")
+        if execution_only not in ("", "1"):
+            raise RuntimeError(f"{path} must leave TRADE_LIVE_EXECUTION_ONLY empty or set it to 1")
         return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
-                   exec_socket_dir=Path(exec_dir) if exec_dir else None, live_execution_only=execution_only == "1")
+                   live_execution_only=execution_only == "1")
 
 
 # Only selected public response facts cross the probe boundary. Never print a nonce, cookie or key. A reader that
-# does not answer 200 gives its HTTP status, or the class of the error that stopped the read, never its body.
-PROBE = """import json,sys,urllib.error,urllib.request
+# does not answer 200 gives its HTTP status, or the class of the error that stopped the read, never its body. `host`
+# is a Web's (port 8765), or the execution interface's socket (a path).
+PROBE = """import http.client,json,socket,sys
 path,domain,host=sys.argv[1:]
+class Unix(http.client.HTTPConnection):
+ def connect(self):
+  self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); self.sock.settimeout(15); self.sock.connect(host)
+c=Unix("exec",timeout=15) if host.startswith("/") else http.client.HTTPConnection(host,8765,timeout=15)
 try:
- with urllib.request.urlopen(urllib.request.Request("http://"+host+":8765"+path,headers={"Host":domain}),timeout=15) as r:
-  d=json.load(r)
+ c.request("GET",path,headers={"Host":domain})
+ with c.getresponse() as r:
+  d=json.load(r) if r.status==200 else None
+ if r.status!=200: out={"status":r.status}
+ else:
   if path=="/api/lines": out={"status":r.status,"lines":len(d["lines"]) if isinstance(d.get("lines"),list) else None}
   elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")},"parity":{k:(x.get("parity") or {}).get(k) for k in ("state","boundary","reason","failures")}} for x in d["runs"]]}
   elif path=="/api/about": l=d.get("ledger"); out={"status":r.status,"version":d.get("version"),"ledger":l and {k:l.get(k) for k in ("unpublished","behind_seconds","diverged")}}
   else: out={"status":r.status,"ok":d.get("ok",True)}
-except urllib.error.HTTPError as e:
- e.close(); out={"status":e.code}
 except Exception as e:
  out={"status":None,"error":type(e).__name__}
+finally:
+ c.close()
 print(json.dumps(out))
 """
 ERROR_CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
@@ -367,7 +368,7 @@ class DockerHost:
         """`docker compose` on the host's project from the compose `files` (`definition`) and the env file, with `env`
         in the process environment, which compose reads over the env file (the env file is never written)."""
         return self.docker("compose", "--env-file", str(ENV_FILE), *[arg for path in files for arg in ("-f", path)],
-                           "--profile", "local-research-import", *args, timeout=timeout, env=env)
+                           "--profile", "local-research-import", "--profile", "exec", *args, timeout=timeout, env=env)
 
     def condition(self, name: str) -> dict | None:
         """A compose service's container as Docker last saw it: running, its health check's status (None without
@@ -589,8 +590,6 @@ class DockerHost:
         ]
         if live_socket is not None:
             args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
-        if self.config.exec_socket_dir is not None:
-            args += ["--mount", f"type=bind,src={self.config.exec_socket_dir},dst=/run/trade-exec"]
         args += [
             f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
             image,
@@ -605,8 +604,6 @@ class DockerHost:
         ]
         if live_socket is not None:
             args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
-        if self.config.exec_socket_dir is not None:
-            args.append("--exec-socket=/run/trade-exec/api.sock")
         self.docker(*args)
         self.docker("network", "connect", FRONTEND, name)
 
@@ -635,27 +632,35 @@ class DockerHost:
             )
         )
 
-    def answer(self, name: str, path: str, routed: bool = False) -> dict:
-        """`probe`'s facts when the Web answered 200; else ReaderFailure naming the Web, the path and what it said."""
-        value = self.probe(name, path, routed)
-        if value.get("status") != 200:
-            raise ReaderFailure("routed Web" if routed else "Web", path, answered(value))
-        return value
+    def exec_probe(self, path: str) -> dict:
+        """`probe`'s facts at `path` read through the execution interface (EXEC), as the trade-exec account reads it:
+        the committed release's Live control and the Paper router, with no Web. One that is not running is named, as
+        remote/README.md (Execution over SSH) says to start it once."""
+        if self.follower(EXEC) is None:
+            raise ReaderFailure("execution interface", path, "not running")
+        return json.loads(self.docker("exec", EXEC, "python3", "-c", PROBE, path, "exec", EXEC_SOCKET, timeout=25))
 
-    def health(self, name: str, routed: bool = False, live: bool = True, paper: bool = True) -> None:
-        """`live` False leaves out /api/live: a caller holding the Live account lock (Live barrier) would wait on
-        itself there, since the listing reads under that lock (live/state.py reading). `paper` False leaves out
-        /api/paper/health: a candidate Web the release starts while the previous Paper controller still serves (0.x
-        keeps no compatibility between versions, Release.apply). /api/lines
-        shows the Web reads the research mirror its version picker lists (it serves no research graph to warm)."""
-        for path in [
-            *(["/api/paper/health"] if paper else []),
-            "/api/lines",
-            *(["/api/live"] if routed and live else []),
-        ]:
-            value = self.answer(name, path, routed)
+    def exec_health(self, live: bool = True) -> None:
+        """The committed release through the execution interface: Paper's health and, unless `live` is False, the Live
+        listing: a caller holding the Live account lock (Live barrier) would wait on itself there, since the listing
+        reads under that lock (live/state.py reading)."""
+        for path in ("/api/paper/health", *(["/api/live"] if live else [])):
+            value = self.exec_probe(path)
+            if value.get("status") != 200 or not value.get("ok", True):
+                raise ReaderFailure("execution interface", path, answered(value) if value.get("status") != 200
+                                    else "not ok")
+
+    def health(self, name: str, paper: bool = True) -> None:
+        """The Web `name` read in its own container. `paper` False leaves out /api/paper/health: a candidate Web the
+        release starts while the previous Paper controller still serves (0.x keeps no compatibility between versions,
+        Release.apply). /api/lines shows the Web reads the research mirror its version picker lists (it serves no
+        research graph to warm)."""
+        for path in [*(["/api/paper/health"] if paper else []), "/api/lines"]:
+            value = self.probe(name, path)
+            if value.get("status") != 200:
+                raise ReaderFailure("Web", path, answered(value))
             if not (value["lines"] is not None if path == "/api/lines" else value.get("ok", True)):
-                raise ReaderFailure("routed Web" if routed else "Web", path, "not ok")
+                raise ReaderFailure("Web", path, "not ok")
 
     def warm(self, name: str, protected: dict, paper: bool = True) -> None:
         def guard() -> None:

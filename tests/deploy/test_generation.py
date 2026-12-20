@@ -22,7 +22,7 @@ from deploy import generation
 from deploy.generation import ARCHIVE, JOURNAL, MOUNTED, VOLUME, Generation, OriginUnreadable
 from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
-from deploy.release_host import LEDGER, MARKET_IMPORT, WEB, Config
+from deploy.release_host import EXEC, LEDGER, MARKET_IMPORT, WEB, Config
 from ledger import publish
 from market import files, universe
 from tests.deploy._fakes import run_archive, version_image
@@ -94,6 +94,7 @@ class Host:
         self.compose_fail = False
         self.pulled: set[str] = set()  # images present; compose runs with --pull never
         self.starting = 0  # Paper runs being started
+        self.exec_absent = False  # the owner has not started the execution interface yet
 
     def pull(self, reference, pattern, sha=None):
         self.docker.seconds += 600
@@ -104,6 +105,8 @@ class Host:
         return name in self.docker.containers
 
     def follower(self, name):
+        if name == EXEC:  # the execution interface Paper is read through
+            return None if self.exec_absent else {"image": SERVICE}
         return {"image": SERVICE} if name in self.docker.containers - self.docker.stopped else None
 
     def definition(self, service, sha):
@@ -125,7 +128,7 @@ class Host:
             self.docker.where = {**where, "line": self.docker.line}  # a new generation's mirror of main
         return ""
 
-    def probe(self, web, path, routed=False):
+    def exec_probe(self, path):
         if path == "/api/paper/runs" and self.follower(LEDGER) is None:
             raise RuntimeError("the Paper database does not answer")
         return {"status": 200, "starting": self.starting, "runs": []}
@@ -506,6 +509,15 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(self.generation.resume(B))
         self.assertEqual(self.journal()["phase"], "archiving")
         self.assertIn(f"wait:generation:{B}:paper", self.release.waits)
+
+    def test_a_cutover_without_the_execution_interface_waits_and_never_pauses_paper(self):
+        """E1: Paper's listing is read through the compose service exec; until it runs the cutover waits, saying so,
+        and freezes no Paper write for a read that cannot answer."""
+        self.host.exec_absent = True
+        self.due()
+        self.assertUntouched()
+        self.assertIn("execution interface", self.release.waits[f"wait:generation:{B}:paper"])
+        self.assertEqual(self.paper.frozen, [], "Paper is never paused")
 
     def test_the_first_pass_never_skips_the_paper_check(self):
         self.docker.stopped.add(LEDGER)

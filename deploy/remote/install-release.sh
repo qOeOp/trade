@@ -57,13 +57,16 @@ python3 -m deploy.release install
 d=/var/lib/trade-release/control/current/deploy
 compose() {
   docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml "$@"
+    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
 }
 compose config --quiet
 # The routers read the routes `install` wrote; OAuth2 Proxy already forwards to the Web router. OAuth2 Proxy and
 # edge are made anew so their configuration files are those of the active control, not of this checkout.
 compose up -d --no-deps ide-router paper-router
 compose up -d --no-deps --force-recreate oauth2 edge
+# The execution interface, which `verify` reads the release through (README.md, Execution over SSH).
+[ -d /var/lib/trade-exec/run ] || { echo 'install-release: run deploy/remote/install-exec.sh first' >&2; exit 1; }
+compose up -d --no-deps exec
 python3 -m deploy.release verify
 units
 systemctl enable --now trade-release.timer

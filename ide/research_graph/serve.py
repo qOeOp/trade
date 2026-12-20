@@ -45,8 +45,8 @@ no key and writes nothing, and it passes on what the page asks for.
 
 With a remote registration (`--remote`, deploy/exec_register.py), requests under `/api/exec/remote/live` and
 `/api/exec/remote/paper/` pass the checks of a paper action and go to the remote execution host over SSH as the same
-request under `/api/` (exec_remote). With `--exec-socket` (the release host), this service also answers that host's
-`trade-exec` SSH account on a private Unix socket (exec_listener).
+request under `/api/` (exec_remote). The release host answers its `trade-exec` SSH account apart from this service
+(`ide.py exec`, exec_listener).
 
 With an overview URL (the Market page's data, `ide/overview`), GETs under `/api/overview/` are forwarded the
 same way and every other method there is refused (405): the overview reads public market data and changes
@@ -90,7 +90,7 @@ import zlib
 from shared.http import Server, body_length, trusted
 
 from .released import Released
-from . import exec_listener, exec_remote, live_proxy, render
+from . import exec_remote, live_proxy, render
 from .hub import Client, Hub
 from .product import COMMIT, Product, ProductError, _failure, mirror_head
 
@@ -184,7 +184,6 @@ class Options:
     dev_assets: str | None = None
     execution: bool = False
     remote: Path | None = None
-    exec_socket: Path | None = None
     admission: Path | None = None  # this computer's research-only Live control's socket (exec_remote)
 
 
@@ -558,8 +557,6 @@ def serve(product: Product, build: str, host: str, port: int, hosts: list[str], 
     hub = Hub(product, build, mirror=mirror_head(options.research) if options.research else None,
               version=options.version, released=Released())
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), options))
-    if options.exec_socket is not None:  # the release host's execution interface (exec_listener)
-        exec_listener.serve_in_background(options.exec_socket, options.live_socket, options.paper)
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()
     print(f"research graph of {product.ledger} at http://127.0.0.1:{port}/", file=sys.stderr, flush=True)

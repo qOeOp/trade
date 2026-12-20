@@ -467,7 +467,7 @@ class Generation:
                   f"{self.host.config.data / ARCHIVE / journal['archive']}", flush=True)
             self.step(journal, held_lock)
 
-        self.hold(sha, WEB + owner, WEB + sha, service, start)
+        self.hold(sha, WEB + sha, service, start)
 
     def sealing(self, sha: str) -> bool:
         """End the old generation's Paper runs once nothing else holds the cutover back (the owner, 2026-12-01,
@@ -498,14 +498,15 @@ class Generation:
             return True
         return bool(runs)
 
-    def hold(self, sha: str, owner: str, live: str, service: str | None, body, resumed: bool = False) -> None:
+    def hold(self, sha: str, live: str, service: str | None, body, resumed: bool = False) -> None:
         """Run `body(held)` in Follow.hold, otherwise wait with a notice. A `resumed` archive stopped the ledger itself,
         after it read that no Paper operation was in progress: with the ledger down Paper's lock and listing cannot be
         read and no operation can begin, so it goes on without them (the user, 2026-11-23, qOeOp/trade#3493)."""
         Follow(self.release, None).hold(
-            owner, live, service, lambda held, _: body(held),
+            live, service, lambda held, _: body(held),
             lambda busy: self.wait(sha, "live", f"{busy}.") if busy else
-            self.wait(sha, "paper", "a Paper operation is in progress."),
+            self.wait(sha, "paper", "a Paper operation is in progress, or the execution interface it is read through "
+                                    "(compose service exec) is not running."),
             lambda: resumed and self.host.follower(LEDGER) is None, self.runners)
 
     def resume(self, control: str) -> bool:
@@ -526,8 +527,7 @@ class Generation:
             journal = self.write({**journal, "revision": control, "service": target["service"]})
         print(f"Continuing the data generation cutover from its {journal['phase']} step", flush=True)
         if journal["phase"] == "archiving":  # it stops services: the same hold as the first pass
-            routed = self.host.disk_route()
-            self.hold(journal["revision"], routed, routed, None, lambda held: self.step(journal, held),
+            self.hold(journal["revision"], self.host.disk_route(), None, lambda held: self.step(journal, held),
                       resumed=True)
         elif journal["phase"] == "archived":
             paper = self.release.paper().host

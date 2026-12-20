@@ -2,7 +2,9 @@
 `trade-exec` SSH account's forced command (deploy/remote/exec-gateway; docs/plans/remote-execution-ssh-20261220.zh.md
 §3). Who may connect is decided by the socket's file permissions (its directory belongs to the trade-exec-api group),
 not by browser headers: no page reaches it. Only GET and POST under /api/live and /api/paper are forwarded, to the
-same Live control socket and Paper router the Web forwards to; nothing is retried and no answer is changed.
+committed release's Live control (`committed_live`, read for each request) and the Paper router; nothing is retried
+and no answer is changed. It runs as its own long-lived service of the service image (`ide.py exec`,
+deploy/remote/compose.yaml `exec`), apart from the Web (docs/plans/remote-execution-removal-20261220.zh.md E1).
 
 A Live action is forwarded only while the Live control says, in its listing read just before, that it only executes
 (TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and checks the material the
@@ -20,10 +22,10 @@ from http.server import BaseHTTPRequestHandler
 import os
 import re
 from pathlib import Path
-import socket
 import socketserver
 import threading
-import time
+from collections.abc import Callable
+import json
 from urllib.parse import urlsplit
 
 from shared.http import UnixConnection, encode, send_json
@@ -64,7 +66,24 @@ def _drain(handler: BaseHTTPRequestHandler, length: int) -> None:
             left -= len(part)
 
 
-def handler(live_socket: Path | None, paper: str | None):
+# The committed release (deploy/release_host.py route_config, its commit until the router goes, plan E2): the route
+# names the Web of the release, whose revision's Live control owns the account (live/release.py admission_locked).
+COMMITTED = re.compile(r"trade-release-web-([0-9a-f]{40}):8765\Z")
+
+
+def committed_live(state: Path) -> Path | None:
+    """The socket of the committed release's Live control under the release state `state`, None when no release is
+    committed or its route is not one this service reads."""
+    try:
+        config = json.loads((state / "router" / "active.json").read_text())
+        found = COMMITTED.fullmatch(config["apps"]["http"]["servers"]["ide"]["routes"][-1]["handle"][0]
+                                    ["upstreams"][0]["dial"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    return state / "live" / found[1] / "socket" / "control.sock" if found else None
+
+
+def handler(live: Callable[[], Path | None], paper: str | None):
     target = urlsplit(paper) if paper else None
 
     class Handler(BaseHTTPRequestHandler):
@@ -82,8 +101,9 @@ def handler(live_socket: Path | None, paper: str | None):
 
         def route(self) -> tuple[str, http.client.HTTPConnection] | None:
             if live_proxy.matches(self.path):
+                live_socket = live()
                 if live_socket is None:
-                    self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no Live control."))
+                    self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no committed Live control."))
                     return None
                 if self.command != "GET" and not _execution_only(live_socket):
                     self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that "
@@ -156,48 +176,18 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         pass  # a gateway that went away mid-answer is not an error of this service
 
 
-def bind(path: Path, live_socket: Path | None, paper: str | None) -> Server:
+def bind(path: Path, live: Callable[[], Path | None], paper: str | None) -> Server:
     """The listener at `path`, mode 0660 (group: its directory's, set-group-ID by install-exec.sh), replacing a socket
-    nothing answers on any more."""
+    a stopped one left."""
     if path.is_symlink() or path.exists() and not path.is_socket():
         raise RuntimeError(f"{path} is not a socket this service may replace")
     path.unlink(missing_ok=True)
-    server = Server(str(path), handler(live_socket, paper))
+    server = Server(str(path), handler(live, paper))
     os.chmod(path, 0o660)
     return server
 
 
-def answering(path: Path) -> bool:
-    """Whether another process serves `path` now."""
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        probe.settimeout(2)
-        probe.connect(str(path))
-        return True
-    except OSError:
-        return False
-    finally:
-        probe.close()
-
-
-TAKEOVER_SECONDS = 2.0
-
-
-def serve_in_background(path: Path, live_socket: Path | None, paper: str | None,
-                        seconds: float = TAKEOVER_SECONDS) -> Server | None:
-    """Serve `path` once no other Web does. A release's candidate Web runs beside the routed one while it warms
-    (deploy/release_host.py), so it takes the socket only after the routed one stopped, within `seconds`; a
-    candidate that fails and is stopped leaves the routed Web serving. Returns the server when bound now (for
-    tests), else None while waiting."""
-    if not answering(path):
-        server = bind(path, live_socket, paper)
-        threading.Thread(target=server.serve_forever, name="exec-listener", daemon=True).start()
-        return server
-
-    def wait() -> None:
-        while answering(path):
-            time.sleep(seconds)
-        bind(path, live_socket, paper).serve_forever()
-
-    threading.Thread(target=wait, name="exec-listener", daemon=True).start()
-    return None
+def serve(path: Path, state: Path, paper: str | None) -> None:
+    """Serve `path` until stopped: the release host's one execution interface (deploy/remote/compose.yaml `exec`)."""
+    with bind(path, lambda: committed_live(state), paper) as server:
+        server.serve_forever()
