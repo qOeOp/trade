@@ -45,7 +45,6 @@ export function interest(rows: readonly Record<string, unknown>[]): Interest | n
 /** The closes an hour, four hours and seven days back, each within a kline of it: the snapshot measures
  *  the price's change in each window from these against the latest quote. */
 export type Moves = { back1h: number | null; back4h: number | null; back7d: number | null };
-/** Hourly closes of the last seven days: [open time in seconds, close]. */
 const close = (k: readonly unknown[] | undefined) => num(k?.[4]);
 
 /** `klines` at 5m (limit 49) and 1h (limit 169), the last kline of each the one still forming: the closes

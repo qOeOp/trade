@@ -6,7 +6,7 @@
 export type Sides = { long: number; short: number };
 /** When a kind of data last arrived (ISO), and its last failure while the old value stays. */
 export type Status = { updated: string | null; error: string | null };
-/** Hourly closes, [seconds, close]. */
+/** Hourly closes of the last seven days: [open time in seconds, close]. */
 export type Line = [number, number][];
 
 export type Coin = {
