@@ -5,7 +5,7 @@ judgment.kind ENUM) on a research line, based on an exact ledger commit, about n
 research registrations. It cites records and never copies their facts; it is appended, and a
 newer judgment of the same kind on the same line supersedes it at most once. A search_exposure body
 starts with `Evaluated variants: K`, the variants it assessed without a replay, which the line's
-multiple-testing reading adds to its trial count (report.status.sweeps). The review cadence is
+multiple-testing reading adds to its trial count (report.testing.sweeps). The review cadence is
 the product's (registration.REVIEW_EVERY), never a judgment.
 """
 

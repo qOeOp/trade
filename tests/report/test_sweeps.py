@@ -1,15 +1,15 @@
-"""The variants a line's search_exposure judgments declare (status.sweeps): the largest K along each
+"""The variants a line's search_exposure judgments declare (testing.sweeps): the largest K along each
 supersession chain, current judgments only."""
 
 from __future__ import annotations
 
 import unittest
 
-from report import status
+from report import testing
 
 
 class Conn:
-    """The two reads of status.sweeps: the lines of the overlapping trials, then their search_exposure judgments."""
+    """The two reads of testing.sweeps: the lines of the overlapping trials, then their search_exposure judgments."""
 
     def __init__(self, owners, judgments):
         self.owners, self.judgments, self.asked = owners, judgments, None
@@ -36,9 +36,9 @@ class SweepTests(unittest.TestCase):
             row(5, 2, "Evaluated variants: 6\nsignal dates", supersedes=4),
             row(6, 9, "Evaluated variants: 100"),  # a line with no overlapping trial
         ])
-        self.assertEqual(status.sweeps(conn, 1, [{"trial_id": 11}]), 41)
+        self.assertEqual(testing.sweeps(conn, 1, [{"trial_id": 11}]), 41)
         self.assertEqual(conn.asked, (1, 2))
 
     def test_a_line_without_trials_reads_its_own_judgments(self):
         conn = Conn([], [row(1, 1, "Evaluated variants: 0")])
-        self.assertEqual(status.sweeps(conn, 1, []), 0)
+        self.assertEqual(testing.sweeps(conn, 1, []), 0)

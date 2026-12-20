@@ -43,8 +43,8 @@ Picking a candidate by these readings is a choice among the line's candidates, s
 deflated Sharpe (measures.deflated_sharpe, the one formula `research status` also uses) with the participant count
 as the number of trials and the variance of the participants' per-day holdout Sharpe ratios (3.7). Beside it,
 `holdout_prior_trials` counts the searches that already looked at the holdout (roundtable 2026-11-12, 20261112-17):
-counted trials (status.counted_trials) of any purpose and line on the line's instruments whose trading window overlaps
-the holdout (status.overlapping_trials), leaving out the line's own history trials. Lines opened in one quarter share
+counted trials (testing.counted_trials) of any purpose and line on the line's instruments whose trading window overlaps
+the holdout (testing.overlapping_trials), leaving out the line's own history trials. Lines opened in one quarter share
 a holdout, so another line's explore or closing replays count here; searches outside this ledger do not show. Each
 holdout also carries its deflated Sharpe with those prior trials added to the participants as the number of trials
 (`deflated_sharpe_with_prior_trials`, same variance; Claude under the user's delegation, 20261121-23), the one the
@@ -62,7 +62,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from ledger import db, execution, lines, problems, sealed_runs
 from registration import availability, precheck, reproduction, seams as registration_seams
-from report import candidates as report_candidates, closing_rule, measures, status
+from report import candidates as report_candidates, closing_rule, measures, testing
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -352,13 +352,13 @@ def _control_reproduces(prints: Mapping[int, str | None], control: dict | None, 
 
 def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, end: datetime, own: set[int],
                   counted: list[dict]) -> dict | None:
-    """`holdout_prior_trials`: the counted trials on the line's instruments (status.line_instruments) whose trading
+    """`holdout_prior_trials`: the counted trials on the line's instruments (testing.line_instruments) whose trading
     window overlaps [dev_end, end), the holdout, the line's own history trials (`own`) left out, by line (null for a
     trial on none) and purpose; None before the line's first research trial."""
-    instruments = status.line_instruments(conn, line_id)
+    instruments = testing.line_instruments(conn, line_id)
     if instruments is None:
         return None
-    found = [trial["trial_id"] for trial in status.overlapping_trials(counted, instruments, dev_end, end)
+    found = [trial["trial_id"] for trial in testing.overlapping_trials(counted, instruments, dev_end, end)
              if trial["trial_id"] not in own]
     groups: dict[tuple, int] = {}
     for name, purpose in conn.rows_in("SELECT l.name, t.purpose FROM trial t LEFT JOIN research_line l "
@@ -404,7 +404,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
     ordered by development-period Sharpe, and the participants without economic evidence; whether the line is a
     display-only re-read (`reread`, closing_rule.reread), its research trial count and the earlier searches of its
-    holdout among `counted` (status.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
+    holdout among `counted` (testing.counted_trials' counted trials; None: not read, `holdout_prior_trials` None, and
     no holdout is decided). `days` (market_days) are the market days the test is planned on. With `source`, the test
     of that participant alone: its row's cells and summary are the whole test's, since each participant's plan,
     segments, readings and control are its own, and of the others only their countable holdout runs are read, for the
@@ -539,14 +539,14 @@ def verdict(source_sha256: str, tested: list[dict]) -> dict:
 def tested_lines(conn: db.LedgerConnection, source_sha256: str, market) -> list[dict]:
     """line_history of this source alone on every line with a history trial of it, read on `conn` with the test
     planned on `market`'s days (market_days, read only when such a line exists) and the earlier searches of each
-    holdout counted (status.counted_trials): what decision reads of each."""
+    holdout counted (testing.counted_trials): what decision reads of each."""
     named = [line_id for (line_id,) in conn.rows(
         "SELECT DISTINCT line_id FROM trial WHERE purpose = 'history' AND source_sha256 = %s ORDER BY line_id",
         (source_sha256,))]
     if not named:
         return []
     checker, records, days = availability.check_identity(), precheck.review_records(conn), market_days(market)
-    counted = status.counted_trials(conn)["counted"]
+    counted = testing.counted_trials(conn)["counted"]
     return [line_history(conn, line_id, counted, checker, records, days, source_sha256) for line_id in named]
 
 
@@ -575,7 +575,7 @@ def research_history(ledger, market: Callable[[], dict], at: str | None = None, 
     days of the market `market()` names, resolved only when a line is named or has history trials."""
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
-        counted = status.counted_trials(conn)["counted"]
+        counted = testing.counted_trials(conn)["counted"]
         checker, records = availability.check_identity(), precheck.review_records(conn)
         named: list[str] = [line] if line is not None else [name for (name,) in conn.rows(
             "SELECT DISTINCT l.name FROM research_line l JOIN trial t ON t.line_id = l.line_id "
