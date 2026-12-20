@@ -89,12 +89,17 @@ class Unpulled(Engine):
 
 
 class Dead(Engine):
-    """A ledger that exits again whatever starts it."""
+    """A ledger that exits again whatever starts it, or only the first `deaths` times."""
+
+    def __init__(self, env: Path, deaths: int = -1):
+        super().__init__(env)
+        self.deaths = deaths
 
     def __call__(self, *args: str, check: bool = True) -> str:
         out = super().__call__(*args, check=check)
-        if args[0] == "compose" and "up" in args and "ledger" in self.containers:
+        if args[0] == "compose" and "up" in args and "ledger" in self.containers and self.deaths != 0:
             self.containers["ledger"]["state"] = "exited"
+            self.deaths -= 1
         return out
 
 
@@ -172,14 +177,23 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(first[-1], "ledger")
         cutover.return_value.assess.assert_called_once()
 
-    def test_an_update_whose_ledger_does_not_start_on_the_installed_definition_says_so(self):
+    def test_a_ledger_that_does_not_start_as_it_stands_is_moved_on_from_never_held_on(self):
+        """A broken version's ledger must not hold the machine on it: the next release of the line moves forward
+        without reading it, and the one after that still moves when that one's ledger fails too."""
         self.prepare()
-        self.docker = Dead(self.env)
+        engine, self.docker = self.docker, Dead(self.env)
         self.docker.containers = {"ledger": {"state": "exited", "env": str(self.env.resolve()), "hash": "h1"}}
-        _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-        self.assertEqual(state["code"], "LEDGER_STOPPED")
-        self.assertIn("its log says why", state["message"])
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+            self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
+            self.assertIn("ledger", [step["step"] for step in state["steps"]])
+            cutover.return_value.assess.assert_not_called()
+            engine.containers = self.docker.containers
+            self.docker = engine
+            code, state = self.prepare(release("0.8.7", "3" * 40), task="t3")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
 
     def test_a_first_install_that_failed_after_writing_its_release_is_resumed(self):
         self.docker = Stale(self.env)
@@ -305,7 +319,7 @@ class SetupTests(unittest.TestCase):
 
     def test_a_later_release_goes_on_from_an_earlier_update_that_did_not_finish(self):
         """N to N+1 failed after writing the env file and the N+1 ledger keeps restarting; N+2 is out. Its session
-        must move forward, not refuse LEDGER_STOPPED for a ledger only that update stopped, and still run its own
+        must move forward, not refuse for a ledger only that update stopped, and still run its own
         checks of the ledger, where it stands: nothing moves back to N first."""
         self.prepare()
         self.docker.hash = "h2"
@@ -340,9 +354,9 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(state["code"], "LEDGER_UNCHECKED")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
-    def test_a_ledger_that_does_not_start_after_an_unfinished_update_is_said_alike_and_nothing_moves_back(self):
-        """N to N+1 failed after writing the env file and the ledger does not start on N+1's definition: N+2 says so
-        and leaves the env file to N+1, N refuses to move it back, and once the ledger starts N+2 goes on."""
+    def test_after_an_unfinished_update_whose_ledger_does_not_start_a_later_release_still_moves_and_none_back(self):
+        """N to N+1 failed after writing the env file and the ledger does not start on N+1's definition (say N+1 is
+        withdrawn): N+2 moves forward from it, N refuses to move it back."""
         self.prepare()
         self.docker.hash = "h2"
         middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
@@ -356,14 +370,15 @@ class SetupTests(unittest.TestCase):
             self.docker = Dead(self.env)
             self.docker.containers, self.docker.hash = engine.containers, "h2"
             self.docker.containers["ledger"]["state"] = "exited"
-            _, state = self.prepare(latest, task="t3")
-            self.assertEqual(state["code"], "LEDGER_STOPPED")
-            self.assertIn("0.8.6", state["message"])
+            self.assertEqual(self.prepare(task="t3")[1]["code"], "UPDATE_UNFINISHED")
             self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], middle["TRADE_SERVICE_IMAGE"])
-            self.assertEqual(self.prepare(task="t4")[1]["code"], "UPDATE_UNFINISHED")
-            self.docker = engine
-            code, state = self.prepare(latest, task="t5")
+            cutover.reset_mock()
+            # Its ledger, on N+1's definition, does not start; N+2 moves on and its own ledger runs.
+            self.docker = Dead(self.env, deaths=1)
+            self.docker.containers, self.docker.hash = engine.containers, "h3"
+            code, state = self.prepare(latest, task="t4")
         self.assertEqual((code, state["message"]), (0, "update"))
+        cutover.return_value.assess.assert_not_called()
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
 
     def test_a_missing_ledger_container_is_started_as_the_env_file_names_it(self):

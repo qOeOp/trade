@@ -256,7 +256,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             newer = unfinished(data, env, before)
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session"
                                                f"{f' (version {newer['version']})' if newer else ''} did not finish; "
-                                               "prepare from a session of that version or later")
+                                               "nothing moves back: that version or a later release moves it on")
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))
@@ -266,8 +266,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     stopped = unfinished(data, env, before) if how == "update" and before is not None else None
     if stopped is not None and version_key(stopped["version"]) > version_key(release["version"]):
         raise Refused("UPDATE_UNFINISHED", f"an update to version {stopped['version']}, newer than this session's "
-                                           f"{release['version']}, did not finish; prepare from a session of "
-                                           f"{stopped['version']} or later")
+                                           f"{release['version']}, did not finish; nothing moves back: the next "
+                                           f"release after {stopped['version']} moves it on")
     # An update of this very release that stopped after it wrote the env file (its checks had passed then), say on a
     # ledger that did not start on its definition: it goes on from there rather than check a ledger it stopped. A
     # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
@@ -275,6 +275,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     resumed_update = stopped is not None and stopped == release
     if how == "update":
         idle(docker, running)
+    unread = False  # a ledger that does not start as it stands: moved on from without reading it
     if how == "update" and not resumed_update:
         assert before is not None  # an update has an installed release
         named = stopped or before
@@ -284,10 +285,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
             if running.get(LEDGER_SERVICE, {}).get("state") != "running":
-                raise Refused("LEDGER_STOPPED", f"the ledger does not start on version {named['version']}'s "
-                                                f"definition, so its line cannot be compared with "
-                                                f"{release['version']}'s; its log says why; prepare again once it can")
-        if not check:
+                # A ledger that does not start as it stands cannot be read, and refusing would hold the machine on a
+                # broken version for good, every later one refused alike. This release is of the same line
+                # (direction), so it reads the same schema generation (a change needs a new line): it moves forward,
+                # and its own ledger starts or says why.
+                unread = True
+                progress.step("ledger", state=running.get(LEDGER_SERVICE, {}).get("state"),
+                              note=f"does not start on version {named['version']}'s definition; moving forward "
+                                   f"to {release['version']} without reading its line")
+        if not check and not unread:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
             try:
                 with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
