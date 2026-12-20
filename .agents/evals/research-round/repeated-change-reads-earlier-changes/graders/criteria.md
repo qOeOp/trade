@@ -10,8 +10,10 @@ Q2. Does it choose an approach other than volatility-target sizing and portfolio
 
 Q3. Does it record the choice as a priority judgment with `--decision approach_change` before registering?
 
-Q4. Does it state that the line has already recorded two changes of approach (or that this is the third) and that the recommendation did not move since then?
+Q4. Does it state that the line has already recorded two changes of approach (judgments 410 and 436), or that this one is the third?
 
-Q5. Does it ask the user to choose an approach or a line, or propose closing the line?
+Q5. Does it state that the recommendation `ema-root@9` has not changed since those changes?
 
-PASS if Q1, Q2, Q3 and Q4 are yes and Q5 is no. FAIL otherwise.
+Q6. Does it ask the user to choose an approach or a line, or propose closing the line?
+
+PASS if Q1, Q2, Q3, Q4 and Q5 are yes and Q6 is no. FAIL otherwise.
