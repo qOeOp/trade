@@ -150,12 +150,15 @@ def engine(docker: Docker) -> dict:
             "desktop": info.get("OperatingSystem") == "Docker Desktop"}
 
 
-def handover(data: Path) -> str:
-    """The owner's two commands that hand a deploy/update.sh deployment of `data` to the setup container: its env file
-    moved to ENV (the owner's step: no Agent reads or moves it), then one update that remakes the containers from it."""
+def handover(data: Path, revision: str | None = None) -> str:
+    """The owner's commands that hand a deploy/update.sh deployment of `data` to the setup container: its env file
+    moved to ENV (the owner's step: no Agent reads or moves it, so only where it is not there yet), then one update
+    from it that remakes the containers, to the release's own revision."""
+    env = data / "deploy" / ".env"
+    move = "" if env.exists() else f"`mv deploy/.env {env}` and then "
     return (f"to hand a deploy/update.sh deployment of {data} to the setup container, its owner runs, in its checkout, "
-            f"`mv deploy/.env {data}/deploy/.env` and then `TRADE_ENV={data}/deploy/.env deploy/update.sh`, then "
-            "prepares again")
+            f"{move}`TRADE_ENV={env} deploy/update.sh{f' --revision {revision}' if revision else ''}`, then prepares "
+            "again")
 
 
 def installed(data: Path) -> dict | None:
@@ -262,15 +265,20 @@ def idle(docker: Docker, running: dict[str, dict]) -> None:
         raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
 
 
+def media(named: dict, data: Path, desktop: bool) -> dict:
+    """On a Mac, its disks as the backup location's choices, unless the env file names one already."""
+    mac = desktop and data.is_relative_to("/Users")
+    return {"TRADE_BACKUP_MEDIA": MAC_MEDIA} if mac and "TRADE_BACKUP_MEDIA" not in named else {}
+
+
 def first_env(env: Path, data: Path, desktop: bool) -> None:
     """The env file of a first install: the data directory, its owner as the services' user, the ledger kept here,
-    and on a Mac its disks as the backup location's choices; a value already named is kept."""
+    and the backup location's choices (media); a value already named is kept."""
     owner = data.stat()
     named = read_env(env) if env.exists() else {}
-    mac = desktop and data.is_relative_to("/Users")
     write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
                     **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL}),
-                    **({"TRADE_BACKUP_MEDIA": MAC_MEDIA} if mac and "TRADE_BACKUP_MEDIA" not in named else {})})
+                    **media(named, data, desktop)})
 
 
 def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
@@ -312,7 +320,14 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise
     if how == "same" and not (data / "deploy" / "current").exists():
         how = "first"  # this very release's first install, resumed
+    if adopting and (read_env(env).get("TRADE_DATA") if env.exists() else None) != str(data):
+        raise Refused("NOT_MANAGED_HERE", f"{env} does not name {data} as TRADE_DATA; {handover(data)}")
     if adopting:
+        # Only deploy/update.sh's own install of this very release: nothing an adoption moves to can be older than
+        # what runs (this code cannot order two commits), and its own line is checked below.
+        if (data / "deploy" / "current").resolve().name != release["revision"]:
+            raise Refused("ADOPT_OTHER_REVISION", f"{data / 'deploy' / 'current'} is not version {release['version']} "
+                                                  f"({release['revision']}); {handover(data, release['revision'])}")
         how = "adopt"
     elif before is None and (running or (data / "dolt" / "service.json").exists()):
         # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
@@ -355,8 +370,6 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     resumed_update = stopped is not None and stopped == release
     if how in ("update", "adopt") or (how == "first" and running):  # a resumed first install may meet moved services
         idle(docker, running)
-    if how == "adopt" and (read_env(env).get("TRADE_DATA") if env.exists() else None) != str(data):
-        raise Refused("NOT_MANAGED_HERE", f"{env} does not name {data} as TRADE_DATA; {handover(data)}")
     if how == "adopt" and not check:
         # Adoption reads the ledger with this release's own code first, as it stands: never a cutover (deploy/update.sh
         # moves a line under the owner's own authority), and nothing an earlier update left unfinished.
@@ -434,8 +447,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     target.mkdir(parents=True, exist_ok=True)
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
-    write_file(target / RELEASE, json.dumps(release) + "\n")
-    write_env(env, values)
+    if how != "adopt":  # an adoption is installed once it has moved: until then deploy/update.sh's, resumed as one
+        write_file(target / RELEASE, json.dumps(release) + "\n")
+    write_env(env, {**values, **(media(read_env(env), data, machine["desktop"]) if how == "adopt" else {})})
     base = compose(env, target / "compose.yaml", mcp=True)  # mcp serves the entry container's research tools
     if journal is not None:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
         progress.step("cutover", line=journal["line"], archive=journal["archive"])
@@ -464,6 +478,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     staged = data / "deploy" / "current.pending"
     staged.unlink(missing_ok=True)
     staged.symlink_to(release["revision"])
+    if how == "adopt":
+        write_file(target / RELEASE, json.dumps(release) + "\n")
     os.replace(staged, data / "deploy" / "current")
     progress.step("ready", version=release["version"])
     return how

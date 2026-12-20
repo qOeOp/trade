@@ -351,12 +351,22 @@ class SetupTests(unittest.TestCase):
         self.assertIn(f"`mv deploy/.env {self.data.resolve()}/deploy/.env`", state["message"])
         self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh`", state["message"])
         # The owner moved it and updated once: deploy/update.py's definition, its containers made from ENV.
-        old = self.data / "deploy" / "a"
-        old.mkdir(parents=True)
-        (old / "compose.yaml").write_text("services: {}\n")
+        for revision in ("a", REVISION):
+            (self.data / "deploy" / revision).mkdir(parents=True, exist_ok=True)
+            (self.data / "deploy" / revision / "compose.yaml").write_text("services: {}\n")
         (self.data / "deploy" / "current").symlink_to("a")
         self.env.write_text(f"TRADE_DATA={self.data.resolve()}\nTRADE_RESEARCH_ORIGIN=local\n")
         self.docker.containers["ledger"]["env"] = str(self.env.resolve())
+        _, state = self.prepare(task="t-other")
+        self.assertEqual(state["code"], "ADOPT_OTHER_REVISION", "this code cannot order two commits: never backwards")
+        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
+                      state["message"])
+        self.assertNotIn("`mv ", state["message"], "the env file is there already")
+        (self.data / "deploy" / "current").unlink()
+        (self.data / "deploy" / "current").symlink_to(REVISION)
+        self.assertEqual(self.prepare(check=True, task="t-check")[1]["message"], "adopt")
+        with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
+            self.assertEqual(self.prepare(task="t-busy")[1]["code"], "BUSY")
         for name, change, code in (
                 ("unhealthy", lambda cutover: setattr(self.docker, "health", "unhealthy"), "LEDGER_UNCHECKED"),
                 ("pending", lambda cutover: setattr(cutover.pending, "return_value", {"line": "v0.8"}),
@@ -372,6 +382,15 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(state["code"], code, state)
                 cutover.return_value.begin.assert_not_called()
                 self.assertEqual(self.ups(), [], "adoption never cuts over or moves what it cannot read")
+        # Interrupted after its writes: still deploy/update.sh's install until it has moved, so it is adopted again.
+        working, self.docker = self.docker, Missing(self.env)
+        self.docker.containers = working.containers
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.assertEqual(self.prepare(task="t-stale")[1]["code"], "SERVICES_FAILED")
+        self.assertFalse((self.data / "deploy" / REVISION / setup.RELEASE).exists(), "not installed until it moved")
+        self.docker = working
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.pending.return_value = None
             cutover.return_value.assess.return_value = ({}, "same")
@@ -379,6 +398,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(state["message"], "adopt", state)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "local", "the owner's values are kept")
+        self.assertNotIn("TRADE_BACKUP_MEDIA", read_env(self.env), "not a Mac")
         self.assertEqual(self.prepare(task="t-again")[1]["message"], "same")
 
     def test_an_adopted_env_file_must_name_this_data_directory(self):
