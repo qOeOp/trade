@@ -72,8 +72,9 @@ RUN uv sync --frozen --no-dev --no-cache && git rev-parse HEAD
 RUN python -m compileall -q -j 0 /opt/trade
 # The services run as the host user, not the owner of /opt/trade: git reads the revision there only when it is
 # a safe directory.
+# TRADE_CODE: the code is this image, not a checkout (runtime/pairing.py): research runs on the paired runtime.
 ENV PATH="/opt/trade/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_NO_SYNC=1 \
-    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/trade
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/trade TRADE_CODE=image
 
 # The ledger service and the paper daemon; compose names each one's command, environment and the host paths
 # at their own place. The Dolt data lives in a volume mounted at /var/lib/trade-dolt, and the service files ledger
@@ -93,6 +94,26 @@ LABEL org.opencontainers.image.title="Trade services"
 # other build, means none, and no research may run from an image without one. Last, so it changes no other layer.
 ARG TRADE_REPLAY_RUNTIME=
 RUN mkdir -p /etc/trade && printf '%s' "$TRADE_REPLAY_RUNTIME" > /etc/trade/replay-runtime
+
+# The entry image (docs/plans/product-distribution-20261208.zh.md, section 4.2): the MCP server the Agent starts
+# per session with `docker run -i --rm`. Small and quick to start: the MCP group's packages and entry/, no product
+# code. Its tool list and version come from the service image of the same build, so they always match.
+FROM service AS entry-tools
+RUN mkdir /tmp/entry && python -m mcp_service.listing > /tmp/entry/tools.json \
+    && python -c 'from shared.version import product_version; print(product_version())' > /tmp/entry/VERSION
+
+FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS entry
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /opt/trade-entry
+COPY --from=lock /lock/pyproject.toml /lock/uv.lock ./
+RUN uv sync --frozen --no-dev --only-group mcp --no-install-project --no-cache --compile-bytecode \
+    && rm /usr/local/bin/uv
+COPY entry/ entry/
+COPY --from=entry-tools /tmp/entry/tools.json /tmp/entry/VERSION entry/
+RUN python -m compileall -q entry
+ENV PATH="/opt/trade-entry/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+LABEL org.opencontainers.image.title="Trade entry"
+ENTRYPOINT ["python", "-m", "entry"]
 
 # The IDE service (the default target).
 FROM product AS ide

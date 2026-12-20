@@ -14,8 +14,9 @@ when unknown) and next_actions, the commands that supply what is missing. A Live
 prints in the same shape, not_written with no next_actions: a `live` command refuses before it writes, and the
 Live page's own effects, keyed by request ID, answer the page instead. A command that changes the
 ledger commits it locally and returns without publishing: the ledger service under compose publishes what
-origin lacks every 5 minutes, and `ledger publish` publishes at once. Each command's --help lists what it
-reads, writes and returns and its main refusals.
+origin lacks every 5 minutes, and `ledger publish` publishes at once. Each command's --help states its
+arguments and their conditions, what it writes and what it returns; every refusal code and its repairs are in
+the catalogue (shared/refusals.py; a live command's: engine/live_errors.py).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import textwrap
 
 from cli import (candidate_commands, ledger_commands, live_commands, market_commands, paper_commands,
                  replay_commands, research_commands)
-from cli.common import RUNNER_EPILOG, Parser, _print, refusal_json
+from cli.common import RUNNER_EPILOG, Parser, _print
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from shared.version import product_version
@@ -40,11 +41,15 @@ NOUNS = {noun: text for group in GROUPS for noun, text in group.NOUNS.items()}
 COMMANDS = [command for group in GROUPS for command in group.COMMANDS]
 
 
-def _contract(reads: str, writes: str, returns: str, refuses: str) -> str:
-    """A command's contract in its --help: what it reads, writes and returns, and its main refusals."""
+# The same for every command: each code, its message and repairs come from the catalogue at run time.
+REFUSES = ("a coded refusal on stderr, exit 1 (code, message, missing, next_actions); every code and its repairs: "
+           "shared/refusals.py (a live command's: engine/live_errors.py)")
+
+
+def _contract(writes: str, returns: str) -> str:
+    """A command's contract in its --help: what it writes and returns, and how it refuses (REFUSES)."""
     return "\n".join(textwrap.fill(text, 100, initial_indent=f"{label:<9}", subsequent_indent=" " * 9)
-                     for label, text in (("reads", reads), ("writes", writes), ("returns", returns),
-                                         ("refuses", refuses)))
+                     for label, text in (("writes", writes), ("returns", returns), ("refuses", REFUSES)))
 
 
 def build_parser() -> Parser:
@@ -91,13 +96,13 @@ def main(argv: list[str] | None = None) -> int:
                                                   separated)
         result, code = _dispatch(args, runner_argv)
     except Refusal as exc:
-        shown = refusal_json(exc)
+        shown = exc.as_dict()
         if exc.code == "USAGE_ERROR" and exc.expected is None:  # the handler's own check; the parser's carries its own
             shown["expected"] = args.command_parser.usage_error(exc.message).expected
         _print(sys.stderr, shown)
         return 1
     except LiveRefusal as exc:
-        _print(sys.stderr, refusal_json(Refusal(exc.code, exc.message)))
+        _print(sys.stderr, Refusal(exc.code, exc.message).as_dict())
         return 1
     try:
         _print(sys.stdout, result)

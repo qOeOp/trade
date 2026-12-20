@@ -439,7 +439,11 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     _lifecycle, #4676). A market day `at` before the line's own is refused
     (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises
     anything else lets those running finish and starts no other; the first such error in that order is raised. A
-    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock)."""
+    call while another runs on the line is refused (HISTORY_RUNNING: _line_lock). In the product image a line keeps
+    the image it is on, but nothing runs from an image whose build paired none (RUNTIME_UNPAIRED)."""
+    from runtime import pairing
+    if pairing.in_image():
+        pairing.paired()
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
     with _line_lock(ledger, record["line_id"]):

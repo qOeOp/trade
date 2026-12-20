@@ -295,6 +295,19 @@ class TimeLeftTests(unittest.TestCase):
             entry.DEADLINE.reset(token)
 
 
+class VersionTests(unittest.TestCase):
+    def test_the_version_is_the_given_one_else_the_image_s_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory) / "tools.json"
+            self.assertEqual(entry.version_of("v0.8.6", tools), "0.8.6")
+            with self.assertRaisesRegex(ValueError, "not a release version"):
+                entry.version_of(" ", tools)  # blank, and no file
+            (Path(directory) / "VERSION").write_text("0.8.5\n")
+            self.assertEqual(entry.version_of("", tools), "0.8.5")
+            self.assertEqual(entry.version_of("  ", tools), "0.8.5", "a blank TRADE_VERSION names nothing")
+            self.assertEqual(entry.version_of("0.9.0", tools), "0.9.0", "the given one wins")
+
+
 class ListingTests(unittest.TestCase):
     def test_the_release_checked_tools_are_registration_replay_and_history(self):
         # Product commands today; the services do not serve them yet (mcp_service/tools.py WRITES), so the check runs

@@ -1,5 +1,5 @@
-"""Every command's --help states its contract (what it reads, writes and returns, its main refusals),
-as the command line promises its Agents. No ledger."""
+"""Every command's --help states its contract (what it writes and returns, and the one refusals line that
+points to the catalogue), as the command line promises its Agents. No ledger."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import importlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -46,6 +47,12 @@ class HelpTests(unittest.TestCase):
                         self.assertTrue(action.help)
                         if "--at" in action.option_strings:  # the one AT option names its refusals
                             self.assertEqual(action.help, AT_HELP)
+
+    def test_every_epilog_states_writes_returns_and_refuses_once_and_no_reads(self):
+        for noun, verb, command in _commands(main.build_parser()):
+            with self.subTest(command=f"{noun} {verb}"):
+                for label, count in (("writes", 1), ("returns", 1), ("refuses", 1), ("reads", 0)):
+                    self.assertEqual(len(re.findall(rf"(?m)^{label} ", command.epilog)), count, label)
 
     def test_version_names_the_pyproject_version(self):
         out = io.StringIO()
@@ -89,7 +96,7 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertEqual(refusal["message"], "unrecognized arguments: --bogus")
         self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main research state "))
         self.assertIn("--history-before HISTORY_BEFORE", refusal["expected"])
-        self.assertNotIn("reads ", refusal["expected"])  # the contract stays in --help
+        self.assertNotIn("writes ", refusal["expected"])  # the contract stays in --help
         refusal = self.refused("hypothesis", "compare", "--registration", "1")
         self.assertEqual(refusal["message"], "the following arguments are required: --trial-id")
         self.assertIn("--trial-id TRIAL_ID", refusal["expected"])

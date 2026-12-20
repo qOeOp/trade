@@ -1,4 +1,5 @@
-"""Delete pull request image versions of trade-ide, trade-service and trade-docker-api from GHCR after 30 days.
+"""Delete pull request image versions of trade-ide, trade-service, trade-docker-api and trade-entry from GHCR after
+30 days.
 
 A pull request version is one whose commit no branch or tag holds: only a build of a commit since dropped from
 every branch (a `workflow_dispatch` on a deleted branch) looks the same, and it is removed alike.
@@ -28,7 +29,7 @@ import urllib.error
 import urllib.request
 
 OWNER = "qOeOp"
-PACKAGES = ("trade-ide", "trade-service", "trade-docker-api")
+PACKAGES = ("trade-ide", "trade-service", "trade-docker-api", "trade-entry")
 AGE = timedelta(days=30)
 TAG = re.compile(r"(?:pr-[1-9][0-9]*|sha-(?P<sha>[0-9a-f]{40}))(?:-amd64|-arm64)?")
 API = "https://api.github.com"

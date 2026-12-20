@@ -350,17 +350,29 @@ def build(entry: Entry) -> Server:
                   on_list_tools=list_tools, on_call_tool=call_tool)
 
 
+def version_of(given: str, tools: Path) -> str:
+    """This plugin's version: `given` (--version or TRADE_VERSION), else the VERSION file the image build writes
+    beside the tools; without a leading v. ValueError when neither names a release version."""
+    text = given.strip() or (tools.with_name("VERSION").read_text() if tools.with_name("VERSION").is_file() else "")
+    version = text.strip().removeprefix("v")
+    parse(version)
+    return version
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m entry", description=__doc__)
     parser.add_argument("--tools", type=Path, default=Path(__file__).with_name("tools.json"),
                         help="the research tools (python -m mcp_service.listing), made at image build time")
     parser.add_argument("--version", dest="version", default=os.environ.get("TRADE_VERSION", ""),
-                        help="this plugin's version (default: TRADE_VERSION, which the image sets)")
+                        help="this plugin's version (default: TRADE_VERSION, else the VERSION file beside the tools, "
+                             "which the image build writes)")
     parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", SOCKET),
                         help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {SOCKET})")
     args = parser.parse_args(argv)
-    args.version = args.version.strip().removeprefix("v")
-    parse(args.version)
+    try:
+        args.version = version_of(args.version, args.tools)
+    except ValueError as exc:
+        parser.error(f"{exc}: give --version or TRADE_VERSION, or the VERSION file beside the tools")
     entry = Entry(args.version, json.loads(args.tools.read_text()),
                   join=lambda: join_network(args.docker_socket))
     server = build(entry)

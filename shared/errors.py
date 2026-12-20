@@ -19,9 +19,8 @@ WRITE_STATUSES: tuple[str, ...] = get_args(WriteStatus)
 
 
 class Refusal(Exception):
-    """A coded refusal. `as_dict()` is its printed form and leaves out
-    `next_actions`, which a command or service adds to what it prints. Malformed arguments are programming errors
-    (ValueError)."""
+    """A coded refusal. `as_dict()` is its printed form, with its next_actions. Malformed arguments are programming
+    errors (ValueError)."""
 
     def __init__(self, code: str, message: str, missing: tuple[str, ...] = (),
                  write_status: WriteStatus = "not_written",
@@ -51,7 +50,7 @@ class Refusal(Exception):
     def as_dict(self) -> dict:
         return {"code": self._code, "message": self._message, "missing": list(self._missing),
                 "expected": self._expected, "write_status": self._write_status,
-                "operation_id": self._operation_id}
+                "operation_id": self._operation_id, "next_actions": list(self._next_actions)}
 
     def __str__(self) -> str:
         return f"{self._code}: {self._message}"
