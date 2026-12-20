@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from cli import main
-from market import aggtrades as trades, export, files, sources, store, tradeimport
+from market import aggtrades as trades, export, files, sources, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import aggtrades_csv, day_ms, zipped
@@ -214,7 +214,7 @@ class CodecTests(unittest.TestCase):
 def fixture_archives(cache: Path) -> list[tuple]:
     """Two trades a day of BTCUSDT from the eve through January, in `cache`; January's stored rows."""
     expected = []
-    for index, at in enumerate(range(START - store.DAY, day_ms(date(2025, 2, 1)), store.DAY)):
+    for index, at in enumerate(range(START - sources.DAY, day_ms(date(2025, 2, 1)), sources.DAY)):
         day = datetime.fromtimestamp(at / 1000, UTC).date().isoformat()
         rows = source_rows(at, 1 + index * 2)
         rows = [(r[0], f'{100 + index}.{offset:02d}', *r[2:]) for offset, r in enumerate(rows)]
@@ -280,7 +280,7 @@ class CompleteImportTests(unittest.TestCase):
         self.assertEqual((result['rows'], list(result['per_symbol']), result['codec']), (62, ['BTCUSDT'], trades.CODEC))
         profile = empty
         self.assertEqual(stored(profile), self.expected)
-        self.assertEqual(stored(profile, JAN.isoformat()), [row for row in self.expected if row[1] < START + store.DAY])
+        self.assertEqual(stored(profile, JAN.isoformat()), [row for row in self.expected if row[1] < START + sources.DAY])
         self.assertEqual(trade_files(profile), ['2025-01/BTCUSDT.parquet'])
         self.assertEqual(refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None,
                                  error=Refusal).code, 'MONTH_EXISTS')
@@ -290,7 +290,7 @@ class CompleteImportTests(unittest.TestCase):
         for bad, code in [('gap', 'SEQUENCE_GAP'), ('precision', 'SCALE_LOSS')]:
             with tempfile.TemporaryDirectory() as temp:
                 shutil.copytree(self.cache, temp, dirs_exist_ok=True)
-                at = START + 30 * store.DAY
+                at = START + 30 * sources.DAY
                 rows = source_rows(at, 63)
                 if bad == 'gap':
                     rows[1] = (99, *rows[1][1:])
@@ -306,7 +306,7 @@ class CompleteImportTests(unittest.TestCase):
                                      error=Refusal).code, 'CONCURRENT_IMPORT')
 
     def test_contracts_of_one_month_are_written_at_once_one_file_each_and_a_refusal_keeps_the_others(self):
-        days = list(enumerate(range(START - store.DAY, day_ms(date(2025, 2, 1)), store.DAY)))
+        days = list(enumerate(range(START - sources.DAY, day_ms(date(2025, 2, 1)), sources.DAY)))
         for bad in (False, True):
             profile = self.market()
             with tempfile.TemporaryDirectory() as temp:
@@ -337,7 +337,7 @@ class CompleteImportTests(unittest.TestCase):
         tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)
         with tempfile.TemporaryDirectory() as temp:
             shutil.copytree(self.cache, temp, dirs_exist_ok=True)
-            for index, at in enumerate(range(START - store.DAY, day_ms(date(2025, 2, 1)), store.DAY)):
+            for index, at in enumerate(range(START - sources.DAY, day_ms(date(2025, 2, 1)), sources.DAY)):
                 archive(temp, datetime.fromtimestamp(at / 1000, UTC).date().isoformat(), source_rows(at, 1 + index * 2),
                         symbol='ETHUSDT')
             caught = refused(tradeimport.import_month, profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
@@ -365,20 +365,20 @@ class StoredTradeExportTests(unittest.TestCase):
     def test_export_gives_each_stored_trade_as_an_exact_trade_tick_only_on_request(self):
         from nautilus_trader.model import AggressorSide
         from nautilus_trader.persistence import ParquetDataCatalog
-        low, high = START * 10**6, (START + store.DAY) * 10**6
+        low, high = START * 10**6, (START + sources.DAY) * 10**6
         profile = self.imported('0.00000001')
         from market import coverage
         held = coverage.diagnose_coverage(profile, None, ['BTCUSDT'], '2024-12-31T00:00:00Z', '2025-02-02T00:00:00Z',
                                           None)['coverage'][0]['trades']
         self.assertEqual(held, {'months': [{'month': '2025-01', 'rows': 62}],
                                 'first_ms': self.expected[0][1], 'last_ms': self.expected[-1][1],
-                                'uncovered_intervals_ms': [[START - store.DAY, START],
+                                'uncovered_intervals_ms': [[START - sources.DAY, START],
                                                            [day_ms(date(2025, 2, 1)), day_ms(date(2025, 2, 2))]]})
         found = export.export_catalogs(profile, None, ['BTCUSDT'], low, high, fresh=True, root=Path(self.temp.name),
                                        workers=1, include_trades=True)
         self.assertEqual(found['receipts']['BTCUSDT']['pieces'][0]['counts']['trade'], 2)
         ticks = ParquetDataCatalog(str(Path(found['root']) / 'BTCUSDT')).query_trade_ticks()
-        expected = [row for row in self.expected if START <= row[1] < START + store.DAY]
+        expected = [row for row in self.expected if START <= row[1] < START + sources.DAY]
         self.assertEqual([(t.ts_init, int(t.trade_id.value), str(t.price), str(t.size), t.aggressor_side)
                           for t in ticks],
                          [(moment * 10**6, identity, f'{price / 10**8:.2f}', f'{quantity / 10**8:.8f}',

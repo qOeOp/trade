@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, export, files, gapfill, quotes, schema, sources, store, tradeimport
+from market import aggtrades, export, files, gapfill, quotes, schema, sources, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import forged, read
 from tests.market.exchange import day_ms, trades_csv, zipped
@@ -71,7 +71,7 @@ def month_cache(cache: Path, raw_change=None, gap: bool = True) -> tuple[int, in
     `raw_change(raw, a, t)` when given): GAP's first agg and trade id."""
     a, t = 1, 1
     first = (0, 0)
-    for moment in range(START - store.DAY, day_ms(date(2025, 2, 1)), store.DAY):
+    for moment in range(START - sources.DAY, day_ms(date(2025, 2, 1)), sources.DAY):
         day = datetime.fromtimestamp(moment / 1000, UTC).date()
         if day == GAP and gap:
             first = a, t
@@ -319,7 +319,7 @@ class GapFillUseTests(unittest.TestCase):
         market = files.open_market(profile, 'reader')
         low = day_ms(GAP)
         found = np.concatenate(list(quotes.states(market, files.latest_market_day(market), 'BTCUSDT',
-                                                  Decimal('0.01'), low, low + store.DAY)))
+                                                  Decimal('0.01'), low, low + sources.DAY)))
         expected = []
         bid = ask = None
         for moment, _, price, maker in self.merged_rows():
@@ -335,7 +335,7 @@ class GapFillUseTests(unittest.TestCase):
         from nautilus_trader.persistence import ParquetDataCatalog
         profile = self.imported()
         low = day_ms(GAP) * 10**6
-        done = export.export_catalogs(profile, None, ['BTCUSDT'], low, low + store.DAY * 10**6, fresh=True,
+        done = export.export_catalogs(profile, None, ['BTCUSDT'], low, low + sources.DAY * 10**6, fresh=True,
                                       root=Path(self.temp.name), workers=1, include_trades=True, include_quotes=False)
         ticks = ParquetDataCatalog(str(Path(done['root']) / 'BTCUSDT')).query_trade_ticks()
         expected = [(moment * 10**6, str(identity) if identity > 0 else f't{-identity}')

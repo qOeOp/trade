@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, schema, series, store
+from market import files, importers, schema, series, store
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -93,7 +93,7 @@ def bar_contracts(market: files.Market, month: date) -> dict[str, int]:
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
                  log=print) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its
-    month file (default: every contract holding LAST minutes that month; store.import_contracts). A refused contract
+    month file (default: every contract holding LAST minutes that month; importers.import_contracts). A refused contract
     leaves the earlier contracts' files in place; its refusal names them."""
     wanted = check_intervals(intervals)
 
@@ -107,9 +107,9 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
             try:
                 per_symbol[symbol] = import_contract(market, month, cache, symbol, wanted, log)
             except Refusal as exc:
-                store.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
+                importers.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
         return {"intervals": wanted, "per_symbol": per_symbol}
-    return store.import_contracts(profile, month, symbols, store.month_bounds, run, "the market holds no bars yet")
+    return importers.import_contracts(profile, month, symbols, importers.month_bounds, run, "the market holds no bars yet")
 
 
 def _minutes(market: files.Market, symbol: str, month: date) -> dict[str, np.ndarray]:

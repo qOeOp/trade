@@ -23,7 +23,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, instrument, lifecycle, metrics, quotes, schema, series, store, universe
+from market import files, instrument, lifecycle, metrics, quotes, schema, series, sources, store, universe
 from market.sources import MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -355,10 +355,10 @@ def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: 
         month = date.fromisoformat(f"{part['month']}-01")
         held = {day for day in metrics.held_days(market, symbol, month) if day < limit}
         days = [month + timedelta(days=count) for count in range((clock.next_month(month) - month).days)]
-        part["missing_rows"] = len(held) * (store.DAY // metrics.STEP) - part["rows"]
+        part["missing_rows"] = len(held) * (sources.DAY // metrics.STEP) - part["rows"]
         part["missing_days"] = [day.isoformat() for day in days if day not in held and day < limit]
-        gaps += [[max(low, start_ms), min(low + store.DAY, end_ms)] for day in part["missing_days"]
-                 if (low := clock.day_ms(date.fromisoformat(day))) < end_ms and low + store.DAY > start_ms]
+        gaps += [[max(low, start_ms), min(low + sources.DAY, end_ms)] for day in part["missing_days"]
+                 if (low := clock.day_ms(date.fromisoformat(day))) < end_ms and low + sources.DAY > start_ms]
     merged: list[list[int]] = []
     for low, high in sorted(found["uncovered_intervals_ms"] + gaps):
         if merged and low <= merged[-1][1]:

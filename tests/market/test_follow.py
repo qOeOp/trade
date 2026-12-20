@@ -670,7 +670,7 @@ class RoundTests(unittest.TestCase):
         """A market holding January 1-30 of each contract."""
         import numpy as np
         profile = directory(self.addCleanup)
-        times = START - store.DAY + np.arange(2880, dtype=np.int64) * 60_000
+        times = START - sources.DAY + np.arange(2880, dtype=np.int64) * 60_000
         price = np.full(2880, 100 * 10**8, dtype=np.int64)
         columns = {"ts_open": times, **{name: price for name in ("open", "high", "low", "close")},
                    "volume": np.full(2880, 10000, dtype=np.int64)}
@@ -844,7 +844,7 @@ class MonthlyImportTests(unittest.TestCase):
              terms=[("BTCUSDT", {"price_increment": "0.01", "size_increment": "0.001"})],
              bars={("BTCUSDT", "LAST"): columns, ("BTCUSDT", "MARK"): {**columns, "volume": np.zeros(1440, np.int64)}})
         identity = 1
-        for moment in range(START - store.DAY, day_ms(APR), store.DAY):
+        for moment in range(START - sources.DAY, day_ms(APR), sources.DAY):
             day = datetime.fromtimestamp(moment / 1000, UTC).date()
             rows = two_sided_trades(moment, moment + 3 * 60_000, identity)  # six trades a day, ids contiguous
             identity += len(rows)

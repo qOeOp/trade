@@ -13,7 +13,8 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
 | `universe.py` | the rule `usdt-perp-listed30d-v2`: classification, monthly members, membership paths |
-| `store.py` | `import_month` (one month's files; after the latest month or just before the earliest), exact scaling, what the importers share (`import_contracts`) |
+| `store.py` | `import_month` of bars, funding, terms and members (one month's files; after the latest month or just before the earliest), exact scaling |
+| `importers.py` | what the importers share: the contracts named, a month's bounds, the import lock around one month (`import_contracts`), one file per contract written in a pool and placed in order (`contract_files`) |
 | `history.py` | what an export takes from each contract's whole stored history (price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
 | `export.py` | per-contract Catalogs (one per lifecycle episode), the native names and the bar, mark, funding, quote, trade and metrics writers |
 | `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, and their native events written into a Catalog |

@@ -18,8 +18,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, quotes, read, schema, series,
-                    sources, store, universe)
+from market import (coverage, export, files, follow, history, importers, instrument, klines, lifecycle, quotes, read, schema,
+                    series, sources, store, universe)
 from shared.errors import Refusal
 from registration import inputs
 from shared import clock
@@ -736,7 +736,7 @@ def on(day: date):
         @classmethod
         def now(cls, tz=None):
             return datetime(day.year, day.month, day.day, 12, tzinfo=tz)
-    return patch.object(store, "datetime", Clock)
+    return patch.object(importers, "datetime", Clock)
 
 
 class LaterImportTests(unittest.TestCase):

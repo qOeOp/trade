@@ -23,7 +23,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 
-from market import schema, sources, store
+from market import schema, sources
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -148,7 +148,7 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, acc
                         raise _Irregular
                     steps, later = np.diff(identity), np.diff(moment)
                     breaks = np.flatnonzero((steps != 1) & ~((steps == 0) & (later > 0) & (first[1:] > last[:-1])))
-                    if (np.any(first > last) or np.any(later < 0) or moment[0] < low or moment[-1] >= low + store.DAY
+                    if (np.any(first > last) or np.any(later < 0) or moment[0] < low or moment[-1] >= low + sources.DAY
                             or (last_time is not None and moment[0] < last_time)
                             or (not follows(last_id, last_time, last_trade, int(identity[0]), int(moment[0]),
                                             int(first[0])) and (last_id, int(identity[0])) not in accepted)
@@ -238,7 +238,7 @@ def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int
                                      f"{previous_id} comes {identity})", missing=(label,))
                     if previous_time is not None and moment < previous_time:
                         raise ValueError("transact_time goes backwards")
-                    if not low <= moment < low + store.DAY:
+                    if not low <= moment < low + sources.DAY:
                         raise ValueError(f"transact_time {moment} is outside its UTC archive day")
                     p, q = scaled(price, label + " price"), scaled(quantity, label + " quantity")
                     count += 1
@@ -267,14 +267,14 @@ def record_batch(rows: list[tuple]) -> pa.RecordBatch:
 def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | None:
     """The archive of the day before the month, which carries the trade sequence into the month; None when it is not
     published, which it may be only when the market holds no earlier file of the contract (not `earlier`)."""
-    day = clock.ms_day(start - store.DAY).isoformat()
+    day = clock.ms_day(start - sources.DAY).isoformat()
     return (sources.fetch_archive if earlier else sources.published)(cache, sources.aggtrades_key(symbol, day))
 
 
 def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State, accepted=frozenset()):
     """`batches` of the day before the month from its archive (`eve_archive`); None when it is not published."""
     path = eve_archive(cache, symbol, start, earlier)
-    return None if path is None else batches(path, symbol, clock.ms_day(start - store.DAY).isoformat(), state,
+    return None if path is None else batches(path, symbol, clock.ms_day(start - sources.DAY).isoformat(), state,
                                              accepted=accepted)
 
 
@@ -289,9 +289,9 @@ def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fi
         return found.breaks if found is not None else frozenset()
 
     state = State()
-    for _ in eve(cache, symbol, start, earlier, state, accepted(start - store.DAY)) or ():
+    for _ in eve(cache, symbol, start, earlier, state, accepted(start - sources.DAY)) or ():
         pass
-    for moment in range(start, end, store.DAY):
+    for moment in range(start, end, sources.DAY):
         day = clock.ms_day(moment).isoformat()
         yield from batches(sources.fetch_archive(cache, sources.aggtrades_key(symbol, day)), symbol, day, state,
                            accepted=accepted(moment))

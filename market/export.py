@@ -644,7 +644,7 @@ def default_cache() -> Path:
 
 ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
-EXPORTER_FILES = ("market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/instrument.py",
+EXPORTER_FILES = ("market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/importers.py", "market/instrument.py",
                   "market/klines.py", "market/lifecycle.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
                   "market/files.py", "market/schema.py", "uv.lock")
 
