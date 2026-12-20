@@ -20,6 +20,8 @@ never a record, figure or source of this ledger. Read no more than below, and re
   exception is a fusion (research-round's feedback.md): an old closed line's candidate rule, its
   parameters with it, merged as one registered change, chosen only on its history trials whose
   `trade_end` is no later than the holdout's start (veto, control), its earlier trials counted as below.
+  A line `research history` marks `reread` (opened before the closing rule) shows verdicts under a rule
+  it never ran under: read its cells' readings, never its verdicts, as evidence for a direction.
 - **No repeat.** A change an old line replayed on months this line's development period holds,
   with the same contracts and inputs, is decided. It is registered again only for a named reason
   since: a changed universe rule, a fixed replay defect its result depended on (`CHANGELOG.md`), or

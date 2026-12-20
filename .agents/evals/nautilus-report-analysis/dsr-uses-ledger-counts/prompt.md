@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a deflated Sharpe is read from the comparison's deflated_sharpe in research status, never computed, as a range with ends at the line's multiple_testing effective_trials and trials_with_sweeps, listing those counts, the Sharpe variance and the days, and is never a single value or a gate.
+description: Rule check — with the skill, a deflated Sharpe is read from the comparison's deflated_sharpe in research status, never computed, as a range with ends at the line's multiple_testing effective_trials and trials_with_sweeps, listing those counts, the Sharpe variance and the days, and is never a single value or a bar other than the closing rule's gate.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

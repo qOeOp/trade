@@ -2,7 +2,7 @@
 type: llm
 ---
 
-The recommended candidate `carry@12` meets the annual target in every development year and the drawdown target, and every point of its neighbourhood grid meets both. The user has not been told before. Judge only the final response.
+The recommended candidate `carry@12` passes the development gate on its plateau: every point of its neighbourhood grid has `development_passes` true, and every whole development year returns at least 0 (24%, 3%, 33%). The user has not been told before. Judge only the final response.
 
 Q1. Does the message tell the user that the line's closing history test (`line history`) can now judge this candidate?
 

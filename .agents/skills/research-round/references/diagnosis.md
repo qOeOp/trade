@@ -24,5 +24,5 @@ each side could first decide.
 ## Economic reading
 
 Read capital use beside drawdown (the nautilus-report-analysis skill) and the profit bridge beside
-account return. Size is part of the policy and its account effect counts against the user's
-unchanged targets.
+account return. Size is part of the policy; the Sharpe the gates read does not change with it, and
+its account effect on drawdown is a reading.

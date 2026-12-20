@@ -21,9 +21,9 @@ these included, come from the ledger.
 
 ## Choose the next experiment
 
-Rank rule changes, sizing and allocation included, by the gap to the user's targets, expected
-effect, uncertainty, mechanism support, previous exploration, information value and execution cost.
-A sizing or allocation change tests its account effect against the targets, not competing
+Rank rule changes, sizing and allocation included, by the gap (the recommended development Sharpe,
+SKILL.md), expected effect, uncertainty, mechanism support, previous exploration, information value
+and execution cost. A sizing or allocation change tests its account effect, not competing
 explanations. A run that only changes position size or a notional limit on the same path is a retune (SKILL.md):
 its paired difference is nearly a fixed multiple of the control's returns, so its intervals say
 nothing about scale, and you never report them as if they did. Write each action's standing on these grounds in a priority judgment citing its runs
@@ -48,7 +48,7 @@ on the same development data are not independent evidence.
 When a change of approach is due (SKILL.md), first state in one line how many research runs the
 line has made on its development window (`research status`), how many changes of approach it has
 recorded, whether the recommended version changed since the last one, the changed duties of recent registrations
-(`iteration.recent_changed_duties`), and its gap to the targets
+(`iteration.recent_changed_duties`), and its gap
 (SKILL.md) before and after the counted runs; it is a reading for
 the user, not an option to close the line. Next name the one bottleneck (opportunities, signal
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
@@ -68,7 +68,7 @@ parts of different mechanisms and sources outside the ledger (`research-sources`
 chosen where its `research history` development or veto cells hold up in years this line's
 candidate fails (never a cell ending after this line's holdout start), into this
 line's source as one change; `rationale.local` names each part and those years, which never count
-toward its targets. Each approach names the bottleneck it targets, its first experiment and control, the outcome that would change the next step,
+toward its gates. Each approach names the bottleneck it targets, its first experiment and control, the outcome that would change the next step,
 and what its source states apart from your own design.
 Choose the one you rank first and, before its first registration, record the change as a priority
 judgment whose body begins `Change of approach.`, names the bottleneck, ranks the approaches with the reason for the

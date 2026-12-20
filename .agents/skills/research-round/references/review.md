@@ -7,10 +7,10 @@ another experiment can add.
 
 ## Readings
 
-Each candidate's readings come from `replay report` and `hypothesis compare`: annual return with
-its `annual_return_interval` and maximum drawdown, each against the user's target (met, or missed by
-how much); each development year's return against the annual target and its sealed MARK drawdown
-(`mark_max_drawdown`, never recomputed) against the drawdown target, the worst year and the return
+Each candidate's readings come from `replay report`, `hypothesis compare` and `research status`: its
+development deflated Sharpe and `development_passes`; annual return with its `annual_return_interval`
+and maximum drawdown; each development year's return and its sealed MARK drawdown
+(`mark_max_drawdown`, never recomputed), the worst year and the return
 without the best year (`dev_years`), and under two years the worst quarter and the return without
 the best quarter (`dev_quarters`); with several contracts, `net_without_top_instrument`; Sharpe;
 plan win rate; costs, and in each year of `closed_by_year` fill commissions less reported funding as a

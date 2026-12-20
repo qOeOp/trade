@@ -15,5 +15,5 @@
   `daily_sharpe_variance`; report the range with both counts, `research_trials`, `mean_squared_correlation`,
   the variance and the days. For a candidate picked by its closing history results, read its
   `summary.holdout.deflated_sharpe` in `research history --line LINE --holdout`, with `discount`'s `trials`
-  and variance. Cite the ledger commit; never one end alone and never a gate, not even to say it
-  misses a bar.
+  and variance. Cite the ledger commit; never one end alone. The only gates are the closing rule's: development on
+  the effective-trials end (`development_passes`) and the holdout's; no other bar.

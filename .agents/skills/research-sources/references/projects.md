@@ -37,15 +37,15 @@ forum).
        SKILL.md step 5; its strongest grade (idea only, in-sample, out-of-sample in the source, or
        replicated later by others on other data); and where a source (a paper, the project's
        benchmark or case study) shows it fails;
-     - the target it acts on (maximum drawdown, annual return or holdout robustness), with
-       research-round's gap on the line that shows that target binds, or "not shown";
-     - the effect it must detect on that line (from the source or the gap to the target) and a
+     - the gate it acts on (development Sharpe, a losing veto year or holdout robustness), with
+       the reading on the line that shows that gate binds, or "not shown";
+     - the effect it must detect on that line (from the source or research-round's gap) and a
        variant budget the line's sample can resolve at that effect, never a default count; an
        underpowered family is inconclusive;
      - the data, from the `market coverage` output for the line's contracts and window (run it;
        never cite another issue's reading), naming the contracts a kind covers when it is not all of
        them, or outside data (data.md).
-4. Rank the C entries to try first, by evidence, then a target shown to bind, then data held, and
+4. Rank the C entries to try first, by evidence, then a gate shown to bind, then data held, and
    the B experiments to run first, by how soon their cases exist, then the source's evidence; lead
    the report with those short lists. Report every idea with its bin and verdict, and say for
    each bin where its ideas go: A not done (a defect to its own issue), B to a preregistered
