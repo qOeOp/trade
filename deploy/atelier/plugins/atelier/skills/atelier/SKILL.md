@@ -21,7 +21,7 @@ plugin holds only this skill.
    research cannot run yet, tell the user what it names and what to do. Each
    later research tool answers with its result or a refusal (code, message, next actions); follow the refusal, never
    work around it.
-4. **Research tools missing.** When the status tool reports the services ready but no research tools are listed
+4. **Research tools missing.** When the status tool reports `research: ready` but no research tools are listed
    beside it (an Agent that started while they were down and does not reread its tool list), ask the user to restart
    the session; the new session lists them.
 
