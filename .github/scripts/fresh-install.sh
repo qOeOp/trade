@@ -24,6 +24,9 @@ ide="$1" service="$2" runtime="$3"
 env_file="${FRESH_ENV:-deploy/.env}"
 D="${TRADE_DATA:-$HOME/.local/share/trade}"
 compose=(docker compose -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
+# A pull request's or a branch's build pairs no replay runtime (deploy/Dockerfile, TRADE_REPLAY_RUNTIME): mcp then
+# pairs with the runtime this job named, as a main build's image would with its own.
+pair_override="$D/replay-runtime.yaml"
 project="${COMPOSE_PROJECT_NAME:-trade-ide}"
 if [ -e "$env_file" ] || [ -e "$D" ] \
     || [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ] \
@@ -57,6 +60,11 @@ done
 mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
   "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices"
 uv run --frozen python -m deploy.images --env "$env_file"
+if [ -z "$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)" ]; then
+  printf '%s' "$runtime" > "$D/replay-runtime"
+  printf 'services:\n  mcp:\n    volumes:\n      - %s/replay-runtime:/etc/trade/replay-runtime:ro\n' "$D" > "$pair_override"
+  compose+=(-f "$pair_override")
+fi
 # This build in place of the last admitted one, which deploy/images.py named.
 sed -i.bak -e "s#^TRADE_IDE_IMAGE=.*#TRADE_IDE_IMAGE=$ide#" -e "s#^TRADE_SERVICE_IMAGE=.*#TRADE_SERVICE_IMAGE=$service#" \
   -e "s#^TRADE_RUNTIME_IMAGE=.*#TRADE_RUNTIME_IMAGE=$runtime#" "$env_file"
