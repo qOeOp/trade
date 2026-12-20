@@ -1050,8 +1050,8 @@ def audit(run_dir: Path) -> dict:
 
 
 def audit_main(run_dir: Path, output_path: Path) -> None:
-    """engine.audit_main: audit a complete report set into `output_path`. It returns when the run passed
-    and exits 1 with findings (the result written) or 2 without auditing (no result written)."""
+    """engine.audit_main: audit a complete report set into `output_path`. It returns when the run passed and exits 1
+    with findings (the result written), 2 without auditing, or 1 on its own defect (neither writes a result)."""
     missing = [name for name in REPORTS if not (run_dir / name).is_file() or not (run_dir / name).stat().st_size]
     if missing:
         print(outcome("REPORTS_INCOMPLETE", f"{run_dir} lacks {missing}"), file=sys.stderr)
