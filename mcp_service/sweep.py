@@ -8,8 +8,8 @@ replays read. Nothing of an earlier run is in use once this one starts, before i
 - a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER)
   and a command's scratch directory (SCRATCH) are removed;
 - a kept replay directory goes once older than KEPT_DAYS, so one kept just before a restart can still be read;
-- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py, so
-  no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
+- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py
+  export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
 
 Only names these produce are touched: HOME is the same directory, and what else lives there (Docker's config) stays.
 
