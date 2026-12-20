@@ -374,17 +374,22 @@ class ReadingTests(unittest.TestCase):
                 self.assertEqual((result["passed"], native.called), (passed, passed is not None))
                 read = run_journal.readings(ROW, lines, 0, summary(stopped_ns=stopped), 0, b"", audited=result)
                 self.assertEqual(read["reasons"], ["AUDIT_NOT_RUN" if passed is None else "AUDIT_FINDINGS"])
-        # An audit that fails on its own defect still seals, not passed (engine.audit records no finding for it).
-        with tempfile.TemporaryDirectory() as root, mock.patch("engine.audit.audit", side_effect=KeyError("audit")):
-            (Path(root, "out", "reports")).mkdir(parents=True)
-            Path(root, "out", "reports", "orders.csv").write_text("")
-            (Path(root, "inputs")).mkdir()
-            Path(root, "inputs", "universe.json").write_text(json.dumps({"membership": {"BTCUSDT": [[START - DAY, START + DAY]]}}))
-            lines = [*waiting, line("stop_requested", START + MINUTE + 30 * 10**9, reason="STOP_FILE")]
-            found = summary(stopped_ns=START + MINUTE + 30 * 10**9)
-            result = run_journal.audit(row, Path(root, "out"), lines, found)
-            self.assertEqual((result["passed"], result["scope"]), (None, "the audit failed: KeyError: 'audit'"))
-            self.assertEqual(run_journal.readings(ROW, lines, 0, found, 0, b"", audited=result)["reasons"], ["AUDIT_NOT_RUN"])
+        # An audit that raises anything still seals, not passed (engine.audit records no finding for its own defect).
+        for error in (KeyError("audit"), AttributeError("audit")):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root, \
+                    mock.patch("engine.audit.audit", side_effect=error):
+                (Path(root, "out", "reports")).mkdir(parents=True)
+                Path(root, "out", "reports", "orders.csv").write_text("")
+                (Path(root, "inputs")).mkdir()
+                Path(root, "inputs", "universe.json").write_text(
+                    json.dumps({"membership": {"BTCUSDT": [[START - DAY, START + DAY]]}}))
+                lines = [*waiting, line("stop_requested", START + MINUTE + 30 * 10**9, reason="STOP_FILE")]
+                found = summary(stopped_ns=START + MINUTE + 30 * 10**9)
+                result = run_journal.audit(row, Path(root, "out"), lines, found)
+                self.assertEqual((result["passed"], result["scope"]),
+                                 (None, f"the audit failed: {type(error).__name__}: {error}"))
+                self.assertEqual(run_journal.readings(ROW, lines, 0, found, 0, b"", audited=result)["reasons"],
+                                 ["AUDIT_NOT_RUN"])
 
     def test_native_capture_keeps_the_exact_cut_and_interrupted_tail_without_a_second_copy(self):
         with tempfile.TemporaryDirectory() as name:
