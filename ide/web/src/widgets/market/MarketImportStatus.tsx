@@ -47,10 +47,14 @@ function Details({ reply }: { reply: Reply }) {
   return (
     <>
       <div className="flex flex-col gap-0.5 px-2 pt-1 pb-2 text-fg-muted">
-        <p>Last round {at(status.at)}{status.running_since ? ` · running since ${at(status.running_since)}` : ` · next ${at(status.next_round)}`}</p>
+        {status.waiting_for === "scope"
+          ? <p>No range is set, so no round runs. Your Agent sets one (market_follow); checked {at(status.at)}.</p>
+          : <p>Last round {at(status.at)}{status.running_since ? ` · running since ${at(status.running_since)}` : ` · next ${at(status.next_round)}`}</p>}
+        <Line label="Range file unreadable:" refusal={status.scope_refusal} />
+        {status.scope_refusal && status.waiting_for !== "scope" && <p>Rounds keep the last range that could be read.</p>}
         <Line label="Round refused:" refusal={status.round_refusal} />
       </div>
-      <DataTable data={data} columns={TABLE} rowId={(r) => `${r.kind}/${r.contract}`} sticky={false} />
+      {data.length > 0 && <DataTable data={data} columns={TABLE} rowId={(r) => `${r.kind}/${r.contract}`} sticky={false} />}
     </>
   );
 }

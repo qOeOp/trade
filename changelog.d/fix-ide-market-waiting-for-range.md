@@ -1,0 +1,2 @@
+- IDE: the market import's status line says **Market: waiting for a range** while no range is set (`$TRADE_DATA/market-scope`, which your Agent sets with `market_follow`), instead of reading as a round with no contracts, and **Market: range unreadable — CODE** in the failure colour when the range file cannot be read; its panel gives the reason and that rounds keep the last range read.
+- market-import: a range file mended while the service waited is no longer reported unreadable (status line and healthcheck) through the round it starts.

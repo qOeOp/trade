@@ -13,6 +13,10 @@ type Status = {
   at: string; running_since?: string; next_round?: string; last_closed_day?: string;
   kinds?: Record<string, Record<string, Entry>>;
   round_refusal?: Refusal | null;
+  /** "scope" while no range is set ($TRADE_DATA/market-scope): the service waits, healthy, and runs no round. */
+  waiting_for?: "scope";
+  /** The range file cannot be read: rounds keep the last good range, and the healthcheck fails. */
+  scope_refusal?: Refusal | null;
 };
 export type Reply = { read_at: string; stale: boolean; status: Status };
 type Tone = "fail" | "misses" | null;
@@ -50,8 +54,8 @@ function first(all: Row[], state: Entry["state"]): string {
   return row ? `${row.kind} ${position(row.entry)}`.trim() : "";
 }
 
-/** The status bar's line: the first of no round for a day, stopped, unknown,
- *  lagging, waiting and caught up that holds, with whether a round is running. Skipped months are not
+/** The status bar's line: the first of no round for a day, an unreadable range file, stopped, unknown,
+ *  lagging, waiting, waiting for a range and caught up that holds, with whether a round is running. Skipped months are not
  *  named here, as the healthcheck does not count them. */
 export function summary(reply: Reply): { text: string; tone: Tone; running: boolean } {
   const status = reply?.status ?? ({ at: "" } as Status), all = rows(status), running = !!status.running_since;
@@ -60,9 +64,11 @@ export function summary(reply: Reply): { text: string; tone: Tone; running: bool
     const hours = Math.floor((Date.parse(reply.read_at) - Date.parse(status.at)) / 3600_000);
     return { text: `Market: no round for ${hours} h`, tone: "fail", running };
   }
+  if (status.scope_refusal) return { text: `Market: range unreadable — ${status.scope_refusal.code}`, tone: "fail", running };
   if (has("stopped")) return { text: `Market: stopped — ${codes(all.filter((r) => r.entry.state === "stopped").map((r) => r.entry.refusal))}`, tone: "fail", running };
   if (has("unknown")) return { text: `Market: unknown — ${status.round_refusal?.code ?? "NO_LISTING"}`, tone: "fail", running };
   if (has("lagging")) return { text: `Market: lagging ${first(all, "lagging")}`, tone: "misses", running };
   if (has("waiting")) return { text: `Market: waiting ${first(all, "waiting")} (archive not out)`, tone: null, running };
+  if (status.waiting_for === "scope") return { text: "Market: waiting for a range", tone: null, running };
   return { text: all.length ? "Market: caught up" : running ? "Market: first round" : "Market: no contracts", tone: null, running };
 }
