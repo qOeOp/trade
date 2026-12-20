@@ -26,7 +26,8 @@ from engine import history, live, order_rules, paper_source, run, warmup, warmup
 from engine import live_records, live_source as live_source_runtime
 from engine.config import Refusal
 from engine.live_venue import Credentials
-from engine.load import load_strategy, source_findings
+from engine.load import load_strategy
+from engine.source_check import source_findings
 from tests.engine import test_fill_model as fixture
 from tests.engine.helpers import READ_WAIT_S, paper_start
 from tests.engine.test_warmup import binance, funding_page

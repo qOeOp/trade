@@ -27,7 +27,8 @@ from typing import TypedDict
 import pandas as pd
 
 from engine import audit_prices, protection as stop_coverage
-from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS
+from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS, Refusal, parse_window
+from engine.load import LIFECYCLE_COUNTS, entry_windows, lifecycle_events, strategy_id, trading_end
 from engine.native_csv import dict_reader, refusal_reasons
 
 
@@ -178,8 +179,6 @@ def submission_findings(events: list[dict], summary: dict, coverage: dict | None
     Initialization is preparation, not submission. OrderEmulated is the native acknowledgement of
     submission to the emulator, which need not produce OrderSubmitted until much later (or ever).
     """
-    from engine.config import Refusal, parse_window
-    from engine.load import strategy_id
     starts = summary.get("trade_start_by_strategy")
     try:
         window = parse_window(summary["input_start_utc"], summary["period_start_utc"], summary["period_end_utc"])
@@ -512,8 +511,6 @@ def entry_findings(events: list[dict], summary: dict, coverage: dict | None) -> 
     Track only submitted order quantity, native fills and terminal events, never simulate execution
     or reconstruct net positions. Cancellation/expiry at the cutoff is allowed, a fill there is not.
     """
-    from engine.config import parse_window
-    from engine.load import entry_windows
     try:
         if coverage is None:
             raise ValueError("input-coverage.json is missing")
@@ -599,8 +596,6 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
     fill. One finding per order. A contract whose bars stop before the window's end (from the coverage
     receipt) without a termination there is DATA_ENDS_WITHOUT_TERMINATION: the replay would hold it
     unvalued and untradeable without saying why."""
-    from engine.config import parse_window
-    from engine.load import trading_end
     config = coverage["effective_config"] if isinstance(coverage.get("effective_config"), dict) else {}
     # Unvalidated JSON: a value that is not a string fails parse_window, which generic_audit records.
     window = parse_window(config.get("start"), None, config.get("end"))  # type: ignore[arg-type]
@@ -831,7 +826,6 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         findings.extend(protection_findings)
         coverage = None
         lifecycle: tuple[dict, ...] = ()
-        from engine.load import LIFECYCLE_COUNTS
         # Lifecycle: rebuilt from the coverage receipt beside the reports (engine.lifecycle_events), then
         # checked against the reports (engine.lifecycle_findings).
         counted = [str(coin.get("instrument")) for coin in summary.get("per_coin") or []
@@ -843,8 +837,6 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                                                                       f"{counted} but no coverage receipt {COVERAGE} "
                                                                       "is beside the reports"))
         else:
-            from engine.config import Refusal
-            from engine.load import lifecycle_events
             try:
                 coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
                 lifecycle = lifecycle_events(coverage, summary)

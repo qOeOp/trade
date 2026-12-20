@@ -42,7 +42,7 @@ contract at once (user, 2026-11-11).
    STOP_MARKET, was not sent there and is held to it alike (#3938). A limit-type order is not.
 
 The source cannot name submit_order_list, bracket, add_exec_algorithm or close_all_positions at all
-(engine.load.FORBIDDEN_ORDER_APIS).
+(engine.source_check.FORBIDDEN_ORDER_APIS).
 """
 from __future__ import annotations
 
