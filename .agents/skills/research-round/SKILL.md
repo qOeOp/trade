@@ -53,93 +53,19 @@ its readiness disposition (its input checks inside an existing line).
 |---|---|---|
 | Sources, parent, control and hypothesis | `evidence_export`, `evidence_add` | [hypothesis.md](references/hypothesis.md), `research-sources` |
 | Candidate | `candidate_new`, `candidate_export`, `candidate_publish` | [strategy-authoring.md](references/strategy-authoring.md) |
-| Technical evidence | `replay_precheck`, independent `source_review` | Review requirements below |
+| Technical evidence | `replay_precheck`, independent `source_review` | [source-review.md](references/source-review.md) |
 | Preregistration | `registration_add` | [hypothesis.md](references/hypothesis.md), [root body](templates/registration-root.json), [derived body](templates/registration-derived.json) |
 | Execution | `replay_run` with `candidate` ID@N and `registration` | Registered grid and execution identity |
 | Interpretation | `replay_report`, `hypothesis_compare` | [diagnosis.md](references/diagnosis.md), [attribution.md](references/attribution.md), [feedback.md](references/feedback.md) |
 | Next decision | `judgment_add`, `research_state`, `research_status` | [feedback.md](references/feedback.md); [review.md](references/review.md) before writing a recommendation |
-
-### Review requirements
-
-1. Precheck the published source on the shortest window and fewest contracts the change needs.
-2. Give a fresh reviewer with no authoring context only the directory `replay_report` writes with
-   `trial_id` P, `directory` D (the precheck's `output`) and `review` R (a new workspace path):
-   source, diff against the parent, technical report and input coverage, no returns, fees or PnL.
-   Tell it to read its `brief.md`; nothing else, no explanation of an item, earlier verdict or the
-   author's view.
-3. It keeps the review bound to the precheck trial, checks only the four items below and records
-   `source_review`. Use a new reviewer after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in
-   numeric constants may share one reviewer, which records one four-item review per candidate on
-   its own precheck.
-
-Api, causal and readiness are source properties, activity this precheck's; each guards one risk.
-
-- **Api:** every native call in the source, not only the diff's, against the pinned image, whether
-  or not the precheck ran it; it fails a container that grows without bound or work per input that
-  grows with the history. Nautilus is compiled: `__doc__` and `inspect.getsource` give nothing; its
-  signatures are in the `.pyi` stubs of the `nautilus_trader` package, which `source_search`
-  searches and `source_read` reads as the service's own image holds them, the image new
-  registrations pair with; a line registered on an older image keeps it: then read its stubs in that image with
-  `replay_source` (`image` its registrations' `image_ref`, read with `ledger_sql`, `path` under
-  `nautilus_trader/`; a task; a directory lists source files only).
-- **Causal:** inputs precede submission.
-- **Activity:** the precheck filled orders on every order path the change adds or alters; while one
-  never ran, activity is `unresolved` and the review `failed`.
-  1. Once an active-ledger precheck of a source sealed a fill or a position on a contract the
-     registration trades, its first registration can cite no other. Before that single precheck,
-     find the window where every such path runs by publishing and prechecking the source on a
-     `ledger_temp` ledger, reading which paths ran, never returns. Stop it (`ledger_temp_stop`) once
-     the probe is done.
-  2. A precheck that traded and left activity `unresolved` ends the revision: drop it with a
-     priority judgment (a root before its line: tell the user). Neither precheck it again nor
-     change a rule or constant to get a new source past the refusal.
-  3. Only after a completed precheck that sealed no fill and no position does a later one, where
-     the paths run and whose review passes, lift the failure.
-- **Readiness:** no decision before each indicator has converged on its warm-up history, not
-  research-start's input-coverage check. Native `initialized` is not convergence for a recursive
-  indicator (strategy-authoring.md).
 
 `replay_explore` records an explore trial in the active ledger, which counts as exposure to its
 data, and is never economic evidence.
 
 ### Environment
 
-Choose the execution environment, the runner argument `--execution` (never the source), before a
-line's first precheck. Pass the same runner arguments except the window to every precheck,
-registration and replay; `registration_add` takes the cited prechecks' image, and `replay_run` with
-`registration` inherits it. The environment is part of the effective
-configuration: a control and its candidate share it.
-
-`bars` models no liquidation, so decide from the source's designed distance to liquidation: the
-adverse move at which its largest allowed position reaches maintenance margin (a short of entry
-notional N on equity E at maintenance rate m needs (E/N - m)/(1 + m), about +99% at N = E).
-
-- When the window's prices can travel that distance while a position is held, margin decides
-  survival: use `quotes` with `--initial-margin`/`--maintenance-margin` from Binance's bracket for
-  the largest position.
-- When the distance lies far beyond such moves and beyond the inferred quotes' measured error,
-  `bars` suffices: report liquidation as unmodelled together with that smallest distance. At lower
-  exposure `quotes` may still be chosen when the pinned market day holds them for every month of
-  the trading window and research-start's readiness check supports the use.
-- Before prechecking a candidate that changes the largest allowed position, recompute that
-  distance and report it. Where `bars` no longer suffices, the candidate does not run under
-  `bars`: keep the position smaller, or follow [changes.md](references/changes.md) for `quotes`.
-
-### Causal check
-
-1. Trace every price, indicator, equity or account-state input reaching order submission,
-   including quantity inputs and minimum-notional prices, to its observation timestamp, and confirm
-   each precedes submission as strategy-authoring.md's Causal clock states; a passed run audit does
-   not cover them.
-2. Read the prices with `market_bars` at the precheck's market day: the stored bars and funding
-   the Catalog holds, each with the time it reaches the strategy (`ts_event_ms`, a bar's close).
-   Read size step and minimum notional from `market_coverage`'s `terms` over the window at that
-   market day, and the tick the replay used from the review directory's `input-coverage.json` (an
-   export piece with `price_precision_widened` traded on 10^-`price_precision`, finer than the
-   terms' tick: no mismatch).
-3. Compare those times with submission; never script against the market package. Report
-   unobserved branches as such. Native execution-state and lifecycle reactions retain their own
-   event-ordering contracts. An input-clock failure follows [diagnosis.md](references/diagnosis.md).
+Choose the execution environment before a line's first precheck, and recompute it before
+prechecking a candidate that changes the largest allowed position: [environment.md](references/environment.md).
 
 ### Batches and stopping
 
@@ -203,15 +129,7 @@ its priority judgment.
   the recommended run's deflated Sharpe range beside them, both ends, and its development gate, read on the
   effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
   [ratios](../nautilus-report-analysis/references/ratios.md)).
-- Before recommending a candidate, replay a buy-and-hold reference with `replay_explore`: a workspace
-  draft that buys the candidate's contracts at trade start in equal parts of the starting equity
-  and holds them to the end, under the candidate's runner arguments, so the runner charges its fees
-  and funding. A changed image alone does not repeat it: cite the earlier trial. Give its annual
-  return and MARK maximum drawdown beside the candidate's under Market exposure, named as an unverified exploration. It is never a registration's control or economic
-  evidence; return beyond market exposure is read from the candidate's market intercepts
-  (`alpha_basket`, `alpha_btc`) and their standard errors, `alpha_btc` first for a candidate trading
-  BTC alone. A recommendation written while lines wait on the user's choice (research-start) replays
-  nothing: it cites existing results and says the reference has not run; it runs after the choice.
+- Before recommending a candidate, replay its buy-and-hold reference ([review.md](references/review.md)).
 - Cite objects by bundle, trial or registration and ledger commit. Judgment bodies reference facts
   instead of copying measures, counts or eligibility; your message and working reports may display
   cited product values. To the user, name each object by its kind and product id (`trial N`, `recommendation

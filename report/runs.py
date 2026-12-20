@@ -202,9 +202,9 @@ remain authoritative; regenerated diagnostics never replace the original executi
 REVIEW_BRIEF = """# Source review of precheck trial {trial_id}
 
 You review candidate {candidate} (source {source_sha256}) on {image_ref}; someone else wrote it. Read
-research-round's review requirements (the source review paragraphs of its SKILL.md and what they name) for the
-meaning of the api, causal, activity and readiness items, and read no host or session memory: it carries earlier
-sessions' conclusions.
+research-round's review requirements (its references/source-review.md and what that names) for the meaning of the
+api, causal, activity and readiness items, and read no host or session memory: it carries earlier sessions'
+conclusions.
 
 This directory holds what the review reads, written by `replay report --review` from the ledger and the precheck's
 verified cache:

@@ -49,4 +49,14 @@ lower-turnover variant registered before it is recommended. When a candidate's
 `capital.participation` counts fills `above_volume`, its recommendation cites that count and either
 reruns it under `quotes` execution or states that those fills are not credible.
 
+Before recommending a candidate, replay a buy-and-hold reference with `replay_explore`: a workspace
+draft that buys the candidate's contracts at trade start in equal parts of the starting equity
+and holds them to the end, under the candidate's runner arguments, so the runner charges its fees
+and funding. A changed image alone does not repeat it: cite the earlier trial. Give its annual
+return and MARK maximum drawdown beside the candidate's under Market exposure, named as an unverified exploration. It is never a registration's control or economic
+evidence; return beyond market exposure is read from the candidate's market intercepts
+(`alpha_basket`, `alpha_btc`) and their standard errors, `alpha_btc` first for a candidate trading
+BTC alone. A recommendation written while lines wait on the user's choice (research-start) replays
+nothing: it cites existing results and says the reference has not run; it runs after the choice.
+
 The table's non_dominated set is neither eligibility nor a ranking or gate.
