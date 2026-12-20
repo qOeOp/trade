@@ -78,6 +78,9 @@ export type RunningLedger = {
   refusal: SetupRefusal | null;
   /** A ledger kept here: its backup beside it and the second location the user named; null once published. */
   backups: Backups | null;
+  /** The ledger's version line, and the move to a later line the user confirmed that has not happened yet. */
+  line: string;
+  cutover: { version: string; line: string; from_line: string; confirmed_at: string } | null;
 };
 export type Backups = {
   first: { path: string | null; synced_at: string | null };
@@ -112,6 +115,9 @@ async function post(path: string, body: object): Promise<RunningLedger | SetupRe
 
 /** Makes the DoltHub key (only into an empty key directory) and answers with its public half. */
 export const makeKey = () => post("key", {});
+/** The user's confirmation of the move to `version`, of a later line, for the setup container to make; or taken back. */
+export const confirmCutover = (version: string) => post("cutover", { version });
+export const withdrawCutover = () => post("cutover", { withdraw: true });
 /** Names `path` the second backup location of the ledger kept here, synced at once and in the service's rounds. */
 export const addBackup = (path: string) => post("backup", { path });
 /** Connects the ledger kept here to `repository`: checked idle, restarted with the key, published. */

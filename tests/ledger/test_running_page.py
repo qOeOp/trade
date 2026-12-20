@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from ledger import admin, db, first_run, publish, running_page, server, service, strategies
 from shared.refusals import refuse
+from shared.version import product_version
 from tests.ledger.dolt import BINARY, SKIP, service_port, source
 from tests.helpers import refused, scratch, tempdir
 
@@ -272,6 +273,33 @@ class SecondBackupTests(RunningLedger):
         self.assertIsNone(self.call()[1]["backups"])
         status, answer = self.call("POST", running_page.BACKUP, {"path": str(self.media / "Disk" / "trade")})
         self.assertEqual((status, answer["code"]), (400, "REMOTE_MISMATCH"))
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class CutoverConfirmationTests(RunningLedger):
+    """The move to a later line is only written down on the page, for the setup container, and only for a later line."""
+
+    def test_a_later_line_s_version_is_written_down_and_can_be_taken_back(self):
+        later = "0.99.0" if publish.LINE.startswith("v0.") else f"{int(publish.LINE[1:]) + 1}.0.0"
+        status, answer = self.call("POST", running_page.CUTOVER, {"version": later})
+        self.assertEqual(status, 200)
+        self.assertEqual((answer["cutover"]["version"], answer["cutover"]["from_line"]), (later, publish.LINE))
+        written = json.loads((self.service_root / running_page.CONFIRMED).read_text(encoding="utf-8"))
+        self.assertEqual(written["line"], answer["cutover"]["line"])
+        self.assertEqual(self.call()[1]["cutover"], answer["cutover"])
+        status, answer = self.call("POST", running_page.CUTOVER, {"withdraw": True})
+        self.assertEqual((status, answer["cutover"]), (200, None))
+        self.assertFalse((self.service_root / running_page.CONFIRMED).exists())
+
+    def test_this_line_an_earlier_one_or_no_version_is_refused(self):
+        version = product_version()
+        for body, code in (({"version": version}, "CUTOVER_NOT_LATER"), ({"version": "0.0.1"}, "CUTOVER_NOT_LATER"),
+                           ({"version": "next"}, "USAGE_ERROR")):
+            with self.subTest(body):
+                status, answer = self.call("POST", running_page.CUTOVER, body)
+                self.assertEqual((status, answer["code"]), (400, code))
+        self.assertEqual(self.call("POST", running_page.CUTOVER, {})[0], 400)
+        self.assertFalse((self.service_root / running_page.CONFIRMED).exists())
 
 
 if __name__ == "__main__":
