@@ -24,7 +24,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import ledgers, temporary, server, tasks, tools
+from mcp_service import ledgers, temporary, server, tasks, tools, viewers
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -226,6 +226,22 @@ class WorkspacePathTests(unittest.TestCase):
         self.assertEqual(answer, {"path": str(target), "notes": [str(target.parent / "AGENTS.md")]})
         self.assertEqual(target.read_text(), "source")
         self.assertEqual((target.parent / "AGENTS.md").read_text(), "notes")
+
+    def test_a_failed_replay_keeps_its_output_in_the_workspace_and_a_failed_write_does_not(self) -> None:
+        kept = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+                "if a.startswith('--output=')).removeprefix('--output=')); target.mkdir(); "
+                "(target / 'stage.stderr').write_text('why'); "
+                "print(json.dumps({'code': 'RUN_FAILED', 'message': f'replay directory kept: {target}'})); sys.exit(1)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", kept, *line]):
+            answer, error = tools.call(registry()["replay_run"], {"candidate": "c", "registration": 1, "output": "run"},
+                                       self.workspace)
+            self.assertEqual((answer["code"], error), ("RUN_FAILED", True))
+            self.assertEqual(answer["message"], f"replay directory kept: {self.workspace / 'run'}")
+            self.assertEqual((self.workspace / "run" / "stage.stderr").read_text(), "why")
+            answer, error = tools.call(registry()["candidate_export"], {"candidate": "c", "output": "export"},
+                                       self.workspace)
+            self.assertTrue(error)
+            self.assertFalse((self.workspace / "export").exists())
 
     def test_an_output_over_an_existing_name_copies_nothing(self) -> None:
         (self.workspace / "taken.py").write_text("mine")
@@ -511,8 +527,8 @@ class ServerTests(unittest.TestCase):
 
     def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
-        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, *ledgers.TOOLS, "skill_read",
-                                                                "market_follow"})
+        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, *ledgers.TOOLS,
+                                                                *viewers.TOOLS, "skill_read", "market_follow"})
         for tool in listed.tools:
             writes = (registry()[tool.name].writes if tool.name in registry()
                       else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS

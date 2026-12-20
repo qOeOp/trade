@@ -438,6 +438,9 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         try:
             if not error:
                 staging.copy_out(workspace)
+            elif tool.long:  # a failed replay keeps its --output for diagnosis (replay/entry.py), which its refusal names
+                with contextlib.suppress(Refusal):  # the answer stays the command's refusal
+                    staging.copy_out(workspace)
             return _inline(tool.name, staging.rename(printed), workspace), error
         except Refusal as refusal:
             return refusal.as_dict(), True

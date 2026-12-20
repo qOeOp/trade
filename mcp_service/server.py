@@ -24,7 +24,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from cli.main import COMMANDS, build_parser
 from ledger import server as ledger_server
 from market import scope as ranges
-from mcp_service import ledgers, market as market_import, skills as served_skills, tasks as long_tasks, tools
+from mcp_service import ledgers, market as market_import, skills as served_skills, tasks as long_tasks, tools, viewers
 from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
@@ -39,7 +39,8 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "call answers a task_id at once, task_status shows its progress and task_result its result. "
                 "The research skills are served too: as MCP skills, and by skill_read. "
                 "market_follow sets the range the market-import service keeps imported. ledger_temp makes a "
-                "temporary ledger, which a tool's `ledger` argument names in place of the research ledger.")
+                "temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
+                "the replayed source and Nautilus's stubs; run_files a failed replay's kept files.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
 ENTRY_EXTENSION = "io.github.qoeop/entry"
@@ -67,6 +68,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
               for name, (description, schema, writes) in long_tasks.TOOLS.items()),
             *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(True))
               for name, (description, schema) in ledgers.TOOLS.items()),
+            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(False))
+              for name, (description, schema) in viewers.TOOLS.items()),
             types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
                        annotations=annotations(False)),
             types.Tool(name=follower.name, description=follower.description, input_schema=follower.schema,
@@ -110,6 +113,17 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         except Refusal as refusal:
             return refusal.as_dict(), True
 
+    def view(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+        try:
+            jsonschema.validate(arguments, viewers.TOOLS[name][1])
+            return {"source_read": viewers.read, "source_search": viewers.search,
+                    "run_files": viewers.files}[name](arguments), False
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"{name}: {invalid.message}",
+                          expected="the tool's input schema").as_dict(), True
+        except Refusal as refusal:
+            return refusal.as_dict(), True
+
     def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
             jsonschema.validate(arguments, served_skills.TOOL[1])
@@ -129,10 +143,12 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = follow_market(arguments)
         elif params.name in ledgers.TOOLS:
             answer, error = await anyio.to_thread.run_sync(temporary, params.name, arguments, limiter=calls)
+        elif params.name in viewers.TOOLS:
+            answer, error = await anyio.to_thread.run_sync(view, params.name, arguments, limiter=calls)
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}",
-                            expected=", ".join([*registry, *long_tasks.TOOLS, *ledgers.TOOLS, "skill_read",
-                                                follower.name])).as_dict()
+                            expected=", ".join([*registry, *long_tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS,
+                                                "skill_read", follower.name])).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
