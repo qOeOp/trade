@@ -25,7 +25,7 @@ CACHE_SCOPE = "public"  # the same for every caller: the skills are the image's
 TEXT = {".md": "text/markdown", ".py": "text/x-python", ".json": "application/json", ".jq": "text/plain",
         ".lua": "text/x-lua", ".swift": "text/x-swift", ".sh": "text/x-shellscript"}
 
-# The skill_read tool, beside the command tools (listing.py lists it too): (description, input schema, writes).
+# The skill_read tool, beside the command tools: (description, input schema, writes).
 TOOL = ("Read the research skills this service serves, for a client that does not load skills from MCP servers: "
         "without `skill`, each skill's name, description and files; with `skill`, one of its files (`path`, default "
         "SKILL.md) as text. Read a skill's SKILL.md before the work its description names, and a file it refers to "
