@@ -83,3 +83,11 @@ test("a page server that does not answer leaves the service unknown until it has
   assert.deepEqual(await importState([200]), ["ready"]);
   assert.deepEqual(await importState([500]), ["unavailable", "MARKET_IMPORT_UNREADABLE"]);
 });
+
+test("with no range set the service waits for one; an unreadable range file fails, even over a round", () => {
+  const waiting = { at: AT, kinds: {}, waiting_for: "scope" };
+  assert.deepEqual(line(waiting), { text: "Market: waiting for a range", tone: null, running: false });
+  const refusal = { code: "USAGE_ERROR", message: "the scope file /data/market-scope is unreadable" };
+  assert.deepEqual(line({ ...waiting, scope_refusal: refusal }), { text: "Market: range unreadable — USAGE_ERROR", tone: "fail", running: false });
+  assert.equal(line(status({}, { scope_refusal: refusal })).text, "Market: range unreadable — USAGE_ERROR", "rounds on the last range still say so");
+});
