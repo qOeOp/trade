@@ -6,7 +6,8 @@ Writes <TRADE_DATA>/remote/: a new ed25519 key for the host's trade-exec account
 it (no first-use trust: the fingerprint is printed and must be compared with the one the host prints), and host.json.
 Prints the authorized_keys line to add on the host (deploy/remote/install-exec.sh). The IDE mounts the directory
 read-only (ide/research_graph/exec_remote.py). Registering again replaces the host and its key, and only after the user
-confirms; the old key stays in the host's authorized_keys until the operator removes it there.
+confirms, file by file inside the same directory (a running IDE reads the new ones); the old key stays in the host's
+authorized_keys until the operator removes it there.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,7 +42,7 @@ def register(data: Path, host: str, port: int, ask=input) -> str:
     lines = [line for line in scanned.splitlines() if line and not line.startswith("#")]
     if len(lines) != 1:
         raise SystemExit(f"exec_register: {host}:{port} offered no single ed25519 host key")
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(dir=data, prefix=".remote-") as scratch:  # same file system: os.replace
         staging = Path(scratch) / "remote"
         staging.mkdir(mode=0o700)
         (staging / "known_hosts").write_text(lines[0] + "\n")
@@ -57,9 +57,11 @@ def register(data: Path, host: str, port: int, ask=input) -> str:
             os.chmod(staging / name, 0o644)
         os.chmod(staging / "id_ed25519", 0o600)
         public = (staging / "id_ed25519.pub").read_text().strip()
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.move(str(staging), str(target))
+        # Each file replaced inside the existing directory, never the directory: the IDE's bind mount keeps reading
+        # the directory it mounted. The key and host key go before host.json, which IDE reads first.
+        target.mkdir(mode=0o700, exist_ok=True)
+        for name in ("id_ed25519", "id_ed25519.pub", "known_hosts", "host.json"):
+            os.replace(staging / name, target / name)
     return f'restrict,command="{FORCED}" {public}'
 
 

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install execution over SSH on the release host (README.md, Execution over SSH). Run once as root from the host's
-# own administration account, from a checkout at /opt/trade-app: sudo sh deploy/remote/install-exec.sh. It never runs
+# own administration account, from the root-owned checkout at /opt/trade-app (the gateway is installed from it):
+# sudo sh deploy/remote/install-exec.sh. It never runs
 # from the product or an Agent. Running it again reinstalls the gateway and the sshd file and changes nothing else.
 #
 # It makes the trade-exec account (no password, no sudo, not in the docker group, a home it cannot write), the
@@ -20,6 +21,7 @@ if ! getent passwd trade-exec >/dev/null; then
   # command leave it no interactive use.
   useradd --system --gid trade-exec-api --home-dir /var/empty/trade-exec --no-create-home --shell /bin/sh trade-exec
 fi
+usermod --gid trade-exec-api --home /var/empty/trade-exec --shell /bin/sh trade-exec  # an existing account, corrected
 # No password of any kind. '*' and not a lock ('!'): sshd without PAM refuses a locked account even its key.
 usermod --password '*' trade-exec
 for group in docker sudo adm wheel; do
@@ -39,7 +41,8 @@ sshd -t
 # What sshd will apply to trade-exec, not only that the file parses: an earlier Match or AllowUsers can override it.
 effective=$(sshd -T -C user=trade-exec,host=workstation,addr=192.0.2.1,laddr=192.0.2.2,lport=22)
 for want in 'forcecommand /opt/trade-exec/exec-gateway /var/lib/trade-exec/run/api.sock' 'permittty no' \
-            'disableforwarding yes' 'permituserrc no' 'authorizedkeysfile /etc/trade-exec/authorized_keys'; do
+            'disableforwarding yes' 'permituserrc no' 'authorizedkeysfile /etc/trade-exec/authorized_keys' \
+            'authenticationmethods publickey'; do
   printf '%s\n' "$effective" | grep -qx "$want" \
     || { echo "install-exec: sshd does not apply '$want' to trade-exec; check earlier Match blocks" >&2; exit 1; }
 done
@@ -49,6 +52,9 @@ for list in allowusers allowgroups; do
     echo "install-exec: sshd sets $list ($found); make sure it admits trade-exec (group trade-exec-api)" >&2
   fi
 done
+# The block must end in the file: another user keeps the main configuration's settings.
+sshd -T -C user=root,host=workstation,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | grep -q '^forcecommand /opt/trade-exec/' \
+  && { echo "install-exec: the trade-exec Match block applies to other users too" >&2; exit 1; }
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
 grep -q '^TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run$' "$env_file" \
   || echo "install-exec: set TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run in $env_file; the next release binds the socket"

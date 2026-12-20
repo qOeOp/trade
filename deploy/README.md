@@ -217,6 +217,10 @@ after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for t
 `host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
 `/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
 `EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
+Register before the IDE's first start, or run `docker compose up -d ide` after the first registration: Docker makes an
+empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
+IDE keeps the directory it mounted. Registering again
+replaces the files inside that directory, which a running IDE reads.
 
 ## Image versions
 

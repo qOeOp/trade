@@ -14,9 +14,12 @@ import http.client
 from http.server import BaseHTTPRequestHandler
 import json
 import os
+import re
 from pathlib import Path
+import socket
 import socketserver
 import threading
+import time
 from urllib.parse import urlsplit
 
 from shared.http import UnixConnection, body_length
@@ -24,8 +27,8 @@ from shared.http import UnixConnection, body_length
 from . import live_proxy
 
 MAX_BODY = live_proxy.MAX_BODY
-MAX_RESPONSE = live_proxy.MAX_RESPONSE
 PAPER = "/api/paper/"
+STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM's event stream
 
 
 def _failure(code: str, message: str) -> dict:
@@ -88,29 +91,23 @@ def handler(live_socket: Path | None, paper: str | None):
             if body is not None and len(body) != length:
                 self.answer(400, _failure("EXEC_REQUEST", "The request body is incomplete."))
                 return
+            if STREAM.fullmatch(urlsplit(self.path).path):
+                # A stream does not end, and one request is one SSH connection: the page polls instead.
+                self.answer(404, _failure("EXEC_NO_STREAM", "Streams are not sent over SSH; poll the run."))
+                return
             found = self.route()
             if found is None:
                 return
             kind, upstream = found
             host = "live-control" if kind == "live" or target is None else target.netloc
             try:
-                upstream.request(self.command, self.path, body=body,
-                                 headers={"Host": host, "Content-Type": "application/json"})
-                response = upstream.getresponse()
-                data = response.read(MAX_RESPONSE + 1)
-                if len(data) > MAX_RESPONSE:
-                    raise ValueError("too large")
-                value = json.loads(data)
-                if not isinstance(value, dict):
-                    raise ValueError("not an object")
-            except (OSError, ValueError, http.client.HTTPException):
+                status, value = live_proxy.relay(upstream, self.command, self.path, body, host)
+            except live_proxy.Unconfirmed:
                 code = "LIVE_RESPONSE_UNKNOWN" if kind == "live" else "PAPER_UNAVAILABLE"
                 self.answer(502, _failure(code, "The service did not return a confirmed response. "
                                                 "Check the original request."))
                 return
-            finally:
-                upstream.close()
-            self.answer(response.status, value)
+            self.answer(status, value)
 
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
 
@@ -125,8 +122,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def bind(path: Path, live_socket: Path | None, paper: str | None) -> Server:
-    """The listener at `path`, mode 0660 (group: its directory's, set-group-ID by install-exec.sh). A socket an
-    earlier process left at `path` is replaced: one Web serves at a time (the release restarts it in place)."""
+    """The listener at `path`, mode 0660 (group: its directory's, set-group-ID by install-exec.sh), replacing a socket
+    nothing answers on any more."""
     if path.is_symlink() or path.exists() and not path.is_socket():
         raise RuntimeError(f"{path} is not a socket this service may replace")
     path.unlink(missing_ok=True)
@@ -135,7 +132,37 @@ def bind(path: Path, live_socket: Path | None, paper: str | None) -> Server:
     return server
 
 
-def serve_in_background(path: Path, live_socket: Path | None, paper: str | None) -> Server:
-    server = bind(path, live_socket, paper)
-    threading.Thread(target=server.serve_forever, name="exec-listener", daemon=True).start()
-    return server
+def answering(path: Path) -> bool:
+    """Whether another process serves `path` now."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(2)
+        probe.connect(str(path))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+TAKEOVER_SECONDS = 2.0
+
+
+def serve_in_background(path: Path, live_socket: Path | None, paper: str | None,
+                        seconds: float = TAKEOVER_SECONDS) -> Server | None:
+    """Serve `path` once no other Web does. A release's candidate Web runs beside the routed one while it warms
+    (deploy/release_host.py), so it takes the socket only after the routed one stopped, within `seconds`; a
+    candidate that fails and is stopped leaves the routed Web serving. Returns the server when bound now (for
+    tests), else None while waiting."""
+    if not answering(path):
+        server = bind(path, live_socket, paper)
+        threading.Thread(target=server.serve_forever, name="exec-listener", daemon=True).start()
+        return server
+
+    def wait() -> None:
+        while answering(path):
+            time.sleep(seconds)
+        bind(path, live_socket, paper).serve_forever()
+
+    threading.Thread(target=wait, name="exec-listener", daemon=True).start()
+    return None

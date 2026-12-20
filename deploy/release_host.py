@@ -219,6 +219,10 @@ def deployment_env(path: Path, run=subprocess.run) -> dict[str, str]:
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
+# Where install-exec.sh makes the execution interface's socket directory, which the gateway names.
+EXEC_SOCKET_DIR = Path("/var/lib/trade-exec/run")
+
+
 @dataclass(frozen=True)
 class Config:
     state: Path = Path("/var/lib/trade-release")
@@ -242,8 +246,8 @@ class Config:
         if memory and not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", memory):  # what paper/runs.py mib() accepts
             raise RuntimeError(f"{path} must leave TRADE_PAPER_MEMORY empty or set it to a size such as 3584m or 4g")
         exec_dir = values.get("TRADE_EXEC_SOCKET_DIR", "")
-        if exec_dir and not Path(exec_dir).is_absolute():
-            raise RuntimeError(f"{path} must leave TRADE_EXEC_SOCKET_DIR empty or set it to an absolute path")
+        if exec_dir not in ("", str(EXEC_SOCKET_DIR)):  # mounted writable: only the directory install-exec.sh made
+            raise RuntimeError(f"{path} must leave TRADE_EXEC_SOCKET_DIR empty or set it to {EXEC_SOCKET_DIR}")
         return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
                    exec_socket_dir=Path(exec_dir) if exec_dir else None)
 

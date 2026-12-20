@@ -10,6 +10,7 @@ import socketserver
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -128,7 +129,7 @@ class ListenerTests(Sockets):
         upstream = started(self, Paper)
         url = f"http://127.0.0.1:{upstream.server_address[1]}"
         self.path = self.directory / "api.sock"
-        server = exec_listener.serve_in_background(self.path, self.directory / "live.sock", url)
+        self.routed = server = exec_listener.serve_in_background(self.path, self.directory / "live.sock", url)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
@@ -157,6 +158,11 @@ class ListenerTests(Sockets):
         self.assertEqual(self.paper[0][:3], ("POST", "/api/paper/runs", b'{"op_id":"x"}'))
         self.assertTrue(self.paper[0][3].startswith("127.0.0.1:"))
 
+    def test_a_runs_stream_is_refused_before_paper_is_asked(self):
+        status, body = self.call("GET", "/api/paper/runs/3/stream")
+        self.assertEqual((status, body["error"]["code"]), (404, "EXEC_NO_STREAM"))
+        self.assertEqual(self.paper, [])
+
     def test_other_paths_and_methods_reach_nothing(self):
         self.assertEqual(self.call("GET", "/api/setup")[0], 404)
         self.assertEqual(self.call("GET", "/")[0], 404)
@@ -168,6 +174,22 @@ class ListenerTests(Sockets):
         connection.endheaders()
         self.assertEqual(connection.getresponse().status, 413)
         self.assertEqual((self.live, self.paper), ([], []))
+
+    def test_a_candidate_web_takes_the_socket_only_once_the_routed_one_stopped(self):
+        """H1: a release's candidate Web warms beside the routed one; it must not take the routed one's socket."""
+        candidate_live = service(self, self.directory / "candidate.sock", 200, b'{"ok":true,"data":"candidate"}')
+        self.assertIsNone(exec_listener.serve_in_background(self.path, self.directory / "candidate.sock", None, 0.05))
+        self.assertEqual(self.call("GET", "/api/live")[0], 200)
+        self.assertEqual((len(self.live), candidate_live), (1, []))
+        self.routed.shutdown()
+        self.routed.server_close()
+        deadline = time.monotonic() + 5
+        while not candidate_live and time.monotonic() < deadline:
+            try:
+                self.call("GET", "/api/live")
+            except OSError:
+                time.sleep(0.05)
+        self.assertEqual(len(candidate_live), 1)
 
     def test_a_socket_left_behind_is_replaced_and_nothing_else_is(self):
         other = self.directory / "file"
@@ -216,10 +238,12 @@ class ClientTests(Sockets):
         remote = exec_remote.Remote.load(registered(self.directory))
         cases = [
             (Done(255, b"", b"@@@ WARNING\nHost key verification failed.\n"), "EXEC_REMOTE_HOST_KEY"),
-            (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_RESPONSE_UNKNOWN"),
+            (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_REMOTE_UNAVAILABLE"),
+            (Done(255, b"", b"trade-exec@exec.example: Permission denied (publickey)."), "EXEC_REMOTE_UNAVAILABLE"),
+            (Done(255, b"", b"Connection to exec.example closed by remote host."), "EXEC_RESPONSE_UNKNOWN"),
             (Done(0, b'{"status":200,"body":{"ok":true}}'), "EXEC_RESPONSE_UNKNOWN"),  # no line end: cut short
             (Done(0, b'{"status":200,"body":{"ok":true}}\n{}\n'), "EXEC_RESPONSE_UNKNOWN"),
-            (Done(0, b'{"status":200,"body":{"data":1}}\n'), "EXEC_RESPONSE_UNKNOWN"),
+            (Done(0, b'{"status":200,"body":[1]}\n'), "EXEC_RESPONSE_UNKNOWN"),
             (Done(0, b'{"status":99,"body":{"ok":true}}\n'), "EXEC_RESPONSE_UNKNOWN"),
         ]
         for done, code in cases:
@@ -243,7 +267,24 @@ class EndToEndTests(Sockets):
     def setUp(self):
         super().setUp()
         self.live = service(self, self.directory / "live.sock", 200, b'{"ok":true,"data":{"runs":[]}}')
-        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock", None)
+        paper = []
+
+        class Paper(serve.BaseHTTPRequestHandler):
+            def do_GET(self):
+                paper.append(self.path)
+                payload = b'{"runs":[],"memory":{}}'  # Paper's answers carry no "ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.paper = paper
+        upstream = started(self, Paper)
+        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock",
+                                                     f"http://127.0.0.1:{upstream.server_address[1]}")
         self.addCleanup(listener.server_close)
         self.addCleanup(listener.shutdown)
         self.remote = registered(self.directory)
@@ -271,6 +312,11 @@ class EndToEndTests(Sockets):
         result = ask(self, self.server, "GET", "/api/exec/remote/live")
         self.assertEqual((result.status, json.loads(result.read())), (200, {"ok": True, "data": {"runs": []}}))
         self.assertEqual(self.live, [("GET", "/api/live", b"", "live-control")])
+
+    def test_a_paper_read_reaches_the_remote_paper_controller(self):
+        result = ask(self, self.server, "GET", "/api/exec/remote/paper/runs")
+        self.assertEqual((result.status, json.loads(result.read())), (200, {"runs": [], "memory": {}}))
+        self.assertEqual(self.paper, ["/api/paper/runs"])
 
     def test_an_action_needs_the_page_and_live_actions_stop_at_the_host(self):
         body = b'{"request_id":"abcdefgh","confirm_real_orders":"x"}'

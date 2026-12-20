@@ -11,21 +11,23 @@ not arrive whole is checked again by its own request ID. Standard library only: 
 import http.client
 import json
 import re
+import signal
 import socket
 import sys
 
 # The socket is the forced command's own argument (deploy/remote/trade-exec.sshd.conf), which no client can change.
 SOCKET = sys.argv[1] if len(sys.argv) == 2 else "/var/lib/trade-exec/run/api.sock"
-# Generous, since this file rarely changes on the host: the execution interface, released with each version, keeps each
-# route's own limits (a Live preparation will carry a source of up to 8 MiB, ledger/strategies.py).
+# Generous, since this file rarely changes on the host: the execution interface, released with each version, keeps
+# each route's own limits (64 KiB today; the plan's PR D raises a Live preparation's, whose source is up to 8 MiB).
 MAX_REQUEST = 32 * 1024 * 1024
 MAX_RESPONSE = 32 * 1024 * 1024
+READ_SECONDS = 60
 TIMEOUT = 900  # a Live preparation reads for minutes (live/control.py _stage)
 PATH = re.compile(r"/api/(live|paper)(/[A-Za-z0-9._~%@,:=&?/-]*)?\Z")
 
 
 def answer(status, body):
-    sys.stdout.buffer.write(json.dumps({"status": status, "body": body}, separators=(",", ":")).encode() + b"\n")
+    sys.stdout.buffer.write(json.dumps({"status": status, "body": body}, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
     sys.stdout.buffer.flush()
 
 
@@ -43,8 +45,11 @@ def unique(pairs):
 
 
 def request():
-    """The one request on stdin, or None after refusing it."""
+    """The one request on stdin, or None after refusing it. A client that sends no end within READ_SECONDS is cut off,
+    so a key holder cannot keep gateways waiting."""
+    signal.alarm(READ_SECONDS)
     data = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    signal.alarm(0)
     if len(data) > MAX_REQUEST:
         refuse(413, "EXEC_REQUEST", "The request is too large.")
         return None

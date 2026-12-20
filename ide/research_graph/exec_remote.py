@@ -14,21 +14,22 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
-import secrets
 import subprocess
 from typing import Any
 from urllib.parse import urlsplit
 
-from shared.http import body_length
+from . import live_proxy
 
 PREFIX = "/api/exec/remote"
-MAX_BODY = 64 * 1024  # live_proxy.MAX_BODY, and the gateway's own limit
-MAX_RESPONSE = 4 * 1024 * 1024 + 1024  # the gateway's answer: live_proxy.MAX_RESPONSE plus its frame
+MAX_RESPONSE = live_proxy.MAX_RESPONSE + 1024  # the gateway's answer: the execution interface's plus its frame
 SECONDS = 960  # the gateway waits up to 900 seconds for a Live preparation
-HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")  # deploy/exec_register.py checks it too
 USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}\Z")
 # What `ssh` prints when the host's key is not the registered one (StrictHostKeyChecking=yes).
 HOST_KEY_FAILED = b"Host key verification failed"
+# What `ssh` prints when it never reached the forced command: nothing of the request was sent.
+NOT_SENT = (b"Permission denied", b"Connection refused", b"Could not resolve hostname", b"No route to host",
+            b"Connection timed out", b"Network is unreachable")
 
 
 def matches(path: str) -> bool:
@@ -98,14 +99,15 @@ def send(remote: Remote, method: str, path: str, body: dict | None, run=None) ->
     if done.returncode == 255 and HOST_KEY_FAILED in done.stderr:
         raise RemoteRefusal(502, "EXEC_REMOTE_HOST_KEY", "The remote host's key is not the registered one; "
                                                          "nothing was sent.")
+    if done.returncode == 255 and not done.stdout and any(text in done.stderr for text in NOT_SENT):
+        raise RemoteRefusal(503, "EXEC_REMOTE_UNAVAILABLE", "The remote host cannot be reached; nothing was sent.")
     lines = done.stdout.split(b"\n")
     try:
         if done.returncode != 0 or len(done.stdout) > MAX_RESPONSE or len(lines) != 2 or lines[1]:
             raise ValueError
         value = json.loads(lines[0])
         if (not isinstance(value, dict) or set(value) != {"status", "body"} or type(value["status"]) is not int
-                or not 100 <= value["status"] <= 599 or not isinstance(value["body"], dict)
-                or type(value["body"].get("ok")) is not bool):
+                or not 100 <= value["status"] <= 599 or not isinstance(value["body"], dict)):
             raise ValueError
     except ValueError:
         raise RemoteRefusal(502, "EXEC_RESPONSE_UNKNOWN", "The remote host did not return a confirmed response. "
@@ -114,48 +116,31 @@ def send(remote: Remote, method: str, path: str, body: dict | None, run=None) ->
 
 
 def forward(handler: Any, directory: Path | None, token: str, token_header: str) -> None:
-    """The page's request under PREFIX, sent to the remote as the same request under /api."""
-    def refuse(failure: RemoteRefusal, *, renew: bool = False) -> None:
-        handler.refuse(failure.status, failure.body(), renew)
+    """The page's request under PREFIX, with the page's checks of a Live action (live_proxy.admit), sent to the
+    remote as the same request under /api."""
+    def refuse(status: int, code: str, message: str, *, renew: bool = False) -> None:
+        handler.refuse(status, {"ok": False, "error": {"code": code, "message": message}}, renew)
 
-    if handler.command not in {"GET", "POST"}:
-        refuse(RemoteRefusal(405, "EXEC_METHOD", "Only GET and POST are sent to the remote host."))
+    admitted, data = live_proxy.admit(handler, token, token_header, refuse)
+    if not admitted:
         return
-    if handler.command == "POST" and (
-            handler.headers.get("Sec-Fetch-Site") != "same-origin"
-            or not secrets.compare_digest(handler.headers.get(token_header, "").encode(), token.encode())):
-        refuse(RemoteRefusal(403, "FORBIDDEN", "Remote actions must come from this page."),
-               renew=handler.headers.get("Sec-Fetch-Site") == "same-origin")
-        return
-    try:
-        length = body_length(handler)
-    except ValueError:
-        refuse(RemoteRefusal(400, "EXEC_REQUEST", "One explicit, valid content length is required."))
-        return
-    if length > MAX_BODY:
-        refuse(RemoteRefusal(413, "EXEC_REQUEST", "The request is too large."))
-        return
-    if handler.command == "POST" and not (handler.headers.get("Content-Length") or "").strip():
-        refuse(RemoteRefusal(411, "EXEC_REQUEST", "An action requires a content length."))
-        return
-    data = handler.rfile.read(length) if length else b""
     body = None
     if handler.command == "POST":
         try:
-            body = json.loads(data)
+            body = json.loads(data or b"")
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
-            refuse(RemoteRefusal(400, "EXEC_REQUEST", "An action's body is one JSON object."))
+            refuse(400, "EXEC_REQUEST", "An action's body is one JSON object.")
             return
     elif data:
-        refuse(RemoteRefusal(400, "EXEC_REQUEST", "A read has no body."))
+        refuse(400, "EXEC_REQUEST", "A read has no body.")
         return
     try:
         if directory is None:
             raise RemoteRefusal(503, "EXEC_REMOTE_UNCONFIGURED", "No remote execution host is registered.")
         status, value = send(Remote.load(directory), handler.command, "/api" + handler.path[len(PREFIX):], body)
     except RemoteRefusal as failure:
-        refuse(failure)
+        refuse(failure.status, failure.code, failure.message)
         return
     handler.json(status, value)

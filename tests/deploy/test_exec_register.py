@@ -46,6 +46,15 @@ class RegisterTests(unittest.TestCase):
                 exec_register.register(self.data, host, 22, ask=lambda _: "yes")
         self.assertFalse((self.data / "remote").exists())
 
+    def test_registering_again_replaces_the_files_inside_the_mounted_directory(self):
+        exec_register.register(self.data, "exec.example", 22, ask=lambda _: "yes")
+        inode = (self.data / "remote").stat().st_ino
+        first = (self.data / "remote" / "id_ed25519.pub").read_text()
+        exec_register.register(self.data, "exec.example", 22, ask=lambda _: "yes")
+        self.assertEqual((self.data / "remote").stat().st_ino, inode)
+        self.assertNotEqual((self.data / "remote" / "id_ed25519.pub").read_text(), first)
+        self.assertEqual(sorted(path.name for path in self.data.iterdir()), ["remote"])
+
     def test_a_confirmed_registration_is_what_the_ide_reads(self):
         line = exec_register.register(self.data, "exec.example", 2222, ask=lambda _: "yes")
         remote = self.data / "remote"
