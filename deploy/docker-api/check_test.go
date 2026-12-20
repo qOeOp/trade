@@ -80,6 +80,17 @@ func (e *engine) attach(w http.ResponseWriter, r *http.Request) {
 
 func newTestProxy(t *testing.T, roots ...string) (*engine, *httptest.Server, string) {
 	t.Helper()
+	return newProxyOf(t, false, roots...)
+}
+
+// newResearchProxy is the MCP service's instance (--research).
+func newResearchProxy(t *testing.T) (*engine, *httptest.Server, string) {
+	t.Helper()
+	return newProxyOf(t, true)
+}
+
+func newProxyOf(t *testing.T, research bool, roots ...string) (*engine, *httptest.Server, string) {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +98,7 @@ func newTestProxy(t *testing.T, roots ...string) (*engine, *httptest.Server, str
 	if err := os.Mkdir(filepath.Join(root, "out"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	found, err := newRules("ghcr.io/qoeop/trade-runtime", "501:20", append([]string{root}, roots...))
+	found, err := newRules("ghcr.io/qoeop/trade-runtime", "501:20", append([]string{root}, roots...), research)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,15 +390,15 @@ func TestAttachStreamsBothWays(t *testing.T) {
 
 func TestRulesNeedTheirConfiguration(t *testing.T) {
 	for name, roots := range map[string][]string{"none": nil, "relative": {"x"}, "root": {"/"}, "unclean": {"/a/../b"}} {
-		if _, err := newRules("r", "501:20", roots); err == nil {
+		if _, err := newRules("r", "501:20", roots, false); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := newRules("", "501:20", []string{"/a"}); err == nil {
+	if _, err := newRules("", "501:20", []string{"/a"}, false); err == nil {
 		t.Error("no repository: accepted")
 	}
 	for _, user := range []string{"", "root", "0:0", "501"} {
-		if _, err := newRules("r", user, []string{"/a"}); err == nil {
+		if _, err := newRules("r", user, []string{"/a"}, false); err == nil {
 			t.Errorf("user %q: accepted", user)
 		}
 	}
@@ -510,5 +521,81 @@ func TestANetworksIPAMIsForwardedAsChecked(t *testing.T) {
 	}
 	if strings.Contains(fake.bodies[0], `"Options":{},"Config"`) || strings.Contains(fake.bodies[0], `"Config":[]`) {
 		t.Fatalf("IPAM was not forwarded as checked: %s", fake.bodies[0])
+	}
+}
+
+// A replay's stage as runtime/container.py builds it: no network, the stage's own name (replay/entry.py).
+func researchCreate(root string) string {
+	return strings.Replace(create(root), `"NetworkMode":"trade-paper-probe"`, `"NetworkMode":"none"`, 1)
+}
+
+func TestTheResearchInstanceAdmitsReplaysOnly(t *testing.T) {
+	allowed := [][2]string{
+		{"GET", "/v1.52/info"}, {"HEAD", "/_ping"}, {"GET", "/v1.52/containers/json?all=1"},
+		{"GET", "/v1.52/containers/trade-ide-ledger-1/stats?stream=0&one-shot=1"},
+		{"GET", "/v1.52/containers/replay-research-trial-12-native/json"},
+		{"POST", "/v1.52/containers/replay-research-trial-12-native/stop?t=10"},
+		{"POST", "/v1.52/containers/replay-research-trial-12-native/wait"},
+		{"DELETE", "/v1.52/containers/runtime-probe-1-2?force=1"},
+		{"POST", "/v1.52/images/create?fromImage=ghcr.io%2Fqoeop%2Ftrade-runtime&tag=main"},
+	}
+	for _, item := range allowed {
+		_, server, _ := newResearchProxy(t)
+		if code, text := call(t, server, item[0], item[1], ""); code != 200 {
+			t.Errorf("%v refused: %d %s", item, code, text)
+		}
+	}
+	refused := [][2]string{
+		{"GET", "/v1.52/containers/trade-paper-1-runner/json"}, {"POST", "/containers/trade-paper-1-runner/stop"},
+		{"DELETE", "/containers/trade-paper-1-runner"}, {"GET", "/containers/trade-live-k-1-runner/json"},
+		{"GET", "/containers/trade-ide-ledger-1/logs"}, {"POST", "/containers/trade-ide-ledger-1/stop"},
+		{"GET", "/v1.52/networks/trade-paper-1"}, {"DELETE", "/networks/trade-paper-1"},
+		{"POST", "/networks/create"}, {"POST", "/networks/bridge/connect"}, {"POST", "/info"},
+		{"GET", "/v1.52/networks"},
+	}
+	for _, item := range refused {
+		fake, server, _ := newResearchProxy(t)
+		if code, _ := call(t, server, item[0], item[1], ""); code != 403 || len(fake.calls) != 0 {
+			t.Errorf("%v not refused: %d, engine saw %v", item, code, fake.calls)
+		}
+	}
+}
+
+func TestTheResearchInstanceCreatesAReplayStageWithoutANetwork(t *testing.T) {
+	_, server, root := newResearchProxy(t)
+	for _, name := range []string{"replay-research-trial-12-native", "runtime-probe-1-2"} {
+		if code, text := call(t, server, "POST", "/containers/create?name="+name, researchCreate(root)); code != 200 {
+			t.Fatalf("refused %s: %d %s", name, code, text)
+		}
+	}
+	for _, item := range []struct {
+		query, reason string
+		body          func(string) string
+	}{
+		{"?name=replay-research-trial-12-native", "network", create}, // on a paper run's network
+		{"?name=trade-paper-x", "name", researchCreate},
+	} {
+		fake, server, root := newResearchProxy(t)
+		code, text := call(t, server, "POST", "/containers/create"+item.query, item.body(root))
+		if code != 403 || len(fake.calls) != 0 || !strings.Contains(text, item.reason) {
+			t.Errorf("%q: not refused for its %s: %d %s", item.query, item.reason, code, text)
+		}
+	}
+}
+
+func TestThePaperInstanceStaysAsItWas(t *testing.T) {
+	for _, item := range [][2]string{
+		{"GET", "/v1.52/info"}, {"GET", "/v1.52/containers/trade-ide-ledger-1/stats?stream=0"},
+		{"POST", "/containers/replay-research-trial-12-native/stop"},
+	} {
+		fake, server, _ := newTestProxy(t)
+		if code, _ := call(t, server, item[0], item[1], ""); code != 403 || len(fake.calls) != 0 {
+			t.Errorf("%v not refused: %d, engine saw %v", item, code, fake.calls)
+		}
+	}
+	fake, server, root := newTestProxy(t)
+	if code, _ := call(t, server, "POST", "/containers/create?name=replay-research-trial-12-native",
+		researchCreate(root)); code != 403 || len(fake.calls) != 0 {
+		t.Errorf("paper's instance created a research replay's stage: %d", code)
 	}
 }

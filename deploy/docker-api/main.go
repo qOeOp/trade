@@ -1,6 +1,7 @@
 // The compose project's Docker API proxy (the docker-api service): the only way to Docker, for the paper
 // daemon and the commands it runs. It allows exactly the calls they make, and of the containers only the
-// kind runtime/container.py builds and only those paper names (check.go). Everything else gets 403 and a line in its log.
+// kind runtime/container.py builds and only those paper names (check.go). With --research it is the MCP service's own
+// instance (docker-api-mcp): research replays and image probes, with no network. Everything else gets 403 and a line in its log.
 //
 // A comparison's replay attaches for up to 3600 s (paper/serve.py), so nothing here times out a request once
 // its headers have arrived.
@@ -57,7 +58,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.engine.ServeHTTP(w, r)
 }
 
-// owned admits a call on a container paper names (ownedName). Named so, it is admitted as it is; an ID (`docker
+// owned admits a call on a container its caller names (rules.names). Named so, it is admitted as it is; an ID (`docker
 // run` attaches, waits and starts by the ID its create returned) is inspected and admitted when its container's
 // name is one. One unknown to the engine gets the engine's own answer.
 //
@@ -65,11 +66,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // not when it is created, and the daemon can write under the roots. This stops a swap made before the start; one
 // made between this check and the mount still wins (measured, docs/plans/paper-compose-deployment.zh.md §4.2).
 func (p *proxy) owned(name string, start bool) error {
-	if ownedName.MatchString(name) && !start {
+	if p.rules.names.MatchString(name) && !start {
 		return nil
 	}
-	if !ownedName.MatchString(name) && !anID.MatchString(name) {
-		return fmt.Errorf("container %q is not one paper runs", name)
+	if !p.rules.names.MatchString(name) && !anID.MatchString(name) {
+		return fmt.Errorf("container %q is not one its caller runs", name)
 	}
 	response, err := p.client.Get("http://docker/containers/" + name + "/json")
 	if err != nil {
@@ -92,8 +93,8 @@ func (p *proxy) owned(name string, start bool) error {
 	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
 		return fmt.Errorf("cannot read the inspection of %s: %w", name, err)
 	}
-	if named := strings.TrimPrefix(found.Name, "/"); !ownedName.MatchString(named) {
-		return fmt.Errorf("container %q is not one paper runs", named)
+	if named := strings.TrimPrefix(found.Name, "/"); !p.rules.names.MatchString(named) {
+		return fmt.Errorf("container %q is not one its caller runs", named)
 	}
 	if !start {
 		return nil
@@ -118,8 +119,10 @@ func main() {
 	repository := flag.String("image", "", "the one image repository a container may run, pinned by digest")
 	user := flag.String("user", "", "the numeric uid:gid every container runs as")
 	flag.Var(&roots, "mount-root", "a directory bind mounts may lie under (repeatable), visible here at its own path")
+	research := flag.Bool("research", false, "the MCP service's instance: research replays and image probes only, "+
+		"with no network")
 	flag.Parse()
-	found, err := newRules(*repository, *user, roots)
+	found, err := newRules(*repository, *user, roots, *research)
 	if err != nil {
 		log.Fatal(err)
 	}
