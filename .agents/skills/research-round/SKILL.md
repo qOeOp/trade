@@ -34,11 +34,12 @@ only open line: another session may open one at any time.
 
 A `references/` link resolves against this skill's base directory: Read that path directly, or,
 for a skill served over MCP, its resource `skill://research-round/<path>` (`skill_read` with `skill`
-and `path`); never search for it.
+and `path`), a `../<skill>/<path>` link that skill and path; never search for it.
 
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
-defect, attribution may remain unresolved. Write a confirmed one as a report the user can paste into
+defect, attribution may remain unresolved. A defect is confirmed when the same
+call, repeated, answers against its tool's description or refusal contract. Write a confirmed one as a report the user can paste into
 an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), and leave filing it to them: the tool and arguments called, what it
 answered, the product contract it conflicts with (a tool's description or a refusal), the version
 `status` gives and what it blocks, without a credential, strategy source or ledger content the user

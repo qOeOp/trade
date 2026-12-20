@@ -276,7 +276,8 @@ A draft can be tried before publishing with `replay_explore`.
 Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
 denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
 past defects (no real data; minutes): `replay_analyze` with `script` the asset `assets/scenarios.py`,
-`inputs` a directory holding FILE and the asset's `cases/` (both read with `skill_read`), and
+`inputs` a workspace directory holding FILE and the asset's `cases/` (the asset and `cases/` read
+with `skill_read` and written there first), and
 `runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
 "/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.

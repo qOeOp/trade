@@ -12,8 +12,8 @@ for taking ideas from outside work (a repository, a post or a video).
 
 ## Keys
 
-Keys are the user's: the user sets them in the environment the Agent runs in; a source whose key
-is unset is not read, say which variable is missing. Read one value by name inside the
+Keys are the user's: the user sets them in the environment the Agent runs in; an unset key is
+as no key (below), naming the variable. Read one value by name inside the
 command that uses it, never print, store or copy it. This skill uses `OPENALEX_API_KEY`,
 `SEMANTIC_SCHOLAR_API_KEY`, `FRED_API_KEY`, `COINALYZE_API_KEY`, `CRYPTOHFTDATA_API_KEY` and the
 contact address `RESEARCH_CONTACT_EMAIL` (sent only to Crossref). Send a key in a header wherever the API accepts one; a helper file may
@@ -21,7 +21,8 @@ define `key`, never hold a value.
 
 ```bash
 key() { for n; do printenv "$n" || { echo "$n unset" >&2; return 1; }; done; }
-curl -sS -H "Authorization: Bearer $(key OPENALEX_API_KEY)" \
+k=$(key OPENALEX_API_KEY) || exit 1
+curl -sS -H "Authorization: Bearer $k" \
   "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year&per-page=20" \
   | jq -c '.meta.count, (.results[] | [.publication_year, .display_name, .doi])'
 ```
