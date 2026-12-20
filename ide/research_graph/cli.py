@@ -49,15 +49,23 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--remote", type=Path,
                          help="directory registering the remote execution host (host.json, known_hosts, id_ed25519): "
                               "/api/exec/remote/live and /api/exec/remote/paper go there over SSH")
-    command.add_argument("--exec-socket", type=Path,
-                         help="Unix socket of this host's execution interface, for the trade-exec SSH account's forced "
-                              "command (deploy/remote/exec-gateway): Paper and Live only (the release host)")
     command.add_argument("--live-admission", type=Path,
                          help="socket of this computer's research-only Live control (deploy/compose.yaml live): "
                               "remote Live's candidate reads and a run's material (the workstation)")
     command.add_argument("--dev-assets", help="URL of a Vite dev server of ide/web on loopback (npm run dev): the page and "
                                              "its modules come from it, with hot updates; serve must be on loopback too")
+    command = sub.add_parser("exec", help="serve the release host's execution interface for the trade-exec SSH account's "
+                                          "forced command (deploy/remote/exec-gateway): Paper and the committed "
+                                          "release's Live only")
+    command.add_argument("--socket", type=Path, required=True, help="its Unix socket")
+    command.add_argument("--release-state", type=Path, required=True,
+                         help="the release state whose committed route names the Live control (router/active.json)")
+    command.add_argument("--paper", help="URL of the Paper router")
     args = parser.parse_args(argv)
+    if args.command == "exec":
+        from . import exec_listener
+        exec_listener.serve(args.socket, args.release_state, args.paper)
+        return 0
     from . import serve
     if args.dev_assets and not (loopback(args.host) and urlsplit(args.dev_assets).scheme == "http"
                                 and loopback(urlsplit(args.dev_assets).hostname)):
@@ -70,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         paper=args.paper, market_import=Path(args.market_import) if args.market_import else None,
         overview=args.overview, research=args.research, setup=args.setup, live_socket=args.live_socket,
         live_router=args.live_router, version=version, dev_assets=args.dev_assets, execution=args.execution_plane,
-        remote=args.remote, exec_socket=args.exec_socket, admission=args.live_admission))
+        remote=args.remote, admission=args.live_admission))
     return 0
 
 

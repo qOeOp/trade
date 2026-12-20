@@ -64,6 +64,9 @@ compose config --quiet
 # edge are made anew so their configuration files are those of the active control, not of this checkout.
 compose up -d --no-deps ide-router paper-router
 compose up -d --no-deps --force-recreate oauth2 edge
+# The execution interface, which `verify` reads the release through (README.md, Execution over SSH).
+[ -d /var/lib/trade-exec/run ] || { echo 'install-release: run deploy/remote/install-exec.sh first' >&2; exit 1; }
+compose up -d --no-deps exec
 python3 -m deploy.release verify
 units
 systemctl enable --now trade-release.timer

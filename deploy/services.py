@@ -22,13 +22,14 @@ from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
 from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
                            SERVICES, WEB, DockerHost, revision, until_ready)
-from .refusals import DockerFailure, ReleaseRefusal
+from .refusals import DockerFailure, ReaderFailure, ReleaseRefusal
 from .source import GitSource
 
 # The services whose image a version names through a variable of deploy/compose.yaml: only these are put back on the
 # image they ran before when a move fails. The others change only with the definition, which a move cannot put back.
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")  # the product version /api/about names
-VARIABLES = {"ledger": SERVICE_IMAGE, "market-import": SERVICE_IMAGE, "docker-api": DOCKER_API_IMAGE}
+VARIABLES = {"ledger": SERVICE_IMAGE, "market-import": SERVICE_IMAGE, "exec": SERVICE_IMAGE,
+             "docker-api": DOCKER_API_IMAGE}
 
 
 # A compose service a move put back (Follow.move) is created after the routed Web, as one the operator recreated is.
@@ -224,22 +225,24 @@ class Follow:
         self.present: dict[str, tuple[str, dict]] | None = None  # `followers`, while no move began
         self.wanted: dict[str, dict] | None = None  # the version's `definitions`, once read
 
-    def paper_quiet(self, web: str) -> bool:
-        """No Paper operation is in progress (paper_host.quiet), read through the routed Web. False also when the
-        listing is unreadable."""
+    def paper_quiet(self) -> bool:
+        """No Paper operation is in progress (paper_host.quiet), read through the execution interface. False also when
+        the listing is unreadable."""
         try:
-            listed = self.host.probe(web, "/api/paper/runs", routed=True)
+            listed = self.host.exec_probe("/api/paper/runs")
             return quiet(listed["starting"], (run["state"] for run in listed["runs"]))
-        except (RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired):
+        except (RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            said = error if isinstance(error, ReaderFailure) else type(error).__name__  # a reader's name, never a body
+            print(f"Paper's listing is unreadable through the execution interface: {said}", flush=True)
             return False
 
-    def recovered(self, web: str) -> None:
+    def recovered(self) -> None:
         """Wait a while for recovery failures that appeared during the move to clear (none was there before it: a run
         with one is ended or unsealed, which `paper_quiet` waits for): a run that ended while the ledger restarted
         fails to resume or seal until the controller's next round, and the tick's notices would report it as a run
         that could not resume. One that stays is reported; it does not undo the move."""
         def cleared() -> None:
-            runs = self.host.probe(web, "/api/paper/runs", routed=True)["runs"]
+            runs = self.host.exec_probe("/api/paper/runs")["runs"]
             if any(run["recovery"] for run in runs):
                 raise RuntimeError("a Paper recovery failed during the service move")
 
@@ -283,7 +286,7 @@ class Follow:
             moving.append((name, container, healthy, found["image"]))
         if not moving:
             return
-        if not self.paper_quiet(active):
+        if not self.paper_quiet():
             print("The compose services wait until no Paper operation is in progress", flush=True)
             return
         self.present = None  # what follows may recreate them: the settled and drift checks read them again
@@ -293,16 +296,16 @@ class Follow:
                 self.host.pull(image, DOCKER_API_REF)  # this repository and amd64, built from an earlier commit
             elif image != running and VARIABLES.get(name) == SERVICE_IMAGE:
                 self.host.pull(image, SERVICE_REF, sha)
-        if self.hold(active, active, None, lambda held, route: self.move(active, route, moving, wanted, files,
-                                                                                 env, held),
+        if self.hold(active, None, lambda held, route: self.move(route, moving, wanted, files, env,
+                                                                                 held),
                            lambda busy: print(f"{busy}; the compose services wait until Live is idle" if busy else
                                               "A Paper operation began; the compose services wait", flush=True)):
-            self.recovered(active)
+            self.recovered()
 
-    def hold(self, owner: str, live: str, service: str | None, body: Callable, busy: Callable,
+    def hold(self, live: str, service: str | None, body: Callable, busy: Callable,
              skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> bool:
         """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
-        Live configuration inspects it), `paper_quiet` read before it through `owner` (unread with `skip()`), and
+        Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
         return True; otherwise call `busy` with the LiveBusy, or None for Paper, and return False."""
         paper = self.release.paper().host
         controller = paper.disk_route()
@@ -313,7 +316,7 @@ class Follow:
                 with paper.barrier(paper.inspect(controller)["image"]) as drained:
                     drained()  # a lifecycle operation that passed before the freeze has finished
                 time.sleep(PAPER_LISTING_SECONDS)
-                quiet = self.paper_quiet(owner)
+                quiet = self.paper_quiet()
             if not quiet or runners():
                 busy(None)
                 return False
@@ -327,7 +330,7 @@ class Follow:
             paper.normalize()
         return True
 
-    def move(self, web: str, controller: str, moving: list, wanted: dict, files: list[str], env: dict[str, str],
+    def move(self, controller: str, moving: list, wanted: dict, files: list[str], env: dict[str, str],
              held) -> None:
         """Recreate each service from the version's definition, then check what reads them; on any failure put back
         every one it touched whose image a variable names on the image it ran before, and fail the tick. A service is
@@ -350,8 +353,7 @@ class Follow:
 
             def readers() -> None:
                 # Not /api/live: this move holds the Live account lock that its listing waits on (doctor 20261117-02).
-                # The services moved here are not on the Web to Live control path it would check.
-                self.host.health(web, routed=True, live=False)
+                self.host.exec_health(live=False)
                 paper.controller_health(controller)  # its listing reads Docker through docker-api
 
             until_ready(readers, 180, 5, errors=(RuntimeError, ValueError, KeyError, subprocess.SubprocessError))

@@ -282,9 +282,10 @@ class Release:
             self.wait(sha, error)
             return
         try:
-            # The candidate's warm-up could not read Paper through it while Paper N-1 served: read it once now. Nothing
-            # rolls back after the commit, so a failure is only reported, in the service journal.
-            self.host.health(candidate, routed=True)
+            # The candidate's warm-up could not read Paper through it while Paper N-1 served: read the committed
+            # release once now as the trade-exec account does. Nothing rolls back after the commit, so a failure is
+            # only reported, in the service journal.
+            self.host.exec_health()
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("routed", error)
 
@@ -354,7 +355,7 @@ class Release:
         protected = self.host.protected()
         paper.warm_controller(controller, protected)
         self.host.warm(web, protected)
-        self.host.health(web, routed=True)
+        self.host.exec_health()
         print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:

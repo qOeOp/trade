@@ -60,6 +60,31 @@ services:
     logging: *journald
   docker-api:
     logging: *journald
+  # The execution interface for the trade-exec SSH account's forced command (exec-gateway; README.md, Execution over
+  # SSH): Paper through the Paper router and the committed release's Live control, which it finds in the release
+  # state for each request (ide/research_graph/exec_listener.py). Root, as the release's Live sockets are root's;
+  # its socket's directory is install-exec.sh's, set-group-ID trade-exec-api, which compose does not create.
+  exec:
+    image: ${TRADE_SERVICE_IMAGE:?run deploy/images.py}
+    command: [python, ide/ide.py, exec, --socket=/run/trade-exec/api.sock, --release-state=/var/lib/trade-release,
+              --paper=http://paper-router:8767]
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 128
+    networks: [default]
+    volumes:
+      - type: bind
+        source: /var/lib/trade-exec/run
+        target: /run/trade-exec
+        bind: {create_host_path: false}
+      - /var/lib/trade-release/router:/var/lib/trade-release/router:ro
+      - /var/lib/trade-release/live:/var/lib/trade-release/live:ro
+    logging: *journald
   oauth2:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
     user: "${TRADE_UID:?set TRADE_UID}:${TRADE_GID:?set TRADE_GID}"

@@ -156,6 +156,10 @@ class WebHost:
     def health(self, name, routed=False, paper=True):
         self.readings.append(("health", name, paper))
 
+    def exec_health(self, live=True):
+        """The committed release through the execution interface: the Web the route names."""
+        self.readings.append(("exec", self.disk, live))
+
     def switch(self, name):
         self.calls.append(("route", name))
         if self.rollback_fails and name == WEB + A:

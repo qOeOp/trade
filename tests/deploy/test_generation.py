@@ -125,7 +125,7 @@ class Host:
             self.docker.where = {**where, "line": self.docker.line}  # a new generation's mirror of main
         return ""
 
-    def probe(self, web, path, routed=False):
+    def exec_probe(self, path):
         if path == "/api/paper/runs" and self.follower(LEDGER) is None:
             raise RuntimeError("the Paper database does not answer")
         return {"status": 200, "starting": self.starting, "runs": []}

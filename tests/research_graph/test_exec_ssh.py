@@ -11,7 +11,7 @@ import socketserver
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +43,15 @@ def service(test, path, status=200, payload=b'{"ok":true,"data":{}}'):
 
     started(test, Handler, str(path), socketserver.ThreadingUnixStreamServer)
     return seen
+
+
+def listen(test, path, live, paper=None):
+    """The execution interface at `path`, forwarding Live to the socket `live` as if its release were committed."""
+    server = exec_listener.bind(path, lambda: live, paper)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
 
 
 def answering(test, path, answers):
@@ -155,9 +164,7 @@ class ListenerTests(Sockets):
         upstream = started(self, Paper)
         url = f"http://127.0.0.1:{upstream.server_address[1]}"
         self.path = self.directory / "api.sock"
-        self.routed = server = exec_listener.serve_in_background(self.path, self.directory / "live.sock", url)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        listen(self, self.path, self.directory / "live.sock", url)
 
     def call(self, method, path, body=None):
         connection = UnixConnection(self.path, 5)
@@ -183,9 +190,7 @@ class ListenerTests(Sockets):
             "/api/live": (200, {"ok": True, "data": {"execution_only": True}}),
             "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
         path = self.directory / "writes.sock"
-        server = exec_listener.serve_in_background(path, self.directory / "exec-live.sock", None)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        listen(self, path, self.directory / "exec-live.sock")
 
         def call(route, body):
             connection = UnixConnection(path, 30)
@@ -247,22 +252,56 @@ class ListenerTests(Sockets):
         self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"{}")[0], 405)
         self.assertEqual((self.live, self.paper), ([], []))
 
-    def test_a_candidate_web_takes_the_socket_only_once_the_routed_one_stopped(self):
-        """H1: a release's candidate Web warms beside the routed one; it must not take the routed one's socket."""
-        candidate_live = service(self, self.directory / "candidate.sock", 200, b'{"ok":true,"data":"candidate"}')
-        self.assertIsNone(exec_listener.serve_in_background(self.path, self.directory / "candidate.sock", None, 0.05))
-        self.assertEqual(self.call("GET", "/api/live")[0], 200)
-        self.assertEqual((len(self.live), candidate_live), (1, []))
-        self.routed.shutdown()
-        self.routed.server_close()
-        deadline = time.monotonic() + 5
-        while not candidate_live and time.monotonic() < deadline:
-            try:
-                self.call("GET", "/api/live")
-            except OSError:
-                time.sleep(0.05)
-        self.assertEqual(len(candidate_live), 1)
+    def test_the_interface_is_its_own_process_with_no_web(self):
+        """E1, R1: `ide.py exec` serves the socket alone, as the compose service exec runs it; nothing of the Web is
+        started or needed."""
+        path, state = self.directory / "own.sock", self.directory / "state"
+        process = subprocess.Popen([sys.executable, str(GATEWAY.parents[2] / "ide" / "ide.py"), "exec",
+                                    f"--socket={path}", f"--release-state={state}"], stderr=subprocess.PIPE)
+        self.addCleanup(process.wait, 10)
+        self.addCleanup(process.kill)
+        deadline = threading.Event()
+        for _ in range(100):
+            if path.is_socket():
+                break
+            deadline.wait(0.1)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o660)
+        for route, code in (("/api/live", "LIVE_NOT_CONFIGURED"), ("/api/paper/runs", "PAPER_UNAVAILABLE")):
+            connection = UnixConnection(path, 5)
+            self.addCleanup(connection.close)
+            connection.request("GET", route)
+            response = connection.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())["error"]["code"]), (503, code))
 
+    def test_live_goes_to_the_committed_release_read_for_each_request(self):
+        """E1, R2: the interface finds the committed release's Live control in the release's route for each request,
+        so a switch or a rollback moves it with no restart, and none committed or a route it does not know sends
+        nothing."""
+        state = self.directory / "release"
+        (state / "router").mkdir(parents=True)
+        route = state / "router" / "active.json"
+        for revision in ("a" * 40, "b" * 40):
+            route.write_text(json.dumps({"apps": {"http": {"servers": {"ide": {"routes": [{"handle": [
+                {"handler": "reverse_proxy", "upstreams": [{"dial": f"trade-release-web-{revision}:8765"}]}]}]}}}}}))
+            self.assertEqual(exec_listener.committed_live(state),
+                             state / "live" / revision / "socket" / "control.sock")
+        for written in ("{", json.dumps({"apps": {}}), json.dumps({"apps": {"http": {"servers": {"ide": {"routes": [
+                {"handle": [{"upstreams": [{"dial": "trade-release-web-x/../..:8765"}]}]}]}}}}})):
+            with self.subTest(route=written):
+                route.write_text(written)
+                self.assertIsNone(exec_listener.committed_live(state))
+        route.unlink()
+        self.assertIsNone(exec_listener.committed_live(state))
+        path = self.directory / "none.sock"
+        server = exec_listener.bind(path, lambda: exec_listener.committed_live(state), None)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        connection = UnixConnection(path, 5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/api/live")
+        response = connection.getresponse()
+        self.assertEqual((response.status, json.loads(response.read())["error"]["code"]), (503, "LIVE_NOT_CONFIGURED"))
     def test_a_socket_left_behind_is_replaced_and_nothing_else_is(self):
         other = self.directory / "file"
         other.write_text("keep")
@@ -378,10 +417,8 @@ class EndToEndTests(Sockets):
 
         self.paper = paper
         upstream = started(self, Paper)
-        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock",
-                                                     f"http://127.0.0.1:{upstream.server_address[1]}")
-        self.addCleanup(listener.server_close)
-        self.addCleanup(listener.shutdown)
+        listen(self, self.directory / "api.sock", self.directory / "live.sock",
+               f"http://127.0.0.1:{upstream.server_address[1]}")
         self.remote = registered(self.directory)
         self.sent = []
         real = subprocess.run
@@ -450,9 +487,7 @@ class RemoteLiveTests(Sockets):
             "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": {"format": "m"}}),
             "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
             "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
-        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock", None)
-        self.addCleanup(listener.server_close)
-        self.addCleanup(listener.shutdown)
+        listen(self, self.directory / "api.sock", self.directory / "live.sock")
         real = subprocess.run
 
         def forced(command, *, input, **kwargs):

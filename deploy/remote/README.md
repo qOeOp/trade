@@ -396,8 +396,9 @@ budget, not a tested capacity result; do not change an existing deployment's cap
 
 6. Wait until `deploy-ready` admits a version: its newest record has a non-null image and names
    that tag's commit (`git log -p origin/deploy-ready -- release.json`, `git tag --points-at <revision>`). If step 3
-   named images before the version was admitted, run its `deploy.images` again. Then run `sh deploy/remote/install-release.sh`
-   as root from `/opt/trade-app`. It stops at the first failure; remove the `trade-release-*` containers and
+   named images before the version was admitted, run its `deploy.images` again. Then run `sh deploy/remote/install-exec.sh`
+   ([Execution over SSH](#execution-over-ssh), step 1) and `sh deploy/remote/install-release.sh`, as root from
+   `/opt/trade-app`; it starts the execution interface the release checks its health through. It stops at the first failure; remove the `trade-release-*` containers and
    the `router` and `paper-router` directories under `/var/lib/trade-release` it left, then run it again. Once it
    has handed over, it recreates OAuth2 Proxy and `edge` from the admitted version's compose definition, so their
    configuration files follow the active control from then on. The release never reads the checkout.
@@ -580,8 +581,10 @@ The workstation reaches this host's Paper and Live over SSH, and the host opens 
 ([design](../../docs/plans/remote-execution-ssh-20261220.zh.md)). One SSH connection carries one request: the
 workstation IDE sends `{"method","path","body"}` as one line, the `trade-exec` account's forced command
 (`exec-gateway`) hands it to the execution interface's socket `/var/lib/trade-exec/run/api.sock`, and the answer comes
-back as one line. The socket is served by this host's Web (`--exec-socket`) and forwards only `/api/live` and
-`/api/paper`, to the same Live control and Paper router the Web uses. Until the workstation sends a run's research
+back as one line. The socket is served by the compose service `exec`, apart from the Web, and forwards only
+`/api/live` and `/api/paper`: to the committed release's Live control, which it finds in the release's route for each
+request, and to the Paper router. The release reads its health checks through it, and moves it to each version as it
+moves `ledger`. Until the workstation sends a run's research
 checks (below), Live is read-only there: every Live action answers `EXEC_LIVE_READ_ONLY`, and the Live page behind
 the sign-in stays the only place to act. Nothing is retried; an answer that did not arrive whole is checked again by its request ID.
 
@@ -593,8 +596,10 @@ that account's key. To install, as root from `/opt/trade-app`:
 1. `sh deploy/remote/install-exec.sh`. It makes the account, the `trade-exec-api` group, the socket directory, the
    forced command and `/etc/ssh/sshd_config.d/trade-exec.conf`, checks with `sshd -T` that sshd really applies them to
    `trade-exec`, and reloads sshd. Running it again reinstalls the gateway and the sshd file only.
-2. Set `TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run` in `/etc/trade/remote.env`. The next release's Web binds the
-   socket.
+2. Start the execution interface once from the routed version's definition; the release moves it from then on.
+   Until it runs, the compose services wait and the health check after each release fails:
+   `d=/var/lib/trade-release/control/current/deploy; docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml
+   -f $d/remote/compose.yaml -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml up -d --no-deps exec`.
 3. On the workstation, `python3 -m deploy.exec_register --data <TRADE_DATA> --host <this host>`
    ([Remote execution](../README.md#remote-execution)); compare the fingerprint it prints with
    `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` here, and add the line it prints to
@@ -621,8 +626,7 @@ order, as root:
    Live control's own command on `docker exec`'s stdin; `live-key remove --environment live --ref <ref>` removes one.
    This control refuses key changes sent over SSH (`LIVE_KEY_ON_HOST`).
 4. Only once the installed version's workstation sends a run's research checks (Live actions over SSH no longer
-   answer `EXEC_LIVE_READ_ONLY`), set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (beside
-   `TRADE_EXEC_SOCKET_DIR`). The next release pairs a new Live control in this mode once Live is idle; a running run
+   answer `EXEC_LIVE_READ_ONLY`), set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env`. The next release pairs a new Live control in this mode once Live is idle; a running run
    keeps its control until then. From then on this host's Web page can no longer prepare a run or change a key.
 
 Then choose this host on the workstation's Live page. Until the workstation sends a run's monthly membership, a run
