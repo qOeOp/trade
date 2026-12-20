@@ -6,13 +6,12 @@
 // read: Cloudflare refuses this service's requests there (error 1015) whatever they say they are. A
 // headline's coins are the ones its source names, and the listed coins its title names by code, or for the
 // largest coins by name.
+import type { NewsItem } from "./contract.ts";
 import { coinKey } from "./venues.ts";
 import { num } from "./num.ts";
 
-type Kind = "news" | "announcement";
-/** One headline: who published it, whether news or an exchange's announcement, its title and link, when
- *  (milliseconds), and the coins its source names (coin keys). */
-export type Headline = { source: string; kind: Kind; title: string; link: string; at: number; coins: string[] };
+/** One headline as the page reads it, but with the coins its source names (coin keys) for its contracts. */
+export type Headline = Omit<NewsItem, "symbols"> & { coins: string[] };
 
 /** The RSS feeds read: English, then Chinese. Blockworks' feeds stopped in January 2026 and are not read. */
 export const FEEDS = [
@@ -27,7 +26,7 @@ export const FEEDS = [
 type Rows = readonly Record<string, unknown>[];
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 /** A headline, or none when its title is empty, its link is not http(s) or its time is not a number. */
-const headline = (source: string, kind: Kind, title: string, link: string, at: number | null, coins: string[] = []): Headline[] =>
+const headline = (source: string, kind: NewsItem["kind"], title: string, link: string, at: number | null, coins: string[] = []): Headline[] =>
   title && /^https?:\/\//.test(link) && at !== null && Number.isFinite(at) ? [{ source, kind, title, link, at, coins }] : [];
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 /** A numeric character reference's character; one past U+10FFFF is U+FFFD, as in HTML. */

@@ -2,40 +2,7 @@
 // one at a time as vibe-trading's drill-down treemap does. All shows the sectors; a sector shows its
 // sub-sectors when the overview splits it, else its coins; a sub-sector shows its coins. In a level of
 // coins those too small to read fold into one "+N more" tile that opens as a level of its own.
-
-export type Coin = {
-  symbol: string; base: string; name: string; sector: string; subsector: string | null;
-  price: number; change24h: number; volume24h: number; funding: number | null; marketCap: number | null; fdv: number | null;
-  change1h: number | null; change4h: number | null; change7d: number | null;
-  /** Binance's open interest in USD, its change over 24 hours in percent, and accounts long over short. */
-  oi: number | null; oiChange24h: number | null; longShort: number | null;
-  /** Liquidations in USD over the last 24 hours, or since `Snapshot.liquidationsSince` when later. */
-  liquidations: Sides;
-};
-/** Long and short positions liquidated, in USD. */
-export type Sides = { long: number; short: number };
-/** One exchange's market in a coin: open interest in USD, the funding rate and its period in hours, and
- *  its liquidations where the overview records them. */
-export type VenueRow = { venue: string; oi: number | null; funding: number | null; intervalHours: number | null; liquidations: Sides | null };
-/** A coin's details from the overview: hourly closes of seven days ([seconds, close]) and its exchanges. */
-export type CoinDetail = { symbol: string; line: [number, number][]; venues: VenueRow[] };
-type SourceStatus = { updated: string | null; error: string | null };
-/** The whole market beyond the perpetuals (ide/overview's global.ts); changes and premiums in percent. */
-export type Global = {
-  marketCap: number | null; marketCapChange24h: number | null; btcShare: number | null;
-  fearGreed: { value: number; label: string } | null;
-  stablecoins: { supply: number; change7d: number | null } | null;
-  coinbasePremium: number | null; koreaPremium: number | null;
-  options: { oi: number; putCall: number | null; maxPain: { expiry: string; strike: number } | null } | null;
-  dvol: number | null;
-  altseason: { index: number; coins: number } | null;
-};
-/** `liquidationsSince`: when the overview began recording Binance's, Bybit's and OKX's liquidations (null
- *  until it has); Gate's come from its hourly stats and cover the whole day. */
-export type Snapshot = { sectors: string[]; coins: Coin[]; liquidationsSince: string | null; global: Global; sources: Record<string, SourceStatus> };
-/** A headline: who published it, whether news or an exchange's announcement, its title and link, when
- *  (milliseconds), and the contracts of the coins it names. */
-export type NewsItem = { source: string; kind: "news" | "announcement"; title: string; link: string; at: number; symbols: string[] };
+import type { Coin, Snapshot } from "../../../overview/src/contract";
 
 /** What a tile's area follows, and what its colour does: a price change over a window, the funding
  *  rate, or the open interest's change over 24 hours. */

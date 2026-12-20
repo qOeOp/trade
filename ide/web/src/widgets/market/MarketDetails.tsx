@@ -1,7 +1,8 @@
 import { useTimeZone } from "../../state/timeZone";
 import { useMemo } from "react";
 import { change, plural, usd, when } from "../../lib/format";
-import { coinsAt, group, MORE, splits, subsectorLevel, type Coin, type Snapshot } from "../../model/market";
+import { coinsAt, group, MORE, splits, subsectorLevel } from "../../model/market";
+import type { Coin, Snapshot } from "../../../../overview/src/contract";
 import { marketCoin, openPath, useMarketView, useSnapshot } from "../../state/market";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { KeyValues } from "../../ui/KeyValues";
