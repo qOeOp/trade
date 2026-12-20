@@ -5,7 +5,8 @@ A task's state lives in this process only, never in the ledger: a restart forget
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which
 `stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, as
 many at once as the Docker engine's memory holds replay stages at their limit (runtime.container.STAGE_MEMORY_BYTES:
-a replay runs one stage at a time); `line history` sizes its own width by that memory, so it runs alone.
+a replay runs one stage at a time); `line history` sizes its own width by that memory, so it runs alone. A task
+of in-process work instead of a command (market.py's watch) starts at once and holds no slot.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -91,6 +93,7 @@ class Task:
     cancelled: bool = False
     signalled: bool = False  # the service sent its command SIGTERM (task_cancel, stop)
     outputs: frozenset[str] = frozenset()  # the workspace paths its --output makes, claimed until it finishes
+    work: Callable[[], tuple[Any, bool]] | None = None  # in-process work run instead of the tool's command
 
     def status(self) -> dict[str, Any]:
         found: dict[str, Any] = {"task_id": self.id, "tool": self.tool.name, "state": self.state,
@@ -126,8 +129,12 @@ class Tasks:
         self._threads: list[threading.Thread] = []
         self._stopping = False
 
-    def submit(self, tool: tools.Tool, arguments: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-        """(the new task's status, False), or a refusal (USAGE_ERROR for arguments outside the schema, TASK_LIMIT)."""
+    def submit(self, tool: tools.Tool, arguments: dict[str, Any],
+               work: Callable[[Callable[[], bool]], Callable[[], tuple[Any, bool]]] | None = None,
+               ) -> tuple[dict[str, Any], bool]:
+        """(the new task's status, False), or a refusal (USAGE_ERROR for arguments outside the schema, TASK_LIMIT).
+        `work`, called at once with whether the task is to stop, answers the in-process work the task runs instead
+        of the tool's command."""
         try:
             jsonschema.validate(arguments, tool.schema)
             outputs = frozenset(tools._in_workspace(arguments[action.dest], self.workspace, action)
@@ -156,8 +163,15 @@ class Tasks:
             while len(self._tasks) >= KEPT and finished:
                 del self._tasks[finished.pop(0)]
             task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=outputs)
+            if work is not None:
+                try:
+                    task.work = work(lambda: task.cancelled or self._stopping)
+                except OSError as failed:
+                    return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
+                task.state, task.started, task.since = "running", _now(), time.monotonic()
             self._tasks[task.id] = task
-            self._queue.append(task)
+            if work is None:
+                self._queue.append(task)
         thread = threading.Thread(target=self._run, args=(task,), name=task.id, daemon=True)
         self._threads = [*[item for item in self._threads if item.is_alive()], thread]
         thread.start()
@@ -166,10 +180,13 @@ class Tasks:
 
     def _run(self, task: Task) -> None:
         try:
-            if not self._wait(task):
+            if task.work is not None:
+                answer, error = task.work()
+            elif not self._wait(task):
                 return
-            answer, error = tools.call(task.tool, task.arguments, self.workspace, self.service,
-                                       started=lambda process, stderr: self._started(task, process, stderr))
+            else:
+                answer, error = tools.call(task.tool, task.arguments, self.workspace, self.service,
+                                           started=lambda process, stderr: self._started(task, process, stderr))
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
             answer, error = refuse("TOOL_FAILED", f"{task.tool.name}: {failed}").as_dict(), True
         with self._lock:

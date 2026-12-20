@@ -45,10 +45,11 @@ if [ "$mode" = control ]; then
   exit 0
 fi
 cd /opt/trade-release
-# The Paper controller's scratch directory under TRADE_DATA, owned by the service identity the ledger runs as.
+# The Paper controller's scratch directory and market-import's range (mcp's market_follow writes it) under
+# TRADE_DATA, owned by the service identity the ledger runs as.
 data=$(python3 -c 'from deploy.release_host import Config; print(Config.installed().data)')
 user=$(docker inspect --format '{{.Config.User}}' trade-ide-ledger-1)
-install -d -m 700 -o "${user%%:*}" -g "${user##*:}" "$data/paper-tmp"
+install -d -m 700 -o "${user%%:*}" -g "${user##*:}" "$data/paper-tmp" "$data/market-scope"
 python3 -m deploy.release handoff
 cd "$(readlink -f /var/lib/trade-release/control/current)"
 python3 -m deploy.release install

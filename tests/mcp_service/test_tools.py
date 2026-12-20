@@ -509,9 +509,10 @@ class ServerTests(unittest.TestCase):
 
     def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
-        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, "skill_read"})
+        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, "skill_read", "market_follow"})
         for tool in listed.tools:
-            writes = registry()[tool.name].writes if tool.name in registry() else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS else False
+            writes = (registry()[tool.name].writes if tool.name in registry()
+                      else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS else tool.name == "market_follow")
             self.assertEqual(tool.annotations.read_only_hint, not writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 

@@ -307,7 +307,11 @@ every listed contract that does.
 
 `market follow --bars-from 2020-01 --symbols BTCUSDT ETHUSDT SOLUSDT --metrics-from 2021-12-01
 --trades-from 2020-01` keeps the configured range current until stopped, through the
-imports above and nothing else. Without `--symbols` it keeps bars only. Each round, in this order:
+imports above and nothing else. Without `--symbols` it keeps bars only. With `--scope-file` the range is the one
+that file holds once it exists (the MCP service's `market_follow` writes it), read again every 30 s between rounds, a
+change starting a round at once; without `--bars-from` it waits for the file, its status saying so and healthy, and a
+malformed file keeps the last range and is unhealthy. Each round's status names its range (`scope`). Each round, in
+this order:
 - **bars:** the `--bar-symbols` contracts (default every eligible one) from `--bars-from` through the last closed UTC
   day: month by month forward from an empty directory or the latest month, and back to `--bars-from` first when the
   directory starts later. The last closed day is imported only once its daily klines archive is out for every contract

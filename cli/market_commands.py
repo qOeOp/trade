@@ -83,17 +83,14 @@ def _month_import(module: str, *between: str):
 def market_follow(args):
     """Keep the configured range of the market's bars and the named contracts' metrics and complete aggTrades
     imported, unattended; runs until stopped."""
-    from market import follow
-    firsts = (args.metrics_from, args.trades_from)
-    if args.symbols and None in firsts:
-        raise refuse("USAGE_ERROR", "--symbols needs --metrics-from and --trades-from",
-                     missing=("--metrics-from", "--trades-from"))
-    # With no --symbols nothing reads the two first dates.
-    metrics_from, trades_from = firsts if args.symbols else (args.bars_from,) * 2
-    scope = follow.Scope(symbols=args.symbols, bars_from=args.bars_from, metrics_from=metrics_from,
-                         trades_from=trades_from, bar_symbols=args.bar_symbols, metrics_pool=args.metrics_pool)
+    from market import follow, scope as ranges
+    if args.bars_from is None and args.scope_file is None:
+        raise refuse("USAGE_ERROR", "market follow needs --bars-from or --scope-file", missing=("--bars-from",))
+    scope = None if args.bars_from is None else ranges.scope_of(
+        args.bars_from, args.symbols, args.metrics_from, args.trades_from, args.bar_symbols, args.metrics_pool)
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
-                         Path(args.status) if args.status else follow.default_status(), log=_market_log,
+                         Path(args.status) if args.status else follow.default_status(),
+                         scope_file=Path(args.scope_file) if args.scope_file else None, log=_market_log,
                          report=lambda line: print(line, flush=True))
 
 
@@ -259,7 +256,7 @@ COMMANDS = [
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
-         option("--bars-from", required=True, type=_month_arg, help="first month of the bars, YYYY-MM"),
+         option("--bars-from", type=_month_arg, help="first month of the bars, YYYY-MM"),
          option("--symbols", nargs="+", default=[], help="contracts whose metrics and aggTrades to keep "
                 "(default: none, bars only); it needs the two options below"),
          option("--metrics-from", type=_day_arg, help="first day of the metrics, YYYY-MM-DD"),
@@ -269,6 +266,9 @@ COMMANDS = [
          option("--trades-from", type=_month_arg, help="first month of the aggTrades, YYYY-MM"), CACHE,
          option("--status", help="status file rewritten every round (default: market-import/status.json "
                                  "in the temporary directory)"),
+         option("--scope-file", help="a file holding the range instead (the MCP service's market_follow tool writes "
+                                     "it): once it exists it replaces the range options, and it is read again every "
+                                     "30 s between rounds, a change starting a round; without --bars-from, wait for it"),
          epilog="Imports through market import, import-metrics, import-klines and import-trades; adds no import rule. "
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "

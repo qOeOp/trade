@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import files, follow, klines, metrics, sources, store, tradeimport
+from market import files, follow, klines, metrics, scope as ranges, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -893,3 +893,75 @@ class MonthlyImportTests(unittest.TestCase):
         self.assertEqual((memory.skipped, memory.stopped), ({}, {}))
         self.assertEqual(follow._held(profile, "trades", ["BTCUSDT"])["BTCUSDT"], {JAN, FEB, MAR})
         self.assertEqual(len(read(profile, "agg_trade_fill")), 1)
+
+
+class ScopeFileTests(unittest.TestCase):
+    """market follow with --scope-file: the MCP service's market_follow tool sets the range there."""
+
+    def test_a_scope_record_reads_back_as_its_scope(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "scope.json"
+            for kept in (ranges.scope_of(JAN, [], None, None), ranges.scope_of(JAN, ["BTCUSDT"], date(2025, 1, 15), FEB, ["ETHUSDT"],
+                                                                               True)):
+                path.write_text(json.dumps(ranges.scope_record(kept)))
+                self.assertEqual(ranges.read_scope(path), kept)
+            for bad in ({}, {**ranges.scope_record(scope()), "extra": 1},
+                        {**ranges.scope_record(scope()), "symbols": ["BTCUSDT", "BTCUSDT"]}):
+                path.write_text(json.dumps(bad))
+                self.assertRaises(Refusal, ranges.read_scope, path)
+
+    def test_without_a_scope_it_waits_healthy_until_the_file_comes_then_follows_it(self):
+        clock = [at(FEB)]
+        with tempfile.TemporaryDirectory() as temp:
+            status, scope_path = Path(temp) / "status.json", Path(temp) / "scope.json"
+            given, checks = [], []
+
+            def sleep(seconds):
+                clock[0] += timedelta(seconds=seconds)
+                checks.append(follow.check(status, clock[0], list().append))
+                if clock[0] >= at(FEB, 2) and not scope_path.exists():
+                    scope_path.write_text(json.dumps(ranges.scope_record(scope())))
+
+            def round_(profile, scoped, cache, memory, now):
+                given.append((scoped, now))
+                return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
+
+            with patch.object(follow, "round_apart", side_effect=lambda *a: (round_(*a[:5]), a[3])):
+                last = follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
+                                     clock=lambda: clock[0], sleep=sleep, rounds=1)
+        self.assertEqual(set(checks), {0})  # healthy while it waits
+        self.assertEqual([item for item, _ in given], [scope()])
+        self.assertLess(given[0][1] - at(FEB, 2), timedelta(seconds=ranges.SCOPE_POLL + 1))
+        self.assertEqual(last["scope"], ranges.scope_record(scope()))
+        self.assertNotIn("waiting_for", last)
+
+    def test_a_changed_scope_starts_a_round_at_once_and_a_bad_one_keeps_the_last(self):
+        clock = [at(FEB)]
+        wider = ranges.scope_of(JAN, ["BTCUSDT", "ETHUSDT"], JAN, JAN)
+        with tempfile.TemporaryDirectory() as temp:
+            status, scope_path = Path(temp) / "status.json", Path(temp) / "scope.json"
+            scope_path.write_text(json.dumps(ranges.scope_record(scope())))
+            given, said = [], []
+
+            def sleep(seconds):
+                clock[0] += timedelta(seconds=seconds)
+                if len(given) == 1 and clock[0] >= at(FEB, 3) and "wider" not in said:
+                    said.append("wider")
+                    scope_path.write_text(json.dumps(ranges.scope_record(wider)))
+                elif len(given) == 2 and "bad" not in said:
+                    said.append("bad")
+                    scope_path.write_text("{")
+
+            def round_(profile, scoped, cache, memory, now):
+                given.append((scoped, now))
+                return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(days=1)).isoformat()}
+
+            with patch.object(follow, "round_apart", side_effect=lambda *a: (round_(*a[:5]), a[3])):
+                last = follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
+                                     clock=lambda: clock[0], sleep=sleep, rounds=3)
+            unhealthy = []
+            self.assertEqual(follow.check(status, clock[0], unhealthy.append), 1)
+        self.assertEqual([item for item, _ in given], [scope(), wider, wider])
+        self.assertLess(given[1][1] - at(FEB, 3), timedelta(seconds=ranges.SCOPE_POLL + 1))  # not a day later
+        self.assertEqual(last["scope_refusal"]["code"], "USAGE_ERROR")
+        self.assertEqual(unhealthy, ["the scope file is unreadable (USAGE_ERROR)"])

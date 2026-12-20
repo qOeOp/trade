@@ -322,10 +322,10 @@ class ListingTests(unittest.TestCase):
         from mcp_service import tools
         from mcp_service import tasks
         registry = tools.registry(COMMANDS, build_parser())
-        self.assertEqual([tool["name"] for tool in listed], [*registry, *tasks.TOOLS, "skill_read"])
+        self.assertEqual([tool["name"] for tool in listed], [*registry, *tasks.TOOLS, "skill_read", "market_follow"])
         self.assertEqual({tool["name"]: tool["writes"] for tool in listed},
                          {**{name: tool.writes for name, tool in registry.items()},
-                          **{name: writes for name, (_, _, writes) in tasks.TOOLS.items()}, "skill_read": False})
+                          **{name: writes for name, (_, _, writes) in tasks.TOOLS.items()}, "skill_read": False, "market_follow": True})
 
 
 class IsolationTests(unittest.TestCase):
