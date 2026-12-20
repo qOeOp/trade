@@ -76,9 +76,8 @@ def handler(live_socket: Path | None, paper: str | None):
             return None
 
         def handle_any(self) -> None:
-            if self.command not in ("GET", "POST"):
-                self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))
-                return
+            # The body is read before any refusal but its size's: an answer that leaves it unread closes the
+            # socket on a client still writing it, which then sees a broken pipe instead of the answer.
             try:
                 length = body_length(self)
             except ValueError:
@@ -90,6 +89,9 @@ def handler(live_socket: Path | None, paper: str | None):
             body = self.rfile.read(length) if length else None
             if body is not None and len(body) != length:
                 self.answer(400, _failure("EXEC_REQUEST", "The request body is incomplete."))
+                return
+            if self.command not in ("GET", "POST"):
+                self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))
                 return
             if STREAM.fullmatch(urlsplit(self.path).path):
                 # A stream does not end, and one request is one SSH connection: the page polls instead.

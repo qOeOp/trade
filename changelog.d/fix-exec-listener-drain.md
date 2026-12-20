@@ -1,0 +1,1 @@
+- Remote execution (fix): the execution interface reads a request's body before refusing its method (`EXEC_METHOD`), so a client still writing it gets the 405 instead of a broken pipe.
