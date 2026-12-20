@@ -21,11 +21,11 @@ def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int) ->
     (market.export.metrics_rows, the ratios as shown_ratio gives them): [[ts_event, *METRICS_VALUES, ties], ...], the
     values as text or None; `ties` holds {field: text} for a position ratio stored exactly at the midpoint of the 4th
     decimal, rounded half-down, the other value REST may show (compare_metrics)."""
-    from market import export, files
+    from market import export, schema
     rows = export.metrics_rows(opened, market_day, symbol, low // MILLISECOND_NS, None, end // MILLISECOND_NS)
     found = []
     for row in rows:
-        stored = dict(zip(files.METRICS_VALUES, row[1:], strict=True))
+        stored = dict(zip(schema.METRICS_VALUES, row[1:], strict=True))
         ties: dict[str, str | None] = {}
         for name in METRICS_VALUES[1:]:
             if name not in export.ACCOUNT_RATIOS and stored[name] is not None:

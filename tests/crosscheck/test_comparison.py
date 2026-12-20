@@ -760,7 +760,7 @@ class Metrics(unittest.TestCase):
         self.assertEqual(listed["summary"]["missing_metrics"], 1)
 
     def test_the_archive_gives_the_values_a_replay_streams(self):
-        from market import export, files
+        from market import export, schema
         create = START // 10**6
         row = (create, Decimal("97897.56500000"), Decimal("3.60563315"), Decimal("1.790050"), None)
         with mock.patch.object(export, "metrics_rows", return_value=[row]) as read:
@@ -769,7 +769,7 @@ class Metrics(unittest.TestCase):
         # 1.790050 lies at the midpoint of the 4th decimal: REST may show it rounded either way.
         self.assertEqual(found, [[START + 5 * MINUTE, "97897.565", "3.6062", "1.7901", None,
                                   {"sum_toptrader_long_short_ratio": "1.79"}]])
-        self.assertEqual(files.METRICS_VALUES, comparison.METRICS_VALUES)
+        self.assertEqual(schema.METRICS_VALUES, comparison.METRICS_VALUES)
 
     def test_only_a_position_ratio_stored_at_a_midpoint_may_show_its_other_rounding(self):
         """REST rounds a position ratio the archive holds at the midpoint of the 4th decimal either way (650 such

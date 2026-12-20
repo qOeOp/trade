@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, export, files, gapfill, quotes, sources, store, tradeimport
+from market import aggtrades, export, files, gapfill, quotes, schema, sources, store, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import forged, read
 from tests.market.exchange import day_ms, trades_csv, zipped
@@ -220,8 +220,8 @@ class GapFillImportTests(unittest.TestCase):
 def batch(rows) -> pa.RecordBatch:
     """agg_trade rows (agg_trade_id, price, first, last, time, maker) as quotes.TRADE_COLUMNS."""
     ids, prices, firsts, lasts, times, makers = zip(*rows, strict=True)
-    return pa.RecordBatch.from_arrays([pa.array(times, files.INT), pa.array(ids, files.INT), pa.array(prices, files.INT),
-                                       pa.array(firsts, files.INT), pa.array(lasts, files.INT), pa.array(makers)],
+    return pa.RecordBatch.from_arrays([pa.array(times, schema.INT), pa.array(ids, schema.INT), pa.array(prices, schema.INT),
+                                       pa.array(firsts, schema.INT), pa.array(lasts, schema.INT), pa.array(makers)],
                                       names=quotes.TRADE_COLUMNS)
 
 

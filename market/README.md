@@ -7,7 +7,8 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline`; market days, reads, writes, the import lock |
+| `schema.py` | the tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline`, each with its key, time column, file layout and the row rules every file keeps |
+| `files.py` | the market directory: its paths, market days, reads, atomic writes and the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
@@ -119,7 +120,7 @@ that costs.
 `agg_trade` retains the official seven USD-M aggTrade fields plus the archive's `symbol`, including
 events which did not change a quote. Its primary key is `(symbol, transact_time, agg_trade_id)`;
 there are no secondary indexes or derived columns. `price` and `quantity` are signed int64s exactly
-multiplied by 100,000,000 (`files.TRADE_SCALE`, which the quotes inferred from them keep) under
+multiplied by 100,000,000 (`schema.TRADE_SCALE`, which the quotes inferred from them keep) under
 `binance-aggtrades-int64-scale8-v1`, independently of the bar scales.
 Every value must fit exactly: loss of precision or integer overflow refuses the entire
 month (`SCALE_LOSS`), with no rounding or alternative encoding.

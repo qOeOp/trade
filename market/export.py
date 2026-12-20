@@ -36,7 +36,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from engine.config import EXECUTION_BAR_MINUTES, SYMBOL
-from market import coverage, files, history, instrument, klines, lifecycle, quotes, series, universe
+from market import coverage, files, history, instrument, klines, lifecycle, quotes, schema, series, universe
 from market.sources import DAY, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -329,7 +329,7 @@ def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str |
     batches in time order, prices at the trade scale they were inferred from); both sizes are `size` at the
     instrument's size precision (its max quantity: no depth is modeled)."""
     from nautilus_trader.model import Price, Quantity, QuoteTick
-    scale = files.TRADE_SCALE
+    scale = schema.TRADE_SCALE
     factor = 10 ** (NAUTILUS_SCALE - scale)
     quantity = Quantity.from_str(format(Decimal(size or 0).quantize(Decimal(1).scaleb(-size_precision)), "f"))
     written, last = 0, None
@@ -386,7 +386,7 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
     a fill row (agg_trade_fill: a raw trade, its ID given negated) has `t` and its raw trade ID, which no aggregate
     trade ID can be. A file never straddles a millisecond or a UTC month."""
     from nautilus_trader.model import AggressorSide, Price, Quantity, TradeId, TradeTick
-    factor = 10 ** (NAUTILUS_SCALE - files.TRADE_SCALE)
+    factor = 10 ** (NAUTILUS_SCALE - schema.TRADE_SCALE)
     written, last, previous = 0, None, None
     pending = np.empty((0, 5), dtype=np.int64)
 
@@ -405,8 +405,8 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
         block = np.array(batch, dtype=np.int64).reshape(-1, 5)
         if not len(block):
             continue
-        if not (_exact(block[:, 2], files.TRADE_SCALE, price_precision)
-                and _exact(block[:, 3], files.TRADE_SCALE, size_precision)):
+        if not (_exact(block[:, 2], schema.TRADE_SCALE, price_precision)
+                and _exact(block[:, 3], schema.TRADE_SCALE, size_precision)):
             raise refuse("TRADE_INEXACT",
                          f"{instrument_id}: a trade price or quantity is not exact at precisions {price_precision}, "
                          f"{size_precision}", missing=(str(instrument_id),))
@@ -486,7 +486,7 @@ def metrics_rows(market: files.Market, market_day: str, symbol: str, low_ms: int
     stop = end_ms if high_ms is None else min(end_ms, high_ms)
     return [row for batch in files.read_table(market, market_day, "metrics", [symbol], low_ms - METRICS_DESCRIBES_MS,
                                                  stop - METRICS_VISIBLE_MS)
-            for row in zip(*(batch.column(name).to_pylist() for name in ("create_time", *files.METRICS_VALUES)),
+            for row in zip(*(batch.column(name).to_pylist() for name in ("create_time", *schema.METRICS_VALUES)),
                            strict=True)]
 
 
@@ -502,7 +502,7 @@ def write_metrics(root: Path, instrument_id: str, rows: list[tuple]) -> int:
                      missing=(instrument_id,))
     columns = {"ts_event": pa.array((stamps + METRICS_DESCRIBES_MS) * 1_000_000, pa.int64()),
                "ts_init": pa.array((stamps + METRICS_VISIBLE_MS) * 1_000_000, pa.int64())}
-    for index, name in enumerate(files.METRICS_VALUES, start=1):
+    for index, name in enumerate(schema.METRICS_VALUES, start=1):
         shown = [row[index] for row in rows] if index == 1 else [shown_ratio(name, row[index]) for row in rows]
         columns[name] = pa.array(shown, pa.decimal128(38, 16))
     table = pa.table(columns).replace_schema_metadata({"type_name": "Metrics", "instrument_id": instrument_id,
@@ -597,7 +597,7 @@ def _export_episode(job: dict, path: Path) -> dict:
                   "funding": write_funding(root, str(iid), piece["funding"]),
                   "instrument_close": 0, "instrument_status": 0}
         for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted; a replay streams the declared periods'
-            write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, files.KLINE_INTERVALS[interval],
+            write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, schema.KLINE_INTERVALS[interval],
                        precision, size_increment)
         if trades is not None:  # only on request, so an export without trades keeps its receipt bytes
             counts["trade"] = trades
@@ -646,7 +646,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
 EXPORTER_FILES = ("market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/instrument.py",
                   "market/klines.py", "market/lifecycle.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
-                  "market/files.py", "uv.lock")
+                  "market/files.py", "market/schema.py", "uv.lock")
 
 
 def exporter_sha256() -> str:

@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, instrument, series, sources, universe
+from market import files, instrument, schema, series, sources, universe
 from market.sources import DAY, MINUTE
 from engine.config import SYMBOL
 from shared import clock
@@ -182,7 +182,7 @@ def _prepare(job: dict) -> dict:
             batches.append(bar_batch(symbol, price_type, bars))
     if batches:
         path = Path(job["work"]) / f"{symbol.encode().hex()}.arrow"
-        with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, files.BAR.schema) as writer:
+        with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, schema.BAR.schema) as writer:
             for batch in batches:
                 writer.write_batch(batch)
         report["bars"] = str(path)
@@ -209,7 +209,7 @@ def bar_batch(symbol: str, price_type: str, bars: dict[str, np.ndarray]) -> pa.R
     count = len(bars["ts_open"])
     return pa.RecordBatch.from_arrays(
         [pa.array([symbol] * count, pa.string()), pa.array([price_type] * count, pa.string()),
-         *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=files.BAR.schema)
+         *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=schema.BAR.schema)
 
 
 def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
@@ -551,8 +551,8 @@ def _month_funding(market: files.Market, start_ms: int, end_ms: int,
 
 def _with_stored_terms(market: files.Market, new: pa.RecordBatch) -> list[pa.RecordBatch]:
     """The terms file with `new` observations added to the stored ones, in key order."""
-    rows = pa.Table.from_batches([*files.scan(market, None, "instrument"), new], files.INSTRUMENT.schema)
-    return rows.sort_by([(name, "ascending") for name in files.INSTRUMENT.key]).combine_chunks().to_batches()
+    rows = pa.Table.from_batches([*files.scan(market, None, "instrument"), new], schema.INSTRUMENT.schema)
+    return rows.sort_by([(name, "ascending") for name in schema.INSTRUMENT.key]).combine_chunks().to_batches()
 
 
 def _arrow_batches(path: str):
@@ -565,14 +565,14 @@ def _arrow_batches(path: str):
 
 def funding_batch(rows: list[tuple]) -> pa.RecordBatch:
     """(symbol, funding_time, rate) rows, in key order, as rows of the funding table."""
-    kind = files.FUNDING.schema.field("rate").type
+    kind = schema.FUNDING.schema.field("rate").type
     try:
         rates = pa.array([Decimal(rate) for _, _, rate in rows], kind)
     except (pa.ArrowInvalid, InvalidOperation) as exc:
         raise refuse("SCALE_LOSS", f"a funding rate does not fit {kind} exactly: {exc}", missing=("funding",)) from exc
     return pa.RecordBatch.from_arrays([pa.array([row[0] for row in rows], pa.string()),
                                        pa.array([row[1] for row in rows], pa.int64()), rates],
-                                      schema=files.FUNDING.schema)
+                                      schema=schema.FUNDING.schema)
 
 
 def instrument_batch(rows: list[tuple[str, int, dict]]) -> pa.RecordBatch:
@@ -581,16 +581,16 @@ def instrument_batch(rows: list[tuple[str, int, dict]]) -> pa.RecordBatch:
                [terms["terms_source"] for _, _, terms in rows]]
     columns += [[None if terms[name] is None else str(terms[name]) for _, _, terms in rows] for name in instrument.TERMS]
     columns.append([json.dumps(terms["classification"], sort_keys=True) for _, _, terms in rows])
-    schema = files.INSTRUMENT.schema
-    return pa.RecordBatch.from_arrays([pa.array(values, field.type) for values, field in zip(columns, schema, strict=True)],
-                                      schema=schema)
+    layout = schema.INSTRUMENT.schema
+    return pa.RecordBatch.from_arrays([pa.array(values, field.type) for values, field in zip(columns, layout, strict=True)],
+                                      schema=layout)
 
 
 def _members_file(market: files.Market, month: date, members: list[str]) -> files.Written:
-    schema = files.UNIVERSE_MONTH.schema
+    layout = schema.UNIVERSE_MONTH.schema
     batch = pa.RecordBatch.from_arrays([pa.array([universe.RULE] * len(members), pa.string()),
                                         pa.array([month] * len(members), pa.date32()),
-                                        pa.array(members, pa.string())], schema=schema)
+                                        pa.array(members, pa.string())], schema=layout)
     return files.write_file(market, "universe_month", month, None, [batch])
 
 

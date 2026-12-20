@@ -19,7 +19,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from market import files, klines, metrics, sources, store, tradeimport, universe
+from market import files, klines, metrics, schema, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
 from shared import clock
 from shared.files import atomic_write
@@ -210,7 +210,7 @@ def kline_due(held: dict[str, dict[str, int]], contracts: dict[str, int], interv
         own = held.get(symbol, {})
         wanted = []
         for interval in intervals:
-            step = files.KLINE_INTERVALS[interval]
+            step = schema.KLINE_INTERVALS[interval]
             if (own[interval] + step if interval in own else low) < after // step * step:
                 wanted.append(interval)
         if wanted:
@@ -256,7 +256,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                         left = True
                         for interval in part:  # left from the close of its latest kline, else the month's start
                             latest = held[month].get(symbol, {}).get(interval)
-                            start = clock.day_ms(month) if latest is None else latest + files.KLINE_INTERVALS[interval]
+                            start = clock.day_ms(month) if latest is None else latest + schema.KLINE_INTERVALS[interval]
                             missing = clock.ms_day(start).isoformat()
                             kinds[interval]["left"] += 1
                             kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or missing, missing)

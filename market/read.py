@@ -22,7 +22,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import coverage, files, instrument, klines, series, universe
+from market import coverage, files, instrument, klines, schema, series, universe
 from market.sources import DAY as DAY_MS, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -62,16 +62,16 @@ def _day_closes(market: files.Market, market_day: str, symbols: list[str], start
     the request. Only those columns are read (row groups are not pruned: each holds a month of many contracts, so the
     closes of a basket fall in nearly all of them). The integer time filter, which keeps one row in 1440, runs before any
     string is compared, and the strings are read as dictionaries: comparing them row by row is most of a scan's cost."""
-    schema = pa.schema([files.BAR.schema.field(name) for name in CLOSE_COLUMNS])
-    texts = [field.name for field in schema if field.type == files.STRING]
+    layout = pa.schema([schema.BAR.schema.field(name) for name in CLOSE_COLUMNS])
+    texts = [field.name for field in layout if field.type == schema.STRING]
     end_ms = min(end_ms, files.day_end("bar", market_day))
-    wanted = pa.array(symbols, files.STRING)
+    wanted = pa.array(symbols, schema.STRING)
     for entry in files.entries(market, "bar", symbols, start_ms, end_ms):
         reader = pq.ParquetFile(files.file_source(market, entry), read_dictionary=texts)
         for batch in reader.iter_batches(columns=list(CLOSE_COLUMNS)):
             times = batch.column("ts_open").to_numpy()
             closing = (times % DAY_MS == CLOSE_OFFSET_MS) & (times >= start_ms) & (times < end_ms)
-            found = batch.filter(pa.array(closing)).cast(schema)
+            found = batch.filter(pa.array(closing)).cast(layout)
             yield found.filter(pc.and_(pc.equal(found.column("price_type"), "MARK"),
                                        pc.is_in(found.column("symbol"), wanted)))
 
@@ -112,7 +112,7 @@ def daily_returns(profile: dict, market_day: str, universe_rule: str | None, sta
 
 BAR_COLUMNS = ("ts_open_ms", "ts_event_ms", "open", "high", "low", "close", "volume")
 FUNDING_COLUMNS = ("funding_time_ms", "rate")
-STEPS = {"1m": MINUTE, **files.KLINE_INTERVALS}
+STEPS = {"1m": MINUTE, **schema.KLINE_INTERVALS}
 
 
 def _iso(ms: int) -> str:
@@ -179,9 +179,9 @@ def freshness(profile: dict, ref: str | None = None) -> dict:
     newest = None
     # A table's files are disjoint in time: the newest minute is in the latest file holding a LAST bar. Only the two
     # columns read are decoded (#4821: the whole month file decoded held 200 MiB in `research history`).
-    high = files._visible("bar", market_day, None)
+    high = files.visible("bar", market_day, None)
     for entry in reversed(files.entries(market, "bar", None, None, high)):
-        for batch in files.file_batches(files.file_source(market, entry), files.BAR, None, None, high,
+        for batch in files.file_batches(files.file_source(market, entry), schema.BAR, None, None, high,
                                         columns=["price_type", "ts_open"]):
             opens = batch.filter(pc.equal(batch.column("price_type"), "LAST")).column("ts_open")
             if len(opens):

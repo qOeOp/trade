@@ -18,8 +18,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, quotes, read, series, sources, store,
-                    universe)
+from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, quotes, read, schema, series,
+                    sources, store, universe)
 from shared.errors import Refusal
 from registration import inputs
 from shared import clock
@@ -226,7 +226,7 @@ class ImportTests(unittest.TestCase):
                 yield pa.RecordBatch.from_pylist([{"symbol": symbol, "price_type": kind, "ts_open": at, "open": 1, "high": 1,
                                                    "low": 1, "close": 1, "volume": int(at == low)}
                                                   for symbol, kind, at in (inside[::-1] if reversed_ else inside)],
-                                                 files.BAR.schema)
+                                                 schema.BAR.schema)
         root = tempdir(self.addCleanup, prefix="market-coverage-")
         (root / "bar").mkdir()
 
@@ -361,7 +361,7 @@ class ImportTests(unittest.TestCase):
             return batches(data, table, *args, **kwargs)
         with patch.object(files, "file_batches", reading):
             self.assertEqual(export.export_episode(job), done["receipts"]["BTCUSDT"])
-        self.assertEqual((read.count(files.BAR), read.count(files.UNIVERSE_MONTH)), (1, 0))
+        self.assertEqual((read.count(schema.BAR), read.count(schema.UNIVERSE_MONTH)), (1, 0))
 
     def test_the_cache_key_covers_every_universe_month_the_market_day_reads(self):
         root = tempdir(self.addCleanup, prefix="market-export-key-")
@@ -773,7 +773,7 @@ class LaterImportTests(unittest.TestCase):
         assert_refused(self, "CHECK_FAILED", rows, profile, "instrument", ["BTCUSDT"])
 
     def write_terms(self, market, rows) -> None:
-        table = pa.Table.from_pylist(rows, schema=files.TABLES["instrument"].schema)
+        table = pa.Table.from_pylist(rows, schema=schema.TABLES["instrument"].schema)
         pq.write_table(table, market.root / "instrument.parquet")
 
     def test_the_input_fingerprint_does_not_follow_the_market_day_or_the_observation(self):

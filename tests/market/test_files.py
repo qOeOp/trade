@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, store, universe
+from market import files, schema, store, universe
 from shared import clock
 from shared.errors import Refusal
 from tests.helpers import tempdir
@@ -52,7 +52,7 @@ def terms(symbol: str, at: int) -> pa.RecordBatch:
 
 
 def rows_of(table: str, **columns) -> pa.RecordBatch:
-    return pa.record_batch(columns, schema=files.TABLES[table].schema)
+    return pa.record_batch(columns, schema=schema.TABLES[table].schema)
 
 
 def metrics(symbol: str, times: list[int]) -> pa.RecordBatch:
@@ -79,7 +79,7 @@ class Directory(unittest.TestCase):
     def rows(self, market_day: str | None, table: str, **filters) -> pa.Table:
         market = files.open_market(self.profile, "reader")
         batches = list(files.read_table(market, market_day, table, **filters))
-        return pa.Table.from_batches(batches, files.TABLES[table].schema)
+        return pa.Table.from_batches(batches, schema.TABLES[table].schema)
 
     def refusal(self, code: str):
         test = self

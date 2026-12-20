@@ -12,7 +12,7 @@ import tempfile
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, series, store
+from market import files, schema, series, store
 from shared import clock
 
 
@@ -25,7 +25,7 @@ def directory(cleanup) -> dict:
 
 def _months(batch: pa.RecordBatch, table: str):
     """The batch split by the month of its time column, in month order."""
-    days = [clock.ms_day(at) for at in batch.column(files.TABLES[table].time).to_pylist()]
+    days = [clock.ms_day(at) for at in batch.column(schema.TABLES[table].time).to_pylist()]
     for month in sorted({day.replace(day=1) for day in days}):
         low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
         yield month, batch.filter(pa.array([low <= clock.day_ms(day) < high for day in days]))
@@ -33,7 +33,7 @@ def _months(batch: pa.RecordBatch, table: str):
 
 def merged(market: files.Market, table: str, month: date | None, symbol: str | None, batch: pa.RecordBatch) -> files.Written:
     """The file of `month` written with `batch` added to what it holds, in key order."""
-    definition = files.TABLES[table]
+    definition = schema.TABLES[table]
     low, high = (clock.day_ms(month), clock.day_ms(clock.next_month(month))) if month else (None, None)
     stored = list(files.scan(market, None, table, [symbol] if symbol else None, low, high))
     rows = pa.Table.from_batches([*stored, batch], definition.schema)
@@ -65,9 +65,9 @@ def seed(profile: dict, *, month: str, through: str, terms: list[tuple[str, dict
         if bars:
             batches = [pa.RecordBatch.from_pydict(
                 {"symbol": [symbol] * len(columns["ts_open"]), "price_type": [kind] * len(columns["ts_open"]),
-                 **{name: columns[name] for name in series.COLUMNS}}, schema=files.BAR.schema)
+                 **{name: columns[name] for name in series.COLUMNS}}, schema=schema.BAR.schema)
                 for (symbol, kind), columns in sorted(bars.items())]
-            batch = pa.Table.from_batches(batches, files.BAR.schema).combine_chunks().to_batches()[0]
+            batch = pa.Table.from_batches(batches, schema.BAR.schema).combine_chunks().to_batches()[0]
             written += [merged(market, "bar", at, None, part) for at, part in _months(batch, "bar")]
         files.place(market, written)
     return (date.fromordinal(date.fromisoformat(through).toordinal() - 1)).isoformat()
@@ -79,7 +79,7 @@ def forged(profile: dict, table: str, month: date | None = None, symbol: str | N
     read."""
     path = Path(profile["root"]) / files.relative_path(table, month, symbol)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.table(rows or {}, schema=files.TABLES[table].schema), path)
+    pq.write_table(pa.table(rows or {}, schema=schema.TABLES[table].schema), path)
     return path
 
 
@@ -87,6 +87,6 @@ def read(profile: dict, table: str, symbols: list[str] | None = None, start_ms: 
          end_ms: int | None = None, market_day: str | None = None) -> pa.Table:
     """The table's rows at `market_day` (every row by default) in key order."""
     market = files.open_market(profile, "reader")
-    definition = files.TABLES[table]
+    definition = schema.TABLES[table]
     return pa.Table.from_batches(list(files.read_table(market, market_day, table, symbols, start_ms, end_ms)),
                                  definition.schema)

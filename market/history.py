@@ -14,7 +14,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, lifecycle, series
+from market import files, lifecycle, schema, series
 from market.sources import DAY, MINUTE
 from shared.refusals import refuse
 
@@ -50,8 +50,8 @@ def _file_history(market: files.Market, market_day: str, entry: files.DataFile, 
             found[symbol] = _contract_part(np.concatenate(blocks), start_ms)
 
     marks: dict[str, tuple[int, int]] = {}
-    for batch in files.file_batches(files.file_bytes(market, entry), files.BAR, symbols, None,
-                                    files._visible("bar", market_day, None)):
+    for batch in files.file_batches(files.file_bytes(market, entry), schema.BAR, symbols, None,
+                                    files.visible("bar", market_day, None)):
         mark = batch.filter(pc.equal(batch.column("price_type"), "MARK"))
         if mark.num_rows:
             edges = pa.Table.from_batches([mark]).group_by("symbol").aggregate([("ts_open", "min"), ("ts_open", "max")])
@@ -91,7 +91,7 @@ def contract_history(market: files.Market, market_day: str, symbols: list[str], 
     coverage_facts). Each bar file is read once for every contract, by `pool` when given."""
     names = sorted(symbols)
     jobs = [{"market": market, "market_day": market_day, "entry": entry, "symbols": names, "start_ms": start_ms}
-            for entry in files.entries(market, "bar", None, 0, files._visible("bar", market_day, None))]
+            for entry in files.entries(market, "bar", None, 0, files.visible("bar", market_day, None))]
     parts = pool.map(_history_job, jobs) if pool is not None else map(_history_job, jobs)
     found: dict[str, dict[str, Any]] = {
         symbol: {"rows": 0, "gcd": 0, "gcd_start": 0, "edges": {"LAST": (None, None), "MARK": (None, None)}}

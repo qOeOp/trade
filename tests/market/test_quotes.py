@@ -14,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import coverage, files, instrument, quotes, store, tradeimport, universe
+from market import coverage, files, instrument, quotes, schema, store, tradeimport, universe
 from shared.errors import Refusal
 from tests.market.directory import directory, forged
 from tests.market.exchange import Exchange, day_ms, minutes, serving, two_sided_trades, MINUTE, DAY
@@ -135,7 +135,7 @@ class RuleTests(unittest.TestCase):
         draw = random.Random(20261121)
         for _ in range(200):
             tick = draw.choice((Decimal("0.1"), Decimal("0.01"), Decimal("0.001")))
-            step, base = int(tick.scaleb(files.TRADE_SCALE)), draw.randint(1_000, 100_000)
+            step, base = int(tick.scaleb(schema.TRADE_SCALE)), draw.randint(1_000, 100_000)
             trades, moment = [], draw.randint(0, 10_000)
             for identity in range(1, draw.randint(1, 120) + 1):
                 moment += draw.choice((0, 0, 1, draw.randint(1, 5_000)))
@@ -197,7 +197,7 @@ class RuleTests(unittest.TestCase):
         from nautilus_trader.persistence import ParquetDataCatalog
         from market import export
         iid = InstrumentId.from_str("BTCUSDT-PERP.BINANCE")
-        unit = 10 ** files.TRADE_SCALE
+        unit = 10 ** schema.TRADE_SCALE
         rows = [(ts, bid * unit, ask * unit) for ts, bid, ask in (
             (1_000, 100, 101), (1_000, 100, 102), (1_000, 99, 102), (1_001, 99, 103), (1_002, 98, 103),
             (1_002, 98, 104), (1_002, 97, 104))]

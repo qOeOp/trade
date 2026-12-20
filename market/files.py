@@ -18,7 +18,6 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
 import fcntl
 import hashlib
 import json
@@ -28,11 +27,11 @@ import re
 import tempfile
 from typing import Literal
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from market import schema
 from market.sources import DAY, SETTLE_DAYS
 from shared import clock, paths, profiles
 from shared.refusals import refuse
@@ -42,110 +41,6 @@ ROW_GROUP = 1_000_000  # rows per row group, fixed so the same rows give the sam
 DAY_REF = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 MONTH = re.compile(r"\d{4}-\d{2}\Z")
 FOREVER = 2**63 - 1
-
-STRING, INT = pa.string(), pa.int64()
-
-
-@dataclass(frozen=True)
-class Table:
-    schema: pa.Schema
-    key: tuple[str, ...]
-    time: str  # the column a file's [start_ms, end_ms) and read filters refer to
-    layout: str = "month"  # month: one file a month; contract: one file a contract and month; single: one file
-
-
-def _schema(*columns) -> pa.Schema:
-    return pa.schema([pa.field(name, kind, nullable=nullable) for name, kind, nullable in columns])
-
-
-# Each table's columns (integers at series.PRICE_SCALE and VOLUME_SCALE), primary key and time column.
-INSTRUMENT = Table(_schema(
-    ("symbol", STRING, False), ("observed_at", INT, False), ("terms_source", STRING, False),
-    ("price_increment", STRING, False), ("size_increment", STRING, False), ("min_quantity", STRING, True),
-    ("max_quantity", STRING, True), ("max_market_quantity", STRING, True), ("min_notional", STRING, True),
-    ("min_price", STRING, True), ("max_price", STRING, True), ("classification", STRING, True)),
-    ("symbol", "observed_at"), "observed_at", "single")
-BAR = Table(_schema(
-    ("symbol", STRING, False), ("price_type", STRING, False), ("ts_open", INT, False), ("open", INT, False),
-    ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
-    ("symbol", "price_type", "ts_open"), "ts_open")
-# Binance's own LAST klines of the intervals longer than a minute, one file per contract and month (market.klines).
-KLINE = Table(_schema(
-    ("symbol", STRING, False), ("interval", STRING, False), ("ts_open", INT, False), ("open", INT, False),
-    ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
-    ("symbol", "interval", "ts_open"), "ts_open", "contract")
-KLINE_INTERVALS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000,
-                   "4h": 14_400_000, "6h": 21_600_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000}
-FUNDING = Table(_schema(
-    ("symbol", STRING, False), ("funding_time", INT, False), ("rate", pa.decimal128(20, 10), False)),
-    ("symbol", "funding_time"), "funding_time")
-UNIVERSE_MONTH = Table(_schema(
-    ("universe_rule", STRING, False), ("month", pa.date32(), False), ("symbol", STRING, False)),
-    ("universe_rule", "month", "symbol"), "month")
-AGG_TRADE = Table(_schema(
-    ("symbol", STRING, False), ("transact_time", INT, False), ("agg_trade_id", INT, False), ("price", INT, False),
-    ("quantity", INT, False), ("first_trade_id", INT, False), ("last_trade_id", INT, False),
-    ("is_buyer_maker", pa.bool_(), False)), ("symbol", "transact_time", "agg_trade_id"), "transact_time", "contract")
-# The raw trades of Binance's trades archive that fill an exchange-level break in a day's aggTrades (market.gapfill):
-# kept only where the day's agg_trade rows break, placed before that month's agg_trade file.
-AGG_TRADE_FILL = Table(_schema(
-    ("symbol", STRING, False), ("transact_time", INT, False), ("trade_id", INT, False), ("price", INT, False),
-    ("quantity", INT, False), ("is_buyer_maker", pa.bool_(), False)), ("symbol", "transact_time", "trade_id"),
-    "transact_time", "contract")
-METRICS = Table(_schema(
-    ("symbol", STRING, False), ("create_time", INT, False), ("sum_open_interest", pa.decimal128(38, 16), False),
-    ("count_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
-    ("sum_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
-    ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "contract")
-METRICS_VALUES = tuple(METRICS.schema.names[2:])  # sum_open_interest, then the three long/short ratios
-TRADE_SCALE = 8  # agg_trade and agg_trade_fill price and quantity, and the quotes inferred from them at use: integers x 10^8
-
-# The tables this code reads and writes; a table with no file reads as empty.
-TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH,
-          "agg_trade": AGG_TRADE, "agg_trade_fill": AGG_TRADE_FILL, "metrics": METRICS, "kline": KLINE}
-
-
-def _zero(kind):
-    return pa.scalar(Decimal(0), kind)
-
-
-def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
-    """The row rules every data file keeps, as (rule, rows that keep it); a null keeps a rule."""
-    c = batch.column
-    if table == "instrument":
-        return [("terms_source = exchange_info", pc.equal(c("terms_source"), "exchange_info")),
-                ("classification is not null", pc.is_valid(c("classification")))]
-    if table == "bar":
-        low, high, open_, close, volume = (c(name) for name in ("low", "high", "open", "close", "volume"))
-        ordered = pc.and_(pc.and_(pc.greater(low, 0), pc.less_equal(low, open_)), pc.less_equal(low, close))
-        ordered = pc.and_(pc.and_(ordered, pc.greater_equal(high, open_)), pc.greater_equal(high, close))
-        return [("price_type in (LAST, MARK)", pc.is_in(c("price_type"), pa.array(["LAST", "MARK"]))),
-                ("low > 0 and low <= open, close <= high", ordered),
-                ("volume >= 0", pc.greater_equal(volume, 0)),
-                ("price_type = LAST or volume = 0", pc.or_(pc.equal(c("price_type"), "LAST"), pc.equal(volume, 0)))]
-    if table == "kline":
-        low, high, open_, close, volume = (c(name) for name in ("low", "high", "open", "close", "volume"))
-        ordered = pc.and_(pc.and_(pc.greater(low, 0), pc.less_equal(low, open_)), pc.less_equal(low, close))
-        ordered = pc.and_(pc.and_(ordered, pc.greater_equal(high, open_)), pc.greater_equal(high, close))
-        steps = np.array([KLINE_INTERVALS.get(name, 0) for name in c("interval").to_pylist()], np.int64)
-        opens = c("ts_open").to_numpy(zero_copy_only=False)
-        return [(f"interval in ({', '.join(KLINE_INTERVALS)})", pa.array(steps > 0)),
-                ("ts_open on its interval's grid", pa.array(opens % np.where(steps > 0, steps, 1) == 0)),
-                ("low > 0 and low <= open, close <= high", ordered),
-                ("volume >= 0", pc.greater_equal(volume, 0))]
-    if table == "funding":
-        rate = c("rate")
-        return [("-1 < rate < 1", pc.and_(pc.greater(rate, pa.scalar(Decimal(-1), rate.type)),
-                                          pc.less(rate, pa.scalar(Decimal(1), rate.type))))]
-    if table == "universe_month":
-        return [("month is a month start", pc.equal(pc.day(c("month")), 1))]
-    if table == "metrics":
-        times = c("create_time").to_numpy(zero_copy_only=False)
-        return [("create_time on a 5-minute grid", pa.array(times % 300_000 == 0)),
-                *((f"{name} >= 0", pc.fill_null(pc.greater_equal(c(name), _zero(c(name).type)), True))
-                  for name in METRICS_VALUES)]
-    return []
-
 
 @dataclass(frozen=True)
 class DataFile:
@@ -244,7 +139,7 @@ def open_market(profile: dict, role: Literal["import", "reader"]) -> Market:
 # Paths
 
 def relative_path(table: str, month: date | None, symbol: str | None = None) -> str:
-    layout = TABLES[table].layout
+    layout = schema.TABLES[table].layout
     if layout == "single":
         return f"{table}.parquet"
     return f"{table}/{month:%Y-%m}/{symbol}.parquet" if layout == "contract" else f"{table}/{month:%Y-%m}.parquet"
@@ -256,7 +151,7 @@ def data_file(table: str, month: date | None, symbol: str | None = None) -> Data
 
 
 def _on_disk(market: Market, table: str, symbols: list[str] | None) -> Iterator[DataFile]:
-    layout, folder = TABLES[table].layout, market.root / table
+    layout, folder = schema.TABLES[table].layout, market.root / table
     if layout == "single":
         if (market.root / f"{table}.parquet").is_file():
             yield data_file(table, None)
@@ -317,7 +212,7 @@ def check_day(market_day) -> str:
 def last_time(market: Market, entry: DataFile) -> int | None:
     """The latest value of the table's time column in a file, from its footer's statistics; None with no rows."""
     reader = pq.ParquetFile(pa.BufferReader(file_bytes(market, entry)))
-    column = reader.schema_arrow.get_field_index(TABLES[entry.table].time)
+    column = reader.schema_arrow.get_field_index(schema.TABLES[entry.table].time)
     found = [stats.max for group in range(reader.num_row_groups)
              if (stats := reader.metadata.row_group(group).column(column).statistics) is not None and stats.has_min_max]
     return max(found, default=None)
@@ -326,7 +221,7 @@ def last_time(market: Market, entry: DataFile) -> int | None:
 def track_months(market: Market, market_day: str, table: str) -> list[tuple[str, str]]:
     """(YYYY-MM, symbol) of the months a contract table (agg_trade, metrics) holds a file of the contract for,
     among the files a read at `market_day` can see: the months an export finds that contract's rows in."""
-    if TABLES[table].layout != "contract":
+    if schema.TABLES[table].layout != "contract":
         raise ValueError(f"{table} is not a contract table")
     return [(f"{clock.ms_day(entry.start_ms):%Y-%m}", str(entry.symbol))
             for entry in entries(market, table, None, None, day_end(table, market_day))]
@@ -380,7 +275,7 @@ def _traded_after(market: Market, days: dict[str, date]) -> set[str]:
     since = clock.day_ms(min(days.values()) + timedelta(days=1))
     found: set[str] = set()
     for entry in entries(market, "bar", None, since):
-        for batch in file_batches(file_source(market, entry), BAR, sorted(days), since, None,
+        for batch in file_batches(file_source(market, entry), schema.BAR, sorted(days), since, None,
                                   ["symbol", "price_type", "ts_open"]):
             last = pa.table(batch.filter(pc.equal(batch.column("price_type"), "LAST"))).group_by("symbol").aggregate(
                 [("ts_open", "max")])
@@ -434,17 +329,11 @@ def resolve_day(market: Market, ref: str | None) -> str:
 def files_digest(market: Market) -> str:
     """A digest of the data files (path, size, modification time), which every import that writes a file changes."""
     held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
-            for table in sorted(TABLES) for entry in entries(market, table)]
+            for table in sorted(schema.TABLES) for entry in entries(market, table)]
     return hashlib.sha256(json.dumps(held).encode()).hexdigest()
 
 
 # Reading
-
-def _times(table: Table, column: pa.Array) -> pa.Array:
-    if table.schema.field(table.time).type == pa.date32():
-        return pc.multiply(pc.cast(pc.cast(column, pa.int32()), INT), DAY)
-    return column
-
 
 def day_end(table: str, market_day: str) -> int:
     """The end of what a market day reads of a table: the rows of its last day and before; the universe's months through
@@ -459,14 +348,14 @@ def day_end(table: str, market_day: str) -> int:
     return clock.day_ms(day) + (2 if table == "instrument" else 1) * DAY
 
 
-def _visible(table: str, market_day: str | None, end_ms: int | None) -> int | None:
+def visible(table: str, market_day: str | None, end_ms: int | None) -> int | None:
     if market_day is None:
         return end_ms
     stop = day_end(table, market_day)
     return stop if end_ms is None else min(stop, end_ms)
 
 
-def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None = None, start_ms: int | None = None,
+def file_batches(data: pa.Buffer | str, table: schema.Table, symbols: list[str] | None = None, start_ms: int | None = None,
                  end_ms: int | None = None, columns: list[str] | None = None) -> Iterator[pa.RecordBatch]:
     """The rows of one data file (its bytes or its path) that fall in the request, row group by row group; `columns` (by
     default every one) includes those the request filters on."""
@@ -476,10 +365,10 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
         raise refuse("CHECK_FAILED", f"a market file lacks its table's columns {absent} (an earlier version's file or a damaged one)",
                      missing=tuple(absent))
     names = sorted(set(symbols)) if symbols is not None else None
-    wanted = pa.array(names, STRING) if names is not None else None
+    wanted = pa.array(names, schema.STRING) if names is not None else None
     for group in range(reader.num_row_groups):
         stats = reader.metadata.row_group(group).column(reader.schema_arrow.get_field_index(table.time)).statistics
-        if (stats is not None and stats.has_min_max and table.schema.field(table.time).type == INT
+        if (stats is not None and stats.has_min_max and table.schema.field(table.time).type == schema.INT
                 and ((start_ms is not None and stats.max < start_ms) or (end_ms is not None and stats.min >= end_ms))):
             continue
         if names is not None:  # files of several contracts are sorted by symbol first: a row group holds a few
@@ -489,7 +378,7 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
         batch = reader.read_row_group(group, columns=None if columns is None else [n for n in columns if n in held])
         keep = None
         if start_ms is not None or end_ms is not None:
-            times = _times(table, batch.column(table.time))
+            times = schema.time_values(table, batch.column(table.time))
             keep = pc.and_(pc.greater_equal(times, start_ms if start_ms is not None else -2**63),
                            pc.less(times, end_ms if end_ms is not None else FOREVER))
         if wanted is not None:
@@ -503,8 +392,8 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
 def read_table(market: Market, market_day: str | None, table: str, symbols: list[str] | None = None,
                start_ms: int | None = None, end_ms: int | None = None) -> Iterator[pa.RecordBatch]:
     """The rows of the request at `market_day` in key order; every row held with market_day None (an import's own reads)."""
-    definition = TABLES[table]
-    end_ms = _visible(table, market_day, end_ms)
+    definition = schema.TABLES[table]
+    end_ms = visible(table, market_day, end_ms)
     found = sorted(entries(market, table, symbols, start_ms, end_ms),
                    key=lambda entry: (entry.symbol or "", entry.start_ms))
     if definition.key[:2] == ("symbol", definition.time) and all(entry.symbol is not None for entry in found):
@@ -526,8 +415,8 @@ def scan(market: Market, market_day: str | None, table: str, symbols: list[str] 
          end_ms: int | None = None) -> Iterator[pa.RecordBatch]:
     """The rows read_table gives, file by file in start order and unsorted across contracts, so a caller
     that needs no key order (a count, a set of days, a digest per contract) holds one row group at a time."""
-    definition = TABLES[table]
-    end_ms = _visible(table, market_day, end_ms)
+    definition = schema.TABLES[table]
+    end_ms = visible(table, market_day, end_ms)
     for entry in entries(market, table, symbols, start_ms, end_ms):
         yield from file_batches(file_bytes(market, entry), definition, symbols, start_ms, end_ms)
 
@@ -568,55 +457,12 @@ def _held(market: Market) -> None:
         raise RuntimeError("a market write needs the import lock (files.lock)")
 
 
-def first_out_of_order(previous: pa.RecordBatch | None, batch: pa.RecordBatch, key: tuple[str, ...]) -> int | None:
-    """The index in batch of the first row whose key is not above the row before it, None when all ascend."""
-    rows = batch.select(list(key))
-    if previous is not None:
-        rows = pa.Table.from_batches([previous.select(list(key)).slice(previous.num_rows - 1), rows]).combine_chunks()
-        rows = rows.to_batches()[0]
-    if rows.num_rows < 2:
-        return None
-    above = None
-    for name in reversed(key):
-        before, after = rows.column(name).slice(0, rows.num_rows - 1), rows.column(name).slice(1)
-        step = pc.less(before, after)
-        above = step if above is None else pc.or_(step, pc.and_(pc.equal(before, after), above))
-    bad = pc.index(above, False).as_py()
-    if bad < 0:
-        return None
-    # above[i] compares rows i and i + 1; row 0 is the previous batch's last row when there is one.
-    return bad + 1 if previous is None else bad
-
-
-def check_rows(table: str, definition: Table, batch: pa.RecordBatch, symbol: str | None, start_ms: int,
-           end_ms: int) -> None:
-    def fail(rule: str, rows: pa.Array) -> None:
-        index = pc.index(rows, False).as_py()
-        key = {name: batch.column(name)[index].as_py() for name in definition.key}
-        raise refuse("CHECK_FAILED", f"{table} row {key} breaks {rule}", missing=(table,))
-
-    for name in definition.schema.names:
-        if not definition.schema.field(name).nullable and batch.column(name).null_count:
-            fail(f"{name} is not null", pc.is_valid(batch.column(name)))
-    times = _times(definition, batch.column(definition.time))
-    inside = pc.and_(pc.greater_equal(times, start_ms), pc.less(times, end_ms))
-    if not pc.all(inside).as_py():
-        fail(f"{definition.time} within [{start_ms}, {end_ms})", inside)
-    if symbol is not None and "symbol" in definition.schema.names:
-        same = pc.equal(batch.column("symbol"), symbol)
-        if not pc.all(same).as_py():
-            fail(f"symbol = {symbol}", same)
-    for rule, kept in row_rules(table, batch):
-        if not pc.all(pc.fill_null(kept, True)).as_py():
-            fail(rule, pc.fill_null(kept, True))
-
-
 def write_file(market: Market, table: str, month: date | None, symbol: str | None,
                batches: Iterable[pa.RecordBatch]) -> Written:
     """The table's whole file of `month` (and `symbol`) written beside its place, every row checked. The import reads
     it as that file from now on; `place` puts it there."""
     _held(market)
-    definition, entry = TABLES[table], data_file(table, month, symbol)
+    definition, entry = schema.TABLES[table], data_file(table, month, symbol)
     target = market.root / entry.relative
     if not target.parent.is_dir():
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -643,8 +489,8 @@ def write_file(market: Market, table: str, month: date | None, symbol: str | Non
                                  f"{table} rows have columns {batch.schema.names} {batch.schema.types}, "
                                  f"the table has {definition.schema.names} {definition.schema.types}", missing=(table,))
                 batch = pa.RecordBatch.from_arrays(batch.columns, schema=definition.schema)
-                check_rows(table, definition, batch, symbol, entry.start_ms, entry.end_ms)
-                bad = first_out_of_order(previous, batch, definition.key)
+                schema.check_rows(table, definition, batch, symbol, entry.start_ms, entry.end_ms)
+                bad = schema.first_out_of_order(previous, batch, definition.key)
                 if bad is not None:
                     key = {name: batch.column(name)[bad].as_py() for name in definition.key}
                     raise refuse("CHECK_FAILED",
@@ -687,7 +533,7 @@ def place(market: Market, written: Iterable[Written]) -> None:
 def data_tests(market: Market, rule: str) -> list[str]:
     """The three member and terms checks a bar import must leave standing, the newest members recorded under the
     universe rule `rule`; the names of those it fails."""
-    months = pa.Table.from_batches(list(read_table(market, None, "universe_month")), TABLES["universe_month"].schema)
+    months = pa.Table.from_batches(list(read_table(market, None, "universe_month")), schema.TABLES["universe_month"].schema)
     if not months.num_rows:
         return []
     failed = []
@@ -747,7 +593,7 @@ def stale(root: Path, rule: str, line: str) -> bool:
 def retired(root: Path) -> list[Path]:
     """What the market directory `root` holds that this version neither reads nor writes (a table an earlier version
     stored), which a cutover that keeps the directory archives (deploy/generation.py)."""
-    kept = {*TABLES, "instrument.parquet", "lock"}
+    kept = {*schema.TABLES, "instrument.parquet", "lock"}
     return [child for child in sorted(root.iterdir()) if child.name not in kept and not child.name.startswith(".")]
 
 

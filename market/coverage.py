@@ -23,7 +23,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, instrument, lifecycle, metrics, quotes, series, store, universe
+from market import files, instrument, lifecycle, metrics, quotes, schema, series, store, universe
 from market.sources import MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -53,10 +53,10 @@ def read_series(market: files.Market, market_day: str, symbol: str, start_ms: in
                 price_types: tuple[str, ...] = series.PRICE_TYPES) -> dict[str, dict[str, np.ndarray]]:
     """Both series' one-minute integer bars in [start_ms, end_ms) at an exact market day ({"LAST": ..., "MARK": ...}),
     from one read of each bar file: the files are disjoint in time and each is in key order."""
-    stop = files._visible("bar", market_day, end_ms)
+    stop = files.visible("bar", market_day, end_ms)
     blocks: dict[str, list[np.ndarray]] = {price_type: [] for price_type in price_types}
     for entry in files.entries(market, "bar", [symbol], start_ms, stop):
-        for batch in files.file_batches(files.file_source(market, entry), files.BAR, [symbol], start_ms, stop):
+        for batch in files.file_batches(files.file_source(market, entry), schema.BAR, [symbol], start_ms, stop):
             for price_type, found in blocks.items():
                 part = batch.filter(pc.equal(batch.column("price_type"), price_type))
                 if part.num_rows:
@@ -92,8 +92,8 @@ def _bar_runs(market: files.Market, market_day: str, entry: files.DataFile, symb
         if key is not None:
             yield *key, np.concatenate([part[0] for part in pending]), np.concatenate([part[1] for part in pending])
 
-    for batch in files.file_batches(files.file_source(market, entry), files.BAR, symbols, None,
-                                    files._visible("bar", market_day, None),
+    for batch in files.file_batches(files.file_source(market, entry), schema.BAR, symbols, None,
+                                    files.visible("bar", market_day, None),
                                     columns=["symbol", "price_type", "ts_open", "volume"]):
         names, kinds = (pc.dictionary_encode(batch.column(name)) for name in ("symbol", "price_type"))
         symbol_at, kind_at = names.indices.to_numpy(), kinds.indices.to_numpy()
@@ -119,7 +119,7 @@ def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_
     day, one contract's month held at a time. A bar file meeting the interval is read once for every contract. Files are
     disjoint in time, so another is read only for the contracts whose first or last minute it may hold, at most once for
     each."""
-    entries = files.entries(market, "bar", None, None, files._visible("bar", market_day, None))
+    entries = files.entries(market, "bar", None, None, files.visible("bar", market_day, None))
     found = {symbol: _Bars(start_ms, end_ms) for symbol in symbols}
     edges: dict[str, dict[tuple[str, str], tuple[int, int]]] = {}  # per file, the first and last minute of each series
     asked: dict[str, set[str]] = {entry.relative: set() for entry in entries}
@@ -164,8 +164,8 @@ def _edges(market: files.Market, market_day: str, table: str, symbol: str, start
     """The first and last stored time of `symbol` in `table` in [start_ms, end_ms) at the market day: a table's files
     are disjoint in time, so the earliest file holding such a row gives the first and the latest the last, and no
     other file is read."""
-    definition = files.TABLES[table]
-    stop = files._visible(table, market_day, end_ms)
+    definition = schema.TABLES[table]
+    stop = files.visible(table, market_day, end_ms)
     found = files.entries(market, table, [symbol], start_ms, stop)
 
     def bounds(entry: files.DataFile) -> tuple[int, int] | None:
@@ -319,7 +319,7 @@ def _held(market: files.Market, market_day: str, table: str, symbol: str, start_
                         counts[column.path_in_schema] += column.statistics.null_count
         else:
             rows = 0
-            for batch in files.file_batches(files.file_bytes(market, entry), files.TABLES[table], [symbol], None, visible):
+            for batch in files.file_batches(files.file_bytes(market, entry), schema.TABLES[table], [symbol], None, visible):
                 rows += batch.num_rows
                 for name in nulls:
                     counts[name] += batch.column(name).null_count

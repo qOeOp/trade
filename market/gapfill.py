@@ -36,7 +36,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 
-from market import aggtrades, files, quotes, sources
+from market import aggtrades, quotes, schema, sources
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -120,8 +120,8 @@ def fill_batch(symbol: str, fill: Fill) -> pa.RecordBatch:
     rows = fill.rows
     return pa.RecordBatch.from_arrays(
         [pa.repeat(pa.scalar(symbol, pa.string()), len(rows["trade_id"])),
-         *(pa.array(rows[name], files.AGG_TRADE_FILL.schema.field(name).type) for name in quotes.FILL_COLUMNS)],
-        schema=files.AGG_TRADE_FILL.schema)
+         *(pa.array(rows[name], schema.AGG_TRADE_FILL.schema.field(name).type) for name in quotes.FILL_COLUMNS)],
+        schema=schema.AGG_TRADE_FILL.schema)
 
 
 class _Scan:
@@ -350,9 +350,9 @@ def _identity(path: Path, raw: Path, symbol: str, day: str, accepted: frozenset,
 
     def raw_rows():
         for block in _raw(raw, label):
-            ids = pa.array(block["trade_id"], files.INT)
+            ids = pa.array(block["trade_id"], schema.INT)
             yield pa.RecordBatch.from_arrays(
-                [pa.array(block["transact_time"], files.INT), ids, pa.array(block["price"], files.INT), ids, ids,
+                [pa.array(block["transact_time"], schema.INT), ids, pa.array(block["price"], schema.INT), ids, ids,
                  pa.array(block["is_buyer_maker"])], names=quotes.TRADE_COLUMNS)
 
     sides = [quotes.derive(merged(), tick, quotes.State(), label, raw=True),
