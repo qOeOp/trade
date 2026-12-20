@@ -38,6 +38,7 @@ from typing import Any
 import jsonschema
 
 from cli.common import RUNNER_USAGE, Command, _count
+from mcp_service import temporary
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -114,8 +115,7 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         long = (command.noun, command.verb) in LONG
         schema = _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset()))
         if "--ledger" in profiles:  # a temporary ledger in place of the service's (ledgers.py)
-            from mcp_service.ledgers import ARGUMENT
-            schema["properties"]["ledger"] = ARGUMENT
+            schema["properties"]["ledger"] = temporary.ARGUMENT
         if command.runner:
             schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
                                               "description": "the runner arguments, each word one item, as given "
@@ -175,8 +175,7 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
     (USAGE_ERROR) when a path lies outside the workspace or an input is no regular file in it."""
     jsonschema.validate(arguments, tool.schema)
     if "ledger" in arguments and "--ledger" in tool.profiles:
-        from mcp_service.ledgers import profile as temporary
-        service = {**(service or {}), "--ledger": temporary(arguments["ledger"])}
+        service = {**(service or {}), "--ledger": temporary.profile(arguments["ledger"])}
     line = [tool.noun, tool.verb,
             *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
     for action in tool.actions:

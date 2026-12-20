@@ -24,7 +24,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import ledgers, server, tasks, tools
+from mcp_service import ledgers, temporary, server, tasks, tools
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -131,7 +131,7 @@ class ArgvTests(unittest.TestCase):
             for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "market"):
                 self.assertNotIn(withheld, properties, name)
             # `ledger` names only a temporary ledger of the service's own (ledgers.py), never a profile file.
-            self.assertEqual(properties.get("ledger", ledgers.ARGUMENT), ledgers.ARGUMENT, name)
+            self.assertEqual(properties.get("ledger", temporary.ARGUMENT), temporary.ARGUMENT, name)
 
     def test_the_service_names_the_profiles_on_the_commands_that_take_them(self) -> None:
         service = {"--ledger": "/run/research.json", "--market": "/run/market.json"}

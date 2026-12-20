@@ -5,14 +5,17 @@ not make."""
 
 from __future__ import annotations
 
+import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from cli.main import COMMANDS, build_parser
 from ledger import server
-from mcp_service import ledgers, tools
+from mcp_service import ledgers, temporary, tools
+from shared.errors import Refusal
 
 
 class TemporaryLedgerTests(unittest.TestCase):
@@ -30,7 +33,7 @@ class TemporaryLedgerTests(unittest.TestCase):
         made, error = ledgers.make()
         self.assertFalse(error, made)
         name = made["ledger"]
-        root = ledgers.root(name)
+        root = temporary.root(name)
         self.addCleanup(lambda: server.stop_service(root / "s") if root.exists() else None)
         self.assertTrue(root.is_relative_to(self.tmp), root)  # the service's own directory, never a call's
         answer, error = tools.call(self.registry["ledger_sql"], {"query": "SELECT 1 AS one", "ledger": name},
@@ -43,13 +46,33 @@ class TemporaryLedgerTests(unittest.TestCase):
 
     def test_only_a_ledger_this_service_made_can_be_named(self) -> None:
         tool = self.registry["research_status"]
-        self.assertEqual(tool.schema["properties"]["ledger"], ledgers.ARGUMENT)
+        self.assertEqual(tool.schema["properties"]["ledger"], temporary.ARGUMENT)
         for name in ("temp-0123abcd", "temp-0123abcd/../x", "research"):
             with self.subTest(name=name):
                 answer, error = tools.call(tool, {"ledger": name}, self.tmp)
                 self.assertTrue(error)
                 self.assertIn(answer["code"], ("LEDGER_UNKNOWN", "USAGE_ERROR"))
         self.assertNotIn("ledger", self.registry["market_state"].schema["properties"])
+
+    def test_calls_at_once_start_no_more_than_the_limit(self) -> None:
+        answers: list[tuple] = []
+        threads = [threading.Thread(target=lambda: answers.append(ledgers.make())) for _ in range(ledgers.LIMIT + 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        made = [answer["ledger"] for answer, error in answers if not error]
+        for name in made:
+            self.addCleanup(lambda name=name: ledgers.stop(name) if (self.tmp / f"ledger-{name[5:]}").exists()
+                            else None)
+        self.assertEqual(len(made), ledgers.LIMIT, answers)
+        self.assertEqual([answer["code"] for answer, error in answers if error], ["TEMP_LEDGER_LIMIT"])
+        # One whose service ended (an earlier run's, after a restart) is no longer named.
+        server.stop_service(temporary.root(made[0]) / "s")
+        with self.assertRaises(Refusal) as refused:
+            temporary.root(made[0])
+        self.assertEqual(refused.exception.code, "LEDGER_UNKNOWN")
+        shutil.rmtree(self.tmp / f"ledger-{made[0][5:]}")
 
     def test_past_the_limit_a_new_one_is_refused(self) -> None:
         with patch.object(ledgers, "running", return_value=ledgers.LIMIT):
