@@ -37,7 +37,7 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import RUNNER_EPILOG, RUNNER_USAGE, Command, _count
+from cli.common import RUNNER_EPILOG, RUNNER_REQUIRED, Command, _count
 from mcp_service import temporary
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -117,8 +117,7 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
             schema["properties"]["ledger"] = temporary.ARGUMENT
         if command.runner:
             schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
-                                              "description": "the runner arguments, each word one item, as given "
-                                                             f"after the command line's {RUNNER_USAGE}"}
+                                              "description": RUNNER_ARGUMENT}
         description = _description(command, long)
         tools[name] = Tool(name, command.noun, command.verb, description, schema, actions, profiles, writes, long,
                            command.runner)
@@ -136,8 +135,26 @@ def _description(command: Command, long: bool) -> str:
     slice that is no fresh replay) and nothing else tells an Agent working through MCP."""
     writes, returns = command.contract
     return "\n\n".join(part for part in (f"{command.help}. Writes {writes}. Returns {returns}.", command.epilog,
-                                           RUNNER_EPILOG if command.runner else None, TASK_NOTE if long else None)
-                         if part)
+                                           TASK_NOTE if long else None) if part)
+
+
+def _runner_argument() -> str:
+    """The `runner` argument's description: the runner arguments --help lists after a runner command (RUNNER_EPILOG),
+    each option and its text on one line without the column layout. It sits on the argument the Agent fills rather
+    than in the tool's description, which a client may cut (Claude Code keeps its first 4,096 characters)."""
+    title, *lines = RUNNER_EPILOG.splitlines()
+    options: list[list[str]] = []
+    for line in lines:
+        if line.startswith("  --"):
+            options.append(line.strip().split("   ", 1))
+        else:
+            options[-1][1] += " " + line.strip()
+    listed = "\n".join(f"{name}: {text.strip()}" for name, text in options)
+    return (f"the runner arguments, each word one item, as given after the command line's {RUNNER_REQUIRED}, with "
+            f"any of these ({title.removeprefix('runner arguments after -- (').rstrip('):')}):\n{listed}")
+
+
+RUNNER_ARGUMENT = _runner_argument()
 
 
 def _verb_parser(parser: argparse.ArgumentParser, noun: str, verb: str) -> argparse.ArgumentParser:

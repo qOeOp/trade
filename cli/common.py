@@ -192,8 +192,8 @@ CANDIDATE = option("--candidate", required=True, help=CANDIDATE_HELP)
 RUNTIME_HELP = "runtime image tag or digest; a tag resolves to its digest"
 RUNTIME_DEFAULT_HELP = RUNTIME_HELP + " (default: the main tag)"
 EXECUTION_DEFAULT_HELP = RUNTIME_HELP + " (default: the exec-main tag, the execution image Paper and Live run)"
-RUNNER_USAGE = ("-- --start T [--trade-start T] --end T (--symbols SYMBOL ... | --universe pool) [the other runner "
-                "arguments --help lists]")
+RUNNER_REQUIRED = "-- --start T [--trade-start T] --end T (--symbols SYMBOL ... | --universe pool)"
+RUNNER_USAGE = RUNNER_REQUIRED + " [the other runner arguments --help lists]"
 RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
   --symbols SYMBOL ... | --universe pool   Binance symbols such as BTCUSDT, or every universe member among the
                                            contracts this deployment's market holds (not every listed contract)

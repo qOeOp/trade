@@ -558,6 +558,14 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(tool.annotations.read_only_hint, not writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 
+    def test_every_description_fits_what_a_client_keeps(self) -> None:
+        # Claude Code keeps the first 4,096 characters of a tool description, and of the server's instructions, and
+        # drops the rest silently (#5832).
+        listed = self.run_client(lambda client: client.list_tools())
+        over = {tool.name: len(tool.description) for tool in listed.tools if len(tool.description) > 4096}
+        self.assertEqual(over, {})
+        self.assertLessEqual(len(server.INSTRUCTIONS), 4096)
+
     def test_a_tools_arguments_reach_its_command_line(self) -> None:
         script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
