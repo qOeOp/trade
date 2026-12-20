@@ -575,7 +575,7 @@ class CutoverTests(unittest.TestCase):
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
         others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "market-import", "paper",
-                                          "docker-api", "mcp"))
+                                          "docker-api"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "trade-ide",
                                                                                    "stop")),

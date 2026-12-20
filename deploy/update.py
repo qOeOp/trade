@@ -504,7 +504,9 @@ class Cutover:
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) starts again to publish first.
-            self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
+            # mcp is named only where the command has its profile: where it was never created there is none to stop.
+            self.docker(*base, "stop", *(service for service in SERVICES
+                                         if service != "ledger" and (service != "mcp" or PROFILE[0] in base)))
             state = services(self.docker).get("ledger", {}).get("state")
             if state is not None and state != "running" and not local:
                 self.healthy()
