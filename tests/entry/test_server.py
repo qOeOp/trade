@@ -124,8 +124,25 @@ class EntryTests(unittest.TestCase):
             error, answer = self.call(built, "research_status")
             status_error, status = self.call(built, "status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
-        self.assertEqual((status_error, status["code"]), (True, "SERVICES_FAILED"))
+        self.assertFalse(status_error, "status reports what it reached")
+        self.assertEqual((status["services"], status["services_refusal"]["code"], status["newest_in_line"]),
+                         (None, "SERVICES_NOT_READY", "0.9.0"), "the release list still answers")
         self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_a_hung_release_read_hides_neither_the_services_version_nor_blames_them(self):
+        built = self.entry(released=lambda: time.sleep(3) or [(0, 9, 0)])
+        started = time.monotonic()
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            error, status = self.call(built, "status")
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(error)
+        self.assertEqual((status["services"], status["research"], status["release_refusal"]["code"]),
+                         ("0.9.0", "ready", "RELEASE_LIST_UNREADABLE"))
+        self.assertNotIn("services_refusal", status)
+
+    def test_status_says_when_the_list_names_nothing_of_this_line(self):
+        status = self.call(self.entry(released=lambda: [(0, 8, 9)]), "status")[1]
+        self.assertEqual(status["release_refusal"]["code"], "RELEASE_NOT_LISTED")
 
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
@@ -235,6 +252,49 @@ class ReleaseTests(unittest.TestCase):
                 entry.parse(bad)
 
 
+class TimeLeftTests(unittest.TestCase):
+    """A thread a timed-out call leaves behind ends with the call: its socket waits no longer than the time left."""
+
+    def silent(self, family, address):
+        server = socket.socket(family, socket.SOCK_STREAM)
+        self.addCleanup(server.close)
+        server.bind(address)
+        server.listen()
+        accepted: list = []
+        threading.Thread(target=lambda: accepted.append(server.accept()), daemon=True).start()
+        self.addCleanup(lambda: [connection.close() for connection, _ in accepted])
+        return server.getsockname()
+
+    def bounded(self, call):
+        token = entry.DEADLINE.set(time.monotonic() + 0.5)
+        started = time.monotonic()
+        try:
+            with self.assertRaises((OSError, entry.Refused)):
+                call()
+        finally:
+            entry.DEADLINE.reset(token)
+        return time.monotonic() - started
+
+    def test_the_release_read_waits_no_longer_than_the_call_has_left(self):
+        host, port = self.silent(socket.AF_INET, ("127.0.0.1", 0))
+        self.assertLess(self.bounded(lambda: entry.releases(f"http://{host}:{port}/releases")), 2)
+
+    def test_the_docker_join_waits_no_longer_than_the_call_has_left(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "docker.sock")
+            self.silent(socket.AF_UNIX, path)
+            self.assertLess(self.bounded(lambda: entry.join_network(path, container="c")), 2)
+
+    def test_no_time_left_is_a_timeout_and_without_a_call_the_caps_hold(self):
+        self.assertEqual(entry._left(15), 15)
+        token = entry.DEADLINE.set(time.monotonic() - 1)
+        try:
+            with self.assertRaises(TimeoutError):
+                entry._left(15)
+        finally:
+            entry.DEADLINE.reset(token)
+
+
 class VersionTests(unittest.TestCase):
     def test_the_version_is_the_given_one_else_the_image_s_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -250,24 +310,22 @@ class VersionTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     def test_the_release_checked_tools_are_registration_replay_and_history(self):
-        # Product commands today; the services do not serve them yet (mcp_service/tools.py WRITES), so the check runs
-        # once they do. A name that is no command would leave registration unchecked then.
+        # The services serve them as tasks (mcp_service/tools.py LONG): the entry reads the release list before it
+        # forwards the call that submits one. A name that is no served tool would leave registration unchecked.
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
-        commands = {f"{command.noun}_{command.verb}".replace("-", "_") for command in COMMANDS}
-        self.assertLessEqual(entry.RELEASE_CHECKED, commands)
-        self.assertTrue(entry.RELEASE_CHECKED.isdisjoint(tools.registry(COMMANDS, build_parser())),
-                        "the services serve one of these now: the tests above cover the check, and the PR that serves "
-                        "it says the release list is read before it")
+        self.assertLessEqual(entry.RELEASE_CHECKED, set(tools.registry(COMMANDS, build_parser())))
 
     def test_the_image_lists_the_services_registry(self):
         listed = listing.listing()
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
+        from mcp_service import tasks
         registry = tools.registry(COMMANDS, build_parser())
-        self.assertEqual([tool["name"] for tool in listed], list(registry))
+        self.assertEqual([tool["name"] for tool in listed], [*registry, *tasks.TOOLS, "skill_read"])
         self.assertEqual({tool["name"]: tool["writes"] for tool in listed},
-                         {name: tool.writes for name, tool in registry.items()})
+                         {**{name: tool.writes for name, tool in registry.items()},
+                          **{name: writes for name, (_, _, writes) in tasks.TOOLS.items()}, "skill_read": False})
 
 
 class IsolationTests(unittest.TestCase):

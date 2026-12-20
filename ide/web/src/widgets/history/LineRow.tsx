@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { closest, hiddenWords, lineAnswer, needWords, partReading, partValues, pctTarget, pctTo, points, segmentReturns, shortName, unjudged, type Column, type Group, type Reading } from "../../model/historyLine";
+import { closest, hiddenWords, invalidElsewhere, lineAnswer, needWords, partReading, partValues, pctTarget, pctTo, points, segmentReturns, shortName, unjudged, type Column, type Group, type Reading } from "../../model/historyLine";
 import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { InsideFocusable, Tip } from "../../ui/Tip";
@@ -67,12 +67,14 @@ function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: P
 }
 
 /** A part of the closest participant: its return and drawdown cells, or one note across both when it has neither. */
-function PartCells({ row, line, part }: { row: HistoryRow; line: HistoryLine; part: Part }) {
+function PartCells({ row, line, part, prefix }: { row: HistoryRow; line: HistoryLine; part: Part; prefix: string }) {
   const { ret, dd } = partValues(row, line.targets, part);
   if (!ret && !dd) {
     const u = unjudged(row, part);
-    return <div className={`${CELL} col-span-2 ${RULE}`}>{u.word === "invalid" ? <Badge fail>{PART[part]} invalid · {causeWord(u.causes)}</Badge>
-      : <span className="text-fg-faint">{PART[part]} {u.word}</span>}</div>;
+    const bad = u.word === "invalid" ? [] : invalidElsewhere(line, row, part);
+    return <div className={`${CELL} col-span-2 ${RULE} gap-1.5`}>{u.word === "invalid" ? <Badge fail>{PART[part]} invalid · {causeWord(u.causes)}</Badge>
+      : <><span className="text-fg-faint">{PART[part]} {u.word}</span>{bad.length > 0 && <Tip content={`Invalid ${part} runs of other participants: ${bad.map((r) => shortName(r.row, prefix)).join(", ")} · ${[...new Set(bad.flatMap((r) => r.causes))].join(" + ")}`}>
+        <span data-part={`${part}-invalid-elsewhere`} className="text-fail-fg">· {bad.length} invalid</span></Tip>}</>}</div>;
   }
   const why = partReading(row, line.targets, part).unread[0]?.why ?? null;  // it ran: only a short year says why one reading is missing
   return <><ReadingCell r={ret} part={part} kind="return" first why={why} /><ReadingCell r={dd} part={part} kind="DD" first={false} why={why} /></>;
@@ -101,8 +103,8 @@ function Head({ line, cols, near, prefix, hidden, open, toggle }: { line: Histor
           <Tip content={<div className="space-y-0.5"><p>{near.candidate ?? near.source_sha256}</p>{waits.length > 0 && <p>Waits on {waits.join(", ")}</p>}</div>}>
             <span data-part="closest-name" className="font-medium text-fg">{shortName(near, prefix)}</span></Tip>
           <span data-part="closest-verdict" className={tone}>{w}</span></div>
-        <PartCells row={near} line={line} part="veto" />
-        <PartCells row={near} line={line} part="holdout" />
+        <PartCells row={near} line={line} part="veto" prefix={prefix} />
+        <PartCells row={near} line={line} part="holdout" prefix={prefix} />
         {!narrow && <div className={`${CELL} ${RULE}`}><SegmentLine values={segmentReturns(near, cols)} target={t?.annual_return} width={264} /></div>}
       </> : <div className={`${CELL} ${RULE} ${narrow ? "col-span-5" : "col-span-6"}`}><span className="truncate text-fg-faint">{noClosest(line, hidden)}</span></div>}
       <div className={`${CELL} justify-end gap-2`}>

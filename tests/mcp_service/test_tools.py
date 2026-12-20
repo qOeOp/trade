@@ -24,7 +24,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import server, tools
+from mcp_service import server, tasks, tools
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -417,6 +417,13 @@ class CallTests(unittest.TestCase):
             with patch.object(tools, "command", lambda line, script=script: [sys.executable, "-c", script]):
                 self.assertEqual(tools.call(tool, {}, Path(self.home.name)), expected, script)
 
+    def test_a_refusal_after_progress_lines_is_the_refusal(self) -> None:
+        script = ("import json, sys; print('line history: [0:01] segment 2023-01 started', file=sys.stderr); "
+                  "print(json.dumps({'code': 'X', 'message': 'a\\n{b'}, indent=2), file=sys.stderr); sys.exit(1)")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
+            self.assertEqual(tools.call(registry()["market_state"], {}, Path(self.home.name)),
+                             ({"code": "X", "message": "a\n{b"}, True))
+
     def test_a_result_without_json_fails(self) -> None:
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", "print('hello')"]):
             answer, error = tools.call(registry()["market_state"], {}, Path(self.home.name))
@@ -502,9 +509,10 @@ class ServerTests(unittest.TestCase):
 
     def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
-        self.assertEqual({tool.name for tool in listed.tools}, set(registry()))
+        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, "skill_read"})
         for tool in listed.tools:
-            self.assertEqual(tool.annotations.read_only_hint, not registry()[tool.name].writes, tool.name)
+            writes = registry()[tool.name].writes if tool.name in registry() else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS else False
+            self.assertEqual(tool.annotations.read_only_hint, not writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 
     def test_a_tools_arguments_reach_its_command_line(self) -> None:

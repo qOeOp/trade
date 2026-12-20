@@ -92,7 +92,9 @@ its checks pass. It then waits until `main-ready` admits the commit carrying tha
 push runs have ended and its checks and tested artifacts admit it as `main-ready` would, and creates the GitHub
 release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. A version may follow another on
 the same day. The bump pull request needs the
-`RELEASE_TOKEN` secret ([`release.yml`](../../.github/workflows/release.yml) says why and which token).
+`RELEASE_TOKEN` secret ([`release.yml`](../../.github/workflows/release.yml) says why and which token). After the
+release, the workflow appends the version to the [release list](../release-list.md) in `qOeOp/atelier`, with the
+`ATELIER_DEPLOY_KEY` secret; a release does not start without both.
 
 A version's line is `v0.<minor>` before 1.0 and `v<major>` from 1.0; the line is raised exactly when the previous
 version's ledger can no longer be used, and patch versions share their line. A version of a new line starts a new
@@ -572,6 +574,36 @@ services](#compose-services) with `--revision OLD`. Paper and Live runs started 
 `NEW` keep running on what they started with, and `OLD` may not read what `NEW` wrote. `control/current` stays
 `NEW`'s control, which ran the recovery and hands over to the next admitted version; the fix still ships as a new
 version, as above, and `GitSource.choose` releases it over `OLD`.
+
+## Execution over SSH
+
+The workstation reaches this host's Paper and Live over SSH, and the host opens no other port for it
+([design](../../docs/plans/remote-execution-ssh-20261220.zh.md)). One SSH connection carries one request: the
+workstation IDE sends `{"method","path","body"}` as one line, the `trade-exec` account's forced command
+(`exec-gateway`) hands it to the execution interface's socket `/var/lib/trade-exec/run/api.sock`, and the answer comes
+back as one line. The socket is served by this host's Web (`--exec-socket`) and forwards only `/api/live` and
+`/api/paper`, to the same Live control and Paper router the Web uses. Until the Live start passphrase ships, Live is
+read-only there: every Live action answers `EXEC_LIVE_READ_ONLY`, and the Live page behind the sign-in stays the only
+place to act. Nothing is retried; an answer that did not arrive whole is checked again by its request ID.
+
+The `trade-exec` account has no password, no terminal, no forwarding, no `~/.ssh/rc`, is in neither `docker` nor
+`sudo`, cannot write its home, and its keys are in the root-owned `/etc/trade-exec/authorized_keys`, each line
+`restrict,command=...`. Install and upgrade this host from your own administration account; the product never holds
+that account's key. To install, as root from `/opt/trade-app`:
+
+1. `sh deploy/remote/install-exec.sh`. It makes the account, the `trade-exec-api` group, the socket directory, the
+   forced command and `/etc/ssh/sshd_config.d/trade-exec.conf`, checks with `sshd -T` that sshd really applies them to
+   `trade-exec`, and reloads sshd. Running it again reinstalls the gateway and the sshd file only.
+2. Set `TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run` in `/etc/trade/remote.env`. The next release's Web binds the
+   socket.
+3. On the workstation, `python3 -m deploy.exec_register --data <TRADE_DATA> --host <this host>`
+   ([Remote execution](../README.md#remote-execution)); compare the fingerprint it prints with
+   `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` here, and add the line it prints to
+   `/etc/trade-exec/authorized_keys`.
+
+Then check, with that key: `ssh -tt`, `ssh ... ls`, `ssh -N -L 1:localhost:1`, `ssh -W localhost:22`, `scp` and `sftp`
+all fail to give a shell, a forward or a file; `echo x | ssh ...` answers 400; and
+`echo '{"method":"GET","path":"/api/live","body":null}' | ssh ...` answers the Live listing.
 
 ## Live on this host
 

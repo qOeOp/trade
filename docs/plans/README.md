@@ -10,6 +10,7 @@
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取](binance-metrics-rest-parity.zh.md)
 - [Binance 持仓量与多空比：市场库导入与回放输入](binance-open-interest-input.zh.md)
+- [研究线改用紧缩夏普判定，不再设收益目标和回撤（2026-12-20，所有者已批准）](sharpe-closing-rule-20261220.zh.md)
 - [检查与拒绝的"仪式"审查（2026-12-12，所有者已批准）](ceremony-audit-20261212.zh.md)
 - [跨线融合、多腿策略与持仓管理（2026-11-11）](cross-line-fusion-20261111.zh.md)
 - [数据代际随版本发布自动切换（2026-11-23）](data-generation-in-release-20261123.zh.md)
@@ -96,4 +97,5 @@
 - [提议新路线时排除未关闭路线的机制族（2026-12-19，不定）](new-starts-exclude-open-line-families-20261219.zh.md)
 - [紧缩夏普序列相关因子改用 Bartlett 权重（#5521，2026-12-19，不通过）](serial-factor-bartlett-experiment-20261219.zh.md)
 - [紧缩夏普序列相关因子只在 q ≤ 0 时改用 Bartlett 权重（#5521，2026-12-19，按补丁后的规则 A 通过）](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)
+- [关线推荐三臂实验：现行、现行加紧缩夏普门槛、机构式（2026-12-19，两种模拟器结构都无法校准，不定）](dsr-closing-gate-experiment-20261219.zh.md)
 - [唯一的否决年只看回撤（2026-12-16，不通过）](veto-year-drawdown-only-20261216.zh.md)

@@ -13,13 +13,15 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import jsonschema
 import mcp_types as types
 import uvicorn
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import MCPError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import tools
+from mcp_service import skills as served_skills, tasks as long_tasks, tools
 from shared.refusals import refuse
 from shared.version import product_version
 
@@ -28,34 +30,104 @@ CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent 
 INSTRUCTIONS = ("Research tools of trade-research: each tool is one product command, with its options as "
                 "arguments and its JSON result or refusal (code, message, expected, next_actions) as the answer. "
                 "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
-                "taken from the workspace); a large result is written to the workspace and the answer names its file.")
+                "taken from the workspace); a large result is written to the workspace and the answer names its file. "
+                "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
+                "call answers a task_id at once, task_status shows its progress and task_result its result. "
+                "The research skills are served too: as MCP skills, and by skill_read.")
+# The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
+# the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
+ENTRY_EXTENSION = "io.github.qoeop/entry"
+MIN_ENTRY_VERSION = "0.9.0"
+INVALID_PARAMS = -32602
 
 
-def build(workspace: Path, service: dict[str, str] | None = None) -> Server:
+def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_tasks.Tasks | None = None,
+          skills: served_skills.Skills | None = None) -> Server:
     registry = tools.registry(COMMANDS, build_parser())
     calls = anyio.CapacityLimiter(CALLS)
+    tasks = tasks or long_tasks.Tasks(workspace, service)
+    skills = skills or served_skills.Skills(served_skills.load())
+
+    def annotations(writes: bool) -> types.ToolAnnotations:
+        return types.ToolAnnotations(read_only_hint=not writes, destructive_hint=False, open_world_hint=False)
 
     async def list_tools(context, params) -> types.ListToolsResult:
         return types.ListToolsResult(tools=[
-            types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
-                       annotations=types.ToolAnnotations(read_only_hint=not tool.writes, destructive_hint=False,
-                                                         open_world_hint=False))
-            for tool in registry.values()])
+            *(types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
+                         annotations=annotations(tool.writes)) for tool in registry.values()),
+            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(writes))
+              for name, (description, schema, writes) in long_tasks.TOOLS.items()),
+            types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
+                       annotations=annotations(False))])
+
+    def follow(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+        try:
+            jsonschema.validate(arguments, long_tasks.TOOLS[name][1])
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="task_id").as_dict(), True
+        if name == "task_status":
+            return tasks.status(arguments.get("task_id"))
+        return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
+
+    def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
+        try:
+            jsonschema.validate(arguments, served_skills.TOOL[1])
+            return skills.tool(arguments), False
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"skill_read: {invalid.message}", expected="skill, path").as_dict(), True
+        except served_skills.Unknown as unknown:
+            return refuse("USAGE_ERROR", str(unknown), expected=", ".join(skills.skills)).as_dict(), True
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
-        tool = registry.get(params.name)
-        if tool is None:
-            answer: Any = refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(registry)).as_dict()
+        tool, arguments = registry.get(params.name), dict(params.arguments or {})
+        if params.name == "skill_read":
+            answer, error = skill_read(arguments)
+        elif params.name in long_tasks.TOOLS:
+            answer, error = follow(params.name, arguments)
+        elif tool is None:
+            answer = refuse("USAGE_ERROR", f"no tool {params.name}",
+                            expected=", ".join([*registry, *long_tasks.TOOLS, "skill_read"])).as_dict()
             error = True
+        elif tool.long:
+            answer, error = tasks.submit(tool, arguments)
         else:
-            answer, error = await anyio.to_thread.run_sync(tools.call, tool, dict(params.arguments or {}), workspace, service,
+            answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service,
                                                            limiter=calls)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)
 
-    return Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
-                  on_list_tools=list_tools, on_call_tool=call_tool)
+    def known(answer):
+        try:
+            return answer()
+        except served_skills.Unknown as unknown:
+            raise MCPError(INVALID_PARAMS, str(unknown)) from None
+
+    async def list_resources(context, params) -> types.ListResourcesResult:
+        return types.ListResourcesResult(resources=[])  # a skill's files are listed by skills/list, read here
+
+    async def read_resource(context, params: types.ReadResourceRequestParams) -> types.ReadResourceResult:
+        return types.ReadResourceResult.model_validate(
+            {"resultType": "complete", "contents": [known(lambda: skills.read(str(params.uri)))],
+             "ttlMs": served_skills.TTL_MS, "cacheScope": served_skills.CACHE_SCOPE})
+
+    async def list_skills(context, params) -> dict[str, Any]:
+        return skills.list()  # every skill in one page: 6 skills, far under the extension's 100
+
+    async def get_skill(context, params: SkillParams) -> dict[str, Any]:
+        return known(lambda: skills.get(params.uri))
+
+    server = Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
+                    on_list_tools=list_tools, on_call_tool=call_tool, on_list_resources=list_resources,
+                    on_read_resource=read_resource)
+    server.add_request_handler("skills/list", types.PaginatedRequestParams, list_skills)
+    server.add_request_handler("skills/get", SkillParams, get_skill)
+    server.extensions = {served_skills.EXTENSION: {}, ENTRY_EXTENSION: {"minEntryVersion": MIN_ENTRY_VERSION}}
+    return server
+
+
+class SkillParams(types.RequestParams):
+    uri: str
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,15 +148,20 @@ def main(argv: list[str] | None = None) -> int:
     if not args.workspace.is_dir():
         parser.error(f"--workspace {args.workspace} is not a directory")
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
-    uvicorn.run(app(args.workspace.absolute(), args.host, args.allowed_host, service), host=args.host, port=args.port,
-                log_level="warning")
+    tasks = long_tasks.Tasks(args.workspace.absolute(), service)
+    try:  # uvicorn returns on SIGTERM or SIGINT; the running commands then end as their own interrupt ends them
+        uvicorn.run(app(args.workspace.absolute(), args.host, args.allowed_host, service, tasks), host=args.host,
+                    port=args.port, log_level="warning")
+    finally:
+        tasks.stop()
     return 0
 
 
-def app(workspace: Path, host: str, allowed_hosts: list[str], service: dict[str, str] | None = None) -> Any:
+def app(workspace: Path, host: str, allowed_hosts: list[str], service: dict[str, str] | None = None,
+        tasks: long_tasks.Tasks | None = None) -> Any:
     """The HTTP application at /mcp: answers only a Host of loopback or `allowed_hosts` (any port), and no Origin."""
     allowed = ["127.0.0.1", "localhost", "[::1]", *allowed_hosts]
-    return build(workspace, service).streamable_http_app(
+    return build(workspace, service, tasks).streamable_http_app(
         host=host, json_response=True, stateless_http=True,
         transport_security=TransportSecuritySettings(allowed_hosts=[*allowed, *(f"{name}:*" for name in allowed)],
                                                      allowed_origins=[]))

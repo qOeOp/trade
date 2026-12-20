@@ -3,6 +3,7 @@ answers within the Agent's start timeout, names its version, lists `status` and 
 research call plainly when it cannot reach the services."""
 
 import json
+import os
 from pathlib import Path
 import selectors
 import subprocess
@@ -14,17 +15,33 @@ START_SECONDS = 10  # Codex waits 10 s for an MCP server to start, Claude Code 3
 ANSWER_SECONDS = 60  # any later answer; an image that never answers fails here, not at the job's timeout
 
 
-def line_within(stream, seconds: float) -> str:
-    """The next line of `stream`, or AssertionError after `seconds`."""
-    with selectors.DefaultSelector() as selector:
-        selector.register(stream, selectors.EVENT_READ)
-        if not selector.select(timeout=seconds):
-            raise AssertionError(f"the entry image did not answer within {seconds:.0f} s")
-    return stream.readline()
+class Lines:
+    """The lines of a pipe, read from its file descriptor: what one read brings beyond the first line waits here,
+    not in a buffered stream the selector cannot see."""
+
+    def __init__(self, stream):
+        self.fd, self.pending = stream.fileno(), b""
+
+    def within(self, seconds: float) -> str:
+        """The next line, "" at the end, or AssertionError after `seconds`."""
+        deadline = time.monotonic() + seconds
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.fd, selectors.EVENT_READ)
+            while b"\n" not in self.pending:
+                left = deadline - time.monotonic()
+                if left <= 0 or not selector.select(timeout=left):
+                    raise AssertionError(f"the entry image did not answer within {seconds:.0f} s")
+                chunk = os.read(self.fd, 65536)
+                if not chunk:
+                    line, self.pending = self.pending, b""
+                    return line.decode()
+                self.pending += chunk
+        line, _, self.pending = self.pending.partition(b"\n")
+        return line.decode() + "\n"
 
 
 def main(image: str) -> None:
-    requests = [
+    requests: list[dict] = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ci", "version": "0"}}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -35,7 +52,17 @@ def main(image: str) -> None:
     process = subprocess.Popen(["docker", "run", "-i", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
                                 "--security-opt", "no-new-privileges", image],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        check(process, requests, started)
+    finally:
+        if process.poll() is None:  # a timed-out check leaves no container holding the pipe
+            process.kill()
+            process.wait()
+
+
+def check(process: subprocess.Popen, requests: list[dict], started: float) -> None:
     assert process.stdin and process.stdout
+    lines = Lines(process.stdout)
     answers: dict[int, dict] = {}
     for request in requests:
         process.stdin.write(json.dumps(request) + "\n")
@@ -44,7 +71,7 @@ def main(image: str) -> None:
             continue
         while request["id"] not in answers:
             left = START_SECONDS - (time.monotonic() - started) if request["id"] == 1 else ANSWER_SECONDS
-            line = line_within(process.stdout, max(left, 0.1))
+            line = lines.within(max(left, 0.1))
             if not line:
                 raise AssertionError(f"the entry image closed before answering {request['method']}")
             message = json.loads(line)

@@ -47,6 +47,11 @@ With a setup URL (`ledger service run --setup`, open only until the deployment's
 under `/api/setup/` are forwarded with the same checks as a paper action, the token included: this container holds
 no key and writes nothing, and it passes on what the page asks for.
 
+With a remote registration (`--remote`, deploy/exec_register.py), requests under `/api/exec/remote/live` and
+`/api/exec/remote/paper/` pass the checks of a paper action and go to the remote execution host over SSH as the same
+request under `/api/` (exec_remote). With `--exec-socket` (the release host), this service also answers that host's
+`trade-exec` SSH account on a private Unix socket (exec_listener).
+
 With an overview URL (the Market page's data, `ide/overview`), GETs under `/api/overview/` are forwarded the
 same way and every other method there is refused (405): the overview reads public market data and changes
 nothing, so nothing but a read reaches it.
@@ -88,7 +93,7 @@ import zlib
 from shared.http import Server, body_length, trusted
 
 from .released import Released
-from . import live_proxy, render
+from . import exec_listener, exec_remote, live_proxy, render
 from .hub import STATUS_SECONDS, Client, Hub
 from .product import COMMIT, Product, ProductError, _failure, mirror_head
 
@@ -166,14 +171,15 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             status: Path | None = None, overview: str | None = None,
             setup: str | None = None, *,
             live_socket: Path | None = None, live_router: str | None = None,
-            dev_assets: str | None = None, execution: bool = False) -> type[BaseHTTPRequestHandler]:
+            dev_assets: str | None = None, execution: bool = False,
+            remote: Path | None = None) -> type[BaseHTTPRequestHandler]:
     if (live_socket is None) != (live_router is None):
         raise ValueError("Live needs both its private socket and trusted router name")
     token = secrets.token_urlsafe(24)
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if agent or paper or setup or live_socket:
+        if agent or paper or setup or live_socket or remote:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
@@ -378,6 +384,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 return
             if live_proxy.matches(self.path):
                 live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
+            elif exec_remote.matches(self.path):
+                exec_remote.forward(self, remote, token, PAPER_TOKEN)
             elif self.path.startswith(OVERVIEW) and OVERVIEW in targets:
                 self.refuse(405, _failure("METHOD_NOT_ALLOWED", "the overview only answers GET"))
             elif prefix := next((p for p in (AGENT, PAPER, SETUP) if self.path.startswith(p)), None):
@@ -392,6 +400,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 return
             if live_proxy.matches(self.path):
                 return live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
+            if exec_remote.matches(self.path):
+                return exec_remote.forward(self, remote, token, PAPER_TOKEN)
             try:
                 body_length(self)
             except ValueError as exc:
@@ -539,11 +549,15 @@ def serve(product: Product, build: str, host: str, port: int, hosts: list[str],
           agent: str | None = None, paper: str | None = None, status: Path | None = None,
           overview: str | None = None, research: str | None = None, setup: str | None = None, *,
           live_socket: Path | None = None, live_router: str | None = None, version: str | None = None,
-          dev_assets: str | None = None, execution: bool = False) -> None:
+          dev_assets: str | None = None, execution: bool = False, remote: Path | None = None,
+          exec_socket: Path | None = None) -> None:
     hub = Hub(product, build, mirror=mirror_head(research) if research else None, version=version, released=Released())
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), agent, paper,
                                           status, overview, setup, live_socket=live_socket,
-                                          live_router=live_router, dev_assets=dev_assets, execution=execution))
+                                          live_router=live_router, dev_assets=dev_assets, execution=execution,
+                                          remote=remote))
+    if exec_socket is not None:  # the release host's execution interface (exec_listener)
+        exec_listener.serve_in_background(exec_socket, live_socket, paper)
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()
     print(f"research graph of {product.ledger} at http://127.0.0.1:{port}/", file=sys.stderr, flush=True)

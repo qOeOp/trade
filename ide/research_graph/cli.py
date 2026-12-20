@@ -50,6 +50,12 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--execution-plane", action="store_true",
                          help="serve Paper, Live, the line list and its recommendations only: the research graph and the "
                               "reads behind it answer RESEARCH_ON_WORKSTATION (the release host)")
+    command.add_argument("--remote", type=Path,
+                         help="directory registering the remote execution host (host.json, known_hosts, id_ed25519): "
+                              "/api/exec/remote/live and /api/exec/remote/paper go there over SSH")
+    command.add_argument("--exec-socket", type=Path,
+                         help="Unix socket of this host's execution interface, for the trade-exec SSH account's forced "
+                              "command (deploy/remote/exec-gateway): Paper and Live only (the release host)")
     command.add_argument("--dev-assets", help="URL of a Vite dev server of ide/web on loopback (npm run dev): the page and "
                                              "its modules come from it, with hot updates; serve must be on loopback too")
     args = parser.parse_args(argv)
@@ -69,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts, args.agent,
                 args.paper, Path(args.market_import) if args.market_import else None, args.overview, args.research,
                 args.setup, live_socket=args.live_socket, live_router=args.live_router, version=version,
-                dev_assets=args.dev_assets, execution=args.execution_plane)
+                dev_assets=args.dev_assets, execution=args.execution_plane, remote=args.remote,
+                exec_socket=args.exec_socket)
     return 0
 
 

@@ -171,9 +171,12 @@ refuses it (`docker compose -p trade-ide stop ledger`).
 ### The research tools over MCP
 
 The `mcp` service ([`mcp_service/`](../mcp_service/__init__.py)) serves research commands as MCP tools over
-Streamable HTTP, each with its command's own options and its JSON result or refusal: the read-only ones and the writes
-that need neither Docker nor a product checkout (line select, targets and close; candidate new, publish and export;
-evidence add and export; judgment add). It is off unless its profile is named, and it has no authentication of its own:
+Streamable HTTP, each with its command's own options and its JSON result or refusal: the read-only ones and the
+research writes. A command that runs Docker (registration add, source review, replay explore, precheck, run and
+reproduce, line history) runs as a task: its call answers a task id at once, and `task_status`, `task_result` and
+`task_cancel` follow it; tasks live in the service's process only, start in order as Docker's memory holds their stages,
+and a stop sends their commands SIGTERM (a replay is then sealed as interrupted). It also serves the research skills from its image (the MCP Skills extension,
+and the `skill_read` tool), and declares the oldest entry version it speaks to (`io.github.qoeop/entry`). It is off unless its profile is named, and it has no authentication of its own:
 it listens only on the internal `mcp` network, which an Agent's entry container is to join
 (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger on `research`, which ide, paper and
 market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every
@@ -202,6 +205,25 @@ minutes: each journals a `data_gap` per contract, its stops are not watched mean
 minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's bars over one evening, #5291). On
 macOS keep it awake while runs run, by the Energy settings for a machine on power or with `caffeinate -s` (on power,
 lid open); a lid closed without an external display still sleeps.
+
+### Remote execution
+
+A release host can run Paper and Live for this workstation over SSH ([Execution over
+SSH](remote/README.md#execution-over-ssh)). Register it once:
+
+```bash
+python3 -m deploy.exec_register --data "$TRADE_DATA" --host <host>
+```
+
+It reads the host's ed25519 key, prints its fingerprint for you to compare with the one the host prints, and only
+after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for the host's `trade-exec` account and
+`host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
+`/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
+`EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
+Register before the IDE's first start, or run `docker compose up -d ide` after the first registration: Docker makes an
+empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
+IDE keeps the directory it mounted. Registering again
+replaces the files inside that directory, which a running IDE reads.
 
 ## Image versions
 
