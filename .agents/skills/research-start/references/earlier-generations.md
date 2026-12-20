@@ -11,12 +11,12 @@ no more than below, and replay, recompute or `research_history` nothing of it.
   its research registrations' bodies and the judgments (`judgment`) created before its first
   `history` trial. Never its `line_close` summary (`line_list` with `full`), history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
-  What this session already saw counts as read (research-start's "Read the ledger first").
+  What this session already saw counts as read.
 - **No fitting.** Carry per hypothesis its mechanism, contracts and inputs, its verdict as its
   interpretation states it (falsified, no detectable effect at the difference the comparison could
   detect, promising in development) and branch, registration and trial ids; never a parameter
   value, threshold, grid point, chosen variant or old source as a start or starting value. The one
-  exception is a fusion (research-round's feedback.md): an old closed line's candidate rule, its
+  exception is a fusion: an old closed line's candidate rule, its
   parameters with it, merged as one registered change, chosen only on its history trials whose
   `trade_end` is no later than the holdout's start (veto, control), its earlier trials counted as below.
   A line `research_history` marks `reread` (opened before the closing rule) shows verdicts under a rule

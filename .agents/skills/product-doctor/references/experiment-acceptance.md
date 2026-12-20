@@ -1,6 +1,6 @@
 # Experiment acceptance
 
-How a class S change ([change-classes.md](change-classes.md)) is accepted: a preregistered, paired simulation of the
+How a class S change is accepted: a preregistered, paired simulation of the
 new process against the current one. The pass rule (rule A) is written only here. Its history and the owner's
 decisions behind it: [research-process-change-method-20261214.zh.md](../../../../docs/plans/research-process-change-method-20261214.zh.md).
 

@@ -63,7 +63,7 @@ interpretation belongs in judgments.
 
 ## Body and execution identity
 
-Use the root or derived JSON template linked by SKILL.md (`registration_add`'s description for what the
+Use the [root](../templates/registration-root.json) or [derived](../templates/registration-derived.json) JSON template (`registration_add`'s description for what the
 lock binds). A root has no parent or control and changes no header line; a derivation names its
 parent, control and at least one prediction. Comparison design is declared before
 results and applies only to the registered control; a root has no paired comparison.

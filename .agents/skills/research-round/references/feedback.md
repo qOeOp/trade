@@ -21,10 +21,9 @@ these included, come from the ledger.
 
 ## Choose the next experiment
 
-Rank rule changes, sizing and allocation included, by the gap (the recommended development Sharpe,
-SKILL.md), expected effect, uncertainty, mechanism support, previous exploration, information value
+Rank rule changes, sizing and allocation included, by the gap (`iteration.gap.development_sharpe`), expected effect, uncertainty, mechanism support, previous exploration, information value
 and execution cost. A sizing or allocation change tests its account effect, not competing
-explanations. A run that only changes position size or a notional limit on the same path is a retune (SKILL.md):
+explanations. A run that only changes position size or a notional limit on the same path is a retune:
 its paired difference is nearly a fixed multiple of the control's returns, so its intervals say
 nothing about scale, and you never report them as if they did. Write each action's standing on these grounds in a priority judgment citing its runs
 and ledger commit, separately from the candidate recommendation. Negative evidence updates priority

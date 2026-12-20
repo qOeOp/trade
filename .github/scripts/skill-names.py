@@ -12,6 +12,9 @@ Rule 3, on the checked-out tree: in the package READMEs, the governance docs (AG
 .agents/README.md) and docs/operator, a command-line call and a relative link resolve as in rule 1, a repository path
 exists and an identifier names something the repository's code holds (0.5.0 re-judge A-81; docs/rd, the design site,
 is a specification and is not checked).
+Rule 4, on the checked-out tree: a skill's other files point down or across, never back up: none names its own
+`SKILL.md`, a Markdown or JSON one names not its own skill, and its Markdown files and those of other skills they name
+form no cycle (.agents/README.md).
 
 Run from the repository root under the project environment: `uv run --frozen python .github/scripts/skill-names.py
 [--base COMMIT]`. Exit status 1 lists each finding as `path:line: name: reason`.
@@ -383,17 +386,66 @@ def rule_three(files: Iterable[Path]) -> list[str]:
     return findings
 
 
+# Rule 4
+
+ENTRY = re.compile(r"SKILL\.md")
+
+
+def rule_four(paths: Iterable[Path]) -> list[str]:
+    """Each place a skill's file other than its SKILL.md points back up to its own skill, and each cycle of Markdown
+    files naming one another."""
+    files = [path for path in paths if path.name != "SKILL.md" and "__pycache__" not in path.parts]
+    findings, edges = [], {}
+    pages = {path: path.parts[2] for path in files if path.suffix == ".md"}
+    for source in files:
+        try:
+            text = source.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        skill = source.parts[2]
+        own = re.compile(rf"(?<![\w/.:-]){re.escape(skill)}(?![\w/-])")
+        for number, line in enumerate(text.splitlines(), 1):
+            for match in ENTRY.finditer(line):
+                findings.append(f"{source}:{number}: {match.group(0)}: names its own skill's entry")
+            if source.suffix in {".md", ".json"} and own.search(line):
+                findings.append(f"{source}:{number}: {skill}: names its own skill")
+            if source in pages:
+                for page, other in pages.items():
+                    name = re.escape(page.name)
+                    near = rf"(?<![\w-]){name}" if other == skill else rf"{re.escape(other)}\b[^.;]*?(?<![\w-]){name}"
+                    if page != source and re.search(near, line):
+                        edges.setdefault(source, {}).setdefault(page, number)
+    state: dict[Path, int] = {}
+
+    def visit(page: Path, trail: list[Path]) -> None:
+        state[page] = 1
+        for nxt, number in sorted(edges.get(page, {}).items()):
+            if state.get(nxt) == 1:
+                loop = trail[trail.index(nxt):]
+                findings.append(f"{page}:{number}: {nxt.name}: closes the cycle "
+                                + " -> ".join(str(step) for step in [*loop, nxt]))
+            elif not state.get(nxt):
+                visit(nxt, [*trail, nxt])
+        state[page] = 2
+
+    for page in sorted(edges):
+        if not state.get(page):
+            visit(page, [page])
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", help="rule 2: the commit HEAD is compared with (a PR's base)")
     args = parser.parse_args(argv)
     files = sorted(Path(path) for path in git("ls-files", "-z", "--", f"{SKILLS}**.md").split("\0") if path)
     docs = doc_files()
-    findings = rule_one(files) + rule_three(docs)
+    every = sorted(Path(path) for path in git("ls-files", "-z", "--", SKILLS).split("\0") if path)
+    findings = rule_one(files) + rule_three(docs) + rule_four(every)
     if args.base:
         findings += rule_two(git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip(), git("rev-parse", "HEAD").strip())
     print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package and governance docs "
-          f"checked" + ("" if args.base else " (rules 1 and 3 only)"))
+          f"checked" + ("" if args.base else " (rules 1, 3 and 4 only)"))
     return 1 if findings else 0
 
 

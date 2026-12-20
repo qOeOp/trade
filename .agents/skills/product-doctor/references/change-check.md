@@ -6,7 +6,7 @@ and every caller of that; list the states the changed code can meet, and exercis
 other path into the same state. A claim is a `doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR: the
 check's evidence directory): `shown` means the base reads otherwise, so the change made it and it is fixed before the
 merge. A reading the base shares predates the change: of the cause the change fixes, it is fixed in the change; of
-another, it becomes an issue (SKILL.md step 8). `doctor.py recheck DIR COMMIT --tree BRANCH`, COMMIT the branch squashed onto
+another, it becomes an issue of its own. `doctor.py recheck DIR COMMIT --tree BRANCH`, COMMIT the branch squashed onto
 BASE, says whether its own tests fail without it. State `doctor.py net DIR BASE --tree BRANCH` and the mechanisms,
 branches and tests the change adds and removes. Growth a smaller change avoids is `shown` by that change on a scratch
 copy passing the same probes. A fix to a product file in `doctor.py scan --days 28`'s `fixed_files`, or of a cause

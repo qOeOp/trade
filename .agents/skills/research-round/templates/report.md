@@ -6,8 +6,7 @@ Values come from `replay_report` with `trial_id` and `hypothesis_compare` with `
 
 Open the report with one line, before the sections: the development gate (deflated Sharpe at the
 effective trial count, `development_passes`) and the raw development Sharpe (in a comparison, the
-candidate's) and its main reason; only a plateau passes the gate ([SKILL.md](../SKILL.md), Batches
-and stopping).
+candidate's) and its main reason; only a plateau passes the gate.
 
 | Section | Single run | Comparison |
 |---|---|---|

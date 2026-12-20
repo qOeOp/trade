@@ -19,7 +19,7 @@ component, id, proof or remedy.
   and what it could cost, apart; a line `Source / lens: SOURCE (ITEM)`, SOURCE one of `doctor`, `attach`, `user`,
   `user-bot` and ITEM the `lenses.md` item that found it or, for the last two, should have (`scan` counts them; the
   user's bot writes `Source / lens: user-bot`, without one).
-- Minor findings (SKILL.md step 6) are one issue per audit, titled so. A finding with no reach written is minor.
+- Minor findings are one issue per audit, titled so. A finding with no reach written is minor.
 - `authority` label: the remedy needs the user's authority. Nothing is done on it until the user's own
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a

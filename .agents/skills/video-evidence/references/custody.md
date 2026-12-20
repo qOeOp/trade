@@ -1,6 +1,6 @@
 # Custody and receipt
 
-Run after a completed download, with the same `bundle "<KEY>"` as acquire.md. Identity files
+Run after a completed download, with the same `bundle "<KEY>"` as the download. Identity files
 are the raw server bytes: `source.f<format_id>.*` per part when `format_id` holds `+`, else `source.<ext>`.
 
     cd "$W"; S="$B/.stage-media"; mkdir "$S"; I="$W/source.info.json"; fids=$(jq -r .format_id "$I")

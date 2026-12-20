@@ -43,7 +43,7 @@ not a substitute for the disposition.
    close an indicator uses, or a whole bar of its decision timeframe). For any other, say where it lies, report parts 1–3 and continue.
    When asking, end with a direct question choosing how to resolve the data/scope block: keeping
    the selection while obtaining or verifying the missing source evidence (only under a pinned
-   market day the market holds), or a new line on contracts the market covers (research-start); keep
+   market day the market holds), or a new line on contracts the market covers; keep
    the options already offered unless new evidence rules one out. Follow a market refusal's `next_actions`;
    replacing stored history or the product's quote rule (quotes from another source) needs the
    user's authority. Make unknown ranges conditional on first obtaining coverage. A question about writing records, permission to inspect,
@@ -53,7 +53,7 @@ not a substitute for the disposition.
 
 ## Before replay and on new data
 
-- Before a replay, check four things: no gate stops the line (SKILL.md); the runtime reference
+- Before a replay, check four things: no gate stops the line; the runtime reference
   resolves to exactly one image (`replay_precheck` refuses otherwise, `RUNTIME_DIGEST_AMBIGUOUS`);
   the market has every month of the development window; every contract's coverage can be read.
   Report any missing item through the coverage disposition above.

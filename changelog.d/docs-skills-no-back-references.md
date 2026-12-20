@@ -1,0 +1,1 @@
+- Skills (docs): a skill's references, templates and assets no longer point back to their own SKILL.md or skill, and its Markdown files form no reference cycle; `skill-names.py` refuses both (rule 4).
