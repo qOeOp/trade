@@ -24,7 +24,7 @@ async function page(query = "?line=line-a") {
     "state/phone": { phoneNow: () => false, onPhoneChange: () => () => {} },
   } });
   const index = await graph.namespace("state/researchLines.ts");
-  const live = await graph.namespace("live.ts");
+  const feed = await graph.namespace("graphFeed.ts");
   const flush = async () => {
     for (let n = 0; n < 16; n++) {
       await Promise.resolve();
@@ -34,7 +34,7 @@ async function page(query = "?line=line-a") {
   return { requests, flush,
     read: index.readResearchLines,
     state: () => index.researchLines.get(),
-    start: async () => { live.follow(() => {}, () => {}); await flush(); },
+    start: async () => { feed.follow(() => {}, () => {}); await flush(); },
     event: (message) => events.onmessage({ data: JSON.stringify(message) }),
     answer: async (url, status, body) => {
       const request = requests.find((r) => !r.done && r.url === url);
