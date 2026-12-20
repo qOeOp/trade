@@ -1,31 +1,30 @@
 ---
 name: nautilus-report-analysis
-description: Derives descriptive statistics from a sealed run's stored cycles, daily returns and reproduced native reports (ratios, deflated Sharpe, capital use, exit-reason splits, excursions (MAE/MFE), per-instrument or per-month tables, holding times) beyond the product's single-run and comparison reports. Use before computing any such number from tables() of a run, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run (check both quote suitability and Binance's published depth).
+description: Derives descriptive statistics from a sealed run's stored cycles, daily returns and reproduced native reports (ratios, deflated Sharpe, capital use, exit-reason splits, excursions (MAE/MFE), per-instrument or per-month tables, holding times) beyond the product's single-run and comparison reports. Use before computing any such number from the drill-down tables of a run, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run (check both quote suitability and Binance's published depth).
 ---
 
 # Native report analysis
 
-The product's reports (`replay report --trial-id RUN`, `hypothesis compare --registration ID --trial-id
-RUN`) give the measures of the measure catalogue, already masked by eligibility. Everything else you
-compute yourself under these rules from `report.runs.tables(trial_id, ledger=None, at=None)` (None: the
-active ledger, its head; cycles under key `positions`; the docstring lists the rest) or, as JSON key
-`tables`, `python -m cli.main replay report --trial-id RUN --tables [--ledger L] [--at COMMIT]`.
+The product's reports (`replay_report` with `trial_id`, `hypothesis_compare` with `registration` and
+`trial_id`) give the measures of the measure catalogue, already masked by eligibility. Everything else you
+compute yourself under these rules from the drill-down tables, `replay_report` with `trial_id` and
+`tables: true` (optionally `ledger`, `at`): key `tables`, cycles under `positions`; the answer is a
+workspace file (`output_file`).
 
 ## Rules
 
-- Take every number from `tables()` and cite its `ledger_commit`; never parse native
+- Take every number from the tables and cite its `ledger_commit`; never parse native
   files, query ledger tables directly, or override or fill a report measure. Holding time is
   `ts_closed_ns − ts_opened_ns`, the entry plan `plan_tag`, the exit `closing_order_tag` or
-  `closing_order_type`. For orders, fills, account or order events, pass the run's kept
-  directory (`replay run --output`), or a `replay reproduce` directory and its reproduction trial,
-  to `tables()`.
+  `closing_order_type`. Orders, fills, account and order events need the run's kept directory
+  or a reproduction: `null_reasons` names, per table, why it is missing and the step that fills it.
 - State the population (closed cycles, open rows, account), the weighting and the
   frequency of every derived number. Totals over closed cycles equal `reconciled`; if not, do not
   cite them. A number that drives a recommendation or the next hypothesis is recomputed
   independently by a fresh agent for each recomputation, given only the run, its `ledger_commit`
   and the question, never a reused one; when they disagree, draw no conclusion.
 - Tests pair only account daily returns, and the product does that
-  (`hypothesis compare`). For a trade-by-trade comparison read the attribution's trade pairing
+  (`hypothesis_compare`). For a trade-by-trade comparison read the attribution's trade pairing
   (`trade_pairs`), its coverage first. Never pair trades yourself by time, position id or
   direction, and never use paired trades as a test unit.
 - Drawdown is the report's MARK maximum drawdown; never recompute it. Read it beside the

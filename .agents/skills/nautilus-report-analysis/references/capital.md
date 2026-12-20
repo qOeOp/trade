@@ -6,7 +6,7 @@ Capital use is the context for drawdown and for the holding structure: read it f
   labelled as sampled per bar, not a tick extreme; the peak locked margin, from the account, resting
   orders included; time in market, the share of bars holding a position. Average notional,
   time-weighted with flat bars counting zero, is the report's `mean_notional`, the mean of the daily
-  `mean_gross_notional` in `tables()`; its share of equity is not stored, so derive it from the same
+  `mean_gross_notional` in the tables; its share of equity is not stored, so derive it from the same
   days' equity and say so. An exposure row labelled with
   bar time T holds what was open after every event before the next bar, valued at T's MARK; a bar
   without rows ended flat; a position opened and closed inside a bar has none. Never revalue
@@ -21,8 +21,8 @@ Capital use is the context for drawdown and for the holding structure: read it f
   Read the values under the run's execution environment. Each fill's row is in `reports/fill_volumes.csv`
   of the kept directory or of a reproduction.
 - When the reading is null (`limitations` says why), compute it from that directory instead.
-  Take the fills from `tables()` and divide each fill's quantity by the volume of that instrument's
-  one-minute LAST bar at the run's market day (`market bars --market-day DAY --symbol SYMBOL --start T0 --end T1 --output FILE`:
+  Take the fills from the tables and divide each fill's quantity by the volume of that instrument's
+  one-minute LAST bar at the run's market day (`market_bars` with `market_day`, `symbol`, `start`, `end`:
   `ts_open_ms`, `volume`). A fill at T belongs, under bars execution, to the last bar closed by T (`ts_open_ms` + 59,999 ≤ T),
   under quotes execution to the bar opening at T floored to the minute. Give the same
   figures, and say whether fills are weighted by count or by quantity. Record what you computed as a
