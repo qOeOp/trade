@@ -17,6 +17,8 @@ const MAY = {
   shell: ["theme", "icons", "lib", "model", "state", "ui", "widgets"],
 };
 const CHART = /^widgets\/(lineage\/|Progress|Scatter)/;
+// The overview's wire types (ide/overview, types only and importing nothing): the one import from outside src/.
+const CONTRACT = resolve(SRC, "../../overview/src/contract");
 
 const files = (dir) => readdirSync(dir).flatMap((n) => {
   const p = join(dir, n);
@@ -51,7 +53,8 @@ for (const f of code) {
   const size = Buffer.byteLength(f.text);
   if (size > MAX_BYTES) fail(f, `${size} bytes (at most ${MAX_BYTES})`);
   for (const m of f.text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'`](\.{1,2}\/[^"'`]+)["'`]/g)) {
-    const target = relative(SRC, resolve(dirname(f.path), m[1])).split("/")[0];
+    const to = resolve(dirname(f.path), m[1]), target = relative(SRC, to).split("/")[0];
+    if (to === CONTRACT) continue;
     if (target === top || !(top in MAY)) continue;
     if (!MAY[top].includes(target)) fail(f, `${top}/ may not import ${target}/`);
   }

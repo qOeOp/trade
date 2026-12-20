@@ -1,14 +1,15 @@
 // What the overview holds in memory, each kind of data on its own with when it last arrived and its last
 // failure, and what the page reads: the snapshot of every coin, and one coin's details. A kind that fails
 // keeps its last value: the page shows it as older, never as missing. Nothing is written anywhere.
-import { change, type Interest, type Line, type Moves, type Quote } from "./binance.ts";
+import { change, type Interest, type Moves, type Quote } from "./binance.ts";
 import type { Cap } from "./coingecko.ts";
-import { EMPTY, type Global } from "./global.ts";
-import { LIQUIDATION_VENUES, Liquidations, type LiquidationVenue, type Sides } from "./liquidations.ts";
+import type { Coin, CoinDetail, Global, Line, Market, NewsItem, Sides, Snapshot, Status, VenueRow } from "./contract.ts";
+import { EMPTY } from "./global.ts";
+import { LIQUIDATION_VENUES, Liquidations, type LiquidationVenue } from "./liquidations.ts";
 import { Headlines, mentions, tradFi, type Headline } from "./news.ts";
 import { place } from "./sectors.ts";
 import { SECTORS, type Contract } from "./universe.ts";
-import { coinKey, VENUES, type Market, type Venue } from "./venues.ts";
+import { coinKey, VENUES, type Venue } from "./venues.ts";
 
 const KINDS = ["contracts", "quotes", "funding", "interest", "moves", "ratios", "ids", "caps", "members", "bybit", "okx", "bitget", "gate", "hyperliquid",
                        "liquidations.binance", "liquidations.bybit", "liquidations.okx", "liquidations.gate",
@@ -16,25 +17,6 @@ const KINDS = ["contracts", "quotes", "funding", "interest", "moves", "ratios", 
                        "announcements.bithumb", "global", "fearGreed", "stablecoins", "premium.coinbase", "premium.korea", "options", "dvol",
                        "altseason"] as const;
 export type Kind = (typeof KINDS)[number];
-export type Status = { updated: string | null; error: string | null };
-
-type Coin = {
-  symbol: string; base: string; name: string; sector: string; subsector: string | null;
-  price: number; change24h: number; volume24h: number; funding: number | null; marketCap: number | null; fdv: number | null;
-  change1h: number | null; change4h: number | null; change7d: number | null;
-  oi: number | null; oiChange24h: number | null; longShort: number | null;
-  /** Liquidations of the last 24 hours in USD, the exchanges' together (see `liquidationsSince`). */
-  liquidations: Sides;
-};
-/** `liquidationsSince`: when the overview began recording the liquidations Binance, Bybit and OKX push,
- *  all three; null until all three have connected. `global`: the whole market's readings beyond these coins. */
-export type Snapshot = { sectors: string[]; coins: Coin[]; liquidationsSince: string | null; global: Global; sources: Record<Kind, Status> };
-/** `liquidations`: the last 24 hours' on an exchange the overview records, else null. */
-export type VenueRow = Market & { venue: "Binance" | Venue; liquidations: Sides | null };
-export type CoinDetail = { symbol: string; line: Line; venues: VenueRow[] };
-/** A headline with the contracts of the coins it names. */
-export type NewsItem = Omit<Headline, "coins"> & { symbols: string[] };
-
 /** How many of the largest coins a headline may name by name rather than by code. */
 const NAMED_COINS = 30;
 
@@ -75,7 +57,7 @@ export class Store {
     const quoted = this.contracts.filter((c) => this.quotes.has(c.symbol));
     const places = place(quoted.map((c) => ({ ...c, id: this.ids.get(c.symbol) })), this.categories);
     const recorded = this.liquidations.byCoin();
-    const coins = quoted.map((c) => {
+    const coins = quoted.map((c): Coin => {
       const id = this.ids.get(c.symbol), cap = id ? this.caps.get(id) : undefined, quote = this.quotes.get(c.symbol)!;
       const moves = this.moves.get(c.symbol), oi = this.interest.get(c.symbol), venues = this.venueRows(c, recorded);
       return { symbol: c.symbol, base: c.base, name: cap?.name ?? c.base, ...places.get(c.symbol)!, ...quote,

@@ -7,7 +7,8 @@ import { executionPlane } from "../lib/plane";
 import { pageFetch } from "../lib/transport";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
-import type { CoinDetail, Color, NewsItem, Path, Size, Snapshot } from "../model/market";
+import type { Color, Path, Size } from "../model/market";
+import type { CoinDetail, NewsItem, Snapshot } from "../../../overview/src/contract";
 import { atom, useAtom } from "./atom";
 import { shell } from "./shell";
 

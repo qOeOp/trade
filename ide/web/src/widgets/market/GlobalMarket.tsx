@@ -1,5 +1,5 @@
 import { change, price, usd } from "../../lib/format";
-import type { Global } from "../../model/market";
+import type { Global } from "../../../../overview/src/contract";
 import { KeyValues } from "../../ui/KeyValues";
 import { Section } from "../../ui/Section";
 import { Tip } from "../../ui/Tip";

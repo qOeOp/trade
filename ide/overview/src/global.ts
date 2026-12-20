@@ -2,32 +2,13 @@
 // Greed Index (alternative.me), the supply of USD stablecoins (DefiLlama), Bitcoin's premium on Coinbase
 // and in Korea over Binance, Bitcoin options on Deribit, and an altcoin season index of our own: how many
 // of the largest coins beat Bitcoin over 90 days. Changes and premiums are in percent.
+import type { Global, Options } from "./contract.ts";
 import { num } from "./num.ts";
 
 type Rows = readonly Record<string, unknown>[];
 type Klines = readonly (readonly unknown[])[];
 const usdOf = (v: unknown) => (v && typeof v === "object" ? num((v as Record<string, unknown>).peggedUSD) : null);
 
-export type Options = {
-  /** Open interest in USD at the index price, calls and puts. */
-  oi: number;
-  /** Puts' open interest over calls'. */
-  putCall: number | null;
-  /** The nearest Friday expiry (`YYYY-MM-DD`, 08:00 UTC) and the strike that pays its holders least. */
-  maxPain: { expiry: string; strike: number } | null;
-};
-export type Global = {
-  marketCap: number | null; marketCapChange24h: number | null; btcShare: number | null;
-  fearGreed: { value: number; label: string } | null;
-  /** USD stablecoins in circulation, and the change over a week of those reported a week ago. */
-  stablecoins: { supply: number; change7d: number | null } | null;
-  coinbasePremium: number | null; koreaPremium: number | null;
-  options: Options | null;
-  /** Deribit's implied volatility index of Bitcoin (DVOL), its last hourly close. */
-  dvol: number | null;
-  /** Of `coins` among the largest with 90 days of history, the share in percent that rose more than Bitcoin. */
-  altseason: { index: number; coins: number } | null;
-};
 export const EMPTY: Global = { marketCap: null, marketCapChange24h: null, btcShare: null, fearGreed: null, stablecoins: null,
                                coinbasePremium: null, koreaPremium: null, options: null, dvol: null, altseason: null };
 

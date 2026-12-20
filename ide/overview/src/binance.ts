@@ -1,6 +1,7 @@
 // Binance USDⓈ-M public market data, keyed by symbol: the readers of `ticker/24hr`, `premiumIndex` and
 // `fundingInfo` (all symbols in one request each), and of the per-contract open interest history, klines
 // and long/short ratio.
+import type { Line } from "./contract.ts";
 import { num } from "./num.ts";
 
 export type Quote = { price: number; change24h: number; volume24h: number };
@@ -45,7 +46,6 @@ export function interest(rows: readonly Record<string, unknown>[]): Interest | n
  *  the price's change in each window from these against the latest quote. */
 export type Moves = { back1h: number | null; back4h: number | null; back7d: number | null };
 /** Hourly closes of the last seven days: [open time in seconds, close]. */
-export type Line = [number, number][];
 const close = (k: readonly unknown[] | undefined) => num(k?.[4]);
 
 /** `klines` at 5m (limit 49) and 1h (limit 169), the last kline of each the one still forming: the closes

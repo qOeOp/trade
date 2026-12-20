@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { ago, change, funding, price, ratio, usd } from "../../lib/format";
-import { capOf, coinsAt, type Coin, type Snapshot } from "../../model/market";
+import { capOf, coinsAt } from "../../model/market";
+import type { Coin, Snapshot } from "../../../../overview/src/contract";
 import { heldWords, type LocalContract } from "../../model/marketLocal";
 import { marketCoin, useMarketView, useOverviewService, useSnapshot } from "../../state/market";
 import { useMarketLocal } from "../../state/marketLocal";

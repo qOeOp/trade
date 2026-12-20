@@ -4,7 +4,7 @@
 // GET /api/overview/coin?symbol= (one contract's seven-day line and its coin on each exchange) and
 // GET /api/overview/news (the last week's headlines with the contracts each names). Nothing else exists: other methods are refused, as is a Host other than this service's own.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { CoinDetail, NewsItem, Snapshot } from "./store.ts";
+import type { CoinDetail, NewsItem, Snapshot } from "./contract.ts";
 
 export type Reads = { snapshot(): Snapshot; coin(symbol: string): CoinDetail | null; news(): NewsItem[] };
 

@@ -3,12 +3,12 @@
 // pushes every one; Binance at most one a contract a second and OKX throttled, so theirs undercount, and
 // OKX's REST list of recent ones fills in its throttled pushes. Gate's hourly contract stats go back far
 // enough for a whole day of its own. A side is the position closed: a long liquidated is sold.
+import type { Sides } from "./contract.ts";
 import { coinKey } from "./venues.ts";
 import { num } from "./num.ts";
 
 export const LIQUIDATION_VENUES = ["Binance", "Bybit", "OKX"] as const;
 export type LiquidationVenue = (typeof LIQUIDATION_VENUES)[number];
-export type Sides = { long: number; short: number };
 /** One liquidation: where, the contract there and its coin, the side closed, its value in USD, when
  *  (milliseconds) and what tells a repeat of it apart. */
 export type Liquidation = { venue: LiquidationVenue; market: string; coin: string; side: keyof Sides; usd: number; at: number; key: string };

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { change, funding, price, ratio, usd } from "../../lib/format";
-import { capOf, type Coin, type Snapshot, type VenueRow } from "../../model/market";
+import { capOf } from "../../model/market";
+import type { Coin, Snapshot, VenueRow } from "../../../../overview/src/contract";
 import { marketCoin, useCoinDetail } from "../../state/market";
 import { pnlClass } from "../../theme/roles";
 import { columns, DataTable, type Column } from "../../ui/DataTable";

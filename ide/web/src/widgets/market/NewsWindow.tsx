@@ -1,7 +1,8 @@
 import { dateTime, type TimeZone } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useMemo } from "react";
-import { coinsAt, MORE, type NewsItem } from "../../model/market";
+import { coinsAt, MORE } from "../../model/market";
+import type { NewsItem } from "../../../../overview/src/contract";
 import { marketCoin, newsKind, useMarketView, useNews, useNewsFailed, useSnapshot } from "../../state/market";
 import { MarketPending } from "./CoinsWindow";
 import { useAtom } from "../../state/atom";

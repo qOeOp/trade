@@ -1,7 +1,7 @@
 import { dateTime, utcInstant, type TimeZone } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { usd } from "../../lib/format";
-import type { Coin, Sides, VenueRow } from "../../model/market";
+import type { Coin, Sides, VenueRow } from "../../../../overview/src/contract";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { KeyValues } from "../../ui/KeyValues";
 import { Section } from "../../ui/Section";
