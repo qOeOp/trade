@@ -46,14 +46,14 @@ function fixture() {
     context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77 },
     core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', now: () => clock,
     sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); },
-    assess: async (job, sha) => { f.assessed.push([sha, job.own]); return { revision: sha, image: f.admits ? 'ide' : null }; } });
+    assess: async (job, sha) => { f.assessed.push([sha, job.own]); return { revision: sha, image: f.admits ? 'ide' : null, service: 'assessed', runtime: 'r' }; } });
   return f;
 }
 
 test('the merged bump is released once main-ready admits it, and release-ready is dispatched', async () => {
   const f = fixture(); f.staged = []; f.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
-  f.onSleep = (g) => { if (g.sleeps === 2) g.staged = [{ revision: B, image: null }]; if (g.sleeps === 3) g.staged = [{ revision: B, image: 'ide' }]; };
-  await f.go();
+  f.onSleep = (g) => { if (g.sleeps === 2) g.staged = [{ revision: B, image: null }]; if (g.sleeps === 3) g.staged = [{ revision: B, image: 'ide', service: 'staged', runtime: 'r' }]; };
+  assert.deepEqual(await f.go(), { revision: B, ide: 'ide', service: 'staged', runtime: 'r' }, 'the admitted images name the release list entry');
   assert.deepEqual([f.sleeps, f.assessed], [3, []]);
   assert.deepEqual(f.releases.map(({ tag_name, target_commitish, name, body }) => [tag_name, target_commitish, name, body]),
     [['v0.5.0', B, 'v0.5.0', '- An entry.\n']]);
@@ -96,7 +96,7 @@ test('on the commit this run started on, main-ready withholding it while the run
   // Deciding here leaves out this run's own check, which cannot end first, and only on the commit it started on.
   const h = fixture(); h.staged = []; h.admits = true;
   h.checks[B] = [{ name: 'release', status: 'in_progress', check_suite: { id: 9 } }];
-  await h.go(B, B);
+  assert.deepEqual(await h.go(B, B), { revision: B, ide: 'ide', service: 'assessed', runtime: 'r' });
   assert.deepEqual([h.assessed, h.releases[0].target_commitish], [[[B, 9]], B]);
   const k = fixture(); k.staged = []; k.admits = true; k.checks[B] = h.checks[B];
   await assert.rejects(k.go(B, A), /Gave up/);

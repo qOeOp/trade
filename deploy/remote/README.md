@@ -92,7 +92,9 @@ its checks pass. It then waits until `main-ready` admits the commit carrying tha
 push runs have ended and its checks and tested artifacts admit it as `main-ready` would, and creates the GitHub
 release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. A version may follow another on
 the same day. The bump pull request needs the
-`RELEASE_TOKEN` secret ([`release.yml`](../../.github/workflows/release.yml) says why and which token).
+`RELEASE_TOKEN` secret ([`release.yml`](../../.github/workflows/release.yml) says why and which token). After the
+release, the workflow appends the version to the [release list](../release-list.md) in `qOeOp/atelier`, with the
+`ATELIER_DEPLOY_KEY` secret; a release does not start without both.
 
 A version's line is `v0.<minor>` before 1.0 and `v<major>` from 1.0; the line is raised exactly when the previous
 version's ledger can no longer be used, and patch versions share their line. A version of a new line starts a new

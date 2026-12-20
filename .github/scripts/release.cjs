@@ -1,4 +1,4 @@
-// The release workflow's last step: once main-ready admitted the commit that carries a version's product, create the
+// The release workflow's release step: once main-ready admitted the commit that carries a version's product, create the
 // GitHub release (and with it the version tag) on that commit and wake release-ready, which admits it to deploy-ready.
 // A tag created with the workflow's token starts no workflow, so release-ready is dispatched instead of woken by it.
 const SHA = /^[0-9a-f]{40}$/;
@@ -34,8 +34,8 @@ async function ended(github, repo, sha, own) {
   return checks.every((check) => check.status === 'completed' || check.check_suite?.id === own);
 }
 
-// Whether main-ready's last decision about `sha` admitted it. Records are read newest first until one is about an
-// earlier commit; records made after `before` are left out.
+// main-ready's last decision about `sha` when it admitted it, else null. Records are read newest first until one is
+// about an earlier commit; records made after `before` are left out.
 async function admitted(github, repo, sha, before) {
   const commits = (await github.rest.repos.listCommits({ ...repo, sha: STAGING, per_page: 30 })).data;
   for (const commit of commits) {
@@ -43,10 +43,10 @@ async function admitted(github, repo, sha, before) {
     const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
     const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
     if (!SHA.test(record.revision)) throw Error(`Invalid ${STAGING} record`);
-    if (record.revision === sha) return Boolean(record.image);
+    if (record.revision === sha) return record.image ? record : null;
     if (!await atOrAfter(github, repo, sha, record.revision)) break;
   }
-  return false;
+  return null;
 }
 
 module.exports = async function release({ github, context, core, version, merged, notes,
@@ -75,9 +75,11 @@ module.exports = async function release({ github, context, core, version, merged
   core.info(`Releasing v${version} on ${sha}, once ${STAGING} admits it`);
   // main-ready decides only when a main build or the schedule wakes it, so a late check (sbom) or a newer main commit
   // can leave it without a decision to admit: once every check of the commit has ended, decide here as it would.
-  while (!await admitted(github, repo, sha, before)) {
+  let record;
+  while (!(record = await admitted(github, repo, sha, before))) {
     if (await ended(github, repo, sha, own)) {
-      if ((await assess({ github, repo, own }, sha))?.image) break;
+      record = await assess({ github, repo, own }, sha);
+      if (record?.image) break;
       throw Error(`${sha}'s checks and tested artifacts do not admit it to ${STAGING}; release it by hand once they do`);
     }
     await wait(`${STAGING} to admit ${sha}`);
@@ -86,4 +88,6 @@ module.exports = async function release({ github, context, core, version, merged
     body: notes, make_latest: 'true' });
   await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });
   core.info(`Released v${version} on ${sha}; release-ready admits it to deploy-ready`);
+  // The release list names the indexes of the admitted amd64 images (job atelier).
+  return { revision: sha, ide: record.image, service: record.service, runtime: record.runtime };
 };

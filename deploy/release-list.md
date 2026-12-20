@@ -1,0 +1,62 @@
+# The release list
+
+The trust root of the distributed product
+([distribution plan](../docs/plans/product-distribution-20261208.zh.md) §7, §15.2, §15.3): which versions were
+released, and the images each one runs. Its reader is to be the entry container (the services reach no network): it
+will upgrade the services by it and check by it that they run the newest release of their line before research
+writes, and the IDE will show a newer version by it. Until the entry reads it, the entry reads `qOeOp/trade`'s GitHub
+releases (`entry/server.py`), and a withdrawn flag here changes nothing yet.
+
+## Where
+
+`releases.json` at the root of `main` in the public repository
+[`qOeOp/atelier`](https://github.com/qOeOp/atelier), read as
+`https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json` with no credential.
+
+## Format
+
+```json
+{
+  "releases": [
+    {
+      "version": "0.9.0",
+      "revision": "<40 hex>",
+      "line": "v0.9",
+      "TRADE_IDE_IMAGE": "ghcr.io/qoeop/trade-ide@sha256:<64 hex>",
+      "TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:<64 hex>",
+      "TRADE_RUNTIME_IMAGE": "ghcr.io/qoeop/trade-runtime@sha256:<64 hex>",
+      "withdrawn": false
+    }
+  ]
+}
+```
+
+- The object has only `releases`. One entry per released version, oldest first, each version once. An entry has
+  exactly these seven fields, in this order: `version`, `revision` and `line`, the env keys of a deployment's
+  images (`deploy/images.py`), then `withdrawn`.
+- `version`: the version, `X.Y.Z`, as its tag `vX.Y.Z` in `qOeOp/trade` names it.
+- `revision`: the commit of `qOeOp/trade` the version was released on, the one its IDE and service images were
+  built from.
+- `line`: the version's line, `v0.<minor>` before 1.0 and `v<major>` from 1.0 (`deploy/generation.py`, `line`). A
+  line is one ledger; moving to a later line ends the current line's ledger and needs the user's confirmation.
+- `TRADE_IDE_IMAGE`, `TRADE_SERVICE_IMAGE`, `TRADE_RUNTIME_IMAGE`: each image by its index digest, the
+  multi-platform index (linux/amd64 and linux/arm64) CI built and tested, whose amd64 image is the one the release
+  channel admitted for the version (`deploy-ready`, `{image, service, runtime}`). The runtime is the execution runtime
+  Paper runs on; its build can be older than `revision`, when its inputs did not change since.
+- `withdrawn`: `true` for a version nobody should run any more. A withdrawn version is never a target of an upgrade
+  and is not the newest release of its line; the entries around it are unchanged.
+
+The newest release of a line is its last entry that is not withdrawn.
+
+## Who writes it
+
+The release workflow (`.github/workflows/release.yml`, job `atelier`), right after it creates a version's GitHub
+release: it resolves each admitted image's index, appends the version's entry with `withdrawn: false` and pushes
+`main` of `qOeOp/atelier`, never forced (`deploy/release_list.py`). It refuses a list it cannot parse whole, keeps
+every listed entry as it is and refuses a version below the newest listed one. Rerunning the job for a listed version
+with the same commit and images changes nothing. It pushes with the deploy key the secret `ATELIER_DEPLOY_KEY` holds (a
+write key of `qOeOp/atelier` only), and a release does not start without it.
+
+Withdrawing a version is the owner's decision: start the `release` workflow with the version and `withdraw` checked
+(`gh workflow run release.yml -f version=X.Y.Z -f withdraw=true`). It releases nothing and only sets that entry's
+`withdrawn` to `true`; it refuses a version the list does not hold.
