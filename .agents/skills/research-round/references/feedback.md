@@ -45,12 +45,7 @@ on the same development data are not independent evidence.
 
 ## Change approach
 
-When a change of approach is due (SKILL.md), first state in one line how many research runs the
-line has made on its development window (`research_status`), how many changes of approach it has
-recorded, whether the recommended version changed since the last one, the changed duties of recent registrations
-(`iteration.recent_changed_duties`), and its gap
-(SKILL.md) before and after the counted runs; it is a reading for
-the user, not an option to close the line. Next name the one bottleneck (opportunities, signal
+When a change of approach is due, after the reading line (SKILL.md), name the one bottleneck (opportunities, signal
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
@@ -74,7 +69,7 @@ Choose the one you rank first and, before its first registration, record the cha
 judgment with `--decision approach_change` whose body names the bottleneck, ranks the approaches with the reason for the
 choice, names each counted run as a
 subject (`--subject trial=N`): that restarts the
-count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading above, the
+count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading line, the
 recommended version's readings ([review.md](review.md#readings)), the approaches, the one
 chosen and why, and the judgment. Then carry out its first experiment; an approach the user names
 later replaces yours.
