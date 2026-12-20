@@ -200,8 +200,10 @@ start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp 
 it (a relative path is taken from it). A write reads a copy the service makes of each file, works in a directory of the
 service's own and copies what it made back in, never through a link and never over an existing file. A result over
 64 KiB is written to its `outputs/`. Its replays reach Docker through `docker-api-mcp`, which mounts their inputs from
-`$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). So both
-directories must exist and belong to `TRADE_UID`:
+`$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). At each
+start mcp removes what an earlier run left there (`--sweep-temporary`, `mcp_service/sweep.py`): call directories,
+temporary ledgers, kept replay directories older than 7 days and export cache entries another exporter made or made
+over 30 days ago. So both directories must exist and belong to `TRADE_UID`:
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace" "$TRADE_DATA/mcp-tmp"

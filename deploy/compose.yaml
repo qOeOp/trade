@@ -140,7 +140,7 @@ services:
     command: ["python", "-m", "mcp_service", "--host=0.0.0.0", "--port=13340", "--allowed-host=mcp",
               "--workspace=${TRADE_DATA}/workspace", "--ledger=/run/trade/ledgers/research.json",
               "--market=/run/trade/ledgers/market.json", "--market-scope=${TRADE_DATA}/market-scope/scope.json",
-              "--market-status=/run/trade/market-import/market-import/status.json"]
+              "--market-status=/run/trade/market-import/market-import/status.json", "--sweep-temporary"]
     environment:
       TRADE_DOLT_HOST: ledger
       TRADE_LEDGER_HOME: /run/trade/ledgers
