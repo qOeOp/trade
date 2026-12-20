@@ -8,6 +8,12 @@ the IDE, which forwards `/api/setup/` to it, can ask the running ledger:
   computer only (`local`: no remote), the repository it publishes to, the public half of the DoltHub key once one is
   made, where a connection to DoltHub stands (`connect`), and for a ledger kept here its backups (`backups`,
   ledger.second_backup.status).
+- `POST /api/setup/cutover` with `{"version": "X.Y.Z"}`: the user's confirmation that this deployment moves to that
+  version of a later line, which ends the ledger in use and Paper's runs (§4.4, §4.7). It is only written down, as
+  CONFIRMED in the service directory (`$TRADE_DATA/dolt/cutover-confirmed.json`: version, its line, the ledger's line
+  and when); the setup container, which returns CONFIRM_IN_IDE with a link to the page until then, moves only to
+  exactly that version and removes the file once it has. `{"withdraw": true}` takes it back. GET names it
+  (`cutover`) and the ledger's line (`line`).
 - `POST /api/setup/backup` with `{"path": ...}`: name the second backup location of a ledger kept here
   (ledger.second_backup.choose) and sync it once; the service's rounds keep it in step from then on.
 - `POST /api/setup/key`: make the DoltHub key when its directory is empty (never one holding someone's `dolt login`
@@ -27,13 +33,16 @@ and the history before it published once, which no one outside can check was not
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import subprocess
 import threading
 
+from deploy import generation
 from ledger import db, first_run, publish, second_backup, server
+from shared import profiles
 from shared.errors import Refusal
 from shared.http import body_length, encode, send_json, trusted
 from shared.refusals import refuse
@@ -41,7 +50,18 @@ from shared.refusals import refuse
 KEY = first_run.PATH + "key"
 CONNECT = first_run.PATH + "connect"
 BACKUP = first_run.PATH + "backup"
+CUTOVER = first_run.PATH + "cutover"
+CONFIRMED = "cutover-confirmed.json"  # in the service directory: the user's confirmation the setup container reads
 UNSEALED = ("SELECT COUNT(*) FROM paper_run WHERE paper_id NOT IN (SELECT paper_id FROM paper_seal)")
+
+
+def confirmed(service_root: Path) -> dict | None:
+    """The move to a later line the user confirmed on the IDE's page and the setup container has not made yet."""
+    try:
+        found = json.loads((service_root / CONFIRMED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 class Running:
@@ -157,7 +177,28 @@ class Page:
             return {"state": "done", "local": local,
                     "repository": None if remote is None else remote.removeprefix(publish.HOST),
                     "public_key": self.public_key, "connect": dict(self.connect), "refusal": refusal,
-                    "backups": backups}
+                    "backups": backups, "line": publish.LINE, "cutover": confirmed(self.service_root)}
+
+    def confirm_cutover(self, version: str | None, withdraw: bool) -> dict:
+        """The user's confirmation that this deployment moves to `version`, of a later line than the ledger's: written
+        to CONFIRMED for the setup container, which moves only to exactly that version (§4.4, §4.7); `withdraw` takes
+        it back. Nothing moves here."""
+        path = self.service_root / CONFIRMED
+        if withdraw:
+            path.unlink(missing_ok=True)
+            return self.answer()
+        try:
+            wanted = generation.line(str(version))
+            later = generation.order(wanted) > generation.order(publish.LINE)
+        except ValueError as exc:
+            raise refuse("USAGE_ERROR", f"{version!r} is not a product version", expected="X.Y.Z") from exc
+        if not later:
+            raise refuse("CUTOVER_NOT_LATER", f"version {version} is of line {wanted}, not later than this ledger's "
+                                              f"line {publish.LINE}: it needs no confirmation", missing=(str(version),))
+        profiles.private_write(path, {"version": version, "line": wanted, "from_line": publish.LINE,
+                                      "confirmed_at": datetime.now(UTC).isoformat(timespec="seconds")})
+        first_run.log(f"the user confirmed the move to version {version} (line {wanted})")
+        return self.answer()
 
     def back_up(self, path: str) -> dict:
         """Name `path` the second backup location of a ledger kept here and sync it once in the background."""
@@ -254,7 +295,7 @@ def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
                 self.reply(200, page.answer())
 
         def do_POST(self) -> None:
-            if not self.admitted((KEY, CONNECT, BACKUP)):
+            if not self.admitted((KEY, CONNECT, BACKUP, CUTOVER)):
                 return
             try:
                 length = body_length(self)
@@ -269,6 +310,9 @@ def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
                     raise ValueError("repository is not a string")
                 if self.path == BACKUP and not isinstance(path, str):
                     raise ValueError("path is not a string")
+                version, withdraw = body.get("version"), body.get("withdraw", False)
+                if self.path == CUTOVER and not (isinstance(withdraw, bool) and (withdraw or isinstance(version, str))):
+                    raise ValueError("version is not a string")
             except ValueError as exc:
                 self.reply(400, {"code": "BAD_REQUEST", "message": str(exc)})
                 return
@@ -277,6 +321,8 @@ def handler(page: Page, host: str) -> type[BaseHTTPRequestHandler]:
                     self.reply(200, page.key())
                 elif self.path == BACKUP:
                     self.reply(200, page.back_up(str(path)))
+                elif self.path == CUTOVER:
+                    self.reply(200, page.confirm_cutover(version, withdraw))
                 else:
                     self.reply(202, page.ask(str(repository)))
             except Refusal as exc:

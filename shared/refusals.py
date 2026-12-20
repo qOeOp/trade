@@ -359,6 +359,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "BACKUP_LOCATION_INVALID": ("Ask the user for an existing directory they can write on a disk under the directory "
                                 "the message names (plug the disk in first); with none shared, the deployment's "
                                 "TRADE_BACKUP_MEDIA names it.",),
+    "CUTOVER_NOT_LATER": ("Nothing to confirm: a version of this line or an earlier one updates without the user "
+                          "(or is refused as older); report the version the link named.",),
     "JUDGMENT_BODY_UNREADABLE": ("Write the judgment text to a UTF-8 file and pass it with --body.",),
     "JUDGMENT_BODY_EMPTY": ("Write the judgment text to the --body file; it holds only blank space now.",),
     # The market directory (market/)
