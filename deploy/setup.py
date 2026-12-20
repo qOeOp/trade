@@ -211,15 +211,20 @@ def ready(docker: Docker, running: dict[str, dict]) -> bool:
                   LEDGER, check=False).strip() in ("", "healthy")
 
 
-def attempted(data: Path) -> dict | None:
-    """The newest release a first install wrote and did not finish (no `current`), None when there is none."""
+def written(data: Path) -> list[dict]:
+    """The releases a session wrote under deploy/; a damaged release directory names nothing."""
     found = []
     for path in (data / "deploy").glob(f"*/{RELEASE}"):
         try:
             found.append(release_of(path))
-        except Refused:  # a damaged release directory names nothing
+        except Refused:
             continue
-    return max(found, key=lambda value: version_key(value["version"]), default=None)
+    return found
+
+
+def attempted(data: Path) -> dict | None:
+    """The newest release a first install wrote and did not finish (no `current`), None when there is none."""
+    return max(written(data), key=lambda value: version_key(value["version"]), default=None)
 
 
 def unfinished(data: Path, env: Path, before: dict) -> dict | None:
@@ -284,11 +289,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         pending = cutover_of().pending() if finished and finished["line"] != release["line"] else None
     except RuntimeError as refused:
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
-    # Its own release file is written only after the cutover's checks passed on a confirmation (or for a release of
-    # the installed line): a cutover that ended before `current` moved (its archive took the confirmation) goes on.
-    began = data / "deploy" / release["revision"] / RELEASE
-    agreed = (pending is not None or confirmed(data, release, before)
-              or (finished is not None and began.exists() and release_of(began) == release))
+    # A release of a later line than `current`'s is written only after a confirmed cutover's checks passed: with no
+    # journal left, that cutover ended before `current` moved (its archive took the confirmation), and the ledger is
+    # of the new line already; any release of that line goes on from there.
+    moved = (finished is not None and pending is None and finished["line"] != release["line"]
+             and any(value["line"] == release["line"] for value in written(data)))
+    agreed = pending is not None or moved or confirmed(data, release, before)
     try:
         how = direction(before, release, finished is not None, agreed)
     except Refused as refused:
@@ -340,7 +346,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
-    if how == "update" and pending is None:  # a pending cutover goes on from its journal, as on a workstation
+    if how == "update" and pending is None and not moved:  # a cutover goes on from where it stands, as on a workstation
         assert before is not None  # an update has an installed release
         named = stopped or before
         if resumed_update or (LEDGER_SERVICE not in running and not (data / "dolt" / "service.json").exists()):
