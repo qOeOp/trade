@@ -56,6 +56,24 @@ def trial_insert(conn, op, purpose="explore", source_sha256="e" * 64, market_day
     return trial_id
 
 
+class ActiveLedgerWriterTests(unittest.TestCase):
+    """No Dolt: the refusal comes before any connection; past it, a profile with no service is LEDGER_UNKNOWN."""
+
+    def test_the_active_research_ledger_takes_writes_only_from_the_service_image(self):
+        nowhere = Path(tempfile.gettempdir()) / "no-ledger-service"
+
+        def code(kind, role, holds="research", code=""):
+            profile = db.LedgerProfile(name="p", database="p", service_root=nowhere, kind=kind, holds=holds)
+            with patch.dict(os.environ, {"TRADE_CODE": code}):
+                return refused(db.connect, profile, role).code
+        self.assertEqual(code("active", "writer"), "LEDGER_WRITE_OUTSIDE_IMAGE")
+        for kind, role, holds, image in (("active", "reader", "research", ""), ("active", "writer", "research", "image"),
+                                         ("temporary", "writer", "research", ""), ("isolated", "writer", "research", ""),
+                                         (None, "writer", "research", "image"), ("isolated", "writer", "paper", "")):
+            with self.subTest(kind=kind, role=role, holds=holds, image=image):
+                self.assertEqual(code(kind, role, holds, image), "LEDGER_UNKNOWN")
+
+
 class SchemaSpellingTests(unittest.TestCase):
     """No Dolt: the schema's ENUMs read as text."""
 
