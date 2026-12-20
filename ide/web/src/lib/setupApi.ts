@@ -81,7 +81,7 @@ export type RunningLedger = {
 };
 export type Backups = {
   first: { path: string | null; synced_at: string | null };
-  second: { path: string; available: boolean; synced_at: string | null } | null;
+  second: { path: string; available: boolean; synced_at: string | null; error: string | null } | null;
   /** The directory removable disks are mounted under, shared with the ledger; null when none is. */
   media: string | null;
 };

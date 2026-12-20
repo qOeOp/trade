@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
 import signal
 import threading
 from pathlib import Path
@@ -193,10 +194,6 @@ class ConnectTests(RunningLedger):
         self.assertEqual(logged.call_args_list, [], "no refused publish every round")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(BINARY, SKIP)
 class SecondBackupTests(RunningLedger):
     """A ledger kept here names a second backup location on the page: only an existing directory under the shared
@@ -252,6 +249,22 @@ class SecondBackupTests(RunningLedger):
         service._back_up_second()
         self.assertEqual(admin.backup_head(location / "backup"), self.head(), "plugged in again, it catches up")
 
+    def test_a_failing_location_says_why_and_a_removed_backup_is_made_again(self):
+        location = self.media / "Disk" / "trade"
+        self.call("POST", running_page.BACKUP, {"path": str(location)})
+        second = self.backed_up()
+        shutil.rmtree(location / "backup")
+        location.chmod(0o555)
+        self.addCleanup(location.chmod, 0o755)
+        service._back_up_second()
+        failing = self.call()[1]["backups"]["second"]
+        self.assertTrue(failing["error"], "a sync that fails is not shown as fine")
+        self.assertEqual(failing["synced_at"], second["synced_at"])
+        location.chmod(0o755)
+        service._back_up_second()
+        self.assertIsNone(self.call()[1]["backups"]["second"]["error"])
+        self.assertEqual(admin.backup_head(location / "backup"), self.head(), "a removed backup is made again")
+
     def test_a_published_ledger_shows_no_backups_and_takes_no_location(self):
         self.call("POST", running_page.KEY)
         self.connect(self.remote)
@@ -259,3 +272,7 @@ class SecondBackupTests(RunningLedger):
         self.assertIsNone(self.call()[1]["backups"])
         status, answer = self.call("POST", running_page.BACKUP, {"path": str(self.media / "Disk" / "trade")})
         self.assertEqual((status, answer["code"]), (400, "REMOTE_MISMATCH"))
+
+
+if __name__ == "__main__":
+    unittest.main()
