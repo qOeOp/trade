@@ -54,7 +54,7 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
     </>
   );
   else body = (
-    <form className="contents" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void act(() => connectDoltHub(repository)); }}>
+    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void act(() => connectDoltHub(repository)); }}>
       <Consequences />
       <p className="text-fg-muted">Add this key to your DoltHub account; the ledger made it on this machine and keeps its private half.</p>
       <CopyKey text={ledger.public_key} />
