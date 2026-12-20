@@ -68,7 +68,8 @@ def header_changes(parent: bytes, child: bytes) -> list[str]:
 
 def changed_duties(parent: dict | None, sources: Mapping[str, bytes]) -> list[str]:
     """A registration's changed duties: none for a root; for a derived one the duty lines its grid candidates' headers
-    change from their parent's, the same lines in each (one change) and at least one."""
+    change from their parent's, the same lines in each (one change). Whether none may change is the predictions' to
+    say (`check_prediction`)."""
     if parent is None:
         return []
     found = {ref: header_changes(parent["source"], source) for ref, source in sorted(sources.items())}
@@ -77,11 +78,7 @@ def changed_duties(parent: dict | None, sources: Mapping[str, bytes]) -> list[st
         raise refuse("DUTY_HEADER_MISMATCH", f"the grid candidates change different header lines from {name(parent)}: "
                      + "; ".join(f"{ref} {', '.join(lines) or 'none'}" for ref, lines in found.items()),
                      missing=tuple(found), expected="the same duty lines in every grid candidate")
-    changed = list(next(iter(edits), ()))
-    if not changed:
-        raise refuse("DUTY_HEADER_MISMATCH", f"the grid candidates change no duty's header line from {name(parent)}",
-                     missing=tuple(found), expected="the header lines of the duties the one change touches")
-    return changed
+    return list(next(iter(edits), ()))
 
 
 def as_derived(body: Mapping) -> dict:
@@ -91,24 +88,29 @@ def as_derived(body: Mapping) -> dict:
 
 
 def check_prediction(body: Mapping, root: bool) -> None:
-    """Every prediction names a duty and, unless it says the run is unchanged, a catalogue slice and measure; a derived
-    registration writes at least one."""
+    """Every prediction names a duty and a catalogue slice and measure, except that one saying the run is unchanged
+    names neither slice nor measure and may name no duty (null); a derived registration writes at least one, and
+    changes at least one duty line (`changed_duties`) unless every prediction says its run is unchanged."""
     catalogue = slice_measures()
     every = frozenset().union(*catalogue.values())
     mechanism = body["prediction"]["mechanism"]
+    unchanged = [item["direction"] == UNCHANGED for item in mechanism]
+    if not root and body.get("changed_duties") == [] and not (mechanism and all(unchanged)):
+        raise refuse("DUTY_HEADER_MISMATCH", "the grid candidates change no duty's header line from their parent",
+                     missing=("grid",), expected="the header lines of the duties the one change touches, or every "
+                                                  f"prediction {UNCHANGED}")
     if not root and not mechanism:
         raise refuse("PREDICTION_INVALID", "a derived registration predicts nothing", missing=("prediction.mechanism",),
                      expected="at least one prediction")
-    unchanged = [item["direction"] == UNCHANGED for item in mechanism]
     if any(unchanged) and not all(unchanged):
         raise refuse("PREDICTION_INVALID", f"a prediction that the change leaves the run {UNCHANGED} cannot also "
                                            "predict a direction", missing=("prediction.mechanism",),
                      expected=f"every item {UNCHANGED}, or none")
     for index, item in enumerate(mechanism):
         where = f"prediction.mechanism[{index}]"
-        if item["duty"] not in DUTIES:
+        if item["duty"] not in DUTIES and not (item["duty"] is None and item["direction"] == UNCHANGED):
             raise refuse("PREDICTION_INVALID", f"{where} names unknown duty {item['duty']}", missing=(where,),
-                         expected="a duty ID A1 to I2")
+                         expected=f"a duty ID A1 to I2, or null for an item {UNCHANGED}")
         if item["direction"] == UNCHANGED:
             if root or item["slice"] is not None or item["measure"] is not None or not item["reason"].strip():
                 raise refuse("PREDICTION_INVALID", f"{where} predicts {UNCHANGED}: a derived registration's item with "
