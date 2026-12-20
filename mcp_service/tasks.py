@@ -39,7 +39,7 @@ PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answe
 GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (compose's stop_grace_period is 60 s)
 
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
-# The tools that follow a task, beside the command tools (listing.py lists them too).
+# The tools that follow a task, beside the command tools.
 TOOLS = {
     "task_status": ("The state of one task, or of every task this service remembers: queued, running (with the end "
                     "of the command's stderr as progress) or finished (and whether its result is an error).",

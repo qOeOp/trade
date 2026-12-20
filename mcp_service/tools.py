@@ -113,6 +113,9 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         long = (command.noun, command.verb) in LONG
         schema = _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset()))
+        if "--ledger" in profiles:  # a temporary ledger in place of the service's (ledgers.py)
+            from mcp_service.ledgers import ARGUMENT
+            schema["properties"]["ledger"] = ARGUMENT
         if command.runner:
             schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
                                               "description": "the runner arguments, each word one item, as given "
@@ -171,6 +174,9 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
     there (Staging.place); raises jsonschema.ValidationError when `arguments` do not fit the schema and a Refusal
     (USAGE_ERROR) when a path lies outside the workspace or an input is no regular file in it."""
     jsonschema.validate(arguments, tool.schema)
+    if "ledger" in arguments and "--ledger" in tool.profiles:
+        from mcp_service.ledgers import profile as temporary
+        service = {**(service or {}), "--ledger": temporary(arguments["ledger"])}
     line = [tool.noun, tool.verb,
             *(f"{option}={profile}" for option, profile in sorted((service or {}).items()) if option in tool.profiles)]
     for action in tool.actions:

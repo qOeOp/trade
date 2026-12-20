@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,9 @@ from mcp.shared.exceptions import MCPError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from cli.main import COMMANDS, build_parser
+from ledger import server as ledger_server
 from market import scope as ranges
-from mcp_service import market as market_import, skills as served_skills, tasks as long_tasks, tools
+from mcp_service import ledgers, market as market_import, skills as served_skills, tasks as long_tasks, tools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
@@ -36,7 +38,8 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
                 "call answers a task_id at once, task_status shows its progress and task_result its result. "
                 "The research skills are served too: as MCP skills, and by skill_read. "
-                "market_follow sets the range the market-import service keeps imported.")
+                "market_follow sets the range the market-import service keeps imported. ledger_temp makes a "
+                "temporary ledger, which a tool's `ledger` argument names in place of the research ledger.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
 ENTRY_EXTENSION = "io.github.qoeop/entry"
@@ -62,6 +65,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
                          annotations=annotations(tool.writes)) for tool in registry.values()),
             *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(writes))
               for name, (description, schema, writes) in long_tasks.TOOLS.items()),
+            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(True))
+              for name, (description, schema) in ledgers.TOOLS.items()),
             types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
                        annotations=annotations(False)),
             types.Tool(name=follower.name, description=follower.description, input_schema=follower.schema,
@@ -96,6 +101,15 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             return tasks.status(arguments.get("task_id"))
         return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
 
+    def temporary(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+        try:
+            jsonschema.validate(arguments, ledgers.TOOLS[name][1])
+            return ledgers.make() if name == "ledger_temp" else (ledgers.stop(arguments["ledger"]), False)
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="ledger").as_dict(), True
+        except Refusal as refusal:
+            return refusal.as_dict(), True
+
     def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
             jsonschema.validate(arguments, served_skills.TOOL[1])
@@ -113,9 +127,12 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = follow(params.name, arguments)
         elif params.name == follower.name:
             answer, error = follow_market(arguments)
+        elif params.name in ledgers.TOOLS:
+            answer, error = await anyio.to_thread.run_sync(temporary, params.name, arguments, limiter=calls)
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}",
-                            expected=", ".join([*registry, *long_tasks.TOOLS, "skill_read", follower.name])).as_dict()
+                            expected=", ".join([*registry, *long_tasks.TOOLS, *ledgers.TOOLS, "skill_read",
+                                                follower.name])).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
@@ -183,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.workspace.is_dir():
         parser.error(f"--workspace {args.workspace} is not a directory")
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
+    os.environ[ledger_server.OWNER] = str(os.getpid())  # a temporary ledger's Dolt service ends with this one
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())

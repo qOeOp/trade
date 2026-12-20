@@ -333,6 +333,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),
     "MARKET_IMPORT_UNSET": ("This deployment runs no market-import service beside this one; import with the `market` "
                             "commands on the command line instead.",),
+    "TEMP_LEDGER_LIMIT": ("Stop a temporary ledger no longer needed (ledger_temp_stop), then make the new one.",),
     "TASK_CANCELLED": ("Submit the call again if it is still wanted.",),
     "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research runs`: a replay is sealed as "
                          "interrupted), then submit again if it is still wanted.",),

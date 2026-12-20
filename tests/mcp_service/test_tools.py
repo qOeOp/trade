@@ -24,7 +24,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import server, tasks, tools
+from mcp_service import ledgers, server, tasks, tools
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -128,8 +128,10 @@ class ArgvTests(unittest.TestCase):
     def test_no_tool_takes_a_service_path(self) -> None:
         for name in ("replay_report", "market_coverage", "research_graph"):
             properties = registry()[name].schema["properties"]
-            for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "ledger", "market"):
+            for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "market"):
                 self.assertNotIn(withheld, properties, name)
+            # `ledger` names only a temporary ledger of the service's own (ledgers.py), never a profile file.
+            self.assertEqual(properties.get("ledger", ledgers.ARGUMENT), ledgers.ARGUMENT, name)
 
     def test_the_service_names_the_profiles_on_the_commands_that_take_them(self) -> None:
         service = {"--ledger": "/run/research.json", "--market": "/run/market.json"}
@@ -509,10 +511,12 @@ class ServerTests(unittest.TestCase):
 
     def test_only_the_reads_are_listed_read_only(self) -> None:
         listed = self.run_client(lambda client: client.list_tools())
-        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, "skill_read", "market_follow"})
+        self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, *ledgers.TOOLS, "skill_read",
+                                                                "market_follow"})
         for tool in listed.tools:
             writes = (registry()[tool.name].writes if tool.name in registry()
-                      else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS else tool.name == "market_follow")
+                      else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS
+                      else tool.name in ("market_follow", *ledgers.TOOLS))
             self.assertEqual(tool.annotations.read_only_hint, not writes, tool.name)
             self.assertFalse(tool.annotations.destructive_hint, tool.name)
 
