@@ -571,7 +571,7 @@ class HttpTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05, version="1.2.3")
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"})))
+        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), serve.Options()))
 
     def get(self, path, **headers):
         return ask(self, self.server, "GET", path, **headers)
@@ -991,7 +991,7 @@ class MarketImportTests(unittest.TestCase):
         self.servers = {}
         for name, path in (("with", self.status), ("without", None)):
             self.servers[name] = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-                                                             status=path))
+                                                             serve.Options(market_import=path)))
 
     def get(self, server="with", **headers):
         response = ask(self, self.servers[server], "GET", "/api/market-import", **headers)
@@ -1059,7 +1059,7 @@ class StreamForwardTests(unittest.TestCase):
         self.paper = started(self, Paper)
         hub = serve.Hub(FakeProduct(), "build")
         url = "http://{}:{}".format(*self.paper.server_address)
-        self.server = started(self, serve.handler(hub, frozenset({"here:1"}), url))
+        self.server = started(self, serve.handler(hub, frozenset({"here:1"}), serve.Options(paper=url)))
 
     def post(self, path, body, **headers):
         page = ask(self, self.server, "GET", "/").read().decode()
@@ -1124,8 +1124,8 @@ class DevAssetsTests(unittest.TestCase):
         self.vite = started(self, Vite)
         self.vite_host = "{}:{}".format(*self.vite.server_address)
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), "http://127.0.0.1:1",
-            dev_assets=f"http://{self.vite_host}"))
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
+            serve.Options(paper="http://127.0.0.1:1", dev_assets=f"http://{self.vite_host}")))
 
     def get(self, path, **headers):
         response = ask(self, self.server, "GET", path, **headers)
@@ -1190,7 +1190,7 @@ class PaperForwardTests(unittest.TestCase):
         self.paper = started(self, Paper)
         url = "http://{}:{}".format(*self.paper.server_address)
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), url))
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(paper=url)))
 
     def call(self, method, path, body=None, **headers):
         return ask(self, self.server, method, path, body, **{"Content-Type": "application/json", **headers})
@@ -1296,8 +1296,8 @@ class SetupForwardTests(unittest.TestCase):
         self.setup = started(self, Setup)
         self.upstream = f"127.0.0.1:{self.setup.server_address[1]}"
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), setup=f"http://{self.upstream}"))
-        self.without = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"})))
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(setup=f"http://{self.upstream}")))
+        self.without = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options()))
 
     def call(self, method, path, body=None, server=None, **headers):
         return ask(self, server or self.server, method, path, body, **headers)
@@ -1338,7 +1338,7 @@ class ExecutionPlaneTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05)
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), execution=True))
+        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), serve.Options(execution=True)))
 
     def test_research_reads_are_refused_and_lines_and_readings_answer(self):
         for path in sorted(serve.RESEARCH_READS | {"/api/market/local"}) + ["/api/view?line=line"]:
@@ -1374,7 +1374,7 @@ class MalformedAnswerTests(unittest.TestCase):
         threading.Thread(target=answer, daemon=True).start()
         server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
-            setup=f"http://127.0.0.1:{listener.getsockname()[1]}"))
+            serve.Options(setup=f"http://127.0.0.1:{listener.getsockname()[1]}")))
         conn = http.client.HTTPConnection(*server.server_address, timeout=5)
         self.addCleanup(conn.close)
         with mock.patch.object(server, "handle_error") as failed:
@@ -1431,7 +1431,7 @@ class OverviewForwardTests(unittest.TestCase):
         self.overview = started(self, Overview)
         url = "http://{}:{}".format(*self.overview.server_address)
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), overview=url))
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), serve.Options(overview=url)))
 
     def call(self, method, path, **headers):
         return ask(self, self.server, method, path, b"{}" if method != "GET" else None, **headers)

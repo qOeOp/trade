@@ -70,6 +70,7 @@ streams included. The page carries an ETag and is asked for again at each open (
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 import gzip
 import hashlib
@@ -166,33 +167,48 @@ def _takes_gzip(accepted: str | None) -> bool:
     return False
 
 
-def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
-            status: Path | None = None, overview: str | None = None,
-            setup: str | None = None, *,
-            live_socket: Path | None = None, live_router: str | None = None,
-            dev_assets: str | None = None, execution: bool = False,
-            remote: Path | None = None) -> type[BaseHTTPRequestHandler]:
-    if (live_socket is None) != (live_router is None):
+@dataclass(frozen=True)
+class Options:
+    """What a deployment adds to the graph, each `ide.py serve` option of that name (cli.py): the services forwarded
+    to, the market-import status file, Live's socket and router, the remote execution host, the dev server, and
+    whether this is the execution plane (the release host)."""
+
+    paper: str | None = None
+    market_import: Path | None = None
+    overview: str | None = None
+    research: str | None = None
+    setup: str | None = None
+    live_socket: Path | None = None
+    live_router: str | None = None
+    version: str | None = None
+    dev_assets: str | None = None
+    execution: bool = False
+    remote: Path | None = None
+    exec_socket: Path | None = None
+
+
+def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPRequestHandler]:
+    if (options.live_socket is None) != (options.live_router is None):
         raise ValueError("Live needs both its private socket and trusted router name")
     token = secrets.token_urlsafe(24)
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if paper or setup or live_socket or remote:
+        if options.paper or options.setup or options.live_socket or options.remote:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
-        if execution:
+        if options.execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
         return page
 
-    page, assets = (b"", {}) if dev_assets else (dressed(_page()), render.built_assets())
+    page, assets = (b"", {}) if options.dev_assets else (dressed(_page()), render.built_assets())
     zipped_page = gzip.compress(page, 6, mtime=0)
     page_tag = f'"{hashlib.sha256(page).hexdigest()[:32]}'
     # Each forwarded prefix: its service and the code of its absence.
     targets = {prefix: (urlsplit(url), code) for prefix, url, code in (
-        (PAPER, paper, "PAPER_UNAVAILABLE"),
-        (OVERVIEW, overview, "OVERVIEW_UNAVAILABLE"),
-        (SETUP, setup, "SETUP_UNAVAILABLE"),
-        (DEV, dev_assets, "DEV_ASSETS_UNAVAILABLE")) if url}
+        (PAPER, options.paper, "PAPER_UNAVAILABLE"),
+        (OVERVIEW, options.overview, "OVERVIEW_UNAVAILABLE"),
+        (SETUP, options.setup, "SETUP_UNAVAILABLE"),
+        (DEV, options.dev_assets, "DEV_ASSETS_UNAVAILABLE")) if url}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -370,29 +386,31 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
                 upstream.close()
                 self.close_connection = True
 
-        def do_POST(self) -> None:
+        def handle_any(self) -> None:
+            """Every method: the page's checks, then Live and the remote execution host (each admits its own
+            methods), then a GET or another method."""
             if not self.admitted():
                 return
             if live_proxy.matches(self.path):
-                live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
+                live_proxy.forward(self, options.live_socket, options.live_router, token, PAPER_TOKEN)
             elif exec_remote.matches(self.path):
-                exec_remote.forward(self, remote, token, PAPER_TOKEN)
-            elif self.path.startswith(OVERVIEW) and OVERVIEW in targets:
+                exec_remote.forward(self, options.remote, token, PAPER_TOKEN)
+            elif self.command == "GET":
+                self.get()
+            else:
+                self.action()
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+
+        def action(self) -> None:
+            if self.path.startswith(OVERVIEW) and OVERVIEW in targets:
                 self.refuse(405, _failure("METHOD_NOT_ALLOWED", "the overview only answers GET"))
             elif prefix := next((p for p in (PAPER, SETUP) if self.path.startswith(p)), None):
                 self.forward(prefix)
             else:
                 self.refuse(404, _failure("NOT_FOUND", self.path))
 
-        do_PUT = do_PATCH = do_DELETE = do_POST
-
-        def do_GET(self) -> None:
-            if not self.admitted():
-                return
-            if live_proxy.matches(self.path):
-                return live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
-            if exec_remote.matches(self.path):
-                return exec_remote.forward(self, remote, token, PAPER_TOKEN)
+        def get(self) -> None:
             try:
                 body_length(self)
             except ValueError as exc:
@@ -405,7 +423,7 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
             if DEV in targets and url.path != "/" and not url.path.startswith("/api/"):
                 return self.forward(DEV)
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values and values[0]}
-            if execution and url.path in RESEARCH_READS:
+            if options.execution and url.path in RESEARCH_READS:
                 self.json(409, ELSEWHERE)
                 return
             if url.path == "/":
@@ -425,8 +443,8 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
                 # Yesterday (UTC): a whole day the market can hold, its month's members the contracts now listed.
                 self.kept("local", (datetime.now(UTC) - timedelta(days=1)).date().isoformat())
                 return
-            if url.path == "/api/market-import" and status is not None:
-                self.json(*market_import(status, datetime.now(UTC)))
+            if url.path == "/api/market-import" and options.market_import is not None:
+                self.json(*market_import(options.market_import, datetime.now(UTC)))
                 return
             if url.path not in ("/api/view", "/api/events", "/api/lines", "/api/history", "/api/readings"):
                 self.json(404, _failure("NOT_FOUND", url.path))
@@ -532,19 +550,12 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
     return Handler
 
 
-def serve(product: Product, build: str, host: str, port: int, hosts: list[str],
-          paper: str | None = None, status: Path | None = None,
-          overview: str | None = None, research: str | None = None, setup: str | None = None, *,
-          live_socket: Path | None = None, live_router: str | None = None, version: str | None = None,
-          dev_assets: str | None = None, execution: bool = False, remote: Path | None = None,
-          exec_socket: Path | None = None) -> None:
-    hub = Hub(product, build, mirror=mirror_head(research) if research else None, version=version, released=Released())
-    server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), paper,
-                                          status, overview, setup, live_socket=live_socket,
-                                          live_router=live_router, dev_assets=dev_assets, execution=execution,
-                                          remote=remote))
-    if exec_socket is not None:  # the release host's execution interface (exec_listener)
-        exec_listener.serve_in_background(exec_socket, live_socket, paper)
+def serve(product: Product, build: str, host: str, port: int, hosts: list[str], options: Options) -> None:
+    hub = Hub(product, build, mirror=mirror_head(options.research) if options.research else None,
+              version=options.version, released=Released())
+    server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), options))
+    if options.exec_socket is not None:  # the release host's execution interface (exec_listener)
+        exec_listener.serve_in_background(options.exec_socket, options.live_socket, options.paper)
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()
     print(f"research graph of {product.ledger} at http://127.0.0.1:{port}/", file=sys.stderr, flush=True)

@@ -63,11 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     build = subprocess.run(["git", "-C", str(product), "rev-parse", "HEAD"], capture_output=True, text=True,
                            check=True).stdout.strip()
     version = tomllib.loads((product / "pyproject.toml").read_text())["project"]["version"]
-    serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts,
-                args.paper, Path(args.market_import) if args.market_import else None, args.overview, args.research,
-                args.setup, live_socket=args.live_socket, live_router=args.live_router, version=version,
-                dev_assets=args.dev_assets, execution=args.execution_plane, remote=args.remote,
-                exec_socket=args.exec_socket)
+    serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts, serve.Options(
+        paper=args.paper, market_import=Path(args.market_import) if args.market_import else None,
+        overview=args.overview, research=args.research, setup=args.setup, live_socket=args.live_socket,
+        live_router=args.live_router, version=version, dev_assets=args.dev_assets, execution=args.execution_plane,
+        remote=args.remote, exec_socket=args.exec_socket))
     return 0
 
 
