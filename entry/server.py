@@ -15,8 +15,9 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `status` and at those calls, one read serving ten minutes;
 - the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for. Forward only, and never across a line, which
-  `status` leaves to the user's confirmation in the IDE (CONFIRM_IN_IDE). An unreadable list moves nothing.
+  which moves them (deploy/setup.py); a running task is waited for. Forward only. A later line moves only once the
+  user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
+  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing.
 
 - the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
   are forwarded as they serve them, so this entry declares that extension too;
@@ -68,6 +69,9 @@ SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 INTERNAL_ERROR = -32603
 SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
+LEDGER_CONTAINER = "trade-ide-ledger-1"  # mounts the service directory, where the IDE's page writes CONFIRMED
+CONFIRMED = "dolt/cutover-confirmed.json"  # under the data directory: the user's move to a later line (deploy/setup.py)
+IDE_CONTAINER, IDE_PORT = "trade-ide-ide-1", "8765"  # the IDE's container and the port it publishes unless set
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
 # services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaces
@@ -139,8 +143,9 @@ class Refused(Exception):
 
 
 def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None = None,
-            seconds: float = JOIN_SECONDS) -> tuple[int, str]:
-    """One Docker API request over its Unix socket: the status and the body. A bytes body is a tar archive."""
+            seconds: float = JOIN_SECONDS, raw: bool = False) -> tuple[int, Any]:
+    """One Docker API request over its Unix socket: the status and the body (bytes with `raw`, else text). A bytes
+    body is a tar archive."""
     class Connection(http.client.HTTPConnection):
         def connect(self):
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -155,7 +160,8 @@ def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None 
             connection.request(method, path, None if body is None else json.dumps(body),
                                {"Content-Type": "application/json"} if body is not None else {})
         response = connection.getresponse()
-        return response.status, response.read().decode(errors="replace")
+        answered = response.read()
+        return response.status, answered if raw else answered.decode(errors="replace")
     finally:
         connection.close()
 
@@ -228,25 +234,64 @@ def newest(found: list[Release], version: str) -> tuple[Release, Release]:
     return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)
 
 
-def start_setup(socket_path: str, release: Release, task: str) -> None:
-    """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
-    fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
-    connection's group, the data directory at its own path, the release passed as a file. Both read from the
-    running services: the data directory from the env file compose names, the owner from mcp's user. A name already
-    taken (another session's start) is that session's upgrade. RuntimeError when Docker refuses a step."""
+def _caller(socket_path: str) -> Callable[..., str]:
+    """A Docker API step that raises RuntimeError on any answer but those it accepts."""
     def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
              seconds: float = JOIN_SECONDS) -> str:
         status, text = _docker(socket_path, method, path, body, seconds)
         if status not in ok:
             raise RuntimeError(f"Docker answered {method} {path.split('?')[0]} with {status}: {text[:300]}")
         return text
+    return call
 
+
+def services_home(call: Callable[..., str]) -> tuple[Path, str]:
+    """The data directory and its owner, from the running services: the env file compose names, mcp's user."""
     services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
     env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
     data, user = Path(env).parent.parent, services["Config"]["User"]
     if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
         raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
                            f"{user!r})")
+    return data, user
+
+
+def confirmation(socket_path: str) -> dict | None:
+    """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
+    through the ledger's container, which mounts it; None when there is none or it cannot be read."""
+    with suppress(Exception):
+        data, _ = services_home(_caller(socket_path))
+        query = urllib.parse.urlencode({"path": str(data / CONFIRMED)})
+        status, archive = _docker(socket_path, "GET", f"/containers/{LEDGER_CONTAINER}/archive?{query}", raw=True)
+        if status == 200:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                member = tar.next()
+                file = tar.extractfile(member) if member is not None and member.isfile() else None
+                value = json.loads(file.read(1 << 16)) if file is not None else None
+            return value if isinstance(value, dict) else None
+    return None
+
+
+def ide_port(socket_path: str) -> str:
+    """The host port the IDE publishes (TRADE_IDE_PORT, deploy/compose.yaml), the default where it cannot be read."""
+    with suppress(Exception):
+        status, text = _docker(socket_path, "GET", f"/containers/{IDE_CONTAINER}/json")
+        if status == 200:
+            bound = json.loads(text)["HostConfig"]["PortBindings"][f"{IDE_PORT}/tcp"][0]["HostPort"]
+            if re.fullmatch(r"[0-9]{1,5}", bound):
+                return bound
+    return IDE_PORT
+
+
+def start_setup(socket_path: str, release: Release, task: str) -> None:
+    """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
+    fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
+    connection's group, the data directory at its own path, the release passed as a file. Both read from the
+    running services: the data directory from the env file compose names, the owner from mcp's user. A name already
+    taken (another session's start) is that session's upgrade. RuntimeError when Docker refuses a step."""
+    call = _caller(socket_path)
+
+    data, user = services_home(call)
     own = json.loads(call("GET", f"/containers/{socket.gethostname()}/json"))
     host = next((mount["Source"] for mount in own.get("Mounts", []) if mount.get("Destination") == socket_path), None)
     if host is None:
@@ -304,6 +349,8 @@ class Entry:
     listed: Callable[[], list[Release]] = releases
     setup: Callable[[], bool] = setup_running
     start: Callable[[Release, str], None] = lambda release, task: start_setup(SOCKET, release, task)
+    confirmed: Callable[[], dict | None] = lambda: confirmation(SOCKET)
+    port: Callable[[], str] = lambda: ide_port(SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
@@ -327,13 +374,15 @@ class Entry:
 
     def target(self, services: str) -> Release | None:
         """The release to move the services to, by the list a status or research call read last and not one started
-        on that read already: a newer one of their line. None reads nothing."""
+        on that read already: a newer one of their line, else the newest of a later line (which moves only on the
+        user's confirmation). None reads nothing."""
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
             return None
         try:
-            found, _ = newest(self._release[1], services)
+            found, latest = newest(self._release[1], services)
         except (Unlisted, ValueError):
             return None
+        found = found if found.version > parse(services) else latest
         if found.version <= parse(services) or self._tried == (self._release[0], found.text):
             return None
         return found
@@ -507,7 +556,10 @@ async def _status(entry: Entry) -> dict:
         answer["upgrade_refusal"] = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it (§4.4)",
-            "Tell the user a new line is out; they confirm it in the IDE. Research goes on on this line meanwhile.")
+            "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
+            "runs first); the services then move once idle. Research goes on on this line meanwhile: "
+            f"http://127.0.0.1:{await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)}/?confirm=cutover"
+            f"&version={answer['newest_release']}")
     return answer
 
 
@@ -565,7 +617,14 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
     if listing is None or _version_refusal(listing.version) is not None:
         return
     found = entry.target(listing.version)
-    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True) or await _busy(entry):
+    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
+        return
+    if line(found.version) != line(parse(listing.version)):  # the user's move: confirmed in the IDE for this release
+        agreed = await anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True) or {}
+        if (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) != (
+                found.text, line_name(found.version), line_name(parse(listing.version))):
+            return
+    if await _busy(entry):
         return
     entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
     task = f"upgrade-{found.text}-{int(time.time())}"
