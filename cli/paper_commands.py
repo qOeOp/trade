@@ -74,6 +74,8 @@ def paper_compare(args):
     from paper import compare
     fetched = None
     if args.remote is not None:
+        if args.until is not None or args.preliminary:
+            raise refuse("USAGE_ERROR", "a remote run is compared sealed, on the archive: no --until or --preliminary")
         from paper import remote
         from shared import exec_ssh
         try:

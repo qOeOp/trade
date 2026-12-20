@@ -18,7 +18,6 @@ from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 import gzip
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,7 +30,7 @@ from crosscheck import comparison as shared, rerun
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
-from paper.remote import Fetched
+from paper.remote import Fetched, host_key
 
 
 # An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
@@ -203,11 +202,6 @@ class Cut:
                 yield line
 
 
-def _host_key(host: str) -> str:
-    """A remote host's part of a lock and container name: its names' characters are the host's own to choose."""
-    return hashlib.sha256(host.encode()).hexdigest()[:12]
-
-
 def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
     """The sealed run's journal, read again from its compressed files on each pass: never held whole (#4783)."""
     return run_journal.JournalFile(records.paper_files(conn, paper_id, "events/"))
@@ -229,10 +223,9 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     # One comparison of a run at a time, whichever process asks (serve, the CLI, Live): its stages have one name.
     if remote is not None and (until is not None or remote.paper_id != paper_id):
         raise refuse("USAGE_ERROR", "a remote run is compared sealed, to its stop, without --until")
-    part = f"paper-compare-{paper_id}" if remote is None else f"paper-compare-remote-{_host_key(remote.host)}-{paper_id}"
-    with operation(profile, part):
-        name = f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}" if remote is None else \
-            f"trade-paper-compare-remote-{_host_key(remote.host)}-{paper_id}"
+    key = f"remote-{host_key(remote.host)}-" if remote else ""
+    with operation(profile, f"paper-compare-{key}{paper_id}"):
+        name = f"trade-paper-compare-{key or runs.ledger_key(profile) + '-'}{paper_id}"
         for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
         if remote is None:

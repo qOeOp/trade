@@ -11,9 +11,10 @@ from paper import remote
 from shared.errors import Refusal
 
 SOURCE = b"class Strategy: pass\n"
-ROW = {"paper_id": 7, "source_sha256": hashlib.sha256(SOURCE).hexdigest(), "symbols": ["BTCUSDT"]}
+ROW = {"paper_id": 7, "source_sha256": hashlib.sha256(SOURCE).hexdigest(), "symbols": ["BTCUSDT"],
+       "image_ref": remote.REPOSITORY + "@sha256:" + "a" * 64}
 FILES = {"events/000.jsonl.gz": b"x" * (remote.CHUNK * 2 + 5), "events/001.jsonl.gz": b"",
-         "reports/order_events.jsonl.gz": b"orders"}
+         "events/002.jsonl.gz": b"z" * remote.CHUNK, "reports/order_events.jsonl.gz": b"orders"}
 
 
 class Host:
@@ -29,6 +30,10 @@ class Host:
         return {path: content for path, content in self.files.items()
                 if any(path == name or name.endswith("/") and path.startswith(name) for name in wanted)}
 
+    def part(self, conn, paper_id, path, offset, size):
+        self.read.append((path,))
+        return self.files[path][offset:offset + size], len(self.files[path])
+
     def send(self, method, path, body):
         self.asked.append(path)
         parts = path.removeprefix("/api/paper/runs/7/records").strip("/").split("/")
@@ -38,6 +43,7 @@ class Host:
                 mock.patch.object(remote.records, "read_source",
                                   return_value={"source": self.source, "entry_class": "Strategy"}), \
                 mock.patch.object(remote.records, "paper_files", side_effect=self.read_files), \
+                mock.patch.object(remote.records, "paper_file_part", side_effect=self.part), \
                 mock.patch.object(remote.records, "paper_paths",
                                   side_effect=lambda conn, paper_id, *wanted: sorted(
                                       path for path in self.files
@@ -59,7 +65,7 @@ class RemoteRecordsTests(unittest.TestCase):
                                         "entry_class": "Strategy"})
         self.assertEqual(found.wanted("events/"), {k: v for k, v in FILES.items() if k.startswith("events/")})
         # the big journal in three parts, the empty one and the others in one each
-        self.assertEqual(len(host.asked), 1 + 1 + 3 + 1 + 1)
+        self.assertEqual(len(host.asked), 1 + 1 + 3 + 1 + 1 + 1)  # one of exactly CHUNK is one part
         # a part reads its own record only (paper_paths for the rest), never every file again
         self.assertEqual(host.read[0], remote.READ)
         self.assertEqual(host.read[1:], [(path,) for path in sorted(FILES) for _ in
@@ -119,6 +125,12 @@ class RemoteRecordsTests(unittest.TestCase):
             lambda a: {**a, "paper_run": {**a["paper_run"], "paper_id": 8}},
             lambda a: {**a, "files": [{**a["files"][0], "size": -1}, *a["files"][1:]]},
             lambda a: {**a, "files": [{**a["files"][0], "sha256": "X"}, *a["files"][1:]]},
+            lambda a: {**a, "files": [*a["files"], {"path": "reports/order_events.jsonl.gz.bak", "size": 1,
+                                                    "sha256": "0" * 64}]},
+            lambda a: {**a, "files": [*a["files"], {"path": "events/huge", "size": remote.MAX_TOTAL, "sha256": "0" * 64}]},
+            lambda a: {**a, "paper_run": {**a["paper_run"], "image_ref": "evil.example/runtime@sha256:" + "a" * 64}},
+            lambda a: {**a, "paper_run": {**a["paper_run"], "image_ref": remote.REPOSITORY + ":main"}},
+            lambda a: {**a, "paper_run": {**a["paper_run"], "symbols": ["BTC/USDT"]}},
         ]
         for change in changes:
             with self.subTest(change=change), self.assertRaises(Refusal) as refused:

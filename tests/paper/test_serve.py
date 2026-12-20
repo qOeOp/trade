@@ -13,6 +13,7 @@ from decimal import Decimal
 import gzip
 import http.client
 import json
+import shutil
 import io
 import os
 from pathlib import Path
@@ -857,7 +858,15 @@ class CompareOutputTests(unittest.TestCase):
             with self.assertRaises(serve.Failure) as refused:
                 daemon.compare(3, remote=True)
             self.assertEqual(refused.exception.body["code"], "EXEC_REMOTE_UNCONFIGURED")
-            daemon.remote = root / "registration"
+            def register(host):
+                registration = root.parent / f"{root.name}-registration"
+                registration.mkdir(exist_ok=True)
+                (registration / "host.json").write_text(json.dumps({"host": host, "port": 22, "user": "trade-exec"}))
+                for name in ("known_hosts", "id_ed25519"):
+                    (registration / name).write_text("")
+                return registration
+            daemon.remote = register("exec.example")
+            self.addCleanup(shutil.rmtree, daemon.remote, True)
             self.compare(daemon, "20261109T000001Z")
             asked = []
 
@@ -872,10 +881,12 @@ class CompareOutputTests(unittest.TestCase):
                     mock.patch.object(serve.threading, "Thread", thread), \
                     mock.patch.object(serve.time, "strftime", return_value="20261109T000002Z"):
                 daemon.compare(3, remote=True)
-            self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(root / "registration"))
+            self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(daemon.remote))
             self.assertEqual(daemon.compared(3, remote=True)["result"]["remote"], True)
             self.assertNotIn("remote", daemon.compared(3)["result"])
             self.assertTrue((root / "3-20261109T000001Z").exists())
+            register("other.example")  # another host's run 3 is another run
+            self.assertEqual(daemon.compared(3, remote=True)["state"], "none")
 
     def test_a_comparison_keeps_only_the_latest_output_and_a_delete_removes_it(self):
         with tempfile.TemporaryDirectory() as name:

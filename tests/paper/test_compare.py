@@ -387,14 +387,15 @@ class InputTests(unittest.TestCase):
                 from paper.remote import Fetched
                 fetched = Fetched("exec.example", 7, row, {}, {"source": b"", "entry_class": "E"},
                                   {"reports/order_events.jsonl.gz": b"", "events/0.jsonl.gz": b""})
-                cut.enter_context(mock.patch.object(compare.run_journal, "JournalFile", return_value=lines))
+                self.journal_file = cut.enter_context(
+                    mock.patch.object(compare.run_journal, "JournalFile", return_value=lines))
                 compare.db.connect.side_effect = AssertionError("a remote run reads no Paper database")
             self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
                                                  until=until, remote=fetched)
             self.overlaid = overlay.call_args
             self.sealed_read = [call.args[2:] for call in sealed_files.call_args_list]
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
-            key = "remote-" + compare._host_key("exec.example") if remote else "k"
+            key = "remote-" + compare.host_key("exec.example") if remote else "k"
             locked.assert_called_once_with(profile, f"paper-compare-{key}-7" if remote else "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
                              [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
@@ -412,6 +413,7 @@ class InputTests(unittest.TestCase):
         """docs/plans/remote-execution-ssh-20261220.zh.md §5: the same comparison, of records the host sent."""
         _, result = self.compared_run(events_written=True, remote=True)
         self.assertEqual(self.sealed_read, [])
+        self.journal_file.assert_called_once_with({"events/0.jsonl.gz": b""})  # the fetched journal, not the database's
         self.assertEqual((result["remote"], result["paper_id"], result["source_sha256"]), ("exec.example", 7, "s" * 64))
         from paper.remote import Fetched
         from shared.errors import Refusal

@@ -18,7 +18,9 @@ from dataclasses import dataclass
 import hashlib
 import re
 
+from engine.config import SYMBOL
 from ledger import db, paper as records
+from runtime.image import REPOSITORY
 from shared.refusals import refuse
 
 CHUNK = 2 * 1024 * 1024  # 2.7 MiB in base64: inside the execution interface's 4 MiB answer
@@ -26,6 +28,18 @@ CHUNK = 2 * 1024 * 1024  # 2.7 MiB in base64: inside the execution interface's 4
 READ = ("events/", "reports/order_events.jsonl.gz")
 SOURCE = "source"  # the source's entry in the list: no file of a run is named so
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# The workstation pulls and runs the image the host names: only this repository's, pinned by digest.
+IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[0-9a-f]{64}\Z")
+MAX_TOTAL = 1024 * 1024 * 1024  # what one comparison holds in memory of a remote run, declared before any is read
+
+
+def host_key(host: str) -> str:
+    """A remote host's part of a lock, container or working-copy name: its names' characters are the host's own."""
+    return hashlib.sha256(host.encode()).hexdigest()[:12]
+
+
+def _wanted(path: str) -> bool:
+    return path == READ[1] or path.startswith(READ[0])
 
 
 def _sealed(conn: db.LedgerConnection, paper_id: int) -> tuple[dict, dict]:
@@ -41,7 +55,9 @@ def listing(profile: db.LedgerProfile, paper_id: int) -> dict:
     with db.connect(profile, "reader") as conn:
         row, seal = _sealed(conn, paper_id)
         source = records.read_source(conn, row["source_sha256"])
-        entries = [(SOURCE, source["source"]), *sorted(records.paper_files(conn, paper_id, *READ).items())]
+        files = records.paper_files(conn, paper_id, *READ)
+        # in chunk()'s order: its index is a position in paper_paths
+        entries = [(SOURCE, source["source"]), *((path, files[path]) for path in records.paper_paths(conn, paper_id, *READ))]
     return {"paper_run": row, "seal": seal, "entry_class": source["entry_class"],
             "files": [{"path": path, "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
                       for path, content in entries]}
@@ -55,12 +71,16 @@ def chunk(profile: db.LedgerProfile, paper_id: int, index: int, part: int) -> di
         if not 0 <= index < len(paths):
             raise refuse("USAGE_ERROR", f"paper run {paper_id} has no record {index}")
         path = paths[index]
-        content = (records.read_source(conn, row["source_sha256"])["source"] if path == SOURCE
-                   else records.paper_files(conn, paper_id, path)[path])
-    if part < 0 or part * CHUNK >= max(len(content), 1):
+        if part < 0:
+            raise refuse("USAGE_ERROR", f"record {index} of paper run {paper_id} has no part {part}")
+        if path == SOURCE:  # a strategy's source is small: read whole
+            source = records.read_source(conn, row["source_sha256"])["source"]
+            data, size = source[part * CHUNK:(part + 1) * CHUNK], len(source)
+        else:
+            data, size = records.paper_file_part(conn, paper_id, path, part * CHUNK, CHUNK)
+    if part * CHUNK >= max(size, 1):
         raise refuse("USAGE_ERROR", f"record {index} of paper run {paper_id} has no part {part}")
-    return {"path": path, "offset": part * CHUNK,
-            "data": base64.b64encode(content[part * CHUNK:(part + 1) * CHUNK]).decode()}
+    return {"path": path, "offset": part * CHUNK, "data": base64.b64encode(data).decode()}
 
 
 @dataclass(frozen=True)
@@ -105,7 +125,11 @@ def fetch(send: Send, host: str, paper_id: int) -> Fetched:
                    or not isinstance(item.get("sha256"), str) or not SHA256.fullmatch(item["sha256"])
                    for item in entries)
             or entries[0]["path"] != SOURCE or len({item["path"] for item in entries}) != len(entries)
-            or not all(item["path"].startswith(READ) for item in entries[1:])):
+            or not all(_wanted(item["path"]) for item in entries[1:])
+            or sum(item["size"] for item in entries) > MAX_TOTAL
+            or not isinstance(row.get("image_ref"), str) or not IMAGE.fullmatch(row["image_ref"])
+            or not isinstance(row.get("symbols"), list) or not row["symbols"]
+            or not all(isinstance(symbol, str) and SYMBOL.fullmatch(symbol) for symbol in row["symbols"])):
         raise refuse("PAPER_REMOTE_UNREAD", f"the remote host's records of paper run {paper_id} are malformed")
     found: dict[str, bytes] = {}
     for index, item in enumerate(entries):

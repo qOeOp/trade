@@ -20,7 +20,8 @@ import re
 import subprocess
 import tempfile
 
-MAX_RESPONSE = 4 * 1024 * 1024 + 1024  # the execution interface's answer (ide/research_graph/live_proxy.py) and its frame
+MAX_ANSWER = 4 * 1024 * 1024  # the execution interface's answer (ide/research_graph/live_proxy.py; paper.remote.CHUNK)
+MAX_RESPONSE = MAX_ANSWER + 1024  # and its frame
 SECONDS = 960  # the gateway waits up to 900 seconds for a Live preparation
 HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")  # deploy/exec_register.py checks it too
 USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}\Z")

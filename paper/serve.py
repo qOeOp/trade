@@ -337,16 +337,15 @@ class Daemon:
         where the market does not reach yet; `remote`: --remote, a sealed run of the registered remote execution
         host, read back over SSH, paper.remote); its result is read with compared()."""
         if remote:
-            if self.remote is None:
-                raise Failure(503, "EXEC_REMOTE_UNCONFIGURED", "no remote execution host is registered")
+            root = self.remote_root()
         else:
             with db.connect(self.profile, "reader") as conn:
                 records.read_paper_run(conn, paper_id)
                 if records.seal_of(conn, paper_id) is None:
                     raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed")
-        root = self.compare_root() / "remote" if remote else self.compare_root()
+            root = self.compare_root()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)  # a failure here leaves no comparison marked as running
-        key: int | str = f"remote-{paper_id}" if remote else paper_id
+        key: int | str = f"{root.name}-{paper_id}" if remote else paper_id
         with self.lock:
             if (self.comparing.get(key) or {}).get("state") == "comparing":
                 return {"paper_id": paper_id, "state": "comparing"}
@@ -373,13 +372,26 @@ class Daemon:
         threading.Thread(target=run, daemon=True).start()
         return {"paper_id": paper_id, "state": "comparing"}
 
+    def remote_root(self) -> Path:
+        """Where the registered remote host's comparisons are: a run's ID is that host's, so another host's of the
+        same ID is apart."""
+        from paper.remote import host_key
+        from shared import exec_ssh
+        if self.remote is None:
+            raise Failure(503, "EXEC_REMOTE_UNCONFIGURED", "no remote execution host is registered")
+        try:
+            host = exec_ssh.Remote.load(self.remote).host
+        except exec_ssh.RemoteRefusal as exc:
+            raise Failure(exc.status, exc.code, exc.message) from None
+        return self.compare_root() / "remote" / host_key(host)
+
     def compared(self, paper_id: int, remote: bool = False) -> dict:
         """A run's latest comparison: {state: none, comparing, failed (with error) or done (with result)}."""
+        root = self.remote_root() if remote else self.compare_root()
         with self.lock:
-            found = dict(self.comparing.get(f"remote-{paper_id}" if remote else paper_id) or {})
+            found = dict(self.comparing.get(f"{root.name}-{paper_id}" if remote else paper_id) or {})
         if found.get("state") in ("comparing", "failed"):
             return {"paper_id": paper_id, **found}
-        root = self.compare_root() / "remote" if remote else self.compare_root()
         done = sorted(root.glob(f"{paper_id}-*/comparison.json"))
         if (result := compare.read_result(done[-1]) if done else None) is None:  # it is replayed again
             return {"paper_id": paper_id, "state": "none"}

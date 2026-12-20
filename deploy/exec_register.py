@@ -5,7 +5,7 @@
 Writes <TRADE_DATA>/remote/: a new ed25519 key for the host's trade-exec account, the host's key as the user confirmed
 it (no first-use trust: the fingerprint is printed and must be compared with the one the host prints), and host.json.
 Prints the authorized_keys line to add on the host (deploy/remote/install-exec.sh). The IDE mounts the directory
-read-only (ide/research_graph/exec_remote.py). Registering again replaces the host and its key, and only after the user
+read-only (shared/exec_ssh.py). Registering again replaces the host and its key, and only after the user
 confirms, file by file inside the same directory (a running IDE reads the new ones); the old key stays in the host's
 authorized_keys until the operator removes it there.
 """
@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 USER = "trade-exec"
-HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")  # as ide/research_graph/exec_remote.py reads it
+HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")  # as shared/exec_ssh.py reads it
 FORCED = "/opt/trade-exec/exec-gateway /var/lib/trade-exec/run/api.sock"
 
 
