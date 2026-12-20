@@ -2,10 +2,10 @@
 images by index digest (deploy/release-list.md), and the plugin, rendered from deploy/atelier/ (`plugin`).
 
 The release workflow appends one entry per version (`add`) and pushes `releases.json` to the public plugin repository
-`qOeOp/atelier` (.github/workflows/release.yml, job `atelier`). Its reader is to be the entry container, since the
-services reach no network: it will upgrade the services by it and check by it that they run the newest release of
-their line before research writes (docs/plans/product-distribution-20261208.zh.md §7, §15.2, §15.3); until then the
-entry reads qOeOp/trade's GitHub releases (entry/server.py). Standard library only: the release workflow runs it with the runner's system Python.
+`qOeOp/atelier` (.github/workflows/release.yml, job `atelier`). Its reader is the entry container (`entry/`), since
+the services reach no network: it upgrades the services by it and checks by it that they run the newest release of
+their line before research writes (docs/plans/product-distribution-20261208.zh.md §7, §15.2, §15.3).
+Standard library only: the release workflow runs it with the runner's system Python.
 
 Usage: python3 deploy/release_list.py add FILE VERSION REVISION IDE SERVICE RUNTIME
        python3 deploy/release_list.py withdraw FILE VERSION
