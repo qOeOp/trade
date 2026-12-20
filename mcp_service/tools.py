@@ -37,7 +37,7 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import RUNNER_USAGE, Command, _count
+from cli.common import RUNNER_EPILOG, RUNNER_USAGE, Command, _count
 from mcp_service import temporary
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -119,15 +119,25 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
             schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
                                               "description": "the runner arguments, each word one item, as given "
                                                              f"after the command line's {RUNNER_USAGE}"}
-        # The verb's epilog carries the command's contract (writes, returns, refuses) and its notes.
-        description = f"{command.help}.\n{verb.epilog}" + (
-            f"\n\n{TASK_NOTE}" if long else "")
+        description = _description(command, long)
         tools[name] = Tool(name, command.noun, command.verb, description, schema, actions, profiles, writes, long,
                            command.runner)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
     return tools
+
+
+def _description(command: Command, long: bool) -> str:
+    """What an Agent reads to choose and read the tool: the command's help line, what it writes and returns, and its
+    notes, as one paragraph each, without the --help layout's column indent. How it refuses (cli.main.REFUSES) is
+    left out: it is the same for every tool and arrives as the call's error result, code, message and next_actions
+    included. What it returns stays, since it says how to read some fields (a verdict that decides nothing, a
+    slice that is no fresh replay) and nothing else tells an Agent working through MCP."""
+    writes, returns = command.contract
+    return "\n\n".join(part for part in (f"{command.help}. Writes {writes}. Returns {returns}.", command.epilog,
+                                           RUNNER_EPILOG if command.runner else None, TASK_NOTE if long else None)
+                         if part)
 
 
 def _verb_parser(parser: argparse.ArgumentParser, noun: str, verb: str) -> argparse.ArgumentParser:

@@ -9,7 +9,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import re
 import socket
 import subprocess
 import sys
@@ -23,7 +22,7 @@ import anyio
 import mcp
 import uvicorn
 
-from cli.main import COMMANDS, build_parser
+from cli.main import COMMANDS, REFUSES, build_parser
 from mcp_service import ledgers, temporary, server, tasks, tools, viewers
 
 
@@ -67,10 +66,12 @@ class RegistryTests(unittest.TestCase):
                 self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
                 self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
 
-    def test_a_description_states_the_contract_once(self) -> None:
+    def test_a_description_says_what_the_tool_writes_and_returns_but_not_how_it_refuses(self) -> None:
         for tool in registry().values():
-            for label, count in (("reads", 0), ("writes", 1), ("returns", 1), ("refuses", 1)):  # cli.main._contract
-                self.assertEqual(len(re.findall(rf"(?m)^{label}[: ]", tool.description)), count, (tool.name, label))
+            first = tool.description.split("\n")[0]
+            self.assertIn(". Writes ", first, tool.name)
+            self.assertIn(". Returns ", first, tool.name)
+            self.assertNotIn(REFUSES, tool.description, tool.name)  # the call's error result says how
 
     def test_an_unknown_command_in_the_list_is_refused_at_start(self) -> None:
         with patch.object(tools, "READ_ONLY", (*tools.READ_ONLY, ("line", "nonexistent"))):
