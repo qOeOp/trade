@@ -188,7 +188,7 @@ class LiveWebControlTests(unittest.TestCase):
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
         stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
         stack.enter_context(patch.object(runs.image, "require_main_build"))
-        stack.enter_context(patch.object(runs, "_evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
+        stack.enter_context(patch.object(dossier, "evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
         stack.enter_context(patch.object(runs.admission, "unfalsified", return_value={  # test_replay_evidence reads it
             "line": "line", "judged_on": "2026-12-01"}))
         stack.enter_context(patch.object(control.reconcile, "require"))  # the Paper run: test_reconcile asks it

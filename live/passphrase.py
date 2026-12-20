@@ -2,8 +2,8 @@
 owner sets it on the host (deploy/remote/exec-passphrase), which keeps only its salted scrypt hash, mounted read-only
 here; nothing on the workstation keeps it. A run's first start and a change of the notification settings name it;
 a stop, a preflight, a reconciliation, a restart and the control's own maintenance never do. ATTEMPTS wrong ones
-within WINDOW_NS refuse every one, the right one included, until the oldest of them leaves the window; the failures
-are kept in the custody root, so a restarted control counts them too."""
+within WINDOW_NS refuse every one, the right one included, for WINDOW_NS after the last of them; the failures are
+kept in the custody root, so a restarted control counts them too."""
 
 from __future__ import annotations
 
@@ -56,8 +56,11 @@ def require_locked(root: Path, subject: str, given: object, *, now_ns: int | Non
     now = time.time_ns() if now_ns is None else now_ns
     salt, expected = _stored(FILE)
     failures = root / FAILURES
-    recent = [row for row in state.events(failures) if now - row["observed_ns"] < WINDOW_NS]
-    if len(recent) >= ATTEMPTS:
+    times = sorted(row["observed_ns"] for row in state.events(failures))
+    # Locked while ATTEMPTS failures fell within one window that ended less than WINDOW_NS ago (no failure is
+    # recorded while locked, so the pause runs its whole length).
+    if any(times[index + ATTEMPTS - 1] - times[index] < WINDOW_NS and now - times[index + ATTEMPTS - 1] < WINDOW_NS
+           for index in range(len(times) - ATTEMPTS + 1)):
         raise state.fail("LIVE_PASSPHRASE_LOCKED", "too many wrong passphrases; starts are paused for 15 minutes")
     if not isinstance(given, str) or not given:
         raise state.fail("LIVE_PASSPHRASE_WRONG", "the start passphrase is required")

@@ -38,7 +38,7 @@ class LiveFixture(unittest.TestCase):
 
     def setUp(self):
         if self.PATCH_EVIDENCE:
-            evidence = patch.object(runs, "_evidence", return_value=EVIDENCE)
+            evidence = patch.object(dossier, "evidence", return_value=EVIDENCE)
             evidence.start()
             self.addCleanup(evidence.stop)
         # The closing history verdict: tests/live/test_replay_evidence.py reads it from the ledger.

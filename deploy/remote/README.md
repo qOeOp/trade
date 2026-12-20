@@ -620,8 +620,10 @@ order, as root:
 3. `/opt/trade-exec/live-key save --environment live`: type the Binance API key and secret. They go only to the running
    Live control's own command on `docker exec`'s stdin; `live-key remove --environment live --ref <ref>` removes one.
    This control refuses key changes sent over SSH (`LIVE_KEY_ON_HOST`).
-4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (beside `TRADE_EXEC_SOCKET_DIR`). The next release
-   pairs a new Live control in this mode once Live is idle; a running run keeps its control until then.
+4. Only once the installed version's workstation sends a run's research checks (Live actions over SSH no longer
+   answer `EXEC_LIVE_READ_ONLY`), set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (beside
+   `TRADE_EXEC_SOCKET_DIR`). The next release pairs a new Live control in this mode once Live is idle; a running run
+   keeps its control until then. From then on this host's Web page can no longer prepare a run or change a key.
 
 Then choose this host on the workstation's Live page. Until the workstation sends a run's monthly membership, a run
 that crosses a month denies new entries on its contracts, as it does when the market directory lacks the month.

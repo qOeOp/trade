@@ -63,7 +63,7 @@ class ExecutionOnlyTests(unittest.TestCase):
         identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
                     "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
-        stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
+        stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value=CODE))
         stack.enter_context(patch.object(runs.image, "require_main_build"))
         self.code = stack.enter_context(patch.object(control.admission, "replay_code", return_value=CODE))
         stack.enter_context(patch.object(runs, "_network", return_value={"network": "fake-network"}))
@@ -118,11 +118,13 @@ class ExecutionOnlyTests(unittest.TestCase):
         cases = {  # A1, A2, A3, A11, A12, and a request the material is not of (LIVE_CONFIG)
             "LIVE_IDENTITY_CHANGED": [{"source_text": SOURCE + "# changed\n"}, {"runtime": runtime[:-1] + "c"}],
             "LIVE_SOURCE_MISSING": [{"source_text": "class Other: pass\n", "source": {
-                "source_sha256": hashlib.sha256(b"class Other: pass\n").hexdigest(), "entry_class": "Example"}}],
+                "source_sha256": hashlib.sha256(b"class Other: pass\n").hexdigest(), "entry_class": "Example"}},
+                                    {"source_text": "\ud800"}],
             "LIVE_CANDIDATE_FALSIFIED": [{"history": {"state": "falsified", "line": "line", "judged_on": "d"}}],
             "LIVE_HISTORY_UNDECIDED": [{"history": {"state": "undecided", "line": None, "judged_on": None}}],
             "LIVE_UNIVERSE": [{"universe": {"membership": {"ETHUSDT": [[1, 2]]}}}],
-            "LIVE_MARKET_TERMS": [{"market": {"market_day": old, "terms": {"BTCUSDT": {}}}}],
+            "LIVE_MARKET_TERMS": [{"market": {"market_day": day, "terms": {"BTCUSDT": {}}}}
+                                  for day in (old, "2026-99-99", (datetime.now(UTC) + timedelta(days=1)).date().isoformat())],
             "LIVE_CONFIG": [{"leverage": "5"}, {"candidate": {"strategy_id": "example", "revision": 2}},
                             {"evidence": [{"trial_id": 7}]}, {"extra": True}],
         }
@@ -139,6 +141,15 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(self.execute("prepare", None, body)[1]["error"]["code"], "LIVE_CONFIG")  # A8
         self.assertEqual(state.listed(self.root), [])
         self.assertEqual(list((self.root / "staging").glob("*")), [])
+
+    def test_evidence_on_other_replay_code_backs_nothing_as_on_a_full_control(self):
+        other = self.config.runtime[:-1] + "e"
+        self.code.side_effect = lambda ref, _describe: CODE if ref == self.config.runtime else {**CODE, "audit_source_sha256": "9" * 64}
+        rows = [{"trial_id": 7, "starting_balance_usdt": "1000", "image_ref": self.config.runtime},
+                {"trial_id": 8, "starting_balance_usdt": "1000", "image_ref": other}]
+        self.assertEqual(self.prepare(dossier=material(self.config.runtime, evidence=rows))[0], 200)
+        manifest = json.loads((state.directory(self.root, "exec") / "inputs" / "manifest.json").read_bytes())
+        self.assertEqual(manifest["evidence"], rows[:1])
 
     def test_a_first_start_names_the_passphrase_and_the_reconciled_paper_run(self):
         self.prepare()
@@ -206,7 +217,11 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(sorted(codes), ["LIVE_PASSPHRASE_LOCKED"] * 3 + ["LIVE_PASSPHRASE_WRONG"] * passphrase.ATTEMPTS)
         self.assertEqual(self.start()[1]["error"]["code"], "LIVE_PASSPHRASE_LOCKED")
         # Kept in the custody root: a control started again counts them (P4); they leave the window after it.
-        later = max(row["observed_ns"] for row in state.events(self.root / passphrase.FAILURES)) + passphrase.WINDOW_NS
+        last = max(row["observed_ns"] for row in state.events(self.root / passphrase.FAILURES))
+        with state.serialized(self.root) as root, self.assertRaises(Exception) as paused:
+            passphrase.require_locked(root, "exec", SECRET, now_ns=last + passphrase.WINDOW_NS - 1)
+        self.assertEqual(paused.exception.code, "LIVE_PASSPHRASE_LOCKED")  # the whole pause after the last failure
+        later = last + passphrase.WINDOW_NS
         with state.serialized(self.root) as root:
             passphrase.require_locked(root, "exec", SECRET, now_ns=later)
         self.assertEqual(self.launched(), [])
@@ -279,7 +294,7 @@ class SameMaterialTests(unittest.TestCase):
             stack.enter_context(patch.object(runs.image, "require_main_build"))
             stack.enter_context(patch.object(dossier, "candidate", return_value=origin))
             stack.enter_context(patch.object(dossier.admission, "unfalsified", return_value=found["history"]))
-            stack.enter_context(patch.object(runs, "_evidence", return_value=found["evidence"]))
+            stack.enter_context(patch.object(dossier, "evidence", return_value=found["evidence"]))
             stack.enter_context(patch.object(dossier, "market_terms", return_value=found["market"]))
             settings = {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": None, "memory": "2g",
                         "leverage": "3", "credential_ref": "c" * 32, "request_id": "prepare-same-one"}

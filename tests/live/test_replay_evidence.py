@@ -14,7 +14,7 @@ from unittest.mock import patch
 from engine.live_errors import LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE, require_evidence
 from ledger import db
-from live import control, runs, state
+from live import control, dossier, runs, state
 from tests.ledger.dolt import BINARY, RUNTIME, SKIP
 from tests.live.authority_fixture import install, launch, prepare
 from tests.live.test_runs import IDENTITY, LiveFixture
@@ -61,11 +61,11 @@ class ReplayEvidenceTests(LiveFixture):
                            **options)
 
     def read_ahead(self, leverage: str = "3") -> list[dict]:
-        """runs.replay_evidence, which the page shows before preparing, on the same images as prepare."""
+        """dossier.replay_evidence, which the page shows before preparing, on the same images as prepare."""
         with patch.object(runs.image, "resolve",
                           side_effect=lambda ref, **_: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=lambda identity, _: CODE):
-            return runs.replay_evidence(self.world.profile, db.head_commit(self.world.conn),
+            return dossier.replay_evidence(self.world.profile, db.head_commit(self.world.conn),
                                         hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"], IDENTITY["image_ref"],
                                         leverage)
 
@@ -166,7 +166,7 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
 
     def found(self, symbols=("AAAUSDT",)) -> list[int]:
         with patch.object(runs.admission, "replay_code", return_value=CODE):
-            rows = runs._evidence(self.world.profile, db.head_commit(self.world.conn),
+            rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn),
                                   hashlib.sha256(self.source).hexdigest(), list(symbols), CODE, [], "3")
         return [row["trial_id"] for row in rows]
 
@@ -215,7 +215,7 @@ class WalletReplayEvidenceTests(unittest.TestCase):
     def evidence(self, trial_id: int, leverage: str = "3") -> list[dict]:
         rescaled = ([{"trial_id": trial_id, "starting_balance_usdt": "250"}], "live@sha256:" + "e" * 64)
         with patch.object(runs.admission, "replay_code", return_value={**CODE, "audit_source_sha256": "4" * 64}):
-            rows = runs._evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, self.symbols, CODE,
+            rows = dossier.evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, self.symbols, CODE,
                                   [], leverage, rescaled)
         return [row for row in rows if row["starting_balance_usdt"] == "250"]
 
@@ -299,12 +299,12 @@ class EvidenceReadAheadTests(unittest.TestCase):
 
     def test_only_asked_keys_are_read_checking_then_the_answer_and_only_an_unknown_one_again(self):
         evidence = control.Evidence()
-        with patch.object(control, "_profile"), patch.object(runs, "replay_evidence") as read:
+        with patch.object(control, "_profile"), patch.object(dossier, "replay_evidence") as read:
             evidence.check(self.config)
         read.assert_not_called()  # nothing asked, nothing read
         self.assertEqual(evidence.view(self.KEY), {"state": "checking", "replays": [], "tolerance": str(EVIDENCE_TOLERANCE)})
         with patch.object(control, "_profile"), \
-                patch.object(runs, "replay_evidence", side_effect=RuntimeError("image unreadable")) as read:
+                patch.object(dossier, "replay_evidence", side_effect=RuntimeError("image unreadable")) as read:
             evidence.check(self.config)
             evidence.check(self.config)  # an unknown answer waits before it is read again
         self.assertEqual(read.call_args_list, [unittest.mock.call(unittest.mock.ANY, "a" * 32, "b" * 64, ["BTCUSDT"],
@@ -313,7 +313,7 @@ class EvidenceReadAheadTests(unittest.TestCase):
         self.assertEqual(evidence.view(self.OTHER)["state"], "checking", "other contracts are another key")
         found = [{"trial_id": 7, "starting_balance_usdt": "1000", "image_ref": "ignored"}]
         with patch.object(control, "_profile"), patch.object(control.Evidence, "RETRY_NS", 0), \
-                patch.object(runs, "replay_evidence", return_value=found) as read:
+                patch.object(dossier, "replay_evidence", return_value=found) as read:
             evidence.check(self.config)
             evidence.check(self.config)  # found stays: the research commit and image are fixed
         # #5000: the never-answered key goes before the unknown one due again
@@ -328,7 +328,7 @@ class EvidenceReadAheadTests(unittest.TestCase):
         with patch.object(control, "_profile"), patch.object(control.Evidence, "RETRY_NS", 0), \
                 patch.object(control.reconcile.threading, "Thread",
                              side_effect=lambda target, args, daemon: unittest.mock.Mock(start=lambda: target(*args))), \
-                patch.object(runs, "replay_evidence", side_effect=[RuntimeError("image unreadable"), found]):
+                patch.object(dossier, "replay_evidence", side_effect=[RuntimeError("image unreadable"), found]):
             evidence.request(self.config, self.KEY)
             self.assertEqual(evidence.request(self.config, self.KEY)["state"], "unknown")
             evidence.request(self.config, self.KEY)
@@ -339,7 +339,7 @@ class EvidenceReadAheadTests(unittest.TestCase):
         keys = [("a" * 32, "b" * 64, (f"K{index}USDT",), "3") for index in range(control.Evidence.LIMIT + 1)]
         for key in keys:
             evidence.view(key)
-        with patch.object(control, "_profile"), patch.object(runs, "replay_evidence", return_value=[]) as read:
+        with patch.object(control, "_profile"), patch.object(dossier, "replay_evidence", return_value=[]) as read:
             evidence.check(self.config)
         self.assertEqual(read.call_count, control.Evidence.LIMIT)
         self.assertNotIn(keys[0][2], [tuple(call.args[3]) for call in read.call_args_list])

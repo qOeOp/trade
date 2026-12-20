@@ -72,3 +72,9 @@ def market(market_root: Path) -> dict:
     """The market profile of the directory Live mounts, named as the replay's inputs need it (registration.seams.Market):
     the closing history test, the daily comparison and the replay at a wallet read it."""
     return {"name": "live", "holds": "market", "root": str(market_root)}
+
+
+def describe(symbols: list[str]) -> list[str]:
+    """The runner arguments of the execution image's --describe probe, which reports its replay code."""
+    return ["--market-root", "/unused", "--market-day", "live", "--symbols", *symbols,
+            "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z"]

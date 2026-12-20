@@ -330,6 +330,9 @@ class LiveHostBoundaryTests(unittest.TestCase):
             mounts = self.live.common(WEB + C)
         self.assertIn(f"type=bind,src={passphrase},dst={PASSPHRASE_MOUNT},readonly", mounts)
         self.assertFalse(any(PASSPHRASE_MOUNT in item for item in self.live.common(WEB + B)))
+        # Neither ledger readers nor the market: what it never reads, it cannot read.
+        self.assertFalse(any("ledger-readers" in item or str(self.market) in item for item in mounts))
+        self.assertTrue(any(str(self.market) in item for item in self.live.common(WEB + B)))
 
     def test_a_snapshot_names_only_its_own_states_root_and_reader_in_the_current_format(self):
         for changes in ({"root": str(self.base / "custody")},

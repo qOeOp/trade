@@ -189,14 +189,15 @@ class LiveHost:
                 "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
                 "--group-add", str(DOCKER_SOCKET.stat().st_gid),
                 "--mount", f"type=bind,src={root},dst={root}" + (",readonly" if helper else ""),
-                "--mount", f"type=bind,src={self.state},dst={self.state},readonly",
-                "--mount", f"type=volume,src={READERS},dst=/run/trade/ledger-readers,readonly"]
-        market = absolute(value["market_root"])
-        if market.is_symlink() or not market.is_dir():
-            raise RuntimeError("Live's market directory must be a directory")
-        # Read-only: preparation reads the contract terms Live compares with exchangeInfo (TERMS_CHANGED).
-        args += ["--mount", f"type=bind,src={market},dst={market},readonly"]
-        if value["format"] == EXECUTION:
+                "--mount", f"type=bind,src={self.state},dst={self.state},readonly"]
+        if value["format"] == CONTROL:  # an execution-only control is given neither ledger readers nor market
+            market = absolute(value["market_root"])
+            if market.is_symlink() or not market.is_dir():
+                raise RuntimeError("Live's market directory must be a directory")
+            # Read-only: preparation reads the contract terms Live compares with exchangeInfo (TERMS_CHANGED).
+            args += ["--mount", f"type=volume,src={READERS},dst=/run/trade/ledger-readers,readonly",
+                     "--mount", f"type=bind,src={market},dst={market},readonly"]
+        else:
             if PASSPHRASE_DIR.is_symlink() or not PASSPHRASE_DIR.is_dir():
                 raise RuntimeError(f"an execution-only Live control needs {PASSPHRASE_DIR}: run install-exec.sh")
             args += ["--mount", f"type=bind,src={PASSPHRASE_DIR},dst={PASSPHRASE_MOUNT},readonly"]

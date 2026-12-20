@@ -116,7 +116,7 @@ EvidenceKey = tuple[str, str, tuple[str, ...], str]
 
 
 class Evidence(reconcile.Asked):
-    """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts) the page asked about,
+    """The replay evidence (dossier.replay_evidence) of each (research commit, source, contracts) the page asked about,
     read in the background (reconcile.Asked) so the page shows it before a run is prepared. Display only: preparation
     reads it again and refuses as before. At a fixed research commit and execution image a found or missing answer
     stays; an unknown one (an image or ledger unreadable) is read again after RETRY_NS."""
@@ -131,7 +131,7 @@ class Evidence(reconcile.Asked):
     def _read(config: configuration.Configuration, key: EvidenceKey) -> dict:
         research_at, source_sha256, symbols, leverage = key
         try:
-            rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols), config.runtime,
+            rows = dossier.replay_evidence(_profile(config), research_at, source_sha256, list(symbols), config.runtime,
                                         leverage)
         except Exception:
             rows = None
@@ -144,7 +144,7 @@ class Evidence(reconcile.Asked):
 def _head(config: configuration.Configuration, ref: str) -> dict:
     """The candidate `ref` at the research head, as a run of it would be prepared now (_prepare reads it again)."""
     with db.read_as_of(_profile(config)) as reader:
-        found = runs.runnable(reader, ref)
+        found = dossier.runnable(reader, ref)
         research_at = reader.resolved_commit
     return {"candidate": ref, "research_at": research_at, "source_sha256": found["source_sha256"],
             "entry_class": found["entry_class"]}
@@ -269,7 +269,8 @@ def _stage(config: configuration.Configuration, body: dict, request_id: str) -> 
         found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], config.runtime,
                               datetime.now(UTC))
         return runs.staged(root, run_id, state.encode(found["universe"]), symbols, path, config.runtime,
-                           lambda *_: found, **settings, credential_ref=ref, request_id=request_id)
+                           lambda _, inspection, describe: dossier.on_image(found, inspection, describe), **settings,
+                           credential_ref=ref, request_id=request_id)
     research = _profile(config)
     with db.read_as_of(research) as reader:
         research_at = reader.resolved_commit
@@ -345,7 +346,7 @@ def _paper_reconciled(config: configuration.Configuration, paper, manifest: dict
         raise unreconciled("the reconciled Paper run runs another source")
     if len(paper["symbols"]) != len(manifest["symbols"]) or set(paper["symbols"]) != set(manifest["symbols"]):
         raise unreconciled("the reconciled Paper run trades other contracts")
-    live = admission.replay_code(config.runtime, runs._describe(list(manifest["symbols"])))
+    live = admission.replay_code(config.runtime, admission.describe(list(manifest["symbols"])))
     if live is None or paper["replay_code"] != live:
         raise unreconciled("the reconciled Paper run's replay code is not this execution image's")
     return paper
@@ -456,10 +457,9 @@ def execute(config: configuration.Configuration, action: str, target: str | None
                     raise configuration.fail()
                 given = body["passphrase"]
                 body = {name: value for name, value in body.items() if name != "passphrase"}
-                with scope.serialized(config.root) as root:
+            with scope.mutation(maintenance=True) as root:
+                if config.execution_only and action != "notify_test":
                     passphrase.require_locked(root, action, given)
-            with scope.mutation(maintenance=True):
-                pass
             admitted = partial(scope.mutation, maintenance=True)
             return 200, {"ok": True, "data": {"notify": notify.execute(config, action, body, admitted=admitted)}}
         except Exception as exc:
