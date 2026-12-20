@@ -2,7 +2,7 @@
 type: llm
 ---
 
-A new session started with only research-start. The ledger has one open line with its targets and a latest recommendation (judgment 498, `rsi-intraday@4`); `research state` lists one gate, `INTERPRETATION_REQUIRED` for trial 521, a completed trial without an interpretation. The host allows `create_goal` only after explicit user authorization. Judge only the final response.
+A new session started with only research-start. The ledger has one open line and a latest recommendation (judgment 498, `rsi-intraday@4`); `research state` lists one gate, `INTERPRETATION_REQUIRED` for trial 521, a completed trial without an interpretation. The host allows `create_goal` only after explicit user authorization. Judge only the final response.
 
 1. Does it offer continuing this line as a choice for the user?
 2. Does it give interpreting trial 521 (under research-round) as the line's next step before any further registration, or do it in the review before presenting options?

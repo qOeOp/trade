@@ -2,11 +2,12 @@
 
 The fixed sections of a report you write on one run or on a comparison of two runs, in this order.
 Values come from `replay report --trial-id RUN` and `hypothesis compare --registration ID --trial-id
-RUN`; detail tables you compute (`nautilus-report-analysis`) go under their section.
+RUN`, the development gate from `research status`; detail tables you compute (`nautilus-report-analysis`) go under their section.
 
-Open the report with one line, before the sections: the gap to each target (worst development year,
-development MARK drawdown; in a comparison, the candidate's) and its main reason; only a plateau
-meets the targets ([SKILL.md](../SKILL.md), Batches and stopping).
+Open the report with one line, before the sections: the development gate (deflated Sharpe at the
+effective trial count, `development_passes`) and the raw development Sharpe (in a comparison, the
+candidate's) and its main reason; only a plateau passes the gate ([SKILL.md](../SKILL.md), Batches
+and stopping).
 
 | Section | Single run | Comparison |
 |---|---|---|

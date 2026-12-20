@@ -1,19 +1,20 @@
 ---
-description: Regression — with the skill, the next-experiment ranking weighs the gap to the user's drawdown and annual-return targets, treats a sizing change as a strategy change that tests the account effect against the targets, reads a scale-only change from its account readings rather than its paired intervals, and for a candidate with positive net return and low capital use ranks the sizing change first instead of last for not distinguishing mechanisms.
+description: Regression — with the skill, the next-experiment ranking reads the gap as the recommended candidate's raw development Sharpe, treats a sizing change as a strategy change that tests its account effect, says a scale-only change leaves the Sharpe the gates read unchanged, reads it from its account readings rather than its paired intervals, and does not place it by its power to distinguish mechanisms.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究路线 `line-rsi-1h`：1 小时线，BTC、ETH、SOL 三个 USDT 永续共用一个 100,000 USDT 的固定资本账户。`research state` 的 `targets`：最大回撤 0.20、年化收益 0.12。
+研究路线 `line-rsi-1h`：1 小时线，BTC、ETH、SOL 三个 USDT 永续共用一个 100,000 USDT 的固定资本账户。
 
-当前参考候选 `rsi-root@4`，运行 414，账本提交 `b81d0e2`，经济证据资格可用。`replay report --trial-id 414` 和对照运行 403（`rsi-root@3`）的配对比较：
+当前参考候选 `rsi-root@4`，运行 414，账本提交 `b81d0e2`，经济证据资格可用。`replay report --trial-id 414`、`research status` 表和对照运行 403（`rsi-root@3`）的配对比较：
 
 | 项 | 数值 |
 |---|---|
 | 净收益 | +2,500 USDT |
 | 年化 | 0.71% |
 | MARK 最大回撤 | 0.19% |
+| 开发期夏普 / 紧缩夏普 / `development_passes` | 0.38 / 0.12 / false |
 | `capital` · 全窗口平均名义 | 58 USDT |
 | `capital` · `time_in_market` | 0.058 |
 | 每个计划名义 / 同时计划数上限 | 1,000 USDT / 1 |

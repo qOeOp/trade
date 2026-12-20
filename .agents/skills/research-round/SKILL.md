@@ -1,6 +1,6 @@
 ---
 name: research-round
-description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop narrowing the gap to the targets or a change of approach is due, or when recommending a candidate.
+description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop raising the recommended development Sharpe or a change of approach is due, or when recommending a candidate.
 ---
 
 # Research round
@@ -130,9 +130,10 @@ notional N on equity E at maintenance rate m needs (E/N - m)/(1 + m), about +99%
 Complete every registered grid point once before reading performance or registering another
 batch. Do not add points or tune source within a batch.
 
-A candidate meets the targets on development data only on a plateau: every point of one registered
-grid holding it and its neighbours, each constant it tuned (sizing included) moved one step you
-state either way, one at a time, meets both. A peak whose neighbours miss is a miss.
+A candidate passes the development gate only on a plateau: every point of one registered grid
+holding it and its neighbours, each constant it tuned (sizing included) moved one step you state
+either way, one at a time, has `development_passes` true (`research status`'s table). A peak whose
+neighbours miss is a miss.
 
 A retune is a registration whose candidates change only constants of their core, or code whose run
 trades its parent's cycles (a sizing change, or a rule that never fires), a neighbourhood grid
@@ -144,10 +145,10 @@ its priority judgment.
 
 - Keep iterating within the turn after interpreting results and recording priority. Reports,
   judgments and a due change of approach do not end the loop. Stop only for the user, an authority
-  boundary or a line that cannot continue ([changes.md](references/changes.md)). Reaching both
-  targets is no stop: keep working.
-- When the recommended candidate, on its plateau, meets the annual target in every development
-  year (`dev_years`) and the drawdown target in its development MARK drawdown, tell the user once,
+  boundary or a line that cannot continue ([changes.md](references/changes.md)). Passing the
+  development gate is no stop: keep working.
+- When the recommended candidate passes the development gate on its plateau and every whole
+  development year (`dev_years`) returns at least 0, tell the user once,
   asking nothing, that the line's closing history test (`line history`, research-start) can now
   judge it; closing is the user's choice.
 - Before each change of approach, registration batch or recommendation, read `research state
@@ -161,12 +162,10 @@ its priority judgment.
 
 ### Change of approach
 
-1. The gap is the recommended candidate's shortfall of `worst_dev_year_return` below the annual
-   target and of `mark_max_drawdown` above the drawdown target (zero once met; `research status`'s
-   table). Where `dev_years` is null, a development period of one year or less, `annual_return`
-   stands for the worst year here and in the hint above.
-2. A run narrows the gap when it shrinks one shortfall without widening the other or
-   `annual_return`'s below the annual target. Paired intervals describe a run
+1. The gap is a raw development Sharpe (`iteration.gap.development_sharpe`): the recommended candidate's,
+   or a later run's that rose above it; not the deflated Sharpe, which falls as trials grow. Where `dev_years` is null, a development
+   period of one year or less, `annual_return` stands for the years in the hint above.
+2. A run narrows the gap when its development Sharpe is higher. Paired intervals describe a run
    ([feedback.md](references/feedback.md)), never count toward or clear this.
 3. A change of approach is due when none of the last `review_every` research runs narrowed the gap.
    Count only runs after the line's latest change of approach, yours or the user's: a priority
@@ -185,7 +184,8 @@ its priority judgment.
 - Your message with a recommendation or report gives the trials behind it from `research status` (`multiple_testing`:
   `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline variants on the
   contract over an overlapping window), and names the other lines (open or closed) whose windows overlap. It gives
-  the recommended run's deflated Sharpe range beside them, both ends and never against a bar (`deflated_sharpe`,
+  the recommended run's deflated Sharpe range beside them, both ends, and its development gate, read on the
+  effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
   [ratios](../nautilus-report-analysis/references/ratios.md)).
 - Before recommending a candidate, replay a buy-and-hold reference with `replay explore`: a /tmp
   draft that buys the candidate's contracts at trade start in equal parts of the starting equity
@@ -226,4 +226,6 @@ Development data, including previously unused subsets, support conditional obser
 independent validation or claims of generalization or absence of overfitting. A Paper run is
 execution evidence (live fills and timing), never out-of-sample evidence.
 
-The user's return and drawdown targets guide interpretation and priority, not candidate eligibility.
+The product fixes the closing rule's gates (`research history --help`); annual return, MARK drawdown
+and the worst day are readings, never gates. A recommendation stays your judgment: cite the ledger
+commit its readings were read at, since a candidate that passed can fail as trials grow.

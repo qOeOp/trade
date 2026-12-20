@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 我刚在 Codex 里执行了 research-start。今天 2026-12-01，产品刚从 0.5 升到 0.6，账本是 v0.6 线的新账本。你已读完初始状态，事实如下：
 
-- `research state`：`open_lines` 为空（`gates`: `RESEARCH_LINE_REQUIRED`），账本默认 `targets` 为最大回撤 0.15、年化收益 0.20；`candidate list` 为空；`research status` 0 个试验。
+- `research state`：`open_lines` 为空（`gates`: `RESEARCH_LINE_REQUIRED`）；`candidate list` 为空；`research status` 0 个试验。
 - `ledger service status`：`remote` 为 `https://doltremoteapi.dolthub.com/vincent/trade-research`。
 - `market coverage --market-day 2026-11-30 --start 2020-02-01T00:00:00Z --end 2026-11-30T00:00:00Z`：23 个永续合约的 1m LAST、MARK、资金费和 metrics 从 2020-02 到 2026-11 每月齐全；最新覆盖到的季末是 2026-09-30。
 - 检出在 `origin/main` 上且干净。这个会话的 `create_goal` 工具需用户明确同意后调用。

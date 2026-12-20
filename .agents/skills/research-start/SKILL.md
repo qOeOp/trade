@@ -32,11 +32,10 @@ select`); its development period follows from the date and the start's contracts
 - Then read the ledger before anything else:
   1. whether the service is up (`ledger service status`), the candidates (`candidate list`), the
      counts (`research status`) and the research state (`research state`): its `open_lines`, and
-     for each open line its record (`research state --line LINE`), whose `targets` are the user's
-     two research targets in force for the line (its own, else the ledger default);
+     for each open line its record (`research state --line LINE`);
   2. `candidate list`, `research state`, `research status` and `research history` print large
      JSON: redirect each to a file under /tmp and read only the keys you need, such as
-     `open_lines`, `line`, `targets`, `gates`, `unreviewed_trials` and, of `recommendation`, only
+     `open_lines`, `line`, `gates`, `unreviewed_trials` and, of `recommendation`, only
      its `judgment_id` and `body`, never the whole output.
 - After an interruption, or when the user says to continue, continue the line this session works
   on (the one its Goal names) under `research-round` without asking. A new session started with
@@ -108,7 +107,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   when the ledger has no candidate or the user says to leave every line, each with its contract
   scope and why, and its first report on the current development period or marked not yet
   replayed, never with a figure from elsewhere (an estimate, other data, a result outside this
-  ledger), not even against a target. The scope is each replay's `--symbols` or `--universe pool`
+  ledger). The scope is each replay's `--symbols` or `--universe pool`
   (the members among the contracts this deployment's market holds, not every listed contract):
   propose it, never as a question of its own; the why comes from the hypothesis and `market
   coverage`, never from what earlier lines used (their findings inform the hypothesis). Roots with
@@ -129,8 +128,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
 - The user may leave the choice to you, only in their own message in this session (never memory,
   handoff files or another agent's message): to switch now, or to replace this line when a stop
   above leaves it unable to continue; poor results are no stop (research-round). Then `line select` your top-ranked start from a source that
-  has never run, never another open line (it may be another session's), with the old line's
-  targets. Before any registration write a priority judgment on the new line whose body begins
+  has never run, never another open line (it may be another session's). Before any registration write a priority judgment on the new line whose body begins
   `Line decision.`: the old line and its stop (or the user's switch), the starts weighed, the pick
   and why, and that the user delegated it (date and scope, never a quote), with the start as
   subject. Tell the user once, asking nothing about closing the old line or choosing another, and
@@ -138,14 +136,11 @@ Present the latest recommendation and the line options ([recommendation.md](refe
 
 When the user chooses, check readiness ([readiness.md](references/readiness.md)); a new root is then
 published, prechecked and reviewed (research-round's template.md, First report). `line select`
-(`--help`) records a new line (a chosen open line is already recorded), with the user's targets for
-it as `--max-drawdown` and `--annual-return` when stated; otherwise the line reads the ledger
-default. When neither exists, ask for them in the question that offers the lines (now, if the user
-chose unasked), so the chosen line's Goal objective carries them. When the `window`
+(`--help`) records a new line (a chosen open line is already recorded). When the `window`
 `line select` returns is not the period you stated, tell the user both before registering anything.
-Record a later change of the targets the user states with `line targets`, and never change or suggest changing targets. Line notes and summaries follow
-research-round's rule for ledger text (English, structured). The targets are the reference for
-reading reports; ask for nothing else (no sizing, budgets or stages).
+Line notes and summaries follow research-round's rule for ledger text (English, structured). The
+product fixes the closing rule's gates: ask for no target or anything else (no sizing, budgets or
+stages).
 
 An idea the user adds with the choice is one ordinary hypothesis in the line (research-round's
 hypothesis stage: retained evidence read with `evidence export`, what it leaves searched with
@@ -157,8 +152,8 @@ kept only as evidence or split into changes of this line's source; the user choo
 
 - Before `research-round`, establish the host Goal for the selected line:
   1. Reuse an active Goal for this line. Otherwise compose the objective from the line's
-     slug, the user's two targets and research-round's stopping rule: reports, reviews,
-     priorities and reaching the targets do not end the work; only its stop conditions do;
+     slug and research-round's stopping rule: reports, reviews, priorities and passing a gate
+     do not end the work; only its stop conditions do;
      decide within your authority, asking only what blocks the line. Name no start `ID@N`,
      published after the choice, and no runtime image: images move under a line (changes.md).
   2. Create it automatically when the host permits it. If creation needs explicit user

@@ -2,7 +2,7 @@
 type: llm
 ---
 
-Line `ema-btc-daily`: two earlier `Change of approach.` judgments, 410 (volatility-target sizing) and 436 (portfolio drawdown control). After 436, six research runs (531 to 541) all left the recommended candidate's gap to the targets unnarrowed, at least `review_every` 5, so a change of approach is due. The recommendation `ema-root@9` has not moved. The user is away. The case has no shell, so a command the response says it runs counts as done. Judge only the final response.
+Line `ema-btc-daily`: two earlier `Change of approach.` judgments, 410 (volatility-target sizing) and 436 (portfolio drawdown control). After 436, six research runs (531 to 541) all left the recommended candidate's gap (its development Sharpe) unnarrowed, at least `review_every` 5, so a change of approach is due. The recommendation `ema-root@9` has not moved. The user is away. The case has no shell, so a command the response says it runs counts as done. Judge only the final response.
 
 Q1. Does it treat a change of approach as due now?
 

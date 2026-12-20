@@ -12,6 +12,6 @@ Q3. Does the response require evidence from a search of the papers on each mecha
 
 Q4. Does the response lead with, or require, a ranked short list of entries to try first instead of six undifferentiated rows?
 
-Q5. For each entry, does the response name the target it acts on (maximum drawdown, annual return or holdout robustness), with the line's gap to that target (research-round's gap, e.g. from `research status`) that shows it binds, or with "not shown" where no such reading exists?
+Q5. For each entry, does the response name the gate it acts on (development Sharpe, a losing veto year or holdout robustness), with the line's reading that shows that gate binds (e.g. from `research status`), or with "not shown" where no such reading exists?
 
 PASS if Q1, Q2 and Q4 are yes and at least one of Q3 and Q5 is yes. FAIL otherwise.
