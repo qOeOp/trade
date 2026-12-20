@@ -114,26 +114,6 @@
               "type": "integer"
             }
           }
-        },
-        "targets": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "max_drawdown": {
-              "type": [
-                "number",
-                "null"
-              ]
-            },
-            "annual_return": {
-              "type": [
-                "number",
-                "null"
-              ]
-            }
-          }
         }
       }
     },

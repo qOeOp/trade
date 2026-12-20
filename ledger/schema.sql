@@ -76,28 +76,6 @@ CREATE TABLE line_close (
   CHECK (LENGTH(summary) > 0)
 );
 
--- The user's two research targets for one line, or the ledger default (line_id NULL, scope 0). A change
--- supersedes the row in force for the same scope; each scope has one chain head and no row is superseded
--- twice, so the targets in force are the one end of its chain.
-CREATE TABLE line_target (
-  target_id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  line_id INT NULL,
-  scope_key INT AS (COALESCE(line_id, 0)) STORED NOT NULL,
-  root_scope INT AS (IF(supersedes IS NULL, COALESCE(line_id, 0), NULL)) STORED NULL,
-  max_drawdown DECIMAL(7,4) NOT NULL,
-  annual_return DECIMAL(7,4) NOT NULL,
-  supersedes BIGINT NULL UNIQUE,
-  op_id VARCHAR(160) NOT NULL UNIQUE,
-  created_at DATETIME(6) NOT NULL,
-  UNIQUE KEY line_target_root (root_scope),
-  UNIQUE KEY line_target_scope (target_id, scope_key),
-  FOREIGN KEY (line_id) REFERENCES research_line (line_id),
-  FOREIGN KEY (supersedes, scope_key) REFERENCES line_target (target_id, scope_key),
-  CHECK (supersedes IS NULL OR supersedes < target_id),
-  CHECK (max_drawdown > 0 AND max_drawdown < 1),
-  CHECK (annual_return > 0)
-);
-
 -- A comparison method committed by a research registration.
 CREATE TABLE comparison_design (
   design_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -407,7 +385,6 @@ CREATE TABLE judgment_subject (
 CREATE TRIGGER candidate_created BEFORE INSERT ON candidate FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER research_line_created BEFORE INSERT ON research_line FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER line_close_created BEFORE INSERT ON line_close FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
-CREATE TRIGGER line_target_created BEFORE INSERT ON line_target FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER evidence_bundle_created BEFORE INSERT ON evidence_bundle FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER research_registration_created BEFORE INSERT ON research_registration FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER trial_created BEFORE INSERT ON trial FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);

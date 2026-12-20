@@ -54,7 +54,7 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"),
         ("replay", "analyze"), ("replay", "source"))
-WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
+WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"),
           ("market", "lifecycle"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere

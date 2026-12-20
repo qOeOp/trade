@@ -1,4 +1,4 @@
-"""Research lines (`ledger.select_line`, `ledger.open_line`, `ledger.set_targets`, `ledger.read_line`,
+"""Research lines (`ledger.select_line`, `ledger.open_line`, `ledger.read_line`,
 `ledger.line_trials`, `ledger.close_line`).
 
 A research line is the user's choice of start candidate (a revision with a precheck that completed cleanly) and
@@ -20,7 +20,6 @@ from datetime import date, datetime, time, timedelta
 import re
 
 from ledger import db, execution, strategies
-from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -76,31 +75,6 @@ def open_line(conn: db.LedgerConnection, line: str | int | None = None) -> dict:
     if record["closed"]:
         raise refuse("LINE_ENDED", f"{record['name']} is closed", missing=(record["name"],))
     return record
-
-
-def set_targets(conn: db.LedgerConnection, line_id: int | None, max_drawdown, annual_return) -> dict:
-    """Record the user's targets for the open line `line_id`, or the ledger default when it is None.
-    The same targets as the ones in force write nothing. Called inside a write (as `line select` does),
-    it joins that transaction and sees its uncommitted line."""
-    drawdown, annual = line_targets.check(max_drawdown, annual_return)
-    if line_id is not None:
-        open_line(conn, line_id)
-    tip = line_targets.tip(conn, line_id)
-    source = "line" if line_id is not None else "default"
-    if tip is not None and (tip["max_drawdown"], tip["annual_return"]) == (drawdown, annual):
-        return {**line_targets.reading(tip, source), "line_id": line_id, "written": False, "commit": None}
-    payload = {"line_id": line_id, "max_drawdown": str(drawdown), "annual_return": str(annual),
-               "supersedes": tip["target_id"] if tip is not None else None}
-
-    def insert(c, op):
-        c.rows(f"INSERT INTO {line_targets.TABLE} (line_id, max_drawdown, annual_return, supersedes, op_id) "
-               "VALUES (%s, %s, %s, %s, %s)", (line_id, drawdown, annual, payload["supersedes"], op))
-        return c.one(f"SELECT target_id, line_id, max_drawdown, annual_return, created_at FROM {line_targets.TABLE} "
-                     "WHERE op_id = %s", (op,))
-
-    written = db.write(conn, "set_targets", payload, line_targets.TABLE, insert)
-    return {**line_targets.reading(written["record"], source), "line_id": line_id,
-            "written": not written["replayed"], "commit": written["commit"]}
 
 
 LISTED = ("line_id", "name", "start", "dev_start", "dev_end", "market_day", "created_at", "closed")
@@ -290,12 +264,9 @@ def check_replay_window(conn: db.LedgerConnection, line: str | None, trade_start
 
 
 def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *, slug: str, market: Callable[[str], dict],
-                precheck: Callable[[db.LedgerConnection, str], int | None],
-                targets: tuple[float, float] | None = None, today: date | None = None) -> dict:
+                precheck: Callable[[db.LedgerConnection, str], int | None], today: date | None = None) -> dict:
     """Append the user's chosen line named `slug`; the same choice as an open line under that name is a replay, as
     a closed one LINE_ENDED. Another choice under a name already taken is LINE_CONFLICT: the Agent names the direction more precisely.
-    `targets` (maximum drawdown, minimum annual return) are the user's for this line, written in the same commit;
-    without them the line reads the ledger default.
 
     `market(market_at)` returns {market_day, universe_rule, latest_complete_day, covered} (the market day, its
     universe rule and latest complete day, and `covered(conn, trial_id)`: run_covered on the market there); the
@@ -305,8 +276,6 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     ID or None (SOURCE_PRECHECK_REQUIRED). Its source review is the first registration's (require_precheck), not the
     line's (ceremony audit B4).
     """
-    if targets is not None:
-        line_targets.check(*targets)
     if not isinstance(slug, str) or len(slug) > SLUG_LIMIT or not SLUG.fullmatch(slug):
         raise refuse("LINE_SLUG_INVALID", f"invalid line slug {slug!r}",
                      expected=f"lowercase ASCII words joined by hyphens, at most {SLUG_LIMIT} characters")
@@ -349,14 +318,10 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
         c.rows("INSERT INTO research_line (name, start_source_sha256, market_day, universe_rule, dev_start, dev_end, "
                "op_id) VALUES (%s, %s, %s, %s, %s, %s, %s)", (*choice.values(), operation))
         (line_id,), = c.rows("SELECT LAST_INSERT_ID()")
-        if targets is not None:
-            set_targets(c, line_id, *targets)
         return {"line_id": line_id}
 
     def replay(c, row):
-        open_line(c, row["line_id"])  # LINE_ENDED for a closed line, not a replay that drops new targets (#4064)
-        if targets is not None:
-            set_targets(c, row["line_id"], *targets)
+        open_line(c, row["line_id"])  # LINE_ENDED for a closed line, not a replay (#4064)
         return {"line_id": row["line_id"]}
 
     written = db.write(conn, "select_line", choice, "research_line", insert, replay)
@@ -366,7 +331,7 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     opened = (facts["covered"](conn, opening) if opening is not None else None) or covered
     return {"line": line["name"], "line_id": line["line_id"], "market_day": line["market_day"],
             "universe_rule": line["universe_rule"], "op_id": written["op_id"], "created": not written["replayed"],
-            "targets": line_targets.targets_for(conn, line["line_id"]), "veto_years": veto_years(
+            "veto_years": veto_years(
                 date.fromisoformat(line["dev_start"]), date.fromisoformat(line["dev_end"]), opened)}
 
 

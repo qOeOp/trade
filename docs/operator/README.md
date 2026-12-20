@@ -1,6 +1,6 @@
 # Operator manual
 
-For the person who runs this product: you install it, choose the research lines and set the targets; an Agent
+For the person who runs this product: you install it and choose the research lines; an Agent
 does the research. Read [Start here](../../README.md#start-here) first: what you publish is public and permanent, and
 Binance must answer from your host. Also: [FAQ](faq.md) and [Troubleshooting](troubleshooting.md).
 
@@ -33,8 +33,7 @@ Then wait for the market: the status bar says **Market: caught up** when the imp
 ## Start research
 
 Open your Agent (Claude Code, Codex or Antigravity) at the repository root and say "start research". It checks the checkout and
-the ledger, offers the research lines that can start now and waits for your choice. Give it your two targets with the
-line: maximum drawdown (a fraction, `0.2` is 20%) and minimum annual return (`0.15` is 15%). It stops and asks before
+the ledger, offers the research lines that can start now and waits for your choice. It stops and asks before
 anything [`AGENTS.md`](../../AGENTS.md) reserves for you; everything else it decides.
 
 The IDE shows what it does: versions, runs and their reports. To check the ledger yourself, from the checkout:

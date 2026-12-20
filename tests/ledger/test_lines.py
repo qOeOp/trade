@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time
 import unittest
 
-from ledger import db, lines, strategies, targets, trials
+from ledger import db, lines, strategies, trials
 from shared.refusals import refuse
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, Service, binder, context, coverage, grid_point,
-                               market, pinned, prechecked, sha, source, window)
+                               market, prechecked, sha, source, window)
 from tests.helpers import refused
 
 
@@ -95,14 +95,8 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual([(item["name"], item["closed"]) for item in historical["lines"]], [(first["line"], False)])
         self.assertEqual(lines.list_lines(self.profile, empty["ledger_commit"])["lines"], [])
         self.assertEqual(db.head_commit(self.conn), head, "listing writes no commit")
-        third = self.select(market=market(market_day="2026-03-04"), slug="ema-targets", targets=(0.15, 0.2))
-        self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(DISTINCT to_commit) FROM dolt_diff_research_line "
-                                                        "l JOIN dolt_diff_line_target t USING (to_commit) WHERE "
-                                                        "l.to_line_id = %s", (third["line_id"],)), [(1,)],
-                         "a line and its targets land in one commit")
-        lines.close_line(self.profile, third["line"], b"targets read", lambda _: MARKET_DAYS)
         lines.close_line(self.profile, second["line"], b"all lines are now historical", lambda _: MARKET_DAYS)
-        self.assertEqual([item["closed"] for item in lines.list_lines(self.profile, every=True)["lines"]], [True, True, True])
+        self.assertEqual([item["closed"] for item in lines.list_lines(self.profile, every=True)["lines"]], [True, True])
         self.assertEqual(lines.list_lines(self.profile)["lines"], [])
 
     def test_the_development_period_is_the_twelve_quarters_before_the_two_year_holdout(self):
@@ -217,9 +211,6 @@ class ResearchLineTests(unittest.TestCase):
         for slug in ("", "EMA", "ema_trend", "ema--trend", "-ema", "ema-", "趋势", "a" * 49, None):
             with self.subTest(slug=slug):
                 self.assertEqual(self.code(slug=slug), "LINE_SLUG_INVALID")
-        for pair in ((0, 0.2), (1, 0.2), (0.1, 0)):
-            with self.subTest(targets=pair):
-                self.assertEqual(self.code(targets=pair), "TARGETS_INVALID")
         # the same quarter's period is the same choice; an older complete day gives an earlier period, another choice
         self.assertEqual(self.select(market=market(latest_complete_day=date(2026, 4, 14)))["line"], "ema-trend")
         self.assertEqual(self.code(market=market(latest_complete_day=date(2025, 12, 31))), "LINE_CONFLICT")
@@ -266,6 +257,7 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual(open_names(self.conn), ["ema-trend-wider"])
         self.assertEqual(lines.open_line(self.conn)["line_id"], second["line_id"])
         self.assertEqual(self.open_code("ema-trend"), "LINE_ENDED")
+        self.assertEqual(self.code(), "LINE_ENDED", "#4064: the same choice as a closed line is no silent replay")
         with db.read_as_of(self.profile, closed["ledger_commit"]) as pinned:
             self.assertEqual(open_names(pinned), ["ema-trend-wider"])
         with db.read_as_of(self.profile, before) as pinned:
@@ -295,54 +287,6 @@ class ResearchLineTests(unittest.TestCase):
         registration = grid_point(self.conn, line_id, source("start"), receipt)
         return trials.open_trial(self.conn, "research", sha(source("start")), RUNTIME, receipt, window(),
                                  context(source("start")), binder(line_id, registration))["trial_id"]
-
-    def test_a_line_reads_its_own_targets_else_the_default_and_the_latest_change(self):
-        """The user's research targets read back as recorded: a line's own, else the ledger default, the latest
-        change in force (a value set again after another is not lost), written with the line in one commit,
-        refused on an ended line."""
-        def chosen(slug: str, window_end: date, line_targets=None) -> int:
-            with pinned(date(2026, 1, 2), window_end):
-                return lines.select_line(self.conn, "head", "start@1", slug=slug, market=market(),
-                                         precheck=prechecked(source("start")), targets=line_targets)["line_id"]
-
-        def commits() -> int:
-            return self.service.sql(self.profile, "SELECT COUNT(*) FROM dolt_log")[0][0]
-
-        def code(*arguments) -> str:
-            return refused(lambda: lines.set_targets(self.conn, *arguments)).code
-
-        def in_force(line: int | None) -> tuple | None:
-            found = targets.targets_for(self.conn, line)
-            return None if found is None else (found["max_drawdown"], found["annual_return"], found["source"])
-
-        first = chosen("ema-trend", date(2026, 2, 1))
-        self.assertIsNone(in_force(first))
-        lines.set_targets(self.conn, None, 0.15, 0.2)
-        self.assertEqual(in_force(first), (0.15, 0.2, "default"))
-        before = commits()
-        second = chosen("ema-wider", date(2026, 3, 1), ("0.1", "0.3"))
-        self.assertEqual(commits(), before + 1, "the line and its targets are one commit")
-        self.assertEqual(in_force(second), (0.1, 0.3, "line"))
-        for drawdown in (0.2, 0.1):  # back to an earlier value is a new change, not a replay of the first
-            self.assertTrue(lines.set_targets(self.conn, second, drawdown, 0.3)["written"])
-        self.assertEqual(in_force(second), (0.1, 0.3, "line"))
-        self.assertFalse(lines.set_targets(self.conn, second, "0.10", "0.30")["written"])
-        self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM line_target WHERE line_id = %s",
-                                          (second,)), [(3,)])
-        self.assertEqual(in_force(None), (0.15, 0.2, "default"))
-        self.assertTrue(lines.set_targets(self.conn, first, 0.12, 0.2)["written"], "every open line takes targets")
-        self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM line_target t WHERE t.line_id = %s AND "
-                                                        "NOT EXISTS (SELECT 1 FROM line_target n WHERE n.supersedes = "
-                                                        "t.target_id)", (second,)), [(1,)], "one chain end per scope")
-        lines.close_line(self.profile, "ema-trend", b"ema trend summary", lambda _: MARKET_DAYS)
-        self.assertEqual(code(first, 0.15, 0.2), "LINE_ENDED")
-        self.assertEqual(refused(chosen, "ema-trend", date(2026, 2, 1), (0.15, 0.25)).code, "LINE_ENDED",
-                         "#4064: the same choice again was a silent replay that dropped the new targets")
-        self.assertEqual(code(first + second + 1, 0.15, 0.2), "LINE_UNKNOWN")
-        for drawdown, annual in ((0, 0.2), (1, 0.2), (0.15, 0), (0.15, -0.1), ("nan", 0.2), (0.15, "inf"), (None, 0.2),
-                                 (True, 0.2), (0.15, True)):
-            with self.subTest(drawdown=drawdown, annual=annual):
-                self.assertEqual(code(second, drawdown, annual), "TARGETS_INVALID")
 
     def first_commit(self, line_id: int) -> str:
         return self.service.sql(self.profile, "SELECT to_commit FROM dolt_diff_research_line WHERE to_line_id = %s "

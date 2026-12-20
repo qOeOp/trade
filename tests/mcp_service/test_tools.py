@@ -62,7 +62,6 @@ class RegistryTests(unittest.TestCase):
 
     def test_an_option_description_reads_as_help_prints_it(self) -> None:
         tools_ = registry()
-        self.assertIn("(0.15 for 15%)", tools_["line_select"].schema["properties"]["max_drawdown"]["description"])
         for tool in tools_.values():
             for name, value in tool.schema["properties"].items():
                 self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
@@ -201,7 +200,7 @@ class WorkspacePathTests(unittest.TestCase):
     def test_a_write_makes_its_temporary_paths_outside_the_workspace(self) -> None:
         script = "import json, os, tempfile; print(json.dumps({'tmp': os.environ.get('TMPDIR')}))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
-            answer, error = tools.call(registry()["line_targets"], {"max_drawdown": "1", "annual_return": "1"},
+            answer, error = tools.call(registry()["line_select"], {"start": "s@1", "slug": "s"},
                                        self.workspace)
             self.assertFalse(error)
             private = Path(answer["tmp"])

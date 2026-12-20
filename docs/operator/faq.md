@@ -20,9 +20,9 @@ Claude Code, Codex or Antigravity, opened at the repository root. The rules it f
 `.agents/skills/`; it asks before anything that file reserves for you.
 
 **What do I decide, and what does the Agent decide?**
-You choose the research line and its two targets, maximum drawdown and minimum annual return, approve each candidate
-from its report. The Agent chooses hypotheses, parameters, position size and
-risk per trade, and runs the replays. Win rate is reported but is not a target.
+You choose the research line and approve each candidate from its report; the product sets the closing rule's
+thresholds. The Agent chooses hypotheses, parameters, position size and
+risk per trade, and runs the replays. Return, drawdown and win rate are reported, not targets.
 
 **How much disk and memory does it need?**
 It depends on the market range. Three contracts' bars since 2024 are small; aggTrades and quotes of three contracts

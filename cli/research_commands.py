@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_HELP, _count,
-                        _json_file, _regular_file, command, one_of, option,
+                        _json_file, _regular_file, command, option,
                         research_profile)
 from ledger import admin, db, lines
 from shared import profiles
@@ -20,26 +20,6 @@ NOUNS = {"line": "research lines", "registration": "registrations", "hypothesis"
 
 
 # lines
-
-def _target_options(omitted: str | None):
-    return (option("--max-drawdown", required=omitted is None,
-                   help="the user's maximum drawdown as a fraction, 0 < it < 1 (0.15 for 15%%)"
-                        + (f"; {omitted}" if omitted else "")),
-            option("--annual-return", required=omitted is None,
-                   help="the user's minimum annual return as a fraction, 0 < it < 1000 (0.20 for 20%%)"
-                        + ("; given with --max-drawdown" if omitted else "")))
-
-
-def _targets(args) -> tuple[str, str] | None:
-    """(maximum drawdown, minimum annual return) as given, None when both are omitted."""
-    given = (args.max_drawdown, args.annual_return)
-    if given == (None, None):
-        return None
-    if None in given:
-        raise refuse("TARGETS_INVALID", "give both research targets or neither",
-                     expected="--max-drawdown and --annual-return together")
-    return given
-
 
 def _market_facts(market: dict):
     """The market facts ledger.select_line reads at a market reference, through the registration market seam."""
@@ -60,23 +40,16 @@ def line_list(args):
 
 
 def line_select(args):
-    """The user's research line (start candidate, pinned market day; the development period is the product's rule)
-    and, when given, the user's targets for it."""
+    """The user's research line (start candidate, pinned market day; the development period is the product's rule)."""
     profile, market = research_profile(args), profiles.market(args.market)
     with db.connect(profile, "writer") as conn:
         selected = lines.select_line(conn, args.market_day, args.start, slug=args.slug, market=_market_facts(market),
-                                     precheck=lines.clean_precheck, targets=_targets(args))
+                                     precheck=lines.clean_precheck)
         line = lines.read_line(conn, selected["line_id"])
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},
             "market_day": selected["market_day"], "universe_rule": selected["universe_rule"],
-            "created": selected["created"], "targets": selected["targets"], "veto_years": selected["veto_years"]}
-
-
-def line_targets(args):
-    with db.connect(research_profile(args), "writer") as conn:
-        line_id = None if args.default else lines.open_line(conn, args.line)["line_id"]
-        return lines.set_targets(conn, line_id, args.max_drawdown, args.annual_return)
+            "created": selected["created"], "veto_years": selected["veto_years"]}
 
 
 def line_history(args):
@@ -231,16 +204,16 @@ COMMANDS = [
                 help="add each line's recommendation as its research graph's summary reads it, without the graph"),
          AT),
     command(line_select, "line", "select", "record the user's research line", (
-        "one research_line row named <slug> and, when given, the line's targets in the same commit; the same "
+        "one research_line row named <slug>; the same "
         "choice under that name again writes no line (created false)",
         "line, line_id, start, window {start, end} (the development period: the calendar quarters before the "
         "holdout, the 8 quarters ending at Q, the last quarter end before today that the market covers; C - 12 of them "
         "but at least 4 and at most 12, C the complete quarters the start's precheck instruments are covered before Q), market_day, "
-        "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
+        "universe_rule, created, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
         "where the start's precheck data begins, after the last month that data misses; a part year without a passed run blocks a passing verdict)"), LEDGER, MARKET,
          option("--start", required=True, help="start candidate as ID@N; a revision with a precheck that completed cleanly, whose instruments "
                      "the market covers for at least 12 complete quarters before Q"),
-         MARKET_DAY, *_target_options("the line reads the ledger default when both are omitted"),
+         MARKET_DAY,
          option("--slug", required=True, help="the line's direction as lowercase words joined by hyphens; a name "
                                                "holding another choice is refused"),
          epilog="One record per choice: a later change of start or market day is a new line record, never an edit. "
@@ -251,17 +224,6 @@ COMMANDS = [
                 "share it; the holdout, the history before the period and the forward segment after Q are replayed "
                 "only when the line closes. The market at --market-day must give a market day, its universe rule "
                 "and a latest complete day; the same choice as a closed line is refused."),
-    command(line_targets, "line", "targets", "record the user's research targets for an open line or the default", (
-        "one line_target row superseding the one in force; values equal to it write nothing (written false)",
-        "max_drawdown, annual_return, source (line or default), target_id, created_at, line, written, commit"),
-         LEDGER,
-         one_of(option("--line", help="an open research line (default: the only open line; needed when several "
-                                    "are open)"),
-                option("--default", action="store_true", help="the ledger default for lines without their own")),
-         *_target_options(None),
-         epilog="The targets are the user's, recorded only as the user states them; they guide reading reports, never "
-                "candidate eligibility. A change supersedes the targets in force, and the same targets again write "
-                "nothing. A line without its own targets reads the ledger default."),
     command(line_history, "line", "history", "run the line's closing history test", (
         "after probing each run's runtime image, one history trial and its run per segment left (each year of four quarters counted back from the development "
         "period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the "

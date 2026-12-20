@@ -23,9 +23,9 @@ Stop and ask, naming what is refused now and what the change allows, before:
 - Creating or switching the active ledger or market (`--kind active`, the active profile). The owner
   starting the `release` workflow for a new line is the authority for its cutover
   (`docs/plans/data-generation-in-release-20261123.zh.md`).
-- Weakening an existing refusal or audit check, or changing the user's two research targets
-  (maximum drawdown, minimum annual return). Fixing defects and adding guards need none;
-  removing a false refusal of a case the check's own stated contract already allows is a defect fix.
+- Weakening an existing refusal or audit check, or changing the closing rule's thresholds. Fixing
+  defects and adding guards need none; removing a false refusal of a case the check's own stated
+  contract already allows is a defect fix.
 - Adding a stored field (see Code or Agent).
 - Docker Desktop, deployment services, host processes or host configuration.
 - Changing the project's fonts (PP Supply Mono and its fallbacks).

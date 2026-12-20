@@ -125,8 +125,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LINE_UNKNOWN": ("Name an existing line (`line list`), or omit --line to use the only open line; select a line "
                      "with `line select`.",),
     "LINE_ENDED": ("Work on an open line (`research state` lists open_lines) or select one (`line select`); one closing, not "
-                   "yet closed, ends with `line history` (it resumes), then `line close`. Line-less targets: `line targets --default`.",),
-    "TARGETS_INVALID": ("Pass both targets as the user stated them, as fractions (0.15 for 15%).",),
+                   "yet closed, ends with `line history` (it resumes), then `line close`.",),
     # Trials
     "BINDING_NOT_ALLOWED": ("Run explorations and prechecks without a registration.",),
     "BINDING_REQUIRED": ("Register first (`registration add`), then replay.",),

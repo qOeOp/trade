@@ -15,8 +15,7 @@ be split take the strictest applicable acceptance and go to the owner.
 
 | Class | Covers | Acceptance |
 |---|---|---|
-| S1 | The user's two research targets | Owner only, never an experiment |
-| S2 | Closing and acceptance rules: what is judged, veto/holdout/forward pass rules, readings required, how data splits into development, veto, holdout and forward segments and their lengths | [Rule A](experiment-acceptance.md) experiment |
+| S2 | Closing and acceptance rules: what is judged, veto/holdout/forward pass rules and their thresholds (development and holdout deflated Sharpe 0.5, every whole veto year's return at least 0), readings required, how data splits into development, veto, holdout and forward segments and their lengths | [Rule A](experiment-acceptance.md) experiment; a threshold change also needs the owner (AGENTS.md) |
 | S3 | Statistics and stop rules a decision reads: progress statistics, multiple-testing counts, the deflated Sharpe and how its undefined values are filled | [Rule A](experiment-acceptance.md) experiment |
 | S4 | Skill rules and budgets that steer choice (what to try, grids, trial caps, when to change approach or recommend); a new default reading or order the Agent sees that changes a choice and is not computed by the decision's own function | [Rule A](experiment-acceptance.md) experiment |
 | S5 | Removing or relaxing any S rule | [Rule A](experiment-acceptance.md) experiment |
