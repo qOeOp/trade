@@ -17,7 +17,10 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
   which moves them (deploy/setup.py); a running task is waited for. Forward only. A later line moves only once the
   user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
-  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing.
+  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
+  services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release
+  check say so (UPGRADE_REFUSED) instead of telling the Agent to wait; the next read of the list tries it again, so a
+  refusal that passes (BUSY, a Paper run) clears by itself.
 
 - the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
   are forwarded as they serve them, so this entry declares that extension too;
@@ -130,6 +133,7 @@ class Entry:
     start: Callable[..., None] = lambda *args: docker_api.start_setup(docker_api.SOCKET, *args)
     finished: Callable[[str], dict | None] = lambda action: docker_api.finished_setup(docker_api.SOCKET, action)
     confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
+    outcome: Callable[[], dict | None] = lambda: docker_api.upgrade_outcome(docker_api.SOCKET)
     port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
@@ -140,6 +144,7 @@ class Entry:
     _starting: tuple[threading.Thread, str] | None = field(default=None, init=False)  # an entry tool's start, its
     # action: the pull takes minutes
     _start_error: str | None = field(default=None, init=False)  # why that start failed, said at the next call
+    _unstarted: dict | None = field(default=None, init=False)  # the services' own upgrade this session failed to start
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
@@ -239,6 +244,29 @@ def _version_refusal(services: str) -> dict | None:
     return None
 
 
+async def _outcome(entry: Entry) -> dict:
+    """How the services' last own upgrade ended: the setup container's outcome while it runs (another session's
+    start), else this session's start that failed, else the container's; {} when nothing says."""
+    try:
+        ended = await anyio.to_thread.run_sync(entry.outcome, abandon_on_cancel=True) or {}
+    except Exception:  # noqa: BLE001 - Docker that cannot say says nothing
+        ended = {}
+    return ended if ended.get("state") == "running" or entry._unstarted is None else entry._unstarted
+
+
+def _unmoved(ended: dict, release: str) -> dict | None:
+    """UPGRADE_REFUSED when the services' last own upgrade, to `release`, was refused or failed; None otherwise."""
+    if ended.get("state") not in ("refused", "failed") or ended.get("version") != release:
+        return None
+    return refusal(
+        "UPGRADE_REFUSED", f"the services' move to release {release} {ended['state']} in the setup container "
+                           f"({ended.get('code')}: {ended.get('message')}); registration, replays and the history test "
+                           "refuse until they run the newest release of their line",
+        "Tell the user, with this refusal. Research reads and the other tools still run. The move is tried again "
+        "every ten minutes, so a refusal that passes (BUSY: a Paper run) clears by itself; one that repeats waits "
+        "for a later release of the line, or for the user.")
+
+
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
     """Whether the services run the newest release of their line (§7): None when they do."""
     try:
@@ -253,9 +281,10 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
         return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                        "Check the network, then call the tool again; research waits for the list.")
     if newest.version > parse(services):
-        return refusal("UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research "
-                                           "runs on the newest release of its line",
-                       "The services move to it once none of their tasks runs; call the tool again then.")
+        return _unmoved(await _outcome(entry), newest.text) or refusal(
+            "UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research runs on the "
+                                "newest release of its line",
+            "The services move to it once none of their tasks runs; call the tool again then.")
     return None
 
 
@@ -321,10 +350,16 @@ async def _status(entry: Entry) -> dict:
         with suppress(TimeoutError), anyio.fail_after(part):
             found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
 
+    async def outcome() -> None:  # the services' last own upgrade: none unless read in time
+        found["outcome"] = {}
+        with suppress(TimeoutError), anyio.fail_after(part):
+            found["outcome"] = await _outcome(entry)
+
     async with anyio.create_task_group() as group:
         group.start_soon(services)
         group.start_soon(releases)
         group.start_soon(port)
+        group.start_soon(outcome)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
     unknown = _version_refusal(answer["services"]) if answer["services"] is not None else None
@@ -339,17 +374,25 @@ async def _status(entry: Entry) -> dict:
                                  f"{answer['services']} speak to: research still runs, some tools may refuse",
                 "Ask the user to update the atelier plugin (`/plugin update atelier@atelier`), then start a new "
                 "session.")
+    refused = _unmoved(found["outcome"], answer["newest_in_line"]) if answer["services"] and unknown is None and \
+        answer["newest_in_line"] and parse(answer["newest_in_line"]) > parse(answer["services"]) else None
+    confirm = None
     if found["release_refusal"]:
         answer["release_refusal"] = found["release_refusal"]
     elif answer["newest_release"] and answer["newest_in_line"] and \
             line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
-        answer["upgrade_refusal"] = refusal(
+        confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it (§4.4)",
             "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
             "runs first); the services then move once idle. Research goes on on this line meanwhile: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
+    if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past
+        answer["research"], answer["upgrade_refusal"] = "waiting", {
+            **refused, "next_actions": [*refused["next_actions"], *(confirm["next_actions"] if confirm else ())]}
+    elif confirm:
+        answer["upgrade_refusal"] = confirm
     return answer
 
 
@@ -422,8 +465,12 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         return
     entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
     task = f"upgrade-{found.text}-{int(time.time())}"
-    with suppress(Exception):  # its progress file says how it went; the services keep running until it moves them
+    try:  # its outcome says how it went (upgrade_outcome); the services keep running until it moves them
         await anyio.to_thread.run_sync(entry.start, found, task, abandon_on_cancel=True)
+        entry._unstarted = None
+    except Exception as error:  # noqa: BLE001 - said by status and the release check until a start succeeds
+        entry._unstarted = {"version": found.text, "state": "failed", "code": "SETUP_FAILED",
+                            "message": f"the setup container did not start: {str(error)[:300]}"}
 
 
 async def watch_once(entry: Entry) -> None:
@@ -490,7 +537,8 @@ STATUS = types.Tool(name="status", description=(
     "This plugin's version, the local services' version, the newest release of their version line and of any line "
     "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE), and whether "
     "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
-    "newest release of their line by themselves once none of their tasks runs. `plugin_refusal` PLUGIN_UPDATE: the "
+    "newest release of their line by themselves once none of their tasks runs; `upgrade_refusal` UPGRADE_REFUSED: "
+    "that move was refused, tell the user. `plugin_refusal` PLUGIN_UPDATE: the "
     "services speak to a newer plugin; research still runs."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
@@ -700,7 +748,9 @@ def main(argv: list[str] | None = None) -> int:
                   setup=lambda: docker_api.setup_running(socket_path),
                   start=lambda *args: docker_api.start_setup(socket_path, *args),
                   finished=lambda action: docker_api.finished_setup(socket_path, action),
-                  confirmed=lambda: docker_api.confirmation(socket_path), port=lambda: docker_api.ide_port(socket_path))
+                  confirmed=lambda: docker_api.confirmation(socket_path),
+                  outcome=lambda: docker_api.upgrade_outcome(socket_path),
+                  port=lambda: docker_api.ide_port(socket_path))
     server = build(entry)
 
     async def serve() -> None:

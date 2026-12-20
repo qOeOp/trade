@@ -290,6 +290,70 @@ class EntryTests(unittest.TestCase):
         anyio.run(entry.watch_once, built)
         self.assertEqual(len(started), 1, "a list older than ten minutes moves nothing until a call reads it again")
 
+    def test_a_refused_move_is_said_by_status_and_the_release_check_and_tried_at_the_next_read(self):
+        """#5828: the setup container refused the services' move to their line's newest release (a schema change
+        within a line, or BUSY while a Paper run runs). If this fails, `status` says ready while registration and
+        replays wait for a move that never comes, or a refusal that passed is never tried again."""
+        started: list = []
+        listed = [[R("0.9.0"), R("0.9.1")]]
+        ended = [{"task": "upgrade-0.9.1-1", "version": "0.9.1", "state": "refused", "code": "LEDGER_UNCHECKED",
+                  "message": "another schema generation", "steps": []}]
+        now = [0.0]
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                            listed=lambda: listed[0], setup=lambda: False, outcome=lambda: ended[0],
+                            start=lambda release, task: started.append(release.text), clock=lambda: now[0])
+        status = self.call(built, "status")[1]
+        self.assertEqual((status["research"], status["upgrade_refusal"]["code"]), ("waiting", "UPGRADE_REFUSED"))
+        self.assertIn("LEDGER_UNCHECKED: another schema generation", status["upgrade_refusal"]["message"])
+        error, answer = self.call(built, "registration_add")
+        self.assertEqual((error, answer["code"]), (True, "UPGRADE_REFUSED"))
+        anyio.run(entry.watch_once, built)
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1"], "tried once per read of the list: a refusal may pass")
+        ended[0] = {**ended[0], "state": "failed", "code": "SETUP_FAILED"}  # a failure is said too
+        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REFUSED")
+        ended[0] = {**ended[0], "state": "done"}
+        self.assertEqual(self.call(built, "registration_add")[1]["code"], "UPGRADE_REQUIRED")
+        ended[0] = {**ended[0], "state": "refused"}
+        listed[0] = [R("0.9.0"), R("0.9.1"), R("0.9.2")]  # a later release of the line: not the one refused
+        now[0] += entry.RELEASE_SECONDS + 1
+        status = self.call(built, "status")[1]
+        self.assertEqual((status["research"], status.get("upgrade_refusal")), ("ready", None))
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1", "0.9.2"])
+
+    def test_a_start_that_failed_is_said_and_a_hung_outcome_read_delays_no_status(self):
+        def unpulled(release, task):
+            raise RuntimeError("the pull failed: manifest unknown")
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False, start=unpulled,
+                            outcome=lambda: None)
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        refused = self.call(built, "status")[1]["upgrade_refusal"]
+        self.assertEqual(refused["code"], "UPGRADE_REFUSED")
+        self.assertIn("manifest unknown", refused["message"])
+        hung = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                           listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False,
+                           outcome=lambda: time.sleep(5))
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            began = time.monotonic()
+            status = self.call(hung, "status")[1]
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual((status["services"], status["newest_in_line"]), ("0.9.0", "0.9.1"))
+        # Another session's start of the move runs: this session's failed start no longer speaks.
+        built.outcome = lambda: {"state": "running"}
+        self.assertNotIn("upgrade_refusal", self.call(built, "status")[1])
+        # A later line is out too: its page stays given beside the refusal.
+        built.outcome, built._unstarted = lambda: None, None
+        built.listed = lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")]
+        built._release = None
+        self.call(built, "status")  # reads the list again
+        anyio.run(entry.watch_once, built)
+        refused = self.call(built, "status")[1]["upgrade_refusal"]
+        self.assertEqual(refused["code"], "UPGRADE_REFUSED")
+        self.assertIn("?confirm=cutover&version=0.10.0", refused["next_actions"][-1])
+
     def test_a_later_line_moves_only_on_the_users_confirmation_of_that_release_and_status_links_its_page(self):
         started: list = []
         confirmed: list = [None]
@@ -624,7 +688,7 @@ class SetupStartTests(unittest.TestCase):
                                            "upgrade-0.9.1-1", "--release"])
         self.assertEqual(json.loads(body["Cmd"][8]), {**ENTRY, "version": "0.9.1"}, "an argument: the root is read-only")
         self.assertEqual(body["HostConfig"], {
-            "AutoRemove": True, "GroupAdd": [str(gid)], "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"],
+            "GroupAdd": [str(gid)], "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"],
             "ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""}, "Binds": ["/var/run/docker.sock.raw:/var/run/docker.sock"],
             "Mounts": [{"Type": "bind", "Source": "/Users/u/trade", "Target": "/Users/u/trade"}]})
         self.assertEqual(body["Labels"], {docker_api.KIND: "upgrade"})
@@ -634,8 +698,8 @@ class SetupStartTests(unittest.TestCase):
         self.assertNotIn(("GET", f"/containers/{docker_api.SERVICES_CONTAINER}/json"),
                          [(method, url) for method, url, _ in seen], "no services to read it from")
         body = next(body for method, url, body in seen if url.startswith("/containers/create"))
-        self.assertEqual((body["User"], body["Cmd"][2], body["Cmd"][4], body["HostConfig"]["AutoRemove"],
-                          body["Labels"]), ("502:20", "check", "/Users/o/data", False, {docker_api.KIND: "check"}))
+        self.assertEqual((body["User"], body["Cmd"][2], body["Cmd"][4], body["Labels"]),
+                         ("502:20", "check", "/Users/o/data", {docker_api.KIND: "check"}))
         self.assertEqual(body["HostConfig"]["Mounts"][0]["Source"], "/Users/o/data")
 
     def test_a_taken_name_is_another_sessions_upgrade_and_a_refused_step_is_an_error(self):
@@ -702,6 +766,7 @@ class MainTests(unittest.TestCase):
         given = built[0]
         for name, call in (("join_network", given.join), ("setup_running", given.setup),
                            ("finished_setup", lambda: given.finished("check")), ("confirmation", given.confirmed),
+                           ("upgrade_outcome", given.outcome),
                            ("ide_port", given.port), ("start_setup", lambda: given.start(R("0.9.1"), "t"))):
             target = entry if name == "join_network" else docker_api
             with self.subTest(name), mock.patch.object(target, name) as read:
@@ -754,6 +819,31 @@ class FinishedSetupTests(unittest.TestCase):
         upgrade = {"Id": "u1", "Config": {"Labels": {docker_api.KIND: "upgrade"}}, "State": {"Running": True}}
         self.assertIsNone(self.finished(upgrade))
         self.assertNotIn("DELETE", [method for method, _ in self.seen])
+
+
+class UpgradeOutcomeTests(unittest.TestCase):
+    def outcome(self, held: dict | None, log: bytes = b""):
+        def docker(path, method, url, body=None, seconds=docker_api.JOIN_SECONDS, raw=False):
+            self.seen.append((method, url.split("?")[0]))
+            if url.startswith(f"/containers/{docker_api.SETUP}/json"):
+                return (200, json.dumps(held)) if held else (404, "")
+            return 200, log
+        self.seen: list = []
+        with mock.patch.object(docker_api, "_docker", docker):
+            return docker_api.upgrade_outcome("/s")
+
+    def test_an_ended_upgrade_says_how_it_ended_to_every_session_and_stays(self):
+        ended = {"task": "upgrade-0.9.1-1", "version": "0.9.1", "state": "refused", "code": "LEDGER_UNCHECKED",
+                 "message": "m", "steps": []}
+        upgrade = {"Id": "u1", "Config": {"Labels": {docker_api.KIND: "upgrade"}}, "State": {"Status": "exited"}}
+        log = FinishedSetupTests.frame(1, json.dumps(ended) + "\n")
+        self.assertEqual(self.outcome(upgrade, log), ended)
+        self.assertEqual(self.outcome(upgrade, log), ended, "read again: it stays")
+        self.assertNotIn("DELETE", [method for method, _ in self.seen])
+        self.assertEqual(self.outcome({**upgrade, "State": {"Status": "running", "Running": True}}, log),
+                         {"state": "running"})
+        for held in (None, {**upgrade, "Config": {"Labels": {docker_api.KIND: "prepare"}}}):
+            self.assertIsNone(self.outcome(held, log))
 
 
 class ReleaseTests(unittest.TestCase):
