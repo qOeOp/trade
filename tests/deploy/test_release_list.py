@@ -71,9 +71,15 @@ class ReleaseList(unittest.TestCase):
             server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["atelier"]
             self.assertEqual((server["command"], server["args"][:3], server["args"][-1]),
                              ("docker", ["run", "-i", "--rm"], entry))
+            # Antigravity reads its own manifest and mcp_config.json, and has no userConfig to fill the socket
+            antigravity = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["atelier"]
+            self.assertEqual(antigravity, {**server, "args": [arg.replace("${user_config.docker_socket}",
+                                                                          "/var/run/docker.sock")
+                                                              for arg in server["args"]]})
             versions = (json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())["version"],
+                        json.loads((plugin / ".antigravity-plugin" / "plugin.json").read_text())["version"],
                         json.loads((root / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"])
-            self.assertEqual(versions, ("0.9.0", "0.9.0"))
+            self.assertEqual(versions, ("0.9.0", "0.9.0", "0.9.0"))
             self.assertIn(f"docker pull {entry}", (plugin / "skills" / "atelier" / "SKILL.md").read_text())
             for bad in (("0.9", entry), ("0.9.0", "ghcr.io/qoeop/trade-entry:main")):
                 with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "by index digest"):

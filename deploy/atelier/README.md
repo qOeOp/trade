@@ -13,12 +13,22 @@ You need Docker (Docker Desktop on macOS, Docker Engine on Linux; Windows is not
 /plugin install atelier@atelier
 ```
 
+In Antigravity CLI (`agy`), from a clone of this repository:
+
+```text
+agy plugin install plugins/atelier
+```
+
+Antigravity's server uses the socket `/var/run/docker.sock`; for another socket, edit the plugin's `mcp_config.json`
+where agy installed it.
+
 The plugin starts one small entry container per session (`docker run -i --rm`), pinned by digest. It forwards to
 Atelier's research services on your computer, which serve the research tools. The entry container is given your Docker connection, which is root on your computer.
 
 ## What is here
 
-- `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration and one skill that
-  checks Docker and the services before work and states the rules an Agent follows.
+- `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration (`.mcp.json` for
+  Claude Code, `mcp_config.json` for Antigravity) and one skill that checks Docker and the services before work and
+  states the rules an Agent follows.
 - `releases.json`: every released version, its commit, its line and its images by index digest
   ([format](https://github.com/qOeOp/trade/blob/main/deploy/release-list.md)).

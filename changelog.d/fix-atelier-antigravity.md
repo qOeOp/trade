@@ -1,0 +1,1 @@
+- Distribution: the atelier plugin also loads natively in Antigravity CLI (`.antigravity-plugin/plugin.json`, `mcp_config.json`), whose conversion of the Claude Code plugin dropped `userConfig` and passed `${user_config.docker_socket}` to `docker run`, so its MCP server never started.
