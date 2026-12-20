@@ -6,11 +6,10 @@ all three images on each native CPU, then publishes a shared platform manifest. 
 the checksum-pinned Dolt 2.7.2 binary for that architecture; no CPU emulation is used.
 Five services on one Docker engine:
 
-- **ide**: the trade IDE page and its chat service ([`ide/`](../ide/README.md)). Image `ghcr.io/qoeop/trade-ide`. It reads ledger with the
+- **ide**: the trade IDE page and the Market page's overview ([`ide/`](../ide/README.md)). Image `ghcr.io/qoeop/trade-ide`. It reads ledger with the
   reader account only, and the market directory through a read-only mount: its profiles (compose configs, `kind` null) name the reader-only
   `service.json` ledger writes into the `trade-ledger-readers` volume, never ledger's own, so it holds
-  no root password, writer account or DoltHub key. The chat service's agents and threads stay in the
-  `trade-ide-agent` volume. It mounts the `trade-market-import` volume read-only for market-import's
+  no root password, writer account or DoltHub key. It writes no volume. It mounts the `trade-market-import` volume read-only for market-import's
   status file, which its status bar shows. Published on 127.0.0.1:8765.
 - **ledger**: the Dolt service of the research ledger, run by `ledger service run`. Image
   `ghcr.io/qoeop/trade-service`. Published on 127.0.0.1:13330, where the host's command line reaches it.
@@ -384,4 +383,4 @@ Each restart takes seconds; what it interrupts decides when to make it:
 - **docker-api**: a comparison's replay attaches through it for up to an hour; the same check.
 - **market-import**: an import under way stops; the next round imports it again, since a file takes its place only
   once it is whole, and an abandoned temporary file is removed at the next import.
-- **ide**: the page reconnects by itself; a chat answer being written is cut off.
+- **ide**: the page reconnects by itself.

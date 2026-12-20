@@ -554,7 +554,7 @@ class DockerHost:
         )
 
     def create(self, name: str, image: str, live_socket: Path | None = None) -> None:
-        """A release's Web. The release host runs no Agent: research and its chat stay on the workstation
+        """A release's Web. The release host runs no research: it stays on the workstation
         (docs/plans/remote-execution-plane-only-20261207.zh.md)."""
         revision(name, WEB)
         self.discard_failed(name, WEB)
@@ -592,8 +592,8 @@ class DockerHost:
             "--research=http://ledger:8769",
             f"--allow-host={self.config.domain}",
             # Research is read in the workstation IDE: this Web refuses the graph and its reads, serves Paper, Live
-            # and the version picker's line list, and its entrypoint starts neither the chat service nor the Market
-            # overview (docs/plans/remote-execution-plane-only-20261207.zh.md).
+            # and the version picker's line list, and its entrypoint does not start the Market overview
+            # (docs/plans/remote-execution-plane-only-20261207.zh.md).
             "--execution-plane",
         ]
         if live_socket is not None:

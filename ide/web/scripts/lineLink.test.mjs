@@ -11,11 +11,11 @@ import { loader } from "./load.mjs";
 const refusal = "Unknown research line: missing-line";
 const origin = "http://127.0.0.1:8000";
 const editor = async (search, page, { type = "navigate", referrer = "" } = {}) => {
-  const kept = new Map([["rg-shell@5", JSON.stringify({
-    page, split: false,
-    open: { left: null, right: "inspector", split: null, bottom: null },
-    last: { left: "versions", right: "inspector", split: "agent", bottom: "progress" },
-    size: { left: 400, right: 420, split: 360, bottom: 260 },
+  const kept = new Map([["rg-shell@6", JSON.stringify({
+    page,
+    open: { left: null, right: "inspector", bottom: null },
+    last: { left: "versions", right: "inspector", bottom: "progress" },
+    size: { left: 400, right: 420, bottom: 260 },
   })]]);
   globalThis.window = {
     location: { search, origin }, localStorage: storage(kept),

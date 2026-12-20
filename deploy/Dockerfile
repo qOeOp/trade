@@ -1,4 +1,4 @@
-# The trade IDE service (the research graph is its first view): the product at the commit it was built from, Dolt, the built page and the chat service.
+# The trade IDE service (the research graph is its first view): the product at the commit it was built from, Dolt, the built page and the Market page's overview.
 # The `service` target runs the compose project's other two product services, each with its own command: the
 # Dolt service of the research ledger (`ledger service run`) and the paper daemon, which reaches Docker only
 # through the project's restricted API proxy (docs/plans/paper-compose-deployment.zh.md,
@@ -33,11 +33,8 @@ WORKDIR /web
 COPY ide/web/ ./
 RUN npm ci --no-audit --no-fund && npx vite build
 
-# The chat service's production dependencies; it runs on the same Node, which strips types itself.
-FROM node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS agent
-WORKDIR /agent
-COPY ide/agent/package.json ide/agent/package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# The Node the overview runs on (it has no production dependencies; Node strips its types itself).
+FROM node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS node
 
 FROM ghcr.io/astral-sh/uv:0.12.1@sha256:cf4eedcaa81655197f625739489effcbe71b61ceb1506f332c3facae5deceded AS uv
 FROM docker:29.1.3-cli@sha256:4fa0ee1f3a7e4354c4ea34558b6d4ee32859baf4973d4c8ccc8e7fe3dd730c04 AS docker
@@ -127,15 +124,13 @@ ENTRYPOINT ["python", "-m", "entry"]
 # The IDE service (the default target).
 FROM product AS ide
 COPY --from=web /web/dist ide/web/dist/
-COPY --from=agent /usr/local/bin/node /usr/local/bin/node
-COPY --from=agent /agent/node_modules ide/agent/node_modules/
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # The page was built from exactly these sources; record their digest as the renderer does.
 RUN python3 -c "import sys; sys.path.insert(0, 'ide'); from research_graph import render as r; \
 (r.PAGE.parent / r.BUILT_FROM).write_text(r.digest(r.sources()) + '\n'); r.built_page()"
 COPY deploy/entrypoint.sh /usr/local/bin/trade-ide-entrypoint
 
-# The profiles are compose configs here. The chat service's agents and threads live in /data/agent, the volume
-# the workstation's compose.yaml mounts there.
+# The profiles are compose configs here.
 ENV TRADE_LEDGER_HOME=/run/trade/ledgers
 EXPOSE 8765
 LABEL org.opencontainers.image.title="Trade IDE"

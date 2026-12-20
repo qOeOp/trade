@@ -4,8 +4,8 @@
 # The ledger and market profiles under $TRADE_LEDGER_HOME are compose configs. They name the
 # reader-only service file ledger writes (the port and the reader accounts: no root password, no
 # writer) and no lifecycle (kind null), and the service is reached at $TRADE_DOLT_HOST, so nothing in
-# this container can write or publish. Start the chat service and the Market page's overview, then
-# serve the page. The release host's Web (`--execution-plane`) starts neither: it serves only Paper and Live, and its
+# this container can write or publish. Start the Market page's overview, then serve the page. The
+# release host's Web (`--execution-plane`) does not start it: it serves only Paper and Live, and its
 # Live pages read their marks from Live control (docs/plans/remote-execution-plane-only-20261207.zh.md).
 set -eu
 
@@ -34,12 +34,6 @@ supervise() {
 }
 
 if [ "$workstation" = 1 ]; then
-  # The chat service listens inside the container only; the page reaches it through serve's /api/agent/.
-  # Its agents (with their API keys) and threads stay in the volume, never in a database.
-  mkdir -p /data/agent && chmod 700 /data/agent
-  supervise chat node /opt/trade/ide/agent/src/main.ts --product=/opt/trade --ledger=research --market=market \
-    --data=/data/agent --host=127.0.0.1 --port=8766 &
-  set -- --agent=http://127.0.0.1:8766 "$@"
   # The Market page's data: free public market endpoints read without any credential, kept in memory only. Without
   # it the server answers /api/overview/ 404 and the page shows no Market button or tab.
   supervise overview node /opt/trade/ide/overview/src/main.ts --host=127.0.0.1 --port=8768 &

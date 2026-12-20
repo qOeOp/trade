@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { View, Widget } from "./types";
 
-/** What a phone draws before a line is chosen: Runs, Market and Agent need none. */
+/** What a phone draws before a line is chosen: Runs and Market need none. */
 export const NO_VIEW: View = { format: "", source: "ledger", scope: null, line: { name: "" }, targets: null, widgets: [] };
 
 // The immutable view model for the whole page, so no widget or shell part takes it as a prop.

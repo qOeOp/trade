@@ -1,4 +1,4 @@
-// Going from one page to another to show something: a version link (an Agent answer, the command palette)
+// Going from one page to another to show something: a version link (the command palette)
 // shows the version on the canvas, from any page; a replay picked in Details shows its backtest on the Runs page;
 // a contract picked in the command palette shows its details on the Market page.
 import { showLineage } from "./editors";

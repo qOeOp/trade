@@ -36,7 +36,6 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--port", type=int, default=8765)
     command.add_argument("--allow-host", action="append", default=[], dest="hosts",
                          help="Host header a page may use (default: 127.0.0.1:PORT and localhost:PORT); repeatable")
-    command.add_argument("--agent", help="URL of the chat service (ide/agent) that /api/agent/ requests go to")
     command.add_argument("--paper", help="URL of the paper daemon (python -m cli.main paper serve) that /api/paper/ "
                                          "requests go to")
     command.add_argument("--research", help="internal research mirror controller (`ledger mirror`) whose head the page "
@@ -72,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     build = subprocess.run(["git", "-C", str(product), "rev-parse", "HEAD"], capture_output=True, text=True,
                            check=True).stdout.strip()
     version = tomllib.loads((product / "pyproject.toml").read_text())["project"]["version"]
-    serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts, args.agent,
+    serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts,
                 args.paper, Path(args.market_import) if args.market_import else None, args.overview, args.research,
                 args.setup, live_socket=args.live_socket, live_router=args.live_router, version=version,
                 dev_assets=args.dev_assets, execution=args.execution_plane, remote=args.remote,

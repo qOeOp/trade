@@ -1,4 +1,4 @@
-// Bottom tools follow the editor page; the Agent and Details remain available across pages.
+// Bottom tools follow the editor page; Details remains available across pages.
 export const TOOL_PAGES = ["research", "runs", "market", "history"] as const;
 export type ToolPage = (typeof TOOL_PAGES)[number];
 export const DEFAULT_BOTTOM: Record<ToolPage, string | null> = { research: "progress", runs: "trades", market: "coins", history: null };

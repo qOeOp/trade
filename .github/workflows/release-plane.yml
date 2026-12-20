@@ -75,18 +75,9 @@ jobs:
           chmod +x "$RUNNER_TEMP/caddy"
       - name: Exercise native atomic switching, streaming and rollback
         run: RESEARCH_CADDY_BINARY="$RUNNER_TEMP/caddy" python3 -m unittest tests.deploy.test_release_proxy
-      - name: Verify the existing Node bind-to-service-name mode on the native Docker DNS
-        run: |
-          image="$(awk '$1 == "FROM" && $NF == "agent" {print $2}' deploy/Dockerfile)"
-          docker network create trade-release-dns-check
-          trap 'docker rm -f trade-release-dns-agent; docker network rm trade-release-dns-check' EXIT
-          docker run -d --name trade-release-dns-agent --network trade-release-dns-check --network-alias agent \
-            --entrypoint node "$image" -e 'require("node:http").createServer((q,s)=>s.end("ready")).listen(8766,"agent")'
-          docker run --rm --network trade-release-dns-check --entrypoint node "$image" \
-            -e 'for(let n=0;n<20;n++){try{if(await(await fetch("http://agent:8766")).text()!=="ready")throw Error();process.exit(0)}catch{await new Promise(r=>setTimeout(r,100))}}process.exit(1)'
       - name: Read a cross-owner private fixture without granting write access
         run: |
-          image="$(awk '$1 == "FROM" && $NF == "agent" {print $2}' deploy/Dockerfile)"
+          image="$(awk '$1 == "FROM" && $NF == "node" {print $2}' deploy/Dockerfile)"
           fixture="$RUNNER_TEMP/reader-permission"
           mkdir "$fixture"
           printf fixture > "$fixture/reader.json"

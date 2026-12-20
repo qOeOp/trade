@@ -10,7 +10,6 @@ building the page needs node and npm:
 ```bash
 uv run --frozen python ide/ide.py check GRAPH.json
 uv run --frozen python ide/ide.py serve --ledger=PROFILE [--port=8765] [--dev-assets=URL] ...   # --help lists every option
-node ide/agent/src/main.ts --product=REPO --ledger=PROFILE [--market=PROFILE] --data=DIR [--host=127.0.0.1] [--port=8766]
 node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 ```
 
@@ -40,22 +39,9 @@ behind a red warning mark, and the old graph stays. Only the configured Host is 
 refused and no CORS header is sent.
 
 A browser that takes gzip gets it: JSON answers of 1 KB or more and everything from the paper and overview services,
-streams included; the chat's answer stays as it is. The page carries an ETag and is asked for again at each open, so an
+streams included. The page carries an ETag and is asked for again at each open, so an
 unchanged page costs a 304 (`private, no-cache`, as it holds the paper token); every other answer stays `no-store`. The
 page's polls stop while it is hidden and read once when it shows again.
-
-With `--agent=URL`, requests under `/api/agent/` go to the chat service (`agent/`, Node 24 running
-TypeScript directly; Hono, the Vercel AI SDK and its DeepSeek, OpenAI and Anthropic providers),
-streamed back as they arrive; without it the page has no Agent window, and while it does not answer the page
-asks again every 30 s while it shows. The chat service keeps
-the agents (provider, key, models, last test) in `DIR/agents.json` (mode 0600, never sent back:
-the page sees the key's last four characters) and the threads in `DIR/threads/`. An agent is
-active once a model passes its test: the key lists models, the model replies, and it calls a tool
-and uses the result. Its tools are the product's read-only commands, run as `uv run python -m
-cli.main` with `--ledger=PROFILE`; `agent/src/tools.ts` is the list, and the model can do nothing
-else. It checks the same Host rule, refuses cross-site and same-site requests and takes
-only JSON bodies; the page's server lets an agent write through only with the page's token, as a Paper one. `npm test` and `npm run check` in `agent/`. Design:
-[`docs/plans/product-agent-chat-design.zh.md`](../docs/plans/product-agent-chat-design.zh.md).
 
 With `--paper=URL`, requests under `/api/paper/` go to the paper daemon (`python -m cli.main paper
 serve`, the compose service `paper` on port 8767; `paper/serve.py`), and the page gets paper runs:
@@ -206,9 +192,8 @@ each side opens tool windows, one per side: Versions (the versions as a tree by 
 selected version as cards in groups) on the right, and Progress (research-run returns as bars from zero on the
 canvas's x), Annual return vs drawdown (the scatter with the non-dominated frontier), Version table, Data gaps and
 Trades (`⌥9`, the paper run's trades, events, exceptions and comparison) at the bottom, switched by the stripe as on
-the sides; each island has the same header with its actions (locate, expand all, collapse all, hide). Served with a
-chat service, the right side also has Agent (`⌥0`): the open thread, the saved chats and the agents with their tests.
-`⌥0`–`⌥7` and `⌥9` toggle the tool windows, `⌘B` and `⌘J` the right and bottom sides, `⇧Esc` hides the active one.
+the sides; each island has the same header with its actions (locate, expand all, collapse all, hide).
+`⌥1`–`⌥7` and `⌥9` toggle the tool windows, `⌘B` and `⌘J` the right and bottom sides, `⇧Esc` hides the active one.
 Runs (`⌥8`, the third left stripe button, one of the three at a time) closes the left tool window and turns the editor
 into the Runs page of the selected version (design: `docs/plans/ide-runs-page-design.zh.md`): its paper runs as one
 chart (`[` and `]` once the chart has the focus show another run's stretch, `F` fits the view to it and `⇧F` to all),

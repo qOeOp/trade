@@ -13,15 +13,10 @@ import triangleAlert from "lucide-static/icons/triangle-alert.svg?raw";
 import arrowUp from "lucide-static/icons/arrow-up.svg?raw";
 import arrowLeft from "lucide-static/icons/arrow-left.svg?raw";
 import pin from "lucide-static/icons/pin.svg?raw";
-import bot from "lucide-static/icons/bot.svg?raw";
 import circleCheck from "lucide-static/icons/circle-check.svg?raw";
 import circleDashed from "lucide-static/icons/circle-dashed.svg?raw";
 import circleX from "lucide-static/icons/circle-x.svg?raw";
 import circleStop from "lucide-static/icons/circle-stop.svg?raw";
-import plus from "lucide-static/icons/plus.svg?raw";
-import rotateCcw from "lucide-static/icons/rotate-ccw.svg?raw";
-import pencil from "lucide-static/icons/pencil.svg?raw";
-import wrench from "lucide-static/icons/wrench.svg?raw";
 import chartColumn from "lucide-static/icons/chart-column.svg?raw";
 import chartScatter from "lucide-static/icons/chart-scatter.svg?raw";
 import check from "lucide-static/icons/check.svg?raw";
@@ -47,7 +42,6 @@ import locate from "lucide-static/icons/locate.svg?raw";
 import minus from "lucide-static/icons/minus.svg?raw";
 import panelBottom from "lucide-static/icons/panel-bottom.svg?raw";
 import panelRight from "lucide-static/icons/panel-right.svg?raw";
-import rows2 from "lucide-static/icons/rows-2.svg?raw";
 import search from "lucide-static/icons/search.svg?raw";
 import settings from "lucide-static/icons/settings.svg?raw";
 import table from "lucide-static/icons/table.svg?raw";
@@ -72,7 +66,6 @@ export const ICONS = {
   theme: { grid: 21, svg: '<svg><g fill-rule="evenodd"><path d="M10.5 14.5c2.219 0 4-1.763 4-3.982a4.003 4.003 0 0 0-4-4.018c-2.219 0-4 1.781-4 4s1.781 4 4 4M4.136 4.136L5.55 5.55m9.9 9.9l1.414 1.414M1.5 10.5h2m14 0h2M4.135 16.863L5.55 15.45m9.899-9.9l1.414-1.415M10.5 19.5v-2m0-14v-2" opacity=".3"/><g transform="translate(-210 -1)"><path d="M220.5 2.5v2m6.5.5l-1.5 1.5"/><circle cx="220.5" cy="11.5" r="4"/><path d="m214 5l1.5 1.5m5 14v-2m6.5-.5l-1.5-1.5M214 18l1.5-1.5m-4-5h2m14 0h2"/></g></g></svg>' },
   "panel-bottom": { svg: panelBottom },
   "panel-right": { svg: panelRight },
-  "rows-2": { svg: rows2 },
   locate: { svg: locate },
   pin: { svg: pin },
   "expand-all": { svg: chevronsUpDown },
@@ -94,12 +87,8 @@ export const ICONS = {
   "tool.readings": { svg: chartScatter },
   "tool.table": { svg: table },
   "tool.gaps": { svg: circleAlert },
-  "tool.agent": { svg: bot },
-  // Tabler message plus (MIT).
-  "new-chat": { svg: '<svg><path d="M8 9h8m-8 4h6m-1.99 5.594L8 21v-3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v5.5M16 19h6m-3-3v6"/></svg>' },
   // Tabler history (MIT).
   history: { svg: '<svg><path d="M12 8v4l2 2"/><path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"/></svg>' },
-  plus: { svg: plus },
   // withicons chart area (MIT).
   "tool.market": { svg: '<svg><path d="M3.5 3.5v15a2 2 0 0 0 2 2h15"/><path d="M7.5 16.5V12l4-4l3.5 3.5L20.5 6v10.5Z"/></svg>' },
   // Iconsax bitcoin, linear (iconsax-react, MIT): a coin marked as crypto.
@@ -119,10 +108,7 @@ export const ICONS = {
   stop: { svg: '<svg><rect x="4" y="4" width="16" height="16" rx="2.5" fill="currentColor" fill-opacity="0.2"/></svg>' },
   // Stopping a Live run (desktop Confirm stop, phone Request stop…): the square inside a ring, so it does not read as a box to tick.
   "stop-run": { svg: circleStop },
-  edit: { svg: pencil },
-  retry: { svg: rotateCcw },
   delete: { svg: trash },
-  tool: { svg: wrench },
   passed: { svg: circleCheck },
   failed: { svg: circleX },
   untested: { svg: circleDashed },

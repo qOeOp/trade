@@ -10,8 +10,8 @@ Design rationale, history and dated decisions once written here: [`docs/plans/de
 
 ## How a version reaches the host
 
-The [continuous Web release plane](../../docs/plans/remote-continuous-delivery.zh.md) runs the Web, its Live control and the Paper controller (no Agent: research and its chat
-stay on the workstation), and publishes admitted versions without recreating Paper
+The [continuous Web release plane](../../docs/plans/remote-continuous-delivery.zh.md) runs the Web, its Live control and the Paper controller (no research: it stays on the
+workstation), and publishes admitted versions without recreating Paper
 runs or strategy containers; the long-lived compose services (the ledger mirror, market import, the Docker API proxy,
 the routers, OAuth2 Proxy and `edge`) follow each version's definition while no Paper operation is in progress and
 Live is idle ([Compose services](#compose-services)). A merge to `main` is not a release: only a version tag
@@ -369,8 +369,7 @@ budget, not a tested capacity result; do not change an existing deployment's cap
    separate, empty `paper` execution database (`ledger/paper.sql`); the Paper controller gets that database's
    accounts and the mirror's reader, never the service administrator. `TRADE_RESEARCH_ORIGIN` must name a research ledger already
    published from a workstation ([First start](../README.md#first-start)): the mirror fetches only its `main`, the
-   ledger in use. The mirror never publishes. This host
-   runs no Agent chat; it is the workstation IDE's.
+   ledger in use. The mirror never publishes.
 5. Start the ledger, the Docker API proxy, OAuth2 Proxy and `edge`. Relative compose paths are resolved against
    `deploy/compose.yaml`, the first compose file. `up` waits until the mirror has fetched the research ledger.
 
@@ -630,10 +629,7 @@ line's recommendation. The research graph and every read behind it (`/api/view`,
 Research tab and picks the same way in Run paper…. Live's launch shows a recommended version's research reading from
 the line list, and none for another version.
 
-It runs no Agent either: no release creates one, and the Web has no `/api/agent/` (the page shows no Agent window).
-
-It also runs without the Market overview (the image's entrypoint starts neither the chat service nor the overview
-beside `--execution-plane`): the Market page and the phone's Market tab
+It also runs without the Market overview (the image's entrypoint does not start it beside `--execution-plane`): the Market page and the phone's Market tab
 are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
 the Live control reads from Binance's public `premiumIndex` every 10 seconds while its listing is read and
 serves in `/api/live`; a run's chart reads its venue's one-minute klines through it as well

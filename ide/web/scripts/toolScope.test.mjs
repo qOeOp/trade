@@ -42,10 +42,6 @@ test("20261106-07: a hidden bottom side stays hidden on navigation and reopens w
   assert.equal(state.shell.get().open.bottom, null);
   state.toggleSide("bottom");
   assert.equal(state.shell.get().open.bottom, "progress");
-  state.showToolWindow("agent", "right");
-  state.showRunsPage();
-  state.showMarketPage();
-  assert.equal(state.shell.get().open.right, "agent", "Agent remains shared across pages");
 });
 
 test("a left tool window opens beside the Runs page without leaving it", () => {
@@ -61,21 +57,6 @@ test("a left tool window opens beside the Runs page without leaving it", () => {
   assert.deepEqual([state.shell.get().page, state.shell.get().open.left], ["research", "sources"]);
 });
 
-test("split mode shows the Agent under Details; off, they take turns in one slot", () => {
-  state.resetShell();
-  state.showToolWindow("agent", "right");
-  state.toggleSplit();
-  assert.deepEqual(state.shell.get().open, { left: null, right: "inspector", split: "agent", bottom: "progress" });
-  state.showMarketPage();
-  assert.deepEqual([state.shell.get().open.right, state.shell.get().open.split], ["inspector", "agent"], "Market opens Details beside the Agent");
-  state.toggleSide("right");
-  assert.deepEqual([state.shell.get().open.right, state.shell.get().open.split], [null, null]);
-  state.toggleSide("right");
-  assert.deepEqual([state.shell.get().open.right, state.shell.get().open.split], ["inspector", "agent"]);
-  state.toggleSplit();
-  assert.deepEqual([state.shell.get().split, state.shell.get().open.right, state.shell.get().open.split], [false, "agent", null]);
-});
-
 test("the former Live destination selects the Live stage inside Runs with shared Details and Trades", () => {
   state.resetShell();
   state.showRunsPage();
@@ -89,9 +70,6 @@ test("the former Live destination selects the Live stage inside Runs with shared
   state.toggleSide("bottom");
   state.toggleSide("bottom");
   assert.equal(state.shell.get().open.bottom, "trades");
-  state.showToolWindow("agent", "right");
-  state.showLivePage();
-  assert.equal(state.shell.get().open.right, "agent", "the shared Agent remains open");
   state.showMarketPage();
   state.toggleSide("bottom");
   assert.deepEqual(visible(), ["coins", "news"]);
@@ -107,13 +85,10 @@ test("Details stays on Runs and Market without a research line, and only there",
     "widgets/market/NewsWindow": { NewsWindow: empty, NewsTools: empty },
     "widgets/paper/TradesWindow": { TradesWindow: empty, TradesTools: empty },
     "widgets/VersionTable": { VersionTableTools: empty },
-    "shell/agent/AgentWindow": { AgentWindow: empty },
   } });
   const { toolWindows } = await windowsNamespace("shell/toolWindows.ts");
-  const details = (page) => toolWindows([], false, true, page).some((w) => w.id === "inspector");
+  const details = (page) => toolWindows([], true, page).some((w) => w.id === "inspector");
   assert.equal(details("market"), true);
   assert.equal(details("runs"), true);
   assert.equal(details("research"), false, "research Details comes from the line's view");
-  const agentSide = (split) => toolWindows([], true, false, "runs", split).find((w) => w.id === "agent").side;
-  assert.deepEqual([agentSide(false), agentSide(true)], ["right", "split"]);
 });

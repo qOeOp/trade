@@ -35,8 +35,8 @@ with tempfile.TemporaryDirectory() as temporary:
     exposed = {name for name, service in services.items() if service.get("ports")}
     assert exposed == {"edge"}, f"origin bypass: publicly exposed services {exposed}"
     assert set(services["edge"]["networks"]) == {"edge"}
-    # The release plane runs the Web, its Agent and the Paper controller; the project starts neither.
-    assert not {"ide", "paper"} & set(services), "a whole-project up would start a second Agent or Paper controller"
+    # The release plane runs the Web and the Paper controller; the project starts neither.
+    assert not {"ide", "paper"} & set(services), "a whole-project up would start a second IDE or Paper controller"
     assert "docker-api" not in services["oauth2"]["networks"]
     oauth_env = services["oauth2"]["environment"]
     assert (oauth_env["OAUTH2_PROXY_GITHUB_ORG"], oauth_env["OAUTH2_PROXY_GITHUB_TEAM"]) == ("dummy-org", "operators")

@@ -9,26 +9,24 @@ import { loader } from "./load.mjs";
 const { react, render } = hooks();
 const box = (v) => { let x = v; return { get: () => x, set: (y) => { x = y; }, subscribe: () => () => {} }; };
 const theme = box("system");
-const shellState = { open: { left: null, right: null, split: null, bottom: null }, size: {}, page: "lineage", split: false };
+const shellState = { open: { left: null, right: null, bottom: null }, size: {}, page: "lineage" };
 const empty = () => null, CommandPalette = () => null, view = { widgets: [] };
 const { Shell } = await loader({ stubs: {
   react,
   "react-resizable-panels": { Group: empty, Panel: empty, Separator: empty, usePanelRef: () => ({ current: null }) },
   "model/view": { useView: () => view, useWidget: () => undefined },
   "lib/keys": { bind: () => () => {} },
-  "state/agent": { useAgentService: () => "absent" },
   "state/market": { useOverviewService: () => "absent" },
   "state/paper": { usePaperPanel: () => false },
   "widgets/paper/PaperDialogs": { PaperDialogs: empty },
-  "state/shell": { SIDES: ["left", "right", "split", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
+  "state/shell": { SIDES: ["left", "right", "bottom"], setSideSize() {}, useShell: () => shellState, shell: box(shellState),
                    activeIsland: box("editor"), paletteOpen: box(false), hideSide() {}, showHistoryPage() {}, showLivePage() {},
-                   showMarketPage() {}, showRunsPage() {}, toggleSide() {}, toggleSplit() {}, toggleToolWindow() {} },
+                   showMarketPage() {}, showRunsPage() {}, toggleSide() {}, toggleToolWindow() {} },
   "state/theme": { theme, THEME_LABEL: { system: "System", light: "Light", dark: "Dark" }, cycleTheme() {}, useTheme: () => theme.get() },
   "state/linking": { requestFocus() {} },
   "state/editors": { showLineage() {} },
   "lib/plane": { executionPlane: () => false },
   "state/liveWorkspace": { openLiveCredentials() {}, openLiveLaunch() {} },
-  "shell/agent/AgentRuntime": { AgentRuntime: empty },
   "shell/CommandPalette": { CommandPalette },
   "shell/Dimming": { Dimming: empty }, "shell/Editor": { Editor: empty }, "shell/RunDriver": { RunDriver: empty },
   "shell/MainToolbar": { MainToolbar: empty }, "shell/StatusBar": { StatusBar: empty }, "shell/Stripe": { Stripe: empty },

@@ -1,18 +1,16 @@
 // The tool windows: what each shows (a renderer fed by a view-model widget type), where it docks,
 // its stripe icon and shortcut, and its header actions. Some are fed by the page instead of the view:
 // Trades, the stage the Runs page shows (state/shown.ts), Coins and News, the Market page's level (with an
-// overview service), and the Agent, by the chat service, so it appears only when the page's server has
-// one. Bottom tools belong to the editor page that supplies their context.
+// overview service). Bottom tools belong to the editor page that supplies their context.
 import type { ComponentType } from "react";
 import type { Widget } from "../model/types";
 import { bottomToolOnPage, type ToolPage } from "../model/toolScope";
 import type { IconName } from "../icons/registry";
 import type { HeaderAction } from "../ui/PanelHeader";
-import { agentPane, chatControl } from "../state/agent";
 import { executionPlane } from "../lib/plane";
 import { locate } from "../state/editors";
 import { selection } from "../state/selection";
-import { hideSide, shell, toggleSplit, type Side } from "../state/shell";
+import { hideSide, type Side } from "../state/shell";
 import type { Atom } from "../state/atom";
 import { sourceTreeControl, versionTreeControl, type TreeControl } from "../state/versionTree";
 import { RENDERERS, type Renderer } from "../widgets/registry";
@@ -20,7 +18,6 @@ import { CoinsWindow } from "../widgets/market/CoinsWindow";
 import { NewsTools, NewsWindow } from "../widgets/market/NewsWindow";
 import { TradesTools, TradesWindow } from "../widgets/paper/TradesWindow";
 import { VersionTableTools } from "../widgets/VersionTable";
-import { AgentWindow } from "./agent/AgentWindow";
 
 export type ToolWindow = {
   id: string; side: Side; icon: IconName; shortcut?: { keys: string; binding: string };
@@ -28,8 +25,6 @@ export type ToolWindow = {
   /** Controls the header shows between its title and its actions; `titled` when they bring their own
    *  title (tabs, the first of which names the window). */
   tools?: ComponentType; titled?: boolean;
-  /** State the header actions read, so the header redraws when it changes. */
-  watch?: Atom<unknown>;
 };
 
 const hide = (side: Side): HeaderAction => ({ id: "hide", icon: "hide", label: "Hide", keys: "⇧Esc", run: () => hideSide(side) });
@@ -70,24 +65,9 @@ const NEWS: ToolWindow = {
   actions: () => [hide("bottom")],
 };
 
-const pane = (p: "history" | "settings") => () => agentPane.set(agentPane.get() === p ? "chat" : p);
-const AGENT: ToolWindow = {
-  id: "agent", side: "right", icon: "tool.agent", shortcut: alt(0), source: "agent",
-  renderer: { title: "Agent", Component: AgentWindow }, watch: agentPane as Atom<unknown>,
-  actions: () => [
-    { id: "split", icon: "rows-2", label: shell.get().split ? "Dock in place of Details" : "Dock under Details",
-      active: shell.get().split, run: toggleSplit },
-    { id: "new", icon: "new-chat", label: "New chat", run: () => { chatControl.get()?.newThread(); agentPane.set("chat"); } },
-    { id: "history", icon: "history", label: "Chats", active: agentPane.get() === "history", run: pane("history") },
-    { id: "settings", icon: "settings", label: "Agents", active: agentPane.get() === "settings", run: pane("settings") },
-    hide(shell.get().split ? "split" : "right"),
-  ],
-};
-
 /** The tool windows in stripe order, each with the widget it shows: the view's, then Trades; with an
- *  overview service, Coins and News; with a chat service, the Agent window last on the right, in the
- *  right side's lower slot while it is `split`. */
-export function toolWindows(widgets: readonly Widget[], agent = false, market = false, page: ToolPage = "research", split = false): (ToolWindow & { widget: Widget })[] {
+ *  overview service, Coins and News. */
+export function toolWindows(widgets: readonly Widget[], market = false, page: ToolPage = "research"): (ToolWindow & { widget: Widget })[] {
   const known = SPECS.flatMap((s) => {
     const widget = widgets.find((w) => w.type === s.source);
     if (widget) return [{ ...s, widget }];
@@ -96,6 +76,6 @@ export function toolWindows(widgets: readonly Widget[], agent = false, market = 
       ? [{ ...s, widget: { type: "candidate-detail", items: [], default: null } }] : [];
   });
   const own = (w: ToolWindow) => ({ ...w, widget: { type: w.id } });
-  return [...known, own(TRADES), ...(market ? [own(COINS), own(NEWS)] : []), ...(agent ? [own({ ...AGENT, side: split ? "split" : "right" })] : [])]
+  return [...known, own(TRADES), ...(market ? [own(COINS), own(NEWS)] : [])]
     .filter((w) => w.side !== "bottom" || bottomToolOnPage(w.id, page));
 }

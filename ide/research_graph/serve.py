@@ -33,13 +33,9 @@ The product's command line is `product.Product` (that module sets `HEAVY`, `HIST
 the ledger is `hub.Hub` (that module sets `CACHED`, `KEPT` and `STATUS_SECONDS`); this module holds the routes, the
 forwarding and the checks.
 
-With an agent URL (the trade IDE's chat service, `ide/agent`), requests under `/api/agent/`
-pass the same Host and cross-site checks, a write also the same-origin and token checks of a paper action below
-(an agent holds a provider's key, and a chat spends it), and are then forwarded to it as they are, the answer
-streamed back as it arrives; without one those paths do not exist and the page shows no agent.
-
-With a paper URL (the paper daemon, `python -m cli.main paper serve`), requests under `/api/paper/` are
-forwarded the same way, and the Runs page can start and stop paper runs. A POST there must also come
+With a paper URL (the paper daemon, `python -m cli.main paper serve`), requests under `/api/paper/` pass the page's
+Host and cross-site checks and are then forwarded to it as they are, the answer streamed back as it arrives, and the
+Runs page can start and stop paper runs; without one those paths do not exist. A POST there must also come
 from the page itself (`Sec-Fetch-Site: same-origin`) and carry the token this service generated at start
 and put in the page (`X-Trade-Paper-Token`), so a page on another port of this host cannot start a run.
 
@@ -98,9 +94,7 @@ from .hub import STATUS_SECONDS, Client, Hub
 from .product import COMMIT, Product, ProductError, _failure, mirror_head
 
 HEARTBEAT = 15.0
-AGENT = "/api/agent/"
-AGENT_BODY = 16 * 1024 * 1024  # a chat request carries the whole thread, tool outputs included
-AGENT_HEADERS = ("Content-Type", "Accept", "Sec-Fetch-Site", "Sec-Fetch-Mode")
+FORWARDED_HEADERS = ("Content-Type", "Accept", "Sec-Fetch-Site", "Sec-Fetch-Mode")
 PAPER = "/api/paper/"
 PAPER_BODY = 64 * 1024
 JSON = "application/json; charset=utf-8"
@@ -167,7 +161,7 @@ def _takes_gzip(accepted: str | None) -> bool:
     return False
 
 
-def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: str | None = None,
+def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
             status: Path | None = None, overview: str | None = None,
             setup: str | None = None, *,
             live_socket: Path | None = None, live_router: str | None = None,
@@ -179,7 +173,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if agent or paper or setup or live_socket or remote:
+        if paper or setup or live_socket or remote:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
@@ -190,7 +184,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
     page_tag = f'"{hashlib.sha256(page).hexdigest()[:32]}'
     # Each forwarded prefix: its service, the largest body it takes and the code of its absence.
     targets = {prefix: (urlsplit(url), limit, code) for prefix, url, limit, code in (
-        (AGENT, agent, AGENT_BODY, "AGENT_UNAVAILABLE"), (PAPER, paper, PAPER_BODY, "PAPER_UNAVAILABLE"),
+        (PAPER, paper, PAPER_BODY, "PAPER_UNAVAILABLE"),
         (OVERVIEW, overview, 0, "OVERVIEW_UNAVAILABLE"),
         (SETUP, setup, PAPER_BODY, "SETUP_UNAVAILABLE"),
         (DEV, dev_assets, 0, "DEV_ASSETS_UNAVAILABLE")) if url}
@@ -322,7 +316,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
                 return
             target, limit, absent = targets[prefix]
-            if prefix in (AGENT, PAPER, SETUP) and self.command != "GET" and (
+            if prefix in (PAPER, SETUP) and self.command != "GET" and (
                     self.headers.get("Sec-Fetch-Site") != "same-origin"
                     or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, "").encode(), token.encode())):
                 # A same-origin page may still hold the previous release's nonce. Only this
@@ -339,7 +333,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.refuse(413, _failure("TOO_LARGE", f"{length} bytes"))
                 return
             body = self.rfile.read(length) if length else None
-            headers = {name: value for name in AGENT_HEADERS if (value := self.headers.get(name))}
+            headers = {name: value for name in FORWARDED_HEADERS if (value := self.headers.get(name))}
             headers["Host"] = target.netloc
             upstream = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=900)
             try:
@@ -355,14 +349,14 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 return self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
             try:
                 self.send_response(response.status)
-                for name in ("Content-Type", "Cache-Control", "X-Content-Type-Options", "X-Vercel-AI-UI-Message-Stream"):
+                for name in ("Content-Type", "Cache-Control", "X-Content-Type-Options"):
                     if value := response.getheader(name):
                         # http.client keeps an obs-folded value's line breaks; re-sent, they would start new headers.
                         self.send_header(name, value.replace("\r", "").replace("\n", ""))
                 self.send_header("Connection", "close")  # the body ends when the connection does
-                # The chat's answer is left as it is; each chunk of the rest is flushed so a stream still arrives as it goes.
+                # Each chunk is flushed so a stream still arrives as it goes.
                 zipper = None
-                if prefix != AGENT and kind in ("application/json", "text/event-stream") and self.takes_gzip():
+                if kind in ("application/json", "text/event-stream") and self.takes_gzip():
                     zipper = zlib.compressobj(6, wbits=31)
                     self.send_header("Content-Encoding", "gzip")
                     self.send_header("Vary", "Accept-Encoding")
@@ -372,8 +366,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 if zipper:
                     self.wfile.write(zipper.flush())
             except (OSError, http.client.HTTPException):
-                # The page went away (a stopped answer), and closing upstream stops the chat service too; or the service cut
-                # its answer short, and so is the page's.
+                # The page went away (a stopped answer), and closing upstream stops the service's answer too; or the service
+                # cut its answer short, and so is the page's.
                 pass
             finally:
                 upstream.close()
@@ -388,7 +382,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 exec_remote.forward(self, remote, token, PAPER_TOKEN)
             elif self.path.startswith(OVERVIEW) and OVERVIEW in targets:
                 self.refuse(405, _failure("METHOD_NOT_ALLOWED", "the overview only answers GET"))
-            elif prefix := next((p for p in (AGENT, PAPER, SETUP) if self.path.startswith(p)), None):
+            elif prefix := next((p for p in (PAPER, SETUP) if self.path.startswith(p)), None):
                 self.forward(prefix)
             else:
                 self.refuse(404, _failure("NOT_FOUND", self.path))
@@ -406,7 +400,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 body_length(self)
             except ValueError as exc:
                 return self.refuse(400, _failure("BAD_REQUEST", str(exc)))
-            if prefix := next((p for p in (AGENT, PAPER, OVERVIEW, SETUP) if self.path.startswith(p)), None):
+            if prefix := next((p for p in (PAPER, OVERVIEW, SETUP) if self.path.startswith(p)), None):
                 return self.forward(prefix)
             url = urlsplit(self.path)
             if DEV in targets and self.headers.get("Upgrade", "").lower() == "websocket":
@@ -546,13 +540,13 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
 
 def serve(product: Product, build: str, host: str, port: int, hosts: list[str],
-          agent: str | None = None, paper: str | None = None, status: Path | None = None,
+          paper: str | None = None, status: Path | None = None,
           overview: str | None = None, research: str | None = None, setup: str | None = None, *,
           live_socket: Path | None = None, live_router: str | None = None, version: str | None = None,
           dev_assets: str | None = None, execution: bool = False, remote: Path | None = None,
           exec_socket: Path | None = None) -> None:
     hub = Hub(product, build, mirror=mirror_head(research) if research else None, version=version, released=Released())
-    server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), agent, paper,
+    server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), paper,
                                           status, overview, setup, live_socket=live_socket,
                                           live_router=live_router, dev_assets=dev_assets, execution=execution,
                                           remote=remote))
