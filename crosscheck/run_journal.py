@@ -736,7 +736,7 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
             start_failed: bool = False, oom_killed: bool = False, asked: dict[tuple, list] | None = None,
             ) -> dict[str, bytes]:
     """The capture bundle's files from a run's directories: the journal by UTC day (gzip without a
-    timestamp, so the same journal always gives the same bytes), the summary, the logs and seal.json, whose funding
+    timestamp, so the same journal always gives the same bytes), the order events, the logs and seal.json, whose funding
     is the settlements Binance published (published_settlements, with the answers `asked` already holds)."""
     journal = output / "events.jsonl"
     # The journal by UTC day, or whole (a recovery manifest binds an exact byte cut, including any interrupted tail:
