@@ -1,6 +1,5 @@
-import { amount, fixed } from "../../lib/paperApi";
+import { amount, fixed, signedPct } from "../../lib/format";
 import { chainEquity, chainReturn } from "../../model/chain";
-import { signedPct } from "../../lib/format";
 import { useShown } from "../../state/shown";
 import { useStream } from "../../state/paperStream";
 import { pnlClass } from "../../theme/roles";

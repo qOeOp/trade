@@ -1,7 +1,6 @@
 import { dateTime } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
-import { fixed, signed } from "../../lib/paperApi";
-import { duration, MISSING } from "../../lib/format";
+import { fixed, signed, duration, MISSING } from "../../lib/format";
 import type { Cycle } from "../../model/backtest";
 import { orderType } from "../../model/trades";
 import { useAtom } from "../../state/atom";

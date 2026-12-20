@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { loader } from "./load.mjs";
 
 const { orders, ordersText, priceText, quantityText } = await loader().namespace("model/events.ts");
-const { precisions } = await loader().namespace("lib/paperApi.ts");
+const { precisions } = await loader().namespace("lib/journal.ts");
 
 const NATIVE = {
   expire: [

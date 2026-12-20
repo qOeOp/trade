@@ -7,7 +7,7 @@ import type { TimeZone } from "../../lib/time";
 // with their dashed lines (chartLevels.ts), and the value axis's prices and room above the highs.
 import type { IPriceLine, UTCTimestamp } from "lightweight-charts";
 import { candleOpen, candles as gather, extend, type Candle } from "../../lib/bars";
-import type { JournalLine } from "../../lib/paperApi";
+import type { JournalLine } from "../../lib/journal";
 import type { Fill, Held, PriceLine, Restart } from "../../model/paper";
 import { atom } from "../../state/atom";
 import type { Down } from "./downLook";

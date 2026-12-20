@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { dateTime } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
-import { precisions, type Precision } from "../../lib/paperApi";
+import { precisions, type Precision } from "../../lib/journal";
 import { MISSING } from "../../lib/format";
 import { orders, priceText, quantityText, type Order } from "../../model/events";
 import { useAtom } from "../../state/atom";

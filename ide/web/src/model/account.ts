@@ -1,7 +1,9 @@
 // A paper run's account as the Runs page shows it, from the journal so far, the last minute's state and
 // the readings (or, once sealed, the seal): equity and what moved it since the start (closed trades
 // before fees, fees, funding, open positions), the drawdown now and at its deepest, and what its closed trades say.
-import { amount, type JournalLine, type Readings, type PaperState, type Seal } from "../lib/paperApi";
+import type { Readings, PaperState, Seal } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import type { JournalLine } from "../lib/journal";
 import { START } from "./chain";
 import { heldSides } from "./held";
 import { fills, restartsOf } from "./paper";

@@ -1,7 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { ANNUAL_DAYS } from "../../model/account";
-import { duration } from "../../lib/format";
-import { signed } from "../../lib/paperApi";
+import { duration, signed } from "../../lib/format";
 import { pnlClass } from "../../theme/roles";
 import { Missing, Skeleton } from "../../ui/Missing";
 import { Tip } from "../../ui/Tip";

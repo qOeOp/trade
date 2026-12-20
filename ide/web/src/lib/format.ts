@@ -55,3 +55,33 @@ export const funding = (v?: number | null) => (v == null ? MISSING : minus(`${(+
  *  ID (16 or more letters and digits with a digit among them). Code - a call, a list - stays text. */
 export const isToken = (run: string) => !/[(),]/.test(run)
   && (/^(?:\/|~\/|\.{1,2}\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(run) || /(?=[0-9a-z]*\d)[0-9a-z]{16,}/i.test(run));
+/** A Nautilus money or quantity text ("99990.12 USDT", "0.010") as a number. */
+export const amount = (value: unknown): number | null => {
+  if (value == null) return null;
+  const n = Number(String(value).split(" ")[0]);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** The decimals a journal number prints ("51200.3" → 1; -1 when it is not one): a quantity's is its contract's size precision. */
+export const places = (v: unknown): number => {
+  const m = /^-?\d+(?:\.(\d+))?$/.exec(String(v ?? "").split(" ")[0] ?? "");
+  return m ? m[1]?.length ?? 0 : -1;
+};
+/** A float64 sum of quantities brought back to the `digits` decimals they print: 51200.3 − 30100.1 − 21100.2
+ *  is 0, not 3.6e-12, so a closed position reads as flat. */
+export const net = (sum: number, digits: number): number => Number(sum.toFixed(Math.max(digits, 0)));
+/** A number with thousands separators and `digits` decimals (unknown: as few as it needs, up to 8). */
+export const fixed = (value: unknown, digits = -1): string | null => {
+  const n = amount(value);
+  if (n == null) return null;
+  let f = numbers.get(digits);
+  if (!f) numbers.set(digits, (f = new Intl.NumberFormat("en-US", digits < 0 ? { maximumFractionDigits: 8 } : { minimumFractionDigits: digits, maximumFractionDigits: digits })));
+  return f.format(n);
+};
+/** An amount with its sign, a true minus and none on what rounds to zero; a missing one as MISSING. */
+export const signed = (n: number | null, digits = 2) => {
+  if (n == null) return MISSING;
+  const r = digits < 0 ? n : +n.toFixed(digits) || 0;
+  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${fixed(Math.abs(r), digits)}`;
+};
+const numbers = new Map<number, Intl.NumberFormat>();  // one formatter a number of decimals, kept

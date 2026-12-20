@@ -1,7 +1,7 @@
 // What a live run's chart draws: one of its contracts' minutes around the run and the run's own native fills there. Live
 // keeps no equity or bar series, so the window is read from the run's observations: its first native
 // event or account observation to its terminal one, or now while it runs.
-import { symbolOf } from "../lib/paperApi";
+import { symbolOf } from "../lib/journal";
 import { heldGap } from "./liveHeld";
 import type { LiveRun } from "./liveTrading";
 import type { Fill, Held } from "./paper";

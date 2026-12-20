@@ -4,7 +4,8 @@
 // An invalid chain's evidence is untrusted, so nothing joins onto it: it is a stretch alone, and the chains
 // after it another. A chain that starts before the one before it ended starts a stretch of its own (the
 // equity chart leaves it out). A chain is left out until all its runs are read.
-import type { JournalLine, PaperRun } from "../lib/paperApi";
+import type { PaperRun } from "../lib/paperApi";
+import type { JournalLine } from "../lib/journal";
 import { ending } from "./ending";
 import { joined, type Piece } from "./joined";
 

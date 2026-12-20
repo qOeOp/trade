@@ -1,6 +1,7 @@
 import { dateTime, type TimeZone } from "../lib/time";
 // The current runner's phase and the historical data drawn beside it are distinct facts.
-import type { JournalLine, PaperRun } from "../lib/paperApi";
+import type { PaperRun } from "../lib/paperApi";
+import type { JournalLine } from "../lib/journal";
 import type { DailyCloses } from "./equityReadings";
 
 export const LAG_MS = 2 * 60_000;

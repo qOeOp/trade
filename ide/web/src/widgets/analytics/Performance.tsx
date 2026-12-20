@@ -1,6 +1,5 @@
 import { Fragment, useState } from "react";
-import { signed } from "../../lib/paperApi";
-import { MISSING, pct } from "../../lib/format";
+import { signed, MISSING, pct } from "../../lib/format";
 import type { Account, TradeStats } from "../../model/account";
 import type { Backtest } from "../../model/backtest";
 import { pnlClass } from "../../theme/roles";

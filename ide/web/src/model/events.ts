@@ -1,8 +1,8 @@
 // The Events list's rows: lines in time order, the orders of one bracket (or other order list) folded
 // under one row that says what the bracket was and how it stands; and the Orders list's: each order the run
 // placed as one row, filled or not.
-import { MISSING, plural } from "../lib/format";
-import { amount, fixed, net, places, symbolOf, type JournalLine, type Precision } from "../lib/paperApi";
+import { MISSING, plural, amount, fixed, net, places } from "../lib/format";
+import { symbolOf, type JournalLine, type Precision } from "../lib/journal";
 import { eventMs, last, word } from "./paper";
 import { orderType } from "./trades";
 

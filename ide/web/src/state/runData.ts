@@ -6,7 +6,8 @@
 // closed trades say, its fills and what moved its equity; what the chart shows of it (Equity, or a contract
 // of the run or of its version's backtest), and the version's stretches the chart draws (stretches.ts).
 import { useEffect, useMemo } from "react";
-import { symbolOf, type PaperRun } from "../lib/paperApi";
+import type { PaperRun } from "../lib/paperApi";
+import { symbolOf } from "../lib/journal";
 import { account, tradeStats, type Account, type TradeStats } from "../model/account";
 import { bridge as bridgeOf, closedGross, type Bridge } from "../model/bridge";
 import { joined } from "../model/joined";

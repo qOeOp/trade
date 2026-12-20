@@ -1,4 +1,4 @@
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import type { Money } from "../../model/runSnapshot";
 import { Track } from "../../widgets/detail/ReadingsBoard";
 

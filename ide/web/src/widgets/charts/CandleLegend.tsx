@@ -1,6 +1,6 @@
 import { Dropdown, DropdownRadio } from "../../ui/Dropdown";
 import { Icon } from "../../icons/Icon";
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import { useAtom } from "../../state/atom";
 import { pnlClass } from "../../theme/roles";
 import type { CandleController } from "./candleController";

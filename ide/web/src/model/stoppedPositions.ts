@@ -1,5 +1,6 @@
 // Positions left open when a runner ended are observations, not closing fills or current holdings.
-import { amount, symbolOf, type JournalLine } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import { symbolOf, type JournalLine } from "../lib/journal";
 import { lastAtOrBefore } from "../lib/search";
 import type { DailyCloses } from "./equityReadings";
 import { eventMs } from "./paper";

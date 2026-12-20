@@ -3,11 +3,10 @@
 // in a data colour, a section's heading, a held position's table cells and a sheet's pickable row (a position's side
 // and row, which the desktop shows too, are ui/Position).
 import type { ReactNode } from "react";
-import { fixed, signed } from "../lib/paperApi";
+import { fixed, signed, MISSING, signedPct } from "../lib/format";
 import { Icon } from "../icons/Icon";
 import { pnlClass, textClass, wash, type DataRole } from "../theme/roles";
 import type { Held } from "../model/runSnapshot";
-import { MISSING, signedPct } from "../lib/format";
 
 /** A card that opens a page: the desktop's card surface, its chevron at the top right. */
 export function PhoneCard({ onClick, label, children }: { onClick: () => void; label: string; children: ReactNode }) {

@@ -3,7 +3,7 @@ import { clockTime, dateTime, displayDay, timeFormatter, zoneOffset, TIME_ZONE_L
 // Selected display time on the axis and in the crosshair label, the design's crosshair and gridlines. Read again when
 // the theme changes (chart.applyOptions), since canvas colours are fixed values.
 import { ColorType, CrosshairMode, LineStyle, TickMarkType, type ChartOptions, type DeepPartial, type Time, type TimeScaleOptions } from "lightweight-charts";
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import { canvasColor, canvasTint } from "../../theme/roles";
 
 /** Display formatting only: chart data and UTC candle boundaries keep their original epochs. */

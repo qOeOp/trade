@@ -8,7 +8,8 @@
 // A closed trade also has its run-up and drawdown: the best and the worst price the one-minute bars reached
 // from its first entry to its last exit, whatever the period drawn.
 import { candleOpen, type Candle } from "../../lib/bars";
-import { amount, net, places, type JournalLine } from "../../lib/paperApi";
+import { amount, net, places } from "../../lib/format";
+import type { JournalLine } from "../../lib/journal";
 import { lastAtOrBefore } from "../../lib/search";
 import { closeAt } from "../../model/stoppedPositions";
 import type { Fill, Held, Restart } from "../../model/paper";

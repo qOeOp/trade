@@ -8,7 +8,8 @@
 // is held until that end, as the report reads it. Without a recorded starting balance there is no equity.
 // Beside them, the equal-weight basket the report reads from the market for the run's days (never stored),
 // compounded a day at a time, for the equity chart's basket line.
-import { amount, symbolOf } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import { symbolOf } from "../lib/journal";
 import { DAY_MS, utcInstant } from "../lib/time";
 import type { TrialReport } from "../lib/trialApi";
 import { tradeStats, type Account, type TradeStats } from "./account";

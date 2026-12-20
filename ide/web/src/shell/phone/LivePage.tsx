@@ -5,7 +5,7 @@ import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTabl
 import { Side } from "../../ui/Position";
 import { FormButton } from "../../ui/Field";
 import { useNow } from "../../ui/hooks/useNow";
-import { fixed, signed } from "../../lib/paperApi";
+import { fixed, signed, ago, MISSING } from "../../lib/format";
 import { nsMilliseconds } from "../../lib/time";
 import { heldGap } from "../../model/liveHeld";
 import { unavailableReason } from "../../model/liveLaunchText";
@@ -19,7 +19,6 @@ import { LossTrack } from "./LossTrack";
 import { clock, FillLine, keep, since, StopLine, UnresolvedNotice, Version } from "./RunCards";
 import { PhoneTop } from "./PhoneTop";
 import { StopSheet } from "./StopSheet";
-import { ago, MISSING } from "../../lib/format";
 
 /** A Live run's page: the account now and its line against the budget and the loss threshold, the loss used, what it
  *  holds and its working orders as their native events last say, a few facts, and Request stop… at the foot, which

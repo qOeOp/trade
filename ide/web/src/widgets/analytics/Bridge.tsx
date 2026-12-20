@@ -3,15 +3,14 @@
 // top TOP of each and the rest, two or more, in one row until Show all; then the bridge from the gross to the net on its own
 // scale, and the return and the fees' share under it.
 import { useState } from "react";
-import { baseAsset, fixed } from "../../lib/paperApi";
-import { MISSING } from "../../lib/format";
+import { fixed, MISSING, signed } from "../../lib/format";
+import { baseAsset } from "../../lib/journal";
 import type { Account } from "../../model/account";
 import type { Bridge, Kind, Step } from "../../model/bridge";
 import { pnlClass } from "../../theme/roles";
 import { CoinLogo } from "../../ui/CoinLogo";
 import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
-import { signed } from "../../lib/paperApi";
 
 // What a step is.
 const NOTE: Record<Kind, (up: boolean) => string> = {

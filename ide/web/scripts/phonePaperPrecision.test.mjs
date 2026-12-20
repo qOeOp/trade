@@ -1,5 +1,5 @@
 // The phone's paper run page shows each held contract's prices at its instrument's decimals, read from the run's
-// journal (lib/paperApi.ts precisions), not at two places: 1000PEPE's 0.0123456 is not 0.01.
+// journal (lib/journal.ts precisions), not at two places: 1000PEPE's 0.0123456 is not 0.01.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";

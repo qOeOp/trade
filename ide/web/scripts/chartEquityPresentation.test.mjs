@@ -19,9 +19,8 @@ const fixtures = {
   "state/stage": { paperTab: { set() { throw new Error("Presentation cannot change the chart selection"); } } },
   "state/shown": { useShown: () => shown },
   "state/paperStream": { useStream: () => stream },
-  "lib/paperApi": { amount: Number, fixed: (value, digits) => Number(value).toFixed(digits) },
   "model/chain": { chainEquity: (_chain, equity) => equity, chainReturn: () => ret },
-  "lib/format": { signedPct: (value) => `${value * 100}%` },
+  "lib/format": { signedPct: (value) => `${value * 100}%`, amount: Number, fixed: (value, digits) => Number(value).toFixed(digits) },
   "theme/roles": { pnlClass: () => "" },
 };
 // Only the reading the switch shows is real; every other import is a fixture.

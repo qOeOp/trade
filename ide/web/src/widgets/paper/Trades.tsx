@@ -1,8 +1,8 @@
 import { dateTime } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useMemo, type ReactNode } from "react";
-import { fixed, precisions, signed, type Precision } from "../../lib/paperApi";
-import { duration, MISSING } from "../../lib/format";
+import { fixed, signed, duration, MISSING } from "../../lib/format";
+import { precisions, type Precision } from "../../lib/journal";
 import { observedCloses, stoppedPositions } from "../../model/stoppedPositions";
 import { holdings, trades, type Closed } from "../../model/trades";
 import { useNow } from "../../ui/hooks/useNow";

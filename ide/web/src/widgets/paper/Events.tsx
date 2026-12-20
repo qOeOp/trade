@@ -1,7 +1,7 @@
 import { clockTime, dateTime, displayDay, TIME_ZONE_LABEL } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { precisions, type JournalLine } from "../../lib/paperApi";
+import { precisions, type JournalLine } from "../../lib/journal";
 import { CATEGORIES, CATEGORY_LABEL, categoryOf, contractOf, describe, eventMs, utcDay } from "../../model/paper";
 import { bracket, bracketStatus, grouped, lineStatus, type Status } from "../../model/events";
 import { Icon } from "../../icons/Icon";

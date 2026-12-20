@@ -1,4 +1,4 @@
-import { fixed } from "../../lib/paperApi";
+import { fixed, ago, MISSING } from "../../lib/format";
 import type { PaperRun } from "../../lib/paperApi";
 import { clockTime, displayDay, zoneOffset, type TimeZone } from "../../lib/time";
 import { heldGap, heldGapLine, type HeldGap } from "../../model/liveHeld";
@@ -12,7 +12,6 @@ import { openRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { LossTrack } from "./LossTrack";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
-import { ago, MISSING } from "../../lib/format";
 
 export const clock = (ms: number, zone: TimeZone) => `${clockTime(ms, zone)} ${zoneOffset(ms, zone)}`;
 /** A moment with its day (MM-DD) when it is not today's: 11-09 03:12 UTC. */

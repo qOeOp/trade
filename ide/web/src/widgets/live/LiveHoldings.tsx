@@ -1,7 +1,6 @@
 import { InfoTip } from "../../ui/InfoTip";
 import { Side } from "../../ui/Position";
-import { MISSING } from "../../lib/format";
-import { fixed, signed } from "../../lib/paperApi";
+import { MISSING, fixed, signed } from "../../lib/format";
 import { heldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot } from "../../model/runSnapshot";

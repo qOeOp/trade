@@ -1,4 +1,4 @@
-import type { RuntimeFailure } from "./paperApi";
+import type { RuntimeFailure } from "./journal";
 
 /** Frozen HTTP projections. Native event rows are observations, never a browser order ledger. */
 export type LiveReply<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string }; request_id?: string };

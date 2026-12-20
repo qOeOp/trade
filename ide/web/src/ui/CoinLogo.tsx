@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { baseAsset } from "../lib/paperApi";
+import { baseAsset } from "../lib/journal";
 
 // Binance's own coin logos, by base asset, from the static assets its site loads (no API; an asset
 // listed only as futures may have none). Sent with no referrer: the host refuses another site's.

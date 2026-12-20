@@ -1,7 +1,8 @@
 import { useTimeZone } from "../../state/timeZone";
 // The paper runs as the toolbar's run picker lists them, and the shown run's state in words.
 import type { KeyboardEvent } from "react";
-import type { PaperRun, RuntimeFailure } from "../../lib/paperApi";
+import type { PaperRun } from "../../lib/paperApi";
+import type { RuntimeFailure } from "../../lib/journal";
 import { duration, plural } from "../../lib/format";
 import { waitingText, waitingUntil } from "../../model/observation";
 import { ACTIVE, chainOf } from "../../model/chain";

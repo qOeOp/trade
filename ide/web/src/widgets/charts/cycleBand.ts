@@ -7,7 +7,7 @@ import type { TimeZone } from "../../lib/time";
 // the pointer the cycle's side, result, times, fees, funding and how it was closed.
 import type { IPrimitivePaneView, Logical } from "lightweight-charts";
 import { paneView, Primitive } from "./primitive";
-import { fixed, signed } from "../../lib/paperApi";
+import { fixed, signed } from "../../lib/format";
 import { lastAtOrBefore } from "../../lib/search";
 import type { Cycle } from "../../model/backtest";
 import { orderType } from "../../model/trades";

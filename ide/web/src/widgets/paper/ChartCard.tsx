@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { precisions, symbolOf, type PaperRun } from "../../lib/paperApi";
+import type { PaperRun } from "../../lib/paperApi";
+import { precisions, symbolOf } from "../../lib/journal";
 import type { Account } from "../../model/account";
 import { chartHistory } from "../../model/stage";
 import { cyclesHeld } from "../../model/backtest";
