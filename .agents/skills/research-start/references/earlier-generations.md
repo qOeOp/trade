@@ -1,16 +1,15 @@
 # Earlier ledger generations
 
-Each earlier version line's ledger is the branch of that line's name (`v0.<minor>`, from 1.0
-`v<major>`) of the repository `ledger service status` gives as `remote`. Read each in a scratch
-clone under /tmp (`dolt clone --branch v0.5 --depth 1 REMOTE /tmp/gen-v0.5`) with SELECTs only,
-through `dolt sql -q` (`dolt log` and `dolt reflog` wait in a pager): it informs hypotheses and is
-never a record, figure or source of this ledger. Read no more than below, and replay, recompute or
-`research history` nothing of it.
+Each earlier version line's ledger is the archive of that line (`v0.<minor>`, from 1.0
+`v<major>`), made when the next one began. Read each with SELECTs only, through `ledger_sql` with
+`line` the line's name (its own schema); `LINE_NOT_FETCHED` means the ledger has no archive of it,
+so name it unread in the judgment below. It informs hypotheses and is never a record, figure or source of this ledger. Read
+no more than below, and replay, recompute or `research_history` nothing of it.
 
-- **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
+- **No look-ahead.** The new line's holdout is the 8 quarters `line_select`'s description gives. Read an
   old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
   its research registrations' bodies and the judgments (`judgment`) created before its first
-  `history` trial. Never its `line_close` summary (`line list --full`), history trials ending after
+  `history` trial. Never its `line_close` summary (`line_list` with `full`), history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
   What this session already saw counts as read (research-start's "Read the ledger first").
 - **No fitting.** Carry per hypothesis its mechanism, contracts and inputs, its verdict as its
@@ -20,14 +19,12 @@ never a record, figure or source of this ledger. Read no more than below, and re
   exception is a fusion (research-round's feedback.md): an old closed line's candidate rule, its
   parameters with it, merged as one registered change, chosen only on its history trials whose
   `trade_end` is no later than the holdout's start (veto, control), its earlier trials counted as below.
-  A line `research history` marks `reread` (opened before the closing rule) shows verdicts under a rule
-  it never ran under: read its cells' readings, never its verdicts, as evidence for a direction.
 - **No repeat.** A change an old line replayed on months this line's development period holds,
   with the same contracts and inputs, is decided. It is registered again only for a named reason
   since: a changed universe rule, a fixed replay defect its result depended on (`CHANGELOG.md`), or
   inputs or months newly available. A decided change excludes only itself, not its direction. A
   re-test or fusion first records those earlier trials as a search_exposure judgment (`Evaluated variants:
-  K`, K those trials), so `research status` counts them.
+  K`, K those trials), so `research_status` counts them.
 
 Before the line's first registration, write a priority judgment on it whose body begins `Earlier
 generations.`: branches and heads read, old lines skipped and why, and by mechanism family,

@@ -9,20 +9,21 @@
 
 ## Waiting
 
-- **Host outage** (Docker, the ledger service, the market-import container): read its state
-  (`ledger service status`, `docker ps -a --filter name=trade-ide`) and tell the user once. An
-  exited service was stopped on purpose: the user runs `docker compose ... start SERVICE` from the
-  main checkout, never `up`.
+- **Host outage** (Docker, the research services, market-import): read its state (`status`, or a
+  tool's refusal) and tell the user once. A stopped service was stopped on purpose: starting it
+  again is the user's.
   1. Wait with the host's wait tool, backing off to every 30 minutes for at most 6 hours, writing
      nothing; without one, end the turn blocked.
-  2. Once the ledger answers, continue only if it is the same ledger and `research state --line
-     LINE --history` holds what you last read; otherwise say what changed once and stop.
+  2. Once the ledger answers, continue only if it is the same ledger and `research_state` with `line` and `history` holds what
+     you last read; otherwise say what changed once and stop.
 - **Import lagging:** wait the same way while `market-import` is `lagging` on
   months a line needs, telling the user once the months left.
-- **Background work:** while replays or subagents you started run in the background and nothing
-  else can go on, end the turn to wait for their completion notice (with the host's `blocked`
-  state or wait tool, if it has one). Never poll their status or output, and end a continuation
-  that comes before the notice without reading either.
+- **Background work:** while subagents you started run in the background and nothing else can go
+  on, end the turn to wait for their completion notice (with the host's `blocked` state or wait
+  tool, if it has one). Never poll their status or output, and end a continuation that comes
+  before the notice without reading either. A task (`task_id`) sends no notice: while nothing else
+  can go on, wait with the host's wait tool between `task_status` reads, doubling the wait from one
+  minute up to 30 minutes.
 
 ## Pausing
 

@@ -1,6 +1,6 @@
 # Recommendation and line options
 
-- Start from each offered line's latest recommendation (`research state --line LINE`). When
+- Start from each offered line's latest recommendation (`research_state` with `line`). When
   `unreviewed_trials` holds trials, review first
   ([review.md](../../research-round/references/review.md)) and add the new recommendation. Decide
   from `unreviewed_trials`; never reread the whole ledger by hand or write a catch-up note. The next
