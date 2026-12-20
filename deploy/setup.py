@@ -157,18 +157,27 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
     return services(docker)
 
 
-def direction(before: dict | None, release: dict) -> str:
-    """"first", "same" (nothing to move but what is stopped) or "update"; anything else is refused."""
+def direction(before: dict | None, release: dict, finished: bool = True) -> str:
+    """"first", "same" (nothing to move but what is stopped) or "update"; anything else is refused. A first install
+    that did not finish (`finished` False) installed nothing: any release of its line may take it on."""
     if before is None:
         return "first"
-    if version_key(before["version"]) > version_key(release["version"]):
-        raise Refused("RESTART_AGENT", f"the services run version {before['version']}, newer than this session's "
-                                       f"{release['version']}; restart the Agent to use the newer one")
+    if version_key(before["version"]) > version_key(release["version"]) and (finished or before["line"] != release["line"]):
+        raise Refused("NEWER_INSTALLED", f"version {before['version']} is installed here, newer than "
+                                         f"{release['version']}; nothing moves back: a later release moves it on")
     if before["line"] != release["line"]:
         raise Refused("CONFIRM_IN_IDE", f"version {release['version']} starts line {release['line']}, which ends the "
                                         f"ledger of line {before['line']} in use and Paper's runs; that is the user's "
                                         "to confirm in the IDE")
     return "same" if before["revision"] == release["revision"] else "update"
+
+
+def ready(docker: Docker, running: dict[str, dict]) -> bool:
+    """Whether the ledger runs and is healthy, so its line can be read: a hung one keeps running, unhealthy."""
+    if running.get(LEDGER_SERVICE, {}).get("state") != "running":
+        return False
+    return docker("inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{end}}",
+                  LEDGER, check=False).strip() in ("", "healthy")
 
 
 def attempted(data: Path) -> dict | None:
@@ -230,8 +239,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # The release things are moved from: `current`'s, else that of a first install that did not finish (it wrote its
     # release, then failed), which this session resumes when it is this release and moves on from like an installed
     # one otherwise: forward only, within its line, after this release's own ledger checks.
-    before = installed(data) or attempted(data)
-    how = direction(before, release)
+    finished = installed(data)
+    before = finished or attempted(data)
+    how = direction(before, release, finished is not None)
     if how == "same" and not (data / "deploy" / "current").exists():
         how = "first"  # this very release's first install, resumed
     if before is None and (running or (data / "dolt" / "service.json").exists()):
@@ -273,25 +283,25 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
     # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
-    if how == "update":
+    if how == "update" or (how == "first" and running):  # a first install resumed may meet services already moved
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     if how == "update" and not resumed_update:
         assert before is not None  # an update has an installed release
         named = stopped or before
-        if running.get(LEDGER_SERVICE, {}).get("state") != "running" and not check:
+        if not check and not ready(docker, running):
             progress.step("start", services=[LEDGER_SERVICE], definition=named["version"])
             docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml"), *PROFILE,
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
-            if running.get(LEDGER_SERVICE, {}).get("state") != "running":
+            if not ready(docker, running):
                 # A ledger that does not start as it stands cannot be read, and refusing would hold the machine on a
                 # broken version for good, every later one refused alike. This release is of the same line
                 # (direction), so it reads the same schema generation (a change needs a new line): it moves forward,
                 # and its own ledger starts or says why.
                 unread = True
                 progress.step("ledger", state=running.get(LEDGER_SERVICE, {}).get("state"),
-                              note=f"does not start on version {named['version']}'s definition; moving forward "
+                              note=f"does not start healthy on version {named['version']}'s definition; moving forward "
                                    f"to {release['version']} without reading its line")
         if not check and not unread:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.

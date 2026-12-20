@@ -219,7 +219,7 @@ class SetupTests(unittest.TestCase):
 
     def test_nothing_moves_backwards_or_across_a_line(self):
         self.prepare(release("0.8.6", NEWER))
-        for value, code in ((release("0.8.5"), "RESTART_AGENT"), (release("0.9.0"), "CONFIRM_IN_IDE")):
+        for value, code in ((release("0.8.5"), "NEWER_INSTALLED"), (release("0.9.0"), "CONFIRM_IN_IDE")):
             with self.subTest(version=value["version"]):
                 exit_code, state = self.prepare(value, task=f"t-{value['version']}")
                 self.assertEqual((exit_code, state["state"], state["code"]), (2, "refused", code))
@@ -399,12 +399,39 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             self.assertEqual(self.prepare(release("0.9.0", "3" * 40), task="t2")[1]["code"], "CONFIRM_IN_IDE")
-            self.assertEqual(self.prepare(release("0.8.5", REVISION), task="t3")[1]["code"], "RESTART_AGENT")
             cutover.return_value.assess.assert_not_called()
             code, state = self.prepare(release("0.8.7", "3" * 40), task="t4")
         self.assertEqual((code, state["message"]), (0, "update"))
         cutover.return_value.assess.assert_called_once()
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+
+    def test_an_older_release_of_the_line_takes_on_a_first_install_that_did_not_finish(self):
+        """The release whose first install failed may be withdrawn: nothing was installed, so the release the entry
+        does start, of the same line, takes it on."""
+        self.docker.health = "unhealthy"
+        self.assertEqual(self.prepare(release("0.8.6", NEWER))[1]["code"], "SERVICES_FAILED")
+        self.docker.health = "healthy"
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            code, state = self.prepare(release("0.8.5"), task="t2")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+
+    def test_a_ledger_that_runs_but_never_turns_healthy_is_moved_on_from(self):
+        self.prepare()
+        self.docker.health = "unhealthy"  # hung: it keeps running, and compose's wait gives up
+        with patch.object(setup, "Cutover") as cutover:
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        cutover.return_value.assess.assert_not_called()
+        self.assertIn("ledger", [step["step"] for step in state["steps"]])
+        self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
+
+    def test_a_first_install_resumed_over_moved_services_waits_while_paper_works(self):
+        self.docker.health = "unhealthy"
+        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
+        self.docker.health = "healthy"
+        with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
+            self.assertEqual(self.prepare(task="t2")[1]["code"], "BUSY")
 
     def test_an_update_never_moves_back_a_newer_unfinished_one(self):
         self.prepare()
