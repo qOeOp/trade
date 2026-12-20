@@ -27,15 +27,16 @@ from shared.refusals import refuse
 NAME = "market_follow"
 OPTIONS = ("--bar-symbols", "--bars-from", "--symbols", "--metrics-from", "--metrics-pool", "--trades-from")
 POLL_SECONDS = 5
-NOTE = ("Sets the range the market-import service keeps imported, from now on (it replaces the last one), and runs "
+NOTE = ("Imports market data the market does not hold yet, such as other contracts or earlier months: sets the "
+        "range the market-import service keeps imported, from now on (it replaces the last one), and runs "
         "as a task: the call answers {task_id, state} at once, task_status shows it waiting for market-import's "
         "next round, task_result that round's status once it has finished (an error when the round was refused or "
         "a kind stopped). The first import of a long range takes hours; task_cancel ends only the wait.")
 
 
 STATE = "market_import_state"
-STATE_TOOL = ("`scope`: the range market_follow last wrote (null before any); `status`: market-import's latest round as "
-              "it wrote it (at, running_since, scope (the range that round imported, also one set in the "
+STATE_TOOL = ("Reads market-import's progress and imports nothing (market_follow widens the range). `scope`: the "
+              "range market_follow last wrote (null before any); `status`: market-import's latest round as it wrote it (at, running_since, scope (the range that round imported, also one set in the "
               "deployment's .env), kinds {kind: {scope: {state, ...}}}, next_round, round_refusal, waiting_for, "
               "scope_refusal; null before its first round): whether a range is caught up, lagging or stopped, read "
               "before widening the range.", {"type": "object", "properties": {},
