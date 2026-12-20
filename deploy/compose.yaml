@@ -203,7 +203,7 @@ services:
     <<: *product
     command: ["python", "-m", "cli.main", "paper", "serve", "--ledger=paper", "--research-ledger=research",
               "--host", "0.0.0.0", "--allow-host", "paper:8767", "--market", "/run/trade/paper-market.json",
-              "--runtime=${TRADE_RUNTIME_IMAGE:?run deploy/images.py, README.md here}"]
+              "--runtime=${TRADE_RUNTIME_IMAGE:?run deploy/images.py, README.md here}", "--remote=/run/trade/remote"]
     configs:
       - source: market
         target: /run/trade/paper-market.json
@@ -225,6 +225,8 @@ services:
       - ${TRADE_DATA}/dolt/paper:${TRADE_DATA}/dolt/paper
       - ${TRADE_DATA}/paper-tmp:${TRADE_DATA}/paper-tmp
       - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
+      # The remote execution host deploy.exec_register registered, if any: a sealed run there is compared here.
+      - ${TRADE_DATA}/remote:/run/trade/remote:ro
     networks: [default, docker-api]
     depends_on:
       ledger:

@@ -47,6 +47,7 @@ from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, memory, parity, runs
+from paper.comparisons import Comparisons, Failure
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
 from runtime import container
@@ -73,24 +74,10 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
-
-
-class Failure(Exception):
-    def __init__(self, status: int, code: str, message: str):
-        super().__init__(message)
-        self.status, self.body = status, {"code": code, "message": message}
-
-    @classmethod
-    def refused(cls, found: dict) -> Failure:
-        """A product refusal (what a command prints: Refusal.as_dict() with its next_actions) as HTTP: the caller's mistake 400, a
-        service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, any other
-        refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names."""
-        code = found.get("code", "PAPER_FAILED")
-        status = 400 if code == "USAGE_ERROR" \
-            else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
-        failure = cls(status, code, found.get("message", ""))
-        failure.body |= {key: found[key] for key in ("missing", "write_status", "next_actions") if key in found}
-        return failure
+# The comparison here of a sealed run of the remote execution host (Daemon.compare, remote).
+REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/runs/(\d+)/compare\Z")
+# A sealed run's records, read back by a workstation that compares it (paper.remote).
+RECORDS = re.compile(rf"{PREFIX}/runs/(\d+)/records(?:/(\d+)/(\d+))?\Z")
 
 
 OUTLINE = 120  # points of a listed run's equity: a phone's run page draws them, the stream has every minute
@@ -174,10 +161,12 @@ def resume_of(query: dict[str, str]) -> Resume | None:
     return found
 
 
-class Daemon:
+class Daemon(Comparisons):
     def __init__(self, ledger: str | None, market: str | None, product: Path, runtime: str | None = None,
-                 research: str | None = None, release_route: Path | None = None, release_name: str | None = None):
+                 research: str | None = None, release_route: Path | None = None, release_name: str | None = None,
+                 remote: Path | None = None):
         self.ledger, self.market, self.product, self.runtime = ledger, market, product, runtime
+        self.remote = remote  # the remote execution host's registration directory (shared.exec_ssh), if any
         self.profile = db.profile(ledger, holds="paper")
         self.research_profile = db.profile(research)
         # How the start command names the research ledger: as given, else the active one's profile name.
@@ -189,7 +178,7 @@ class Daemon:
         self.asking: dict[int, threading.Lock] = {}  # a run's stop request, not the daemon's lock: its duplicates wait
         self.journals: dict[int, Journal] = {}
         self.listed: tuple[float, dict] | None = None
-        self.comparing: dict[int, dict] = {}
+        self.comparing: dict[int | str, dict] = {}  # a remote run's under remote-<paper_id>
         self.sealed_readings: dict[tuple[int, object], dict] = {}
         self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay on run days 1, 2, 4, 8, … (paper.parity.due)
         self.recovery_failures: dict[int, dict] = {}
@@ -318,58 +307,6 @@ class Daemon:
             data = result.stdout + result.stderr
         text = b"\n".join(data.splitlines()[-tail:])[-262144:].decode("utf-8", errors="replace")
         return {"paper_id": paper_id, "source": source, "text": text, "sealed": bool(sealed)}
-
-    def compare_root(self) -> Path:
-        return parity.compare_root(runs.ledger_key(self.profile))
-
-    def compare_outputs(self, paper_id: int) -> list[Path]:
-        """A run's comparison outputs, oldest first. The temporary directory outlives this process."""
-        return sorted(self.compare_root().glob(f"{paper_id}-*"))
-
-    def compare(self, paper_id: int, preliminary: bool = False) -> dict:
-        """Start `paper compare` of a sealed run in the background (`preliminary`: --preliminary, on Binance's REST
-        where the market does not reach yet); its result is read with compared()."""
-        with db.connect(self.profile, "reader") as conn:
-            records.read_paper_run(conn, paper_id)
-            if records.seal_of(conn, paper_id) is None:
-                raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed")
-        root = self.compare_root()
-        root.mkdir(mode=0o700, exist_ok=True)  # a failure here leaves no comparison marked as running
-        with self.lock:
-            if (self.comparing.get(paper_id) or {}).get("state") == "comparing":
-                return {"paper_id": paper_id, "state": "comparing"}
-            self.comparing[paper_id] = {"state": "comparing", "started": time.time()}
-        output = root / f"{paper_id}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-
-        def run() -> None:
-            try:
-                self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *self.market_args(),
-                         *(["--preliminary"] if preliminary else []),
-                         "--timeout-seconds", str(parity.COMPARE_SECONDS - 60), timeout=parity.COMPARE_SECONDS)
-                found: dict[str, object] = {"state": "done"}
-                stale = [path for path in self.compare_outputs(paper_id) if path != output]  # compared() reads the latest
-            except Failure as exc:
-                found, stale = {"state": "failed", "error": exc.body}, [output]
-            deleted = paper_id in self.parity.forgotten  # deleted meanwhile (delete): nothing is kept
-            for path in [output] if deleted else stale:  # a failed one leaves nothing to read
-                shutil.rmtree(path, ignore_errors=True)
-            with self.lock:
-                if not deleted:
-                    self.comparing[paper_id] = found
-
-        threading.Thread(target=run, daemon=True).start()
-        return {"paper_id": paper_id, "state": "comparing"}
-
-    def compared(self, paper_id: int) -> dict:
-        """A run's latest comparison: {state: none, comparing, failed (with error) or done (with result)}."""
-        with self.lock:
-            found = dict(self.comparing.get(paper_id) or {})
-        if found.get("state") in ("comparing", "failed"):
-            return {"paper_id": paper_id, **found}
-        done = sorted(self.compare_root().glob(f"{paper_id}-*/comparison.json"))
-        if (result := compare.read_result(done[-1]) if done else None) is None:  # it is replayed again
-            return {"paper_id": paper_id, "state": "none"}
-        return {"paper_id": paper_id, "state": "done", "result": result}
 
     def seal_ended(self) -> None:
         while True:
@@ -544,6 +481,12 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.stream(int(found[1]), instrument_id(symbol) if symbol else None, resume_of(query))
                 elif found and found[2] == "compare":
                     self.json(200, daemon.compared(int(found[1])))
+                elif other := REMOTE_COMPARE.fullmatch(url.path):
+                    self.json(200, daemon.compared(int(other[1]), remote=True))
+                elif read := RECORDS.fullmatch(url.path):
+                    from paper import remote as remote_records
+                    self.json(200, remote_records.listing(daemon.profile, int(read[1])) if read[2] is None
+                              else remote_records.chunk(daemon.profile, int(read[1]), int(read[2]), int(read[3])))
                 elif found and found[2] == "logs":
                     try:
                         tail = int(query.get("tail", "200"))
@@ -582,6 +525,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.json(202, daemon.compare(int(found[1]), body.get("preliminary", False)))
                 elif found and found[2] == "delete":
                     self.json(200, daemon.delete(int(found[1])))
+                elif other := REMOTE_COMPARE.fullmatch(urlsplit(self.path).path):
+                    if body not in ({}, None):
+                        raise Failure(400, "USAGE_ERROR", "a remote run's comparison's body is {}")
+                    self.json(202, daemon.compare(int(other[1]), remote=True))
                 else:
                     raise Failure(404, "NOT_FOUND", self.path)
             except ValueError:
@@ -784,13 +731,13 @@ def shared_tmpdir() -> None:
 
 def serve(ledger: str | None, market: str | None, host: str, port: int, hosts: list[str], product: Path,
           runtime: str | None = None, research: str | None = None,
-          release_route: Path | None = None, release_name: str | None = None) -> None:
+          release_route: Path | None = None, release_name: str | None = None, remote: Path | None = None) -> None:
     inside = CONTAINER_MARK.exists()
     if host not in LOOPBACK and not inside:
         raise refuse("USAGE_ERROR", "the paper daemon listens on loopback only, except inside a container")
     if inside:
         shared_tmpdir()
-    daemon = Daemon(ledger, market, product, runtime, research, release_route, release_name)
+    daemon = Daemon(ledger, market, product, runtime, research, release_route, release_name, remote)
     allowed = frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}", f"host.docker.internal:{port}"])
     server = Server((host, port), handler(daemon, allowed))
     threading.Thread(target=daemon.seal_ended, daemon=True).start()

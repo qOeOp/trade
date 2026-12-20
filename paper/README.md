@@ -39,6 +39,15 @@ written before that moment and replays its source from its start on the market w
 (`parity`: agrees, diverged, failed, waiting) is a working copy in the temporary directory that `paper list`, the IDE
 and the release's notices read; a run that diverged is not compared again.
 
+A sealed run of the remote execution host is compared on this workstation
+(`docs/plans/remote-execution-ssh-20261220.zh.md` §5): `POST /api/paper/remote/runs/<id>/compare` on this
+workstation's `paper serve` (registered with `--remote`, `deploy/exec_register.py`) runs `paper compare --remote <dir>
+--paper-id <id>`, which reads the run's row, seal, source, journal and native order events back from the host's
+`paper serve` over SSH (`GET /api/paper/runs/<id>/records` and its parts, `paper/remote.py`), checks every size and
+SHA-256 (`PAPER_REMOTE_UNREAD` otherwise) and compares them with the replay on this workstation's market, as a local
+sealed run is compared. The records stay in memory for the comparison and its result is a working copy beside the
+local ones, under `remote/`; nothing reaches a ledger.
+
 `python -m cli.main paper start|resume|stop|seal|list` runs it as the product does (`paper/runs.py`): the candidate's
 source is copied from the research ledger into the separate Paper database (`ledger/paper.sql`) and the run declared
 there (`paper_run`), then the runner container starts on a Docker network of its own with no route out, beside an

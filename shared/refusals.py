@@ -448,6 +448,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Paper and Live comparison (paper/compare.py, live/compare.py)
     "PAPER_COMPARE_EMPTY": ("Compare a run that received at least one bar.",),
     "LIVE_COMPARE_EMPTY": ("Compare a run whose source started and received at least one minute.",),
+    "PAPER_REMOTE_UNREAD": ("Compare a sealed run of the remote host again once it answers; a run that changed or "
+                            "arrived cut short is read whole again from the start.",),
     "COMPARE_UNCOVERED": ("Import the run's month with `market import --month YYYY-MM` over the market's "
                           "contract scope once its days are archived, then compare at the new market day.",),
 }

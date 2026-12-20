@@ -7,6 +7,7 @@ copying a page nonce. This module neither reads venue credentials nor retries a 
 
 from __future__ import annotations
 
+from shared.exec_ssh import MAX_ANSWER
 import http.client
 import ipaddress
 import json
@@ -21,7 +22,7 @@ from shared.http import UnixConnection, body_length
 
 PREFIX = "/api/live"
 MAX_BODY = 64 * 1024
-MAX_RESPONSE = 4 * 1024 * 1024
+MAX_RESPONSE = MAX_ANSWER
 
 
 def matches(path: str) -> bool:

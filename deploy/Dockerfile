@@ -53,7 +53,10 @@ RUN python3 -c 'import tomllib; v = tomllib.load(open("pyproject.toml", "rb"))["
 FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS product
 
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps && rm -rf /var/lib/apt/lists/*
+# ssh reaches the remote execution host's trade-exec account (shared/exec_ssh.py): the IDE and Paper send through it;
+# libnss-wrapper names the service's TRADE_UID for it, which has no passwd entry here.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps openssh-client libnss-wrapper \
+    && rm -rf /var/lib/apt/lists/*
 # The archive is mounted, not copied: a copied one stays in the image as its own layer after the extraction.
 RUN --mount=type=bind,from=dolt-download,source=/dolt.tar.gz,target=/tmp/dolt.tar.gz \
     tar -xzf /tmp/dolt.tar.gz -C /tmp && mv /tmp/dolt-linux-${TARGETARCH}/bin/dolt /usr/local/bin/dolt \
@@ -123,8 +126,6 @@ ENTRYPOINT ["python", "-m", "entry"]
 
 # The IDE service (the default target).
 FROM product AS ide
-# ssh reaches the remote execution host's trade-exec account (ide/research_graph/exec_remote.py).
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
 COPY --from=web /web/dist ide/web/dist/
 COPY --from=agent /usr/local/bin/node /usr/local/bin/node
 COPY --from=agent /agent/node_modules ide/agent/node_modules/
