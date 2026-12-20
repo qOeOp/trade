@@ -30,46 +30,13 @@ One question: steps 3, 4, 6 and 7, then its issues (step 8), no `report`. Examin
 
 ## Change check
 
-A change before it merges, first in a fresh session given only its base, branch and description. Class it by
-[change-classes.md](references/change-classes.md); acceptance short of its class's is a finding. Read what it changes
-and every caller of that; list the states the changed code can meet, and exercise those its tests do not and every
-other path into the same state. A claim is a `doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR: the
-check's evidence directory): `shown` means the base reads otherwise, so the change made it and it is fixed before the
-merge. A reading the base shares predates the change: of the cause the change fixes, it is fixed in the change; of
-another, it becomes an issue (step 8). `doctor.py recheck DIR COMMIT --tree BRANCH`, COMMIT the branch squashed onto
-BASE, says whether its own tests fail without it. State `doctor.py net DIR BASE --tree BRANCH` and the mechanisms,
-branches and tests the change adds and removes. Growth a smaller change avoids is `shown` by that change on a scratch
-copy passing the same probes. A fix to a product file in `doctor.py scan --days 28`'s `fixed_files`, or of a cause
-shared by findings closed in those days, is one restatement closing its object's open findings, without growing the
-file, its test a case of an existing one, unless its description says why none holds; otherwise that is the finding.
-Report nothing unproven; stop at the change's reach.
-
-The first check is this full one. Fixes to its findings are checked by a fresh session given only those findings, the
-fix diff and the change's base: what the fix changes is checked as above with BASE the checked head, and each finding
-is probed again; one reading as it did at the checked head is still the change's, fixed before the merge, not an
-issue. The growth stated stays the `net` against the change's base. The full check runs again only when the scope grew
-beyond those fixes.
+A change before it merges, first in a fresh session given only its base, branch and description, and the
+checks of fixes to its findings: [change-check.md](references/change-check.md).
 
 ## Themed audit
 
-An overall audit takes one theme; a full one runs when the user names it or before a new version line. Read the
-signals: `doctor.py scan` (its help says what), the open findings and CI runs by `gh`, the last two records. Take the theme the user
-names, else the first that holds; say why and what is left out:
-
-1. **Stop harm** (`harm`): an open finding that risks money, records or wrong results and is new, changed or not yet
-   rechecked; one only waiting for authority or under a claim does not count. Merge by cause, order by reach and cost
-   paid, probe on `origin/main`; search for nothing new (no step 2 or 5).
-2. **Slim** (`slim`): an object fixed again and again, well ahead of the rest, whose tests outgrow it (`git log --numstat`
-   on both), or holding most of `doctor.py slim`'s candidate lines. Net growth only orders (a growing product always has some). Group Shape and **checks**: [slim.md](references/slim.md).
-3. **Friction** (`friction`): a wait, repeat or decoding by the user or Agents that grew or that they named. Group Use.
-4. **Find** (`find`): otherwise. It stops, saying which, when open findings neither `authority` nor `claimed`
-   outnumber twice those closed in the last seven days, or when the last two `find` records confirmed nothing above
-   minor and no repair since recurred; the user or a new version line restarts it. Take the object most changed since
-   the last record, under the group of [lenses.md](references/lenses.md) `scan` shows it never or longest without, its
-   `quiet` and `never_ran` files and `unreached` scenarios read with its changes.
-
-Declare one to three objects and their tests, and those lines of the groups that apply to them (a listed one
-as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
+An overall audit takes one theme, chosen and scoped by [themed-audit.md](references/themed-audit.md); a full one runs
+when the user names it or before a new version line.
 
 ## Full audit
 
