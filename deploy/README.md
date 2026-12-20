@@ -175,7 +175,8 @@ Streamable HTTP, each with its command's own options and its JSON result or refu
 research writes. A command that runs Docker (registration add, source review, replay explore, precheck, run and
 reproduce, line history) runs as a task: its call answers a task id at once, and `task_status`, `task_result` and
 `task_cancel` follow it; tasks live in the service's process only, start in order as Docker's memory holds their stages,
-and a stop sends their commands SIGTERM (a replay is then sealed as interrupted). It is off unless its profile is named, and it has no authentication of its own:
+and a stop sends their commands SIGTERM (a replay is then sealed as interrupted). It also serves the research skills from its image (the MCP Skills extension,
+and the `skill_read` tool), and declares the oldest entry version it speaks to (`io.github.qoeop/entry`). It is off unless its profile is named, and it has no authentication of its own:
 it listens only on the internal `mcp` network, which an Agent's entry container is to join
 (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger on `research`, which ide, paper and
 market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every

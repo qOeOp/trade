@@ -9,6 +9,7 @@
 !live/
 !market/
 !mcp_service/
+!.agents/skills/
 !entry/
 !paper/
 !registration/

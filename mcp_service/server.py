@@ -17,10 +17,11 @@ import jsonschema
 import mcp_types as types
 import uvicorn
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import MCPError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import tasks as long_tasks, tools
+from mcp_service import skills as served_skills, tasks as long_tasks, tools
 from shared.refusals import refuse
 from shared.version import product_version
 
@@ -31,13 +32,21 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
                 "taken from the workspace); a large result is written to the workspace and the answer names its file. "
                 "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
-                "call answers a task_id at once, task_status shows its progress and task_result its result.")
+                "call answers a task_id at once, task_status shows its progress and task_result its result. "
+                "The research skills are served too: as MCP skills, and by skill_read.")
+# The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
+# the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
+ENTRY_EXTENSION = "io.github.qoeop/entry"
+MIN_ENTRY_VERSION = "0.9.0"
+INVALID_PARAMS = -32602
 
 
-def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_tasks.Tasks | None = None) -> Server:
+def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_tasks.Tasks | None = None,
+          skills: served_skills.Skills | None = None) -> Server:
     registry = tools.registry(COMMANDS, build_parser())
     calls = anyio.CapacityLimiter(CALLS)
     tasks = tasks or long_tasks.Tasks(workspace, service)
+    skills = skills or served_skills.Skills(served_skills.load())
 
     def annotations(writes: bool) -> types.ToolAnnotations:
         return types.ToolAnnotations(read_only_hint=not writes, destructive_hint=False, open_world_hint=False)
@@ -47,7 +56,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             *(types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
                          annotations=annotations(tool.writes)) for tool in registry.values()),
             *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(writes))
-              for name, (description, schema, writes) in long_tasks.TOOLS.items())])
+              for name, (description, schema, writes) in long_tasks.TOOLS.items()),
+            types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
+                       annotations=annotations(False))])
 
     def follow(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
@@ -58,13 +69,24 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             return tasks.status(arguments.get("task_id"))
         return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
 
+    def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
+        try:
+            jsonschema.validate(arguments, served_skills.TOOL[1])
+            return skills.tool(arguments), False
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"skill_read: {invalid.message}", expected="skill, path").as_dict(), True
+        except served_skills.Unknown as unknown:
+            return refuse("USAGE_ERROR", str(unknown), expected=", ".join(skills.skills)).as_dict(), True
+
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool, arguments = registry.get(params.name), dict(params.arguments or {})
-        if params.name in long_tasks.TOOLS:
+        if params.name == "skill_read":
+            answer, error = skill_read(arguments)
+        elif params.name in long_tasks.TOOLS:
             answer, error = follow(params.name, arguments)
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}",
-                            expected=", ".join([*registry, *long_tasks.TOOLS])).as_dict()
+                            expected=", ".join([*registry, *long_tasks.TOOLS, "skill_read"])).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
@@ -75,8 +97,36 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)
 
-    return Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
-                  on_list_tools=list_tools, on_call_tool=call_tool)
+    def known(answer):
+        try:
+            return answer()
+        except served_skills.Unknown as unknown:
+            raise MCPError(INVALID_PARAMS, str(unknown)) from None
+
+    async def list_resources(context, params) -> types.ListResourcesResult:
+        return types.ListResourcesResult(resources=[])  # a skill's files are listed by skills/list, read here
+
+    async def read_resource(context, params: types.ReadResourceRequestParams) -> dict[str, Any]:
+        return {"resultType": "complete", "contents": [known(lambda: skills.read(str(params.uri)))],
+                "ttlMs": served_skills.TTL_MS, "cacheScope": served_skills.CACHE_SCOPE}
+
+    async def list_skills(context, params) -> dict[str, Any]:
+        return skills.list()  # every skill in one page: 6 skills, far under the extension's 100
+
+    async def get_skill(context, params: SkillParams) -> dict[str, Any]:
+        return known(lambda: skills.get(params.uri))
+
+    server = Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
+                    on_list_tools=list_tools, on_call_tool=call_tool, on_list_resources=list_resources,
+                    on_read_resource=read_resource)
+    server.add_request_handler("skills/list", types.PaginatedRequestParams, list_skills)
+    server.add_request_handler("skills/get", SkillParams, get_skill)
+    server.extensions = {served_skills.EXTENSION: {}, ENTRY_EXTENSION: {"minEntryVersion": MIN_ENTRY_VERSION}}
+    return server
+
+
+class SkillParams(types.RequestParams):
+    uri: str
 
 
 def main(argv: list[str] | None = None) -> int:
