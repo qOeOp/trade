@@ -47,32 +47,29 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
              ("research", "status"), ("research", "runs"), ("research", "history"), ("research", "unchanged"),
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
-             ("market", "bars"), ("replay", "report"), ("research", "state"))
+             ("market", "bars"), ("research", "state"))
 # The writes that run Docker (a replay's stages, a runtime image's probe), and so may outlast a client's wait for one
-# call (§5.7): each runs as a task.
+# call (§5.7): each runs as a task. So does replay report, which writes nothing to the ledger but reads a replay's
+# directory (a long run's native reports are hundreds of MB, read for tens of seconds) and writes a source reviewer's.
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
-        ("replay", "run"), ("replay", "reproduce"), ("line", "history"))
+        ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"))
 WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
 # else. A read-only tool takes none of them, so it changes no file either.
-INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items"})
-PATHS = INPUTS | {"--output"}
+INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
+                    "--reproduction"})
+PATHS = INPUTS | {"--output", "--review"}
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
 TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
 CALL_FILES = 10_000
 CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
-# Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
-# directory of the service, not of the Agent's workspace (--reproduction is a cache directory, --lifecycle-bundle
-# needs --ledger), and --workers would let one call start any number of processes.
-WITHHELD = frozenset({"--ledger", "--market", "--review", "--directory", "--reproduction",
-                      "--reproduction-trial", "--lifecycle-bundle", "--workers"})
+# Options no tool takes: the service reads its own ledger and market profiles, --lifecycle-bundle would name a file of
+# the service, not of the Agent's workspace, and --workers would let one call start any number of processes.
+WITHHELD = frozenset({"--ledger", "--market", "--lifecycle-bundle", "--workers"})
 # Of those, the two the service sets itself on every command that takes them (server.py --ledger, --market).
 PROFILES = ("--ledger", "--market")
-# Options a tool needs although its command does not: replay report selects a trial or a directory, and with
-# --directory withheld the trial is the only selector left.
-REQUIRED = {("replay", "report"): frozenset({"trial_id"})}
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
@@ -113,7 +110,7 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
         long = (command.noun, command.verb) in LONG
-        schema = _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset()))
+        schema = _schema(actions, frozenset())
         if "--ledger" in profiles:  # a temporary ledger in place of the service's (ledgers.py)
             schema["properties"]["ledger"] = temporary.ARGUMENT
         if command.runner:
