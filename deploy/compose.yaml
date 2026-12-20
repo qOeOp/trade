@@ -50,10 +50,12 @@ services:
       - ${TRADE_DATA:?set TRADE_DATA in .env}/market:${TRADE_DATA}/market:ro
       # market-import's status file, for the status bar (its archive cache beside it is read by nothing).
       - trade-market-import:/run/trade/market-import:ro
+      # The remote execution host python3 -m deploy.exec_register registered, if any (README.md, Remote execution).
+      - ${TRADE_DATA}/remote:/run/trade/remote:ro
     restart: unless-stopped
     # It starts without the ledger: on a deployment's first start the page is where the ledger gets set up.
     command: ["--paper=http://paper:8767", "--market-import=/run/trade/market-import/market-import/status.json",
-              "--setup=http://ledger:8770"]
+              "--setup=http://ledger:8770", "--remote=/run/trade/remote"]
     logging: *logging
 
   # The Dolt service of the research ledger. On first start it bootstraps from the DoltHub repository

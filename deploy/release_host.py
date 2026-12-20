@@ -219,6 +219,10 @@ def deployment_env(path: Path, run=subprocess.run) -> dict[str, str]:
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
+# Where install-exec.sh makes the execution interface's socket directory, which the gateway names.
+EXEC_SOCKET_DIR = Path("/var/lib/trade-exec/run")
+
+
 @dataclass(frozen=True)
 class Config:
     state: Path = Path("/var/lib/trade-release")
@@ -226,6 +230,9 @@ class Config:
     domain: str = "trade.example.com"
     paper_memory: str = ""  # TRADE_PAPER_MEMORY for the Paper controllers it creates; empty: paper/runs.py's default
     research_origin: str = ""  # TRADE_RESEARCH_ORIGIN: the DoltHub repository each generation's is named after
+    # TRADE_EXEC_SOCKET_DIR: where the Web binds the execution interface's socket for the trade-exec SSH account
+    # (install-exec.sh makes it); None: no execution over SSH (deploy/remote/README.md, Execution over SSH)
+    exec_socket_dir: Path | None = None
 
     @classmethod
     def installed(cls, path: Path = ENV_FILE, run=subprocess.run) -> "Config":
@@ -238,7 +245,11 @@ class Config:
         memory = values.get("TRADE_PAPER_MEMORY", "")
         if memory and not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", memory):  # what paper/runs.py mib() accepts
             raise RuntimeError(f"{path} must leave TRADE_PAPER_MEMORY empty or set it to a size such as 3584m or 4g")
-        return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""))
+        exec_dir = values.get("TRADE_EXEC_SOCKET_DIR", "")
+        if exec_dir not in ("", str(EXEC_SOCKET_DIR)):  # mounted writable: only the directory install-exec.sh made
+            raise RuntimeError(f"{path} must leave TRADE_EXEC_SOCKET_DIR empty or set it to {EXEC_SOCKET_DIR}")
+        return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
+                   exec_socket_dir=Path(exec_dir) if exec_dir else None)
 
 
 # Only selected public response facts cross the probe boundary. Never print a nonce, cookie or key. A reader that
@@ -571,6 +582,8 @@ class DockerHost:
         ]
         if live_socket is not None:
             args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
+        if self.config.exec_socket_dir is not None:
+            args += ["--mount", f"type=bind,src={self.config.exec_socket_dir},dst=/run/trade-exec"]
         args += [
             f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
             image,
@@ -585,6 +598,8 @@ class DockerHost:
         ]
         if live_socket is not None:
             args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
+        if self.config.exec_socket_dir is not None:
+            args.append("--exec-socket=/run/trade-exec/api.sock")
         self.docker(*args)
         self.docker("network", "connect", FRONTEND, name)
 

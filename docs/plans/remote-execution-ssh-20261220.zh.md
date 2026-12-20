@@ -40,7 +40,7 @@
 
 | 层 | 在哪里 | 谁装 | 管什么 |
 |---|---|---|---|
-| 本地传输（`deploy/exec_ssh.py`） | 本地 IDE 容器 | 服务镜像 | 起 `ssh`，固定主机密钥、只用指定私钥、`BatchMode`，把一个请求写进 stdin，读回一个应答 |
+| 本地传输（`ide/research_graph/exec_remote.py`） | 本地 IDE 容器 | IDE 镜像 | 起 `ssh`，固定主机密钥、只用指定私钥、`BatchMode`，把一个请求写进 stdin，读回一个应答 |
 | 网关（`deploy/remote/exec-gateway`） | 远程主机，sshd 的强制命令 | 主机管理账户，按第 7 节 | 只认一种帧格式；只连 `/var/lib/trade-exec/run/api.sock`（`/run` 开机即清空，所以不放那里）；不解析业务，不读任何文件；上限放宽到 32 MiB，按路由的上限由执行接口管 |
 | 执行接口（`ide/research_graph/exec_listener.py`） | 远程 Web 容器里多开的一个 Unix 套接字，随版本发布 | 发布控制（`--exec-socket`） | 路径白名单：`/api/live/*` 转 Live 控制套接字，`/api/paper/*` 转 `paper-router:8767`；其余一律 404。远程 Web 今天已经能连到这两处；撤掉 Web 时（PR E）这个容器只剩这个套接字 |
 
@@ -52,7 +52,7 @@
 
 - 请求（stdin）：一行 JSON `{"method": "GET"|"POST", "path": "/api/...", "body": <JSON 或 null>}`，总长不超过 64 KiB（和现在 `live_proxy.MAX_BODY` 一样）。
 - 应答（stdout）：一行 JSON `{"status": <HTTP 状态>, "body": <JSON>}`，不超过 4 MiB（`live_proxy.MAX_RESPONSE`）。
-- 网关和执行接口都不重试。没有完整应答时，本地照现在的规矩回 `LIVE_RESPONSE_UNKNOWN`（Paper 为 `PAPER_UNAVAILABLE`），页面按请求 ID 查询原请求的结果。Live 的账户操作已有请求 ID 与幂等（`live/control.py` `_require_unused`、`runs.sent_locked`），Paper 有 `op_id`，所以断线后再发同一请求是安全的。通知设置没有请求 ID，再发就是再做一次（它不碰账户）。
+- 网关和执行接口都不重试。没有完整应答时，本地回 `EXEC_RESPONSE_UNKNOWN`（远程执行接口自己没拿到上游应答时，照现在的规矩回 `LIVE_RESPONSE_UNKNOWN`，Paper 为 `PAPER_UNAVAILABLE`），页面按请求 ID 查询原请求的结果。`ssh` 确定没连上（拒绝连接、认证失败、解析不了主机名）时回 `EXEC_REMOTE_UNAVAILABLE`，表示什么都没发出。Paper 的事件流不经 SSH（`EXEC_NO_STREAM`），页面轮询。Live 的账户操作已有请求 ID 与幂等（`live/control.py` `_require_unused`、`runs.sent_locked`），Paper 有 `op_id`，所以断线后再发同一请求是安全的。通知设置没有请求 ID，再发就是再做一次（它不碰账户）。
 
 日志尾巴这类读操作也是一次一请求，页面按现在的节奏轮询（9.4「不做本地副本」）。
 
@@ -203,7 +203,7 @@ POST /api/live/runs/<run_id>/start
 | T1 | 主机密钥与登记不符 | `ssh` 失败，本地回 `EXEC_REMOTE_HOST_KEY`，不发请求 |
 | T2 | 请求帧超长、非 JSON、多行、方法不是 GET/POST、路径不在白名单 | 网关或执行接口回 400/404，不连上游 |
 | T3 | 上游套接字不在 | 503，不重试 |
-| T4 | 应答超 4 MiB 或连接中途断开 | 本地回 `LIVE_RESPONSE_UNKNOWN`，页面按请求 ID 查询 |
+| T4 | 应答超 4 MiB 或连接中途断开 | 本地回 `EXEC_RESPONSE_UNKNOWN`，页面按请求 ID 查询 |
 | T5 | 同一写请求因断线再发 | Live 按请求 ID 不重复（现有），Paper 按 `op_id` 不重复（现有） |
 | T6 | `trade-exec` 试图拿 shell、转发、scp、sftp、写文件、连 docker.sock | 全部失败（主机验收） |
 | A1 | 本地材料的 `source_text` 与 `source_sha256` 不符 | `LIVE_IDENTITY_CHANGED`，不写运行 |
@@ -235,7 +235,7 @@ POST /api/live/runs/<run_id>/start
 | P9 | 只执行模式下保存、删除密钥，改通知 | 要口令 |
 | P10 | 并发的错误口令请求 | 账户锁下逐个记数，不能并发猜 |
 | P11 | scrypt 重算出错 | `LIVE_PASSPHRASE_UNAVAILABLE`，不记失败 |
-| H1 | 发布交接中的请求 | `LIVE_RELEASE_UNAVAILABLE`（现有），经 SSH 原样返回 |
+| H1 | 发布交接中的请求 | `LIVE_RELEASE_UNAVAILABLE`（现有），经 SSH 原样返回；候选 Web 预热时不抢套接字，旧 Web 停了才接手 |
 | H2 | 主机密钥轮换 | 本地 `EXEC_REMOTE_HOST_KEY`，用户重新登记 |
 | H3 | 请求或应答超过上限 | 413 或 `EXEC_RESPONSE_UNKNOWN`，不截断转发 |
 

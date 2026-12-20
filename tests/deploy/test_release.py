@@ -984,6 +984,26 @@ class SelectionTests(unittest.TestCase):
                 host.stop(name)
         host.docker.assert_not_called()
 
+    def test_the_web_binds_the_execution_socket_only_where_the_host_installed_it(self):
+        """Execution over SSH (deploy/remote/README.md): TRADE_EXEC_SOCKET_DIR mounts the directory install-exec.sh
+        made and binds the execution interface there; without it the Web has no such socket."""
+        env, base = Path("/etc/trade/remote.env"), "TRADE_DOMAIN=x.test\nTRADE_DATA=/data\n"
+        compose = lambda stdout: Mock(return_value=Mock(returncode=0, stdout=stdout, stderr=""))
+        self.assertIsNone(Config.installed(env, compose(base)).exec_socket_dir)
+        installed = Config.installed(env, compose(base + "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\n"))
+        self.assertEqual(installed.exec_socket_dir, Path("/var/lib/trade-exec/run"))
+        with self.assertRaisesRegex(RuntimeError, "TRADE_EXEC_SOCKET_DIR"):
+            Config.installed(env, compose(base + "TRADE_EXEC_SOCKET_DIR=relative\n"))
+        for config, expected in ((Config(), False), (installed, True)):
+            host = DockerHost(config)
+            host.docker, host.discard_failed = Mock(return_value=""), Mock()
+            host.create(WEB + B, TARGET["image"])
+            create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
+            self.assertEqual("--exec-socket=/run/trade-exec/api.sock" in create, expected)
+            self.assertEqual("type=bind,src=/var/lib/trade-exec/run,dst=/run/trade-exec" in create, expected)
+            if expected:
+                self.assertGreater(create.index("--exec-socket=/run/trade-exec/api.sock"), create.index(TARGET["image"]))
+
     def test_web_reads_market_imports_status_file_as_the_workstations_ide_does(self):
         """#4248: deploy/compose.yaml gives the ide market-import's volume and --market-import; a remote Web had
         neither, so its status bar never showed whether the market lags."""

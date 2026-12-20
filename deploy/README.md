@@ -203,6 +203,25 @@ minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's 
 macOS keep it awake while runs run, by the Energy settings for a machine on power or with `caffeinate -s` (on power,
 lid open); a lid closed without an external display still sleeps.
 
+### Remote execution
+
+A release host can run Paper and Live for this workstation over SSH ([Execution over
+SSH](remote/README.md#execution-over-ssh)). Register it once:
+
+```bash
+python3 -m deploy.exec_register --data "$TRADE_DATA" --host <host>
+```
+
+It reads the host's ed25519 key, prints its fingerprint for you to compare with the one the host prints, and only
+after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for the host's `trade-exec` account and
+`host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
+`/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
+`EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
+Register before the IDE's first start, or run `docker compose up -d ide` after the first registration: Docker makes an
+empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
+IDE keeps the directory it mounted. Registering again
+replaces the files inside that directory, which a running IDE reads.
+
 ## Image versions
 
 A deployment runs images by digest, so a pull cannot change what it runs. A tag only finds an image.

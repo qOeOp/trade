@@ -117,6 +117,8 @@ ENTRYPOINT ["python", "-m", "entry"]
 
 # The IDE service (the default target).
 FROM product AS ide
+# ssh reaches the remote execution host's trade-exec account (ide/research_graph/exec_remote.py).
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
 COPY --from=web /web/dist ide/web/dist/
 COPY --from=agent /usr/local/bin/node /usr/local/bin/node
 COPY --from=agent /agent/node_modules ide/agent/node_modules/
