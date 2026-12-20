@@ -323,6 +323,63 @@ class SetupTests(unittest.TestCase):
         self.assertFalse([call for call in self.docker.calls if "up" in call and any(REVISION in arg for arg in call)],
                          "the earlier line's ledger never starts again over the new generation")
 
+    def test_a_further_line_after_a_cutover_that_ended_before_current_moved_reads_the_ledgers_own_line(self):
+        self.prepare()
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            cutover.return_value.run.side_effect = lambda journal, base: (self.data / setup.CONFIRMED).unlink()
+            cutover.return_value.begin.return_value = {"line": "v0.9", "archive": "a"}
+            with patch.object(setup, "compose", side_effect=RuntimeError("stopped after the cutover")):
+                self.prepare(release("0.9.0", NEWER), task="t2")
+        # The cutover to v0.9 ended (its journal gone, its confirmation archived), `current` still 0.8's: the IDE, on
+        # v0.9's ledger, confirms a move to v0.10 from v0.9.
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+        further, revision = release("0.10.0", "4" * 40), "4" * 40
+        for confirmation, health, code in ((None, "healthy", "CONFIRM_IN_IDE"),
+                                           ({"from_line": "v0.8"}, "healthy", "CONFIRM_IN_IDE"),
+                                           ({"from_line": "v0.9"}, "unhealthy", "LEDGER_UNCHECKED"),
+                                           ({"from_line": "v0.9"}, "healthy", None)):
+            with self.subTest(confirmation=confirmation, health=health), patch.object(setup, "Cutover") as cutover:
+                if confirmation:
+                    (self.data / setup.CONFIRMED).write_text(json.dumps(
+                        {"version": "0.10.0", "line": "v0.10", **confirmation}))
+                self.docker.health = health
+                self.docker.calls.clear()
+                cutover.return_value.pending.return_value = None
+                cutover.return_value.assess.return_value = ({}, "cutover")  # the ledger is of v0.9
+                cutover.return_value.begin.return_value = {"line": "v0.10", "archive": "b"}
+                _, state = self.prepare(further, task=f"t-{health}-{bool(confirmation)}-{len(str(confirmation))}")
+                self.assertEqual(state.get("code"), code, state)
+                if confirmation is None:
+                    self.assertIn("ends the ledger of line v0.9 in use", state["message"], "the line it is on")
+                self.assertFalse([call for call in self.docker.calls if "up" in call
+                                  and any(REVISION in arg for arg in call)], "never on the earlier line's definition")
+                if health == "unhealthy":
+                    self.assertTrue([call for call in self.docker.calls if "up" in call and "ledger" in call
+                                     and any(NEWER in arg for arg in call)], "started on the ledger's own line's")
+        cutover.return_value.begin.assert_called_once()
+        cutover.return_value.run.assert_called_once()
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), revision)
+
+    def test_a_cutover_whose_journal_is_left_has_not_crossed_to_its_line(self):
+        self.prepare()
+        with patch.object(setup, "Cutover") as cutover, \
+                patch.object(setup, "compose", side_effect=RuntimeError("its run failed: the journal is kept")):
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+            self.prepare(release("0.9.0", NEWER), task="t2")
+        (self.data / "deploy" / setup.generation.JOURNAL).write_text("{}")  # what its `begin` wrote, never run out
+        self.docker.health = "unhealthy"
+        self.docker.calls.clear()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.prepare(release("0.8.6", "5" * 40), task="t3")  # of `current`'s line: the journal is not read
+        self.assertFalse([call for call in self.docker.calls if "up" in call and any(NEWER in arg for arg in call)],
+                         "never the half-moved line's definition outside its cutover")
+
     def test_a_later_line_is_never_moved_to_on_a_ledger_that_cannot_be_read(self):
         self.prepare()
         (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
