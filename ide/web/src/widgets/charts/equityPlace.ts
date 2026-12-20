@@ -2,7 +2,12 @@
 // equity there, for the marks the chart's primitives put on its line.
 import type { ITimeScaleApi, Logical, Time } from "lightweight-charts";
 import { lastAtOrBefore } from "../../lib/search";
-import type { EquityPoint } from "./equityLayers";
+
+/** A point a minute (or a step), or a backtest's a day (`day`); `down` across a chain's offline stretch
+ *  (downLook.ts); `stretch` the index of the stretch it belongs to (equityStretches.ts); `cut` where a
+ *  stretch starts anew, not carrying on from the one before it, so the line and its fill break there. */
+/** `peak`: the highest equity so far in its stretch; `low`: the lowest from it to its stretch's end. */
+export type EquityPoint = { time: number; value: number; peak: number; low: number; minute?: number; down?: boolean; stretch?: number; cut?: boolean; day?: boolean };
 
 /** The pane x of time `t` (s), between the points either side of it. */
 export function xAt(pts: readonly EquityPoint[], time: ITimeScaleApi<Time>, t: number): number | null {

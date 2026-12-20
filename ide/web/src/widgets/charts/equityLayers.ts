@@ -10,22 +10,15 @@
 // pane's height, so nothing drawn from the series runs across it and the line simply stops either side of
 // it; only words (the notes' names, the stretches' names) and the closes' arrows draw over it.
 import { DAY_S } from "../../lib/time";
-import { barsHigh, dayBars, dotsHigh, drawdownRows, FEW, frameOf, sideTrack, span, type DayBar, type Frame } from "./equityBands";
+import { barsHigh, dayBars, dotsHigh, drawdownRows, FEW, frameOf, sideTrack, span, type DayBar, type EquityLook, type Frame } from "./equityBands";
 import type { Leaning } from "../../model/held";
 import type { Restart } from "../../model/paper";
-import { downsOf, downTags, drawDown, tagged, widened, type Down, type DownLook } from "./downLook";
-import { xAt } from "./equityPlace";
+import { downsOf, downTags, drawDown, tagged, widened, type Down } from "./downLook";
+import { xAt, type EquityPoint } from "./equityPlace";
 import { inPlot, toEdges, type Plot } from "./equityZones";
 import type { IPrimitivePaneView, LogicalRange } from "lightweight-charts";
 import { paneView, Primitive } from "./primitive";
 
-/** A point a minute (or a step), or a backtest's a day (`day`); `down` across a chain's offline stretch
- *  (downLook.ts); `stretch` the index of the stretch it belongs to (equityStretches.ts); `cut` where a
- *  stretch starts anew, not carrying on from the one before it, so the line and its fill break there. */
-/** `peak`: the highest equity so far in its stretch; `low`: the lowest from it to its stretch's end. */
-export type EquityPoint = { time: number; value: number; peak: number; low: number; minute?: number; down?: boolean; stretch?: number; cut?: boolean; day?: boolean };
-export type EquityLook = { line: string; knockout: string; knockoutWidth: number; haze: string; ahead: string; behind: string;
-                           ceiling: string; flat: string; column: string; up: string; down: string; upStrong: string; downStrong: string; grid: string; restart: DownLook };
 /** Whether equity has not moved from its first point: then it has no gap to the start worth filling (the line
  *  alone says "not moved yet"). */
 export const unmoved = (points: readonly EquityPoint[]): boolean => points.length > 0 && points.every((p) => p.value === points[0]!.value);

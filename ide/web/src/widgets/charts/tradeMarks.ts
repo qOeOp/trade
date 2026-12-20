@@ -14,13 +14,12 @@
 // fill's id).
 import type { IPrimitivePaneView, PrimitiveHoveredItem, Time } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
-import { ARROW, arrowAt, drawArrow, SMALL } from "./arrowMark";
+import { ARROW, arrowAt, drawArrow, SMALL, type Rect } from "./arrowMark";
 import { signed } from "../../lib/paperApi";
 import type { Arrow, TradeBox } from "./tradeBoxes";
 import { spacing } from "./viewAnchor";
 
 type MarksLook = { up: string; down: string; upText: string; downText: string; buy: string; sell: string; halo: string; font: string };
-export type Rect = { x: number; y: number; w: number; h: number };
 
 const TAG_H = 16, TAG_PAD = 5, TAG_GAP = 3;        // px: a result tag's height, padding and distance from its box
 const OFF = 3;                                     // px: an arrow's tip off its candle (arrowMark.ts; smaller while candles are NARROW)

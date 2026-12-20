@@ -7,9 +7,12 @@
 import type { IChartApi, Logical, LogicalRange } from "lightweight-charts";
 import { DAY_S } from "../../lib/time";
 import type { Leaning } from "../../model/held";
-import type { EquityLook, EquityPoint } from "./equityLayers";
-import { perColumn, xAt } from "./equityPlace";
+import type { DownLook } from "./downLook";
+import { perColumn, xAt, type EquityPoint } from "./equityPlace";
 import type { Scope } from "./primitive";
+
+export type EquityLook = { line: string; knockout: string; knockoutWidth: number; haze: string; ahead: string; behind: string;
+                           ceiling: string; flat: string; column: string; up: string; down: string; upStrong: string; downStrong: string; grid: string; restart: DownLook };
 
 export type Frame = { c: CanvasRenderingContext2D; hr: number; vr: number; w: number; h: number; keep: number[]; xs: Map<number, number>; x: (t: number) => number };
 export type DayBar = { from: number; ret: number };

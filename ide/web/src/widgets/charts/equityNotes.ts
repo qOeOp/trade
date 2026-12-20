@@ -6,13 +6,11 @@
 // are drawn inside the plot.
 import type { IPrimitivePaneView, Logical } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
-import type { EquityPoint } from "./equityLayers";
-import { perColumn, valueAt, xAt } from "./equityPlace";
-import { focused } from "./equityStretches";
+import { perColumn, valueAt, xAt, type EquityPoint } from "./equityPlace";
+import { focused, type Episode } from "./equityStretches";
 import { inPlot, toEdges, type Plot } from "./equityZones";
 
 type NotesLook = { bracket: string; drop: string; dropWash: string; island: string; font: string };
-export type Episode = { from: number; to: number; peak: number; trough: number; depth: number };
 
 const DEEPEST = 3, SHALLOW = 0.002;  // the deepest drawdowns marked, none shallower than this
 const HATCH = 6;  // px: a drawdown's hatch pitch

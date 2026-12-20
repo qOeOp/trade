@@ -11,7 +11,7 @@ import { pnlClass } from "../../theme/roles";
 import { useOmitByRank } from "../../ui/hooks/useOmitByRank";
 import { during } from "./chartTheme";
 import { downRow, type Down } from "./downLook";
-import type { EquityPoint } from "./equityLayers";
+import type { EquityPoint } from "./equityPlace";
 import type { Placed } from "./equityStretches";
 
 const signedPct = (r: number) => `${signed(r * 100, 2)}%`;

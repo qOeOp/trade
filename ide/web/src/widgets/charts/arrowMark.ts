@@ -1,6 +1,6 @@
 // The arrow both charts mark a moment with, as TradingView marks a strategy's orders: a head and a stem,
 // ringed in the card's colour so it stands off what it crosses, its middle on its candle's wick.
-import type { Rect } from "./tradeMarks";
+export type Rect = { x: number; y: number; w: number; h: number };
 
 type Size = { w: number; h: number; stem: number; ring: number };
 // px: an arrow's head width and height, stem height and ring, and the smaller one for narrow candles
