@@ -82,10 +82,11 @@ def runner_argv(stored: dict, starting_balance: str) -> tuple[dict, list[str]]:
 
 
 def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at: str, trial_id: int,
-               starting_balance: str, runtime: str) -> dict:
+               starting_balance: str, runtime: str, name: str | None = None) -> dict:
     """live wallet-replay: {trial_id, starting_balance_usdt, status (passed | invalid), problems, market_day,
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
-    `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
+    `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after; its stage containers are
+    named after `name` (default stage_name)."""
     from ledger import sealed_runs, strategies
     from crosscheck import rerun
     from replay import entry, seams
@@ -95,7 +96,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a replay, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "wallet-") as attempt:
-        name = stage_name(root)
+        name = name or stage_name(root)
         for stage in ("native", "audit"):  # under the lock only a killed attempt of this root left them (#4998)
             seams.current.stop(f"{name}-{stage}")
         with db.read_as_of(profile, research_at) as reader:
@@ -146,6 +147,13 @@ def launch(config: configuration.Configuration, research_at: str, trial_id: int,
                                                                                                         "invalid"):
         raise RuntimeError("the replay container returned no result for its run")
     return value
+
+
+def in_process(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:
+    """launch's replay in this process, for a workstation's research-only control: its docker-api (deploy/compose.yaml
+    docker-api-live) admits Paper's container names only, so its stages are named as one (trade-paper-live-wallet-)."""
+    return replay_one(config.root, config.research_ledger, config.market_root, research_at, trial_id,
+                      starting_balance, config.runtime, f"trade-paper-live-wallet-{state.root_key(config.root)}")
 
 
 class WalletReplays:

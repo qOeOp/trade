@@ -136,6 +136,17 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
                 "reason": unreconciled(result)}
 
 
+def in_process(config: configuration.Configuration, paper_id: int, *, compare: Callable[..., dict],
+               held_since: Callable[[Iterable[dict]], int | None]) -> dict:
+    """launch's comparison in this process, for a workstation's research-only control, whose docker-api admits no
+    child container of its own image (live.serve); `compare` and `held_since` are paper.compare's."""
+    try:
+        return compare_one(config.root, config.paper_ledger, config.market_root, paper_id, compare=compare,
+                           held_since=held_since)
+    except Exception as exc:  # compared again after RETRY_NS, as a child container that failed is
+        raise ComparisonFailed(f"{type(exc).__name__}: {exc}"[:300]) from None
+
+
 def failure(done: subprocess.CompletedProcess) -> str:
     """Why a child container (daily.child) ended without a result: the refusal cli.main printed last on its standard error
     ("CODE: message", at most 300 characters), else its exit status."""
@@ -294,8 +305,9 @@ class Reconciliation(Asked):
                               "reason": f"the comparison failed: {exc}"}
                 result = {**result, "at": time.monotonic_ns()}
                 self._compared[row["paper_id"]] = result
-            if result["reason"] is None:
-                return {"state": "reconciled", "paper_id": row["paper_id"], "reasons": []}
+            if result["reason"] is None:  # with the replay code it was held against: what an execution-only
+                # control holds the run against at a first start (control._paper_reconciled)
+                return {"state": "reconciled", "paper_id": row["paper_id"], "reasons": [], "replay_code": live}
             failed = failed or result.get("failed", False)
             waiting = waiting or (result["retry"] and not result.get("failed"))
             reasons.append(f"Paper run {row['paper_id']}: {result['reason']}")

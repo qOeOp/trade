@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, suppress
 import errno
+from functools import partial
 from http.server import BaseHTTPRequestHandler
 import json
 import os
@@ -50,6 +51,9 @@ HISTORY = threading.Lock()  # one closing history test read at a time (do_GET)
 # How long a closing history test read waits for the one before it, and then runs, before the page is told Live could
 # not read it now (503; the page asks again): a read never holds the page, or the reads behind it, for ever (#4911).
 HISTORY_SECONDS = 60
+# A run's material for the IDE's remote Live (control.material): the closing history test, as above, then the
+# execution image's probes and the replay evidence; the first probe may pull the image.
+MATERIAL_SECONDS = 900
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -177,6 +181,21 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
         def do_GET(self):
             try:
                 path = self.route()
+                if found := re.fullmatch(CANDIDATE + "/material/(" + LEVERAGE + ")/(" + SYMBOLS + ")", path):
+                    # A workstation's research-only control only (control.execute), in the same child as a history
+                    # test and one at a time with them: it runs that test first.
+                    if not config.admission_only or not HISTORY.acquire(timeout=MATERIAL_SECONDS):
+                        self.answer(400 if not config.admission_only else 503, control.error(
+                            "LIVE_CONFIG" if not config.admission_only else "LIVE_RECORD_UNAVAILABLE"))
+                        return
+                    try:
+                        answered = command(config_file, "material", f"{found[1]}@{found[2]}",
+                                           {"symbols": unquote(found[4]).split(","), "leverage": found[3]},
+                                           binding=binding, timeout=MATERIAL_SECONDS)
+                    finally:
+                        HISTORY.release()
+                    self.answer(*answered)
+                    return
                 if found := re.fullmatch(CANDIDATE + "/history", path):
                     # The closing history test runs in a child the kernel kills first, one at a time: its memory is
                     # never the control's (#4840). Each wait is bounded (HISTORY_SECONDS).
@@ -279,7 +298,9 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
             config.socket.unlink()
         server = Server(str(config.socket), handler(config_file, config, binding=binding, evidence=evidence,
                                                     reconciliation=reconciliation, replays=replays, prices=prices))
-        os.chmod(config.socket, 0o600)
+        # A workstation's research-only control runs as the workstation's user; the IDE reaches its socket by that
+        # user's group (deploy/compose.yaml). Every other control's socket is its owner's alone.
+        os.chmod(config.socket, 0o660 if config.admission_only else 0o600)
         identity = config.socket.stat().st_ino
         try:
             yield server
@@ -347,7 +368,27 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
             _passed(f"{run_id}: maintenance")
 
 
-def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
+def admission_root(config_file: Path) -> None:
+    """A workstation's research-only control's root, made with its account lock on its first start: it holds no run,
+    only the working directories of its replays at a wallet and its Paper comparisons."""
+    from deploy import live_configuration as installed
+    value = installed.read_object(config_file)
+    if value.get("format") != installed.ADMISSION:
+        return
+    root = state.private_directory(Path(installed.admission_snapshot(config_file)["root"]))
+    with suppress(FileExistsError):
+        os.close(os.open(root / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    if tmp := os.environ.get("TMPDIR"):  # beside the root, under the mount root its docker-api admits
+        state.private_directory(Path(tmp))
+
+
+def serve(config_file: Path, *, binding: release.Binding | None = None,
+          compare: Any = None, held_since: Any = None) -> None:
+    """Serve the control `config_file` names. `compare` and `held_since` are paper.compare's (Paper sits beside Live in
+    the package layers): a workstation's research-only control compares Paper runs in its own process
+    (reconcile.compare_one), as it replays at a wallet (wallet_replay.replay_one), through its own docker-api."""
+    if binding is None:
+        admission_root(config_file)
     scope = authority.from_file(config_file, binding)
     config = scope.config
     with state.existing(config.root):
@@ -366,10 +407,16 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             done.wait(10)
 
     evidence = control.Evidence()
-    # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
-    reconciliation = reconcile.Reconciliation()
-    # Asked by the page (a wallet to replay at) and by preparation (wallet_replay.ask); each replay in its own container.
-    replays = wallet_replay.WalletReplays()
+    if config.admission_only:  # no child container of its own image: docker-api admits none (deploy/compose.yaml)
+        reconciliation = reconcile.Reconciliation(partial(reconcile.in_process, compare=compare,
+                                                          held_since=held_since))
+        replays = wallet_replay.WalletReplays(wallet_replay.in_process)
+    else:
+        # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
+        reconciliation = reconcile.Reconciliation()
+        # Asked by the page (a wallet to replay at) and by preparation (wallet_replay.ask); each replay in its own
+        # container.
+        replays = wallet_replay.WalletReplays()
 
     # Asked by the page's listing; read from Binance's public endpoint in its own thread while a page asks.
     prices = market_prices.Marks()
@@ -419,18 +466,21 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
                 shutdown_thread.start()
 
             previous = {sig: signal.signal(sig, shutdown) for sig in (signal.SIGTERM, signal.SIGINT)}
-            worker.start()
-            sender.start()
-            pricing.start()
+            if not config.admission_only:  # it holds no run, notification or price to keep
+                worker.start()
+                sender.start()
+                pricing.start()
             if not config.execution_only:  # the workstation reads replays and compares for an execution-only one
                 checker.start()
-                comparing.start()
+                if not config.admission_only:
+                    comparing.start()
             try:
                 server.serve_forever()
             finally:
                 done.set()
-                worker.join()
-                sender.join()
+                if not config.admission_only:
+                    worker.join()
+                    sender.join()
                 if shutdown_thread is not None:
                     shutdown_thread.join()
     finally:

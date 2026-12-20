@@ -32,14 +32,17 @@ def compare_instant(text: str) -> int:
 
 def live_serve(args):
     from live import release, serve
-    serve.serve(args.configuration, binding=release.parse_binding(args.release_state, args.release_web))
+    from paper import compare
+    serve.serve(args.configuration, binding=release.parse_binding(args.release_state, args.release_web),
+                compare=compare.compare, held_since=compare.held_since)
     return {}
 
 
 def live_web_command(args):
     from live import authority, control, release
     from live.serve import MATERIAL_BODY, MAX_BODY, decode
-    if args.action == "history":  # this child, not the serving control, is what the kernel kills on OOM (#4840)
+    if args.action in ("history", "material"):  # this child, not the serving control, is what the kernel kills on
+        # OOM (#4840)
         with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
             Path("/proc/self/oom_score_adj").write_text("1000")
     limit = MATERIAL_BODY if args.action == "prepare" else MAX_BODY  # the socket bounds it by the control's mode
@@ -121,10 +124,11 @@ COMMANDS = [
         "{status, body}: the HTTP status and safe operator result with request ID; never credential or bot token values"), CONFIGURATION, *RELEASE,
          option("--action", required=True, choices=("prepare", "preflight", "start", "stop", "reconcile",
                                                     "credential_save", "credential_remove", "notify_save",
-                                                    "notify_test", "notify_remove", "history"),
-                help="the operator command to execute; history reads a candidate's closing history test"),
+                                                    "notify_test", "notify_remove", "history", "material"),
+                help="the operator command to execute; history reads a candidate's closing history test, "
+                     "material a run's research material (a workstation's research-only control)"),
          option("--target", help="the run ID the action applies to; the credential reference for "
-                                 "credential_remove; the candidate for history")),
+                                 "credential_remove; the candidate for history and material")),
     command(live_release_inspect, "live", "release-inspect", "inspect custody while the paired release host holds the account lock",
          (
         "none: no lock acquisition or creation, credential reads, venue connections, state repair or trading",

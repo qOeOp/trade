@@ -59,7 +59,7 @@ for name in TRADE_IDE_PORT TRADE_LEDGER_PORT; do
   if [ -n "${!name:-}" ]; then echo "$name=${!name}" >> "$env_file"; fi
 done
 mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
-  "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices"
+  "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices" "$D/live-admission"
 uv run --frozen python -m deploy.images --env "$env_file"
 research_runtime="$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)"
 if [ -z "$research_runtime" ]; then

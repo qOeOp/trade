@@ -1,3 +1,4 @@
+import { remoteLive } from "./plane";
 import { pageFetch } from "./transport";
 import type { LiveReply } from "./liveTradingDto";
 
@@ -10,7 +11,7 @@ export type LiveApi = <T>(path: string, input?: { body?: unknown }) => Promise<T
 export const liveApi: LiveApi = async <T,>(path: string, input: { body?: unknown } = {}): Promise<T> => {
   let response: Response;
   try {
-    response = await pageFetch(`/api/live${path}`, {
+    response = await pageFetch(`${remoteLive() ? "/api/exec/remote/live" : "/api/live"}${path}`, {
       method: input.body === undefined ? "GET" : "POST", cache: "no-store",
       headers: input.body === undefined ? undefined : { "content-type": "application/json" },
       body: input.body === undefined ? undefined : JSON.stringify(input.body),

@@ -185,6 +185,7 @@ class Options:
     execution: bool = False
     remote: Path | None = None
     exec_socket: Path | None = None
+    admission: Path | None = None  # this computer's research-only Live control's socket (exec_remote)
 
 
 def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPRequestHandler]:
@@ -198,6 +199,9 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if options.execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
+        if options.remote and not options.live_socket:  # this page's Live is the remote host's (exec_remote; ide/web
+            # lib/plane.ts)
+            page = page.replace(b"</head>", b'<meta name="trade-live" content="remote"></head>', 1)
         return page
 
     page, assets = (b"", {}) if options.dev_assets else (dressed(_page()), render.built_assets())
@@ -394,7 +398,7 @@ def handler(hub: Hub, hosts: frozenset[str], options: Options) -> type[BaseHTTPR
             if live_proxy.matches(self.path):
                 live_proxy.forward(self, options.live_socket, options.live_router, token, PAPER_TOKEN)
             elif exec_remote.matches(self.path):
-                exec_remote.forward(self, options.remote, token, PAPER_TOKEN)
+                exec_remote.forward(self, options.remote, token, PAPER_TOKEN, options.admission)
             elif self.command == "GET":
                 self.get()
             else:

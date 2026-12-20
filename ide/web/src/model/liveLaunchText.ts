@@ -16,6 +16,9 @@ export function unavailableReason(view: LiveTradingView): string | null {
     AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
     LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
     LIVE_RESPONSE_UNKNOWN: "Live did not answer clearly. Refresh in a moment.",
+    EXEC_REMOTE_UNCONFIGURED: "No remote execution host is registered. Register one on this computer: python3 -m deploy.exec_register (README, Remote execution).",
+    EXEC_REMOTE_UNAVAILABLE: "The remote execution host is not answering over SSH. Check that it is on, then refresh.",
+    EXEC_REMOTE_HOST_KEY: "The remote host's key is not the one registered. Check the host before you register it again.",
   }[code] ?? "Live takes no new runs right now. You can check its service on the server.";
 }
 
@@ -54,7 +57,14 @@ export function refusalText(code: string | undefined): string {
     LIVE_SOURCE_MISSING: "This version is no candidate Live can run: the research ledger does not hold it, or its source does not load. Select another version.",
     LIVE_SYMBOLS: "Live did not take these contracts. Name Binance USDT perpetuals such as BTCUSDT, each once.",
     LIVE_UNIVERSE: "The market directory gives these contracts no membership this month. Choose others, or wait for the market to update.",
-    LIVE_IDENTITY_CHANGED: "The candidate, its runtime or the confirmation no longer matches what was prepared. Check the account again.",
+    LIVE_IDENTITY_CHANGED: "The candidate, its runtime or the confirmation no longer matches what was prepared. Check the account again. For the remote host, this computer and the host must run the same version.",
+    LIVE_PASSPHRASE_WRONG: "The passphrase is not the one set on the remote host. Start again and type it.",
+    LIVE_PASSPHRASE_LOCKED: "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
+    LIVE_PASSPHRASE_UNSET: "The remote host has no start passphrase yet. Its owner sets one there: sudo /opt/trade-exec/exec-passphrase.",
+    LIVE_PASSPHRASE_UNAVAILABLE: "The remote host could not check the passphrase now. Try again; nothing was started.",
+    LIVE_KEY_ON_HOST: "The remote host's API keys are typed on the host itself: sudo /opt/trade-exec/live-key save.",
+    EXEC_ADMISSION_UNAVAILABLE: "This computer's Live control, which reads the research checks for the remote host, is not answering. Nothing was sent to the host.",
+    EXEC_BUSY: "The remote host is receiving other preparations. Send this one again in a moment.",
   }[code]) || "Live refused this step. Requests shows what it recorded.";
 }
 

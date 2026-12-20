@@ -200,6 +200,16 @@ POST /api/live/runs/<run_id>/start
 - **主机验收**用 `sshd -T -C user=trade-exec,...` 看实际生效的设置（`install-exec.sh` 已这样查），网关用 `python3 -IS` 运行，忽略 `PYTHON*` 环境变量和用户 site。账户口令设为 `*` 而不是锁定的 `!`：不用 PAM 的 sshd 连密钥登录也会拒绝锁定账户。
 - **撤 Web 之前（E）** 必须先有 8.4 的答案：已有（主机上的 `live-key`），撤掉远程 Web 后密钥在主机上保存。
 
+### 8.6 D2 的实施（2026-12-20）
+
+- **本地谁读研究。** 本地 compose 新增 `live` 服务：Live 控制的第四种模式"只做研究"（快照格式 `live-admission-v1`）。它回答候选、历史检验、证据与按钱包余额的回放、Paper 对账，以及一次运行的材料（`GET /api/live/candidates/<id>/<rev>/material/<杠杆>/<合约>`）；一切账户操作答 `LIVE_ADMISSION_ONLY`。没有密钥文件或变量，研究和 Paper 账本用只读账户，市场目录只读挂载。
+- **它怎么用 Docker。** 它自己的 docker-api 实例（`docker-api-live`，Paper 的规则：容器名 `trade-paper-`、运行时镜像），挂载只放行它自己的目录。docker-api 不放行服务镜像的子容器，所以按钱包余额的回放和 Paper 比较在它的进程里执行（回放的各阶段仍是运行时容器，名为 `trade-paper-live-wallet-<root>`）。
+- **IDE 怎么连它。** 套接字 0660，归 `TRADE_GID`；IDE 以 `group_add` 加入这个组，套接字所在的卷只读挂进 IDE。没有用 `--live-router`：那条路要求对端是发布主机的登录路由，本地没有。
+- **IDE 加什么。** 准备：向本地控制读材料，加为 `dossier`。启动：经 SSH 读远程这次运行的候选、源码哈希和合约，向本地读 Paper 对账；对上了（源码哈希相同、带回放代码）才加 `paper`，否则 `paper` 为空，由远程照首次启动的规则拒绝。页面自带 `dossier` 或 `paper` 一律 `EXEC_REQUEST`。本地控制不在时答 `EXEC_ADMISSION_UNAVAILABLE`，什么都不发给远程。
+- **执行接口。** 只在发布主机的 Live 是只执行模式时（发布给 Web 加 `--exec-live-writes`）转发 Live 的操作，其余主机仍 `EXEC_LIVE_READ_ONLY`。准备请求上限 16 MiB，其余 64 KiB；同时最多读两个准备请求，第三个答 `EXEC_BUSY`。
+- **页面。** 远程 Live（IDE 有 `--remote` 而没有本机 Live 时，页面带 `trade-live=remote`）的读写走 `/api/exec/remote/live`。远程控制是只执行模式时，启动和改通知前弹出口令框（`type=password`、`autocomplete=off`），口令只交给这一次请求，不保存。
+- **留到后面。** 运行中远程 Live 的月度成分补发；远程上跑的 Paper 运行的对账（本地控制只对账本地 Paper 记录里的运行）。
+
 ## 9. 情况矩阵（实施时逐项有测试或主机验收）
 
 | # | 情况 | 期望 |

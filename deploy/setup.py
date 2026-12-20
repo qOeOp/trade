@@ -58,7 +58,7 @@ LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 # dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
                "market-scope", "mcp-tmp", "notice-requests",
-               "notices")
+               "notices", "live-admission")
 WAIT_SECONDS = 1800
 # The ledger's second backup location (compose.yaml TRADE_BACKUP_MEDIA, the IDE's "Add a backup location"): where a
 # Mac mounts its disks, which Docker Desktop shares by default. This container cannot see the host's system: Docker
