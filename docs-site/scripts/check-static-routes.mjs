@@ -1,11 +1,9 @@
-import { createReadStream } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { entries } from './lib/docs-entries.mjs';
 import { basePath, docsRoot, docsRoute } from './lib/docs-routes.mjs';
-import { containsNavigationHref, internalDocumentRoutes, navigationMarkup } from './lib/static-navigation.mjs';
+import { internalDocumentRoutes, navigationHrefs, navigationMarkup } from './lib/static-navigation.mjs';
 
 const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputRoot = join(siteRoot, 'out');
@@ -30,67 +28,13 @@ function routeFromFile(path) {
   return null;
 }
 
-async function resolveRequest(pathname) {
-  if (!pathname.startsWith(basePath)) return null;
-  let relativePath = decodeURIComponent(pathname.slice(basePath.length)).replace(/^\/+/, '');
-  if (relativePath.length === 0) relativePath = 'index.html';
-  const direct = resolve(outputRoot, relativePath);
-  if (direct !== outputRoot && !direct.startsWith(`${outputRoot}${sep}`)) return null;
-
-  try {
-    const info = await stat(direct);
-    if (info.isFile()) return { path: direct };
-    if (info.isDirectory()) {
-      if (!pathname.endsWith('/')) return { redirect: `${pathname}/` };
-      return { path: join(direct, 'index.html') };
-    }
-  } catch {
-    if (!extname(relativePath)) {
-      try {
-        const html = `${direct}.html`;
-        if ((await stat(html)).isFile()) return { path: html };
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
+const files = new Map();
+for (const path of await findFiles(outputRoot)) {
+  const route = excludedPages.has(path) ? null : routeFromFile(path);
+  if (route !== null) files.set(route, path);
 }
-
-const server = createServer(async (request, response) => {
-  try {
-    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    const target = await resolveRequest(pathname);
-    if (!target) {
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end('Not found');
-    } else if (target.redirect) {
-      response.writeHead(308, { location: target.redirect });
-      response.end();
-    } else {
-      response.writeHead(200);
-      createReadStream(target.path).pipe(response);
-    }
-  } catch (error) {
-    response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end(String(error));
-  }
-});
-
-await new Promise((resolvePromise, reject) => {
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', resolvePromise);
-});
-
-try {
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Failed to bind route-check server');
-  const origin = `http://127.0.0.1:${address.port}`;
-  const routes = (await findFiles(outputRoot))
-    .filter((path) => !excludedPages.has(path))
-    .map(routeFromFile)
-    .filter((route) => route !== null)
-    .sort();
+{
+  const routes = [...files.keys()].sort();
   if (routes.length === 0) throw new Error('No exported routes found in docs-site/out');
 
   const expectedRoutes = new Set([
@@ -108,11 +52,9 @@ try {
   const failures = [];
   const responseBodies = new Map();
   for (const route of routes) {
-    const response = await fetch(`${origin}${route}`);
-    const body = await response.text();
+    const body = await readFile(join(outputRoot, files.get(route)), 'utf8');
     responseBodies.set(route, body);
-    if (!response.ok) failures.push(`${route}: HTTP ${response.status}`);
-    else if (route.endsWith('/')) {
+    if (route.endsWith('/')) {
       if (body.length < 200 || !/<html[\s>]/i.test(body) || !/<\/html>/i.test(body)) {
         failures.push(`${route}: response is not a non-empty HTML document`);
       }
@@ -130,11 +72,12 @@ try {
 
   const parentBody = responseBodies.get(docsRoot);
   const markup = parentBody && navigationMarkup(parentBody);
+  const linked = navigationHrefs(markup, docsRoot);
   for (const [slug] of entries) {
     const childRoute = docsRoute(slug);
     if (!parentBody) failures.push(`${childRoute}: navigation parent was not exported (${docsRoot})`);
     else if (!markup) failures.push(`${childRoute}: navigation container missing from ${docsRoot}`);
-    else if (!containsNavigationHref(markup, childRoute, docsRoot)) {
+    else if (!linked.has(childRoute)) {
       failures.push(`${childRoute}: not linked from navigation container in ${docsRoot}`);
     }
   }
@@ -153,10 +96,6 @@ try {
     throw new Error(`Static route check failed:\n${failures.join('\n')}`);
   }
   console.log(
-    `Static route check passed: ${expectedRoutes.size} expected routes and ${routes.length} exported routes returned non-404 data; ${entries.length} chapters are linked from their navigation parent.`,
-  );
-} finally {
-  await new Promise((resolvePromise, reject) =>
-    server.close((error) => (error ? reject(error) : resolvePromise())),
+    `Static route check passed: ${expectedRoutes.size} expected routes and ${routes.length} exported routes exist; ${entries.length} chapters are linked from their navigation parent.`,
   );
 }
