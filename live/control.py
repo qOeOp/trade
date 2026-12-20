@@ -296,7 +296,7 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
 
 
 def _operation(config: configuration.Configuration, action: str, target: dict, body: dict, root: Path,
-               request_id: str, staged: Path | Exception | None = None) -> None:
+               request_id: str, staged: Path | Exception | None = None, live_code: dict | None = None) -> None:
     if action == "credential_save":
         credentials.save_locked(root, target["environment"], target["credential_ref"], body["api_key"], body["api_secret"])
     elif action == "credential_remove":
@@ -311,9 +311,9 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
             return  # sent again: no key read, no passphrase, no second runner
         # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view); an
         # execution-only control checks the reconciliation the workstation sent (_paper_reconciled).
-        reconciled: Callable[[dict], dict | None] | None = None
+        reconciled: Callable[[dict], None] | None = None
         if action == "start" and config.execution_only:
-            reconciled = partial(_paper_reconciled, config, body["paper"])
+            reconciled = partial(_paper_reconciled, body["paper"], live_code)
         elif action == "start":
             reconciled = partial(reconcile.run_reconciled, config)
         path = credentials.run_path_locked(root, run_id, mode)
@@ -331,10 +331,21 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
 PAPER = frozenset({"paper_id", "state", "source_sha256", "symbols", "replay_code"})
 
 
-def _paper_reconciled(config: configuration.Configuration, paper, manifest: dict) -> dict:
+def _replay_code(config: configuration.Configuration, run_id: str) -> dict | None:
+    """The replay code of this control's execution image on the run's contracts, which an execution-only first start
+    holds the reconciled Paper run against (_paper_reconciled): probed before the account lock, which STOP waits for
+    (#4995). None for a run already started, which needs no Paper check, or an image that cannot be read now."""
+    with state.existing(config.root) as root:  # shared: reads the run's manifest and rows only
+        directory, manifest = runs.read_manifest(root, run_id)
+        if any(row.get("mode") == "run" for row in runs.host_events(directory)):
+            return None
+    return admission.replay_code(config.runtime, admission.describe(list(manifest["symbols"])))
+
+
+def _paper_reconciled(paper, live_code: dict | None, manifest: dict) -> None:
     """An execution-only control's Paper check at a first start (runs.launch_locked): the workstation compared a sealed
     Paper run with its replay (live.reconcile on its own Paper records), and names it with its source, contracts and
-    replay code, which must be this run's and this control's execution image's. Recorded on the launch row."""
+    replay code, which must be this run's and this control's execution image's (`live_code`, _replay_code)."""
     def unreconciled(reason: str) -> Exception:
         return state.fail("LIVE_PAPER_UNRECONCILED", reason)
 
@@ -346,10 +357,8 @@ def _paper_reconciled(config: configuration.Configuration, paper, manifest: dict
         raise unreconciled("the reconciled Paper run runs another source")
     if len(paper["symbols"]) != len(manifest["symbols"]) or set(paper["symbols"]) != set(manifest["symbols"]):
         raise unreconciled("the reconciled Paper run trades other contracts")
-    live = admission.replay_code(config.runtime, admission.describe(list(manifest["symbols"])))
-    if live is None or paper["replay_code"] != live:
+    if live_code is None or paper["replay_code"] != live_code:
         raise unreconciled("the reconciled Paper run's replay code is not this execution image's")
-    return paper
 
 
 def _require_demo(root: Path, action: str, target: dict, body: dict) -> None:
@@ -506,6 +515,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         else:
             raise configuration.fail()
         scope = authority.retained(config, binding)
+        live_code = _replay_code(config, subject["run_id"]) if action == "start" and config.execution_only else None
         staged: Path | Exception | None = None
         if action == "prepare" and (not scope.demo_only or body["config"]["environment"] == "demo"):
             try:
@@ -520,7 +530,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
                     scope.admit_locked(root)
                 if scope.demo_only:
                     _require_demo(root, action, subject, body)
-                _operation(config, action, subject, body, root, request_id, staged)
+                _operation(config, action, subject, body, root, request_id, staged, live_code)
         finally:
             if isinstance(staged, Path):
                 runs.clear_staging(staged)  # not published: nothing of it is kept

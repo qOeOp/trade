@@ -351,8 +351,8 @@ def staged(root: Path, run_id: str, universe: bytes, symbols: list[str], credent
            material: Callable[[dict, dict, list[str]], dict], *, environment: str, drawdown_brake: str,
            duration_seconds: int | None, memory: str, leverage: str, credential_ref: str, request_id: str) -> Path:
     """Capture immutable inputs, before any account effect: the membership `universe`, the pinned image, and the
-    run's material (live.dossier) that `material` gives for that image's identity and --describe probe, kept whole
-    (inputs/dossier.json) beside the source and manifest it gives. Each attempt writes its own staging directory (a
+    run's material (live.dossier) that `material` gives for that image's identity and --describe probe: its source and
+    manifest. Each attempt writes its own staging directory (a
     request sent again shares none), which publish_locked renames into runs/ whole. Its reads (ledger, Docker,
     replays: minutes) take no account lock (#4995); the control checked the request and that no run of `run_id` is
     published (prepared_locked), and checks again under the lock before publish_locked."""
@@ -383,7 +383,6 @@ def staged(root: Path, run_id: str, universe: bytes, symbols: list[str], credent
                     "universe_sha256": hashlib.sha256(universe).hexdigest(), "market": found["market"],
                     "evidence": found["evidence"]}
         state.write_new(staging / "inputs" / "strategy.py", found["source_text"].encode())
-        state.write_new(staging / "inputs" / "dossier.json", state.encode(found))
         state.write_new(staging / "inputs" / "manifest.json", state.encode(manifest))
         state.append(staging / "lifecycle.jsonl", "prepared", run_id, request_id=request_id,
                      credential_ref=credential_ref)
@@ -472,21 +471,19 @@ def sent_locked(root: Path, run_id: str, request_id: str) -> bool:
 
 
 def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, request_id: str | None = None,
-                  reconciled: Callable[[dict], dict | None] | None = None) -> dict:
-    """Start the run's runner once. `launch_requested` (with `request_id`, and the Paper run `reconciled` names at a
-    first start, if it names one) is durable before `docker run`, so the same request never starts a second one
-    (sent_locked). While the latest launch's container cannot be found and was not recycled, nothing new is launched:
-    it may still be alive."""
+                  reconciled: Callable[[dict], None] | None = None) -> dict:
+    """Start the run's runner once. `launch_requested` (with `request_id`) is durable before `docker run`, so the same
+    request never starts a second one (sent_locked). While the latest launch's container cannot be found and was not
+    recycled, nothing new is launched: it may still be alive."""
     if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     directory, manifest = read_manifest(root, run_id)
     if mode == "run" and not manifest["evidence"]:
         raise state.fail("LIVE_EVIDENCE_MISSING", EVIDENCE_MISSING)
-    paper = None
     if mode == "run" and not any(row.get("mode") == "run" for row in host_events(directory)):
         if reconciled is None:  # live.reconcile.run_reconciled, asked at a first start only (#3894)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "a first start must ask for the Paper reconciliation")
-        paper = reconciled(manifest)
+        reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
     if recorded and recorded["state"] in REPEATABLE and not state.since_removal(directory):
@@ -538,7 +535,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     credentials_path = str(credentials.resolve())
     state.append(directory / "lifecycle.jsonl", "launch_requested", run_id, mode=mode, container=runner,
                  credentials_path=credentials_path,
-                 **({"request_id": request_id} if request_id is not None else {}), **({"paper": paper} if paper else {}))
+                 **({"request_id": request_id} if request_id is not None else {}))
     try:
         identifier = host_runtime.checked(*command[1:])
         if not re.fullmatch(r"[0-9a-f]{64}", identifier):

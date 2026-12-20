@@ -103,7 +103,6 @@ class ExecutionOnlyTests(unittest.TestCase):
         status, body = self.prepare()
         self.assertEqual(status, 200, body)
         inputs = state.directory(self.root, "exec") / "inputs"
-        self.assertEqual((inputs / "dossier.json").read_bytes(), state.encode(material(self.config.runtime)))
         self.assertEqual((inputs / "strategy.py").read_text(), SOURCE)
         manifest = json.loads((inputs / "manifest.json").read_bytes())
         self.assertEqual((manifest["research_at"], manifest["source"]["source_sha256"], manifest["evidence"]),
@@ -169,8 +168,7 @@ class ExecutionOnlyTests(unittest.TestCase):
         self.assertEqual(len(state.events(self.root / passphrase.FAILURES)), 1)  # one guess; None is no guess
         status, body = self.start()
         self.assertEqual(status, 202, body)
-        [run] = [row for row in self.launched() if row["mode"] == "run"]
-        self.assertEqual(run["paper"], self.paper())
+        self.assertEqual([row["mode"] for row in self.launched()], ["preflight", "run"])
         # Sent again, even with a wrong passphrase: no check, no second runner (P6).
         calls = self.docker.call_count
         self.assertEqual(self.start(given="wrong passphrase")[0], 202)
@@ -286,8 +284,11 @@ class SameMaterialTests(unittest.TestCase):
                     "runtime_contract": RUNTIME_CONTRACT}
         origin = {"strategy_id": "example", "revision": 1, "entry_class": "Example", "source": SOURCE.encode(),
                   "source_sha256": SHA}
-        staged = {}
+        staged, built = {}, []
+        build = dossier.build
         with ExitStack() as stack:
+            stack.enter_context(patch.object(dossier, "build", side_effect=lambda *a, **k: built.append(build(*a, **k))
+                                             or built[-1]))
             stack.enter_context(patch.object(runs, "_credentials", return_value="binding"))
             stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
             stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
@@ -306,14 +307,13 @@ class SameMaterialTests(unittest.TestCase):
                     path = runs.stage(root, "same", object(), "a" * 32, "example@1", ["BTCUSDT"], universe, root / "c",
                                       runtime, market_root=root, **settings)
                 else:
-                    checked = dossier.check(json.loads((staged["full"] / "dossier.json").read_bytes()), "example@1",
-                                            ["BTCUSDT"], "3", runtime, datetime.now(UTC))
+                    checked = dossier.check(built[0], "example@1", ["BTCUSDT"], "3", runtime, datetime.now(UTC))
                     path = runs.staged(root, "same", state.encode(checked["universe"]), ["BTCUSDT"], root / "c",
                                        runtime, lambda *_: checked, **settings)
                 staged[name] = path / "inputs"
-        for file in ("dossier.json", "strategy.py", "universe.json"):
+        self.assertEqual(built, [found])  # what the workstation sends an execution-only control
+        for file in ("strategy.py", "universe.json"):
             self.assertEqual((staged["full"] / file).read_bytes(), (staged["execution"] / file).read_bytes(), file)
-        self.assertEqual((staged["full"] / "dossier.json").read_bytes(), state.encode(found))
         manifests = [json.loads((staged[name] / "manifest.json").read_bytes()) for name in ("full", "execution")]
         for manifest in manifests:
             manifest["config"].pop("proxy_url")  # each custody root names its own egress

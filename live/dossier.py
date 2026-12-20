@@ -2,7 +2,8 @@
 the research ledger and the market directory. One function builds it wherever it is read: a full control (a
 workstation's, or a release host's that is not execution only) builds and stages it itself (runs.stage), and the
 workstation builds it for an execution-only control, which has no ledger or market directory and stages it after
-checking what it can (stage). Either keeps it whole in the run's inputs/dossier.json."""
+checking what it can (check). Either stages it the same way (runs.staged): its source, membership and manifest. Its
+closing history verdict is checked here and kept nowhere, as a full control keeps it nowhere."""
 
 from __future__ import annotations
 

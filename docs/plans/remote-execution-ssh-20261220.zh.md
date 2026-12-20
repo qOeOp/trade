@@ -91,7 +91,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
  "history": {state, line, judged_on}}
 ```
 
-远程只执行模式的 `stage` 不读账本，只核对它能核对的：`sha256(source_text) == source_sha256`；`universe` 能被 `read_universe` 读出这些合约；`runtime_digest` 等于远程配置的配对运行时（不等就拒绝 `LIVE_IDENTITY_CHANGED`）；`history.state == "passed"`（否则按原码 `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED`）。然后把整份材料原样写进运行的私有 manifest（`inputs/dossier.json`，与 `strategy.py` 同样只写一次），供事后核对。运行器自己的检查不变：钱包在依据余额的 10% 内（`LIVE_EVIDENCE_BALANCE`）、平仓、账户模式、杠杆、现金底线。
+远程只执行模式的 `stage` 不读账本，只核对它能核对的：`sha256(source_text) == source_sha256`；`universe` 能被 `read_universe` 读出这些合约；`runtime_digest` 等于远程配置的配对运行时（不等就拒绝 `LIVE_IDENTITY_CHANGED`）；`history.state == "passed"`（否则按原码 `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED`）。然后与完整模式同样落盘：源码、成分、manifest 照旧（D1 实施时不另存整份材料：除历史检验的结论外各项都已在 manifest、`strategy.py` 与 `universe.json` 里；结论在这里核对，与完整模式一样不存，没有读它的地方）。运行器自己的检查不变：钱包在依据余额的 10% 内（`LIVE_EVIDENCE_BALANCE`）、平仓、账户模式、杠杆、现金底线。
 
 `review` 在只执行模式下显示 manifest 里的材料，不再去账本核对（远程没有账本）。
 
@@ -105,7 +105,7 @@ POST /api/live/runs/<run_id>/start
  "paper": {"paper_id", "state": "reconciled", "source_sha256"}}
 ```
 
-远程只执行模式：`paper.state == "reconciled"` 且 `paper.source_sha256` 等于 manifest 的，才当作对账通过，并把 `paper` 写进 `launch_requested` 行；然后核口令（第 6 节）；然后照旧检查密钥权限、账户槽、运行器。
+远程只执行模式：`paper.state == "reconciled"` 且 `paper.source_sha256` 等于 manifest 的，才当作对账通过（D1 不把 `paper` 写进 `launch_requested` 行：没有读它的地方，完整模式也不存对账结论）；然后核口令（第 6 节）；然后照旧检查密钥权限、账户槽、运行器。
 
 ### 4.4 远程仍然检查的（账户类）
 
