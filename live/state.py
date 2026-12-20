@@ -14,6 +14,7 @@ import stat
 import time
 
 from engine.live_errors import LiveRefusal
+from engine.live_venue import MANIFEST_FORMAT
 
 
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")
@@ -255,3 +256,34 @@ def existing(root: Path, *, exclusive: bool = False, blocking: bool = True):
         if (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
             raise fail("LIVE_RECORD_UNAVAILABLE", "the private Live lock identity changed")
         yield root
+
+
+def earlier(directory: Path) -> bool:
+    """A run an earlier version prepared: its manifest names another format. 0.x keeps no compatibility between
+    versions (the user, 2026-11-14): such a run stays on disk, and no listing, release check or operation reads it."""
+    try:
+        return read(directory / "inputs" / "manifest.json").get("format") != MANIFEST_FORMAT
+    except LiveRefusal:
+        return False  # no manifest yet: a preparation of this version, read and refused as it is
+
+
+def listed(root: Path) -> list[str]:
+    """The IDs of the account's runs of this version (earlier: no other is read); anything else under runs/ is skipped."""
+    directory = root / "runs"
+    return [] if not directory.is_dir() or directory.is_symlink() else sorted(
+        path.name for path in directory.iterdir() if RUN_ID.fullmatch(path.name) and path.is_dir()
+        and not path.is_symlink() and not earlier(path))
+
+
+def retained(root: Path) -> list[Path]:
+    """The account's run directories of this version (earlier: no other is read), read strictly: ValueError when runs/
+    holds anything but run directories, so a check that must see every run never passes beside an unknown one."""
+    directory = root / "runs"
+    if not os.path.lexists(directory):
+        return []
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("the retained runs directory is unavailable")
+    items = sorted(directory.iterdir())
+    if any(item.is_symlink() or not item.is_dir() or not RUN_ID.fullmatch(item.name) for item in items):
+        raise ValueError("the retained runs directory holds an unknown entry")
+    return [item for item in items if not earlier(item)]

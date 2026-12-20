@@ -301,7 +301,7 @@ def _passed(step: str) -> None:
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
-    for run_id in runs.listed(config.root):
+    for run_id in state.listed(config.root):
         try:
             scope = authority.retained(config, binding)
             due = False

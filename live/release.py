@@ -130,16 +130,7 @@ def idle_locked(root: Path) -> str:
                or not isinstance(row.get("run_id"), str) or not state.RUN_ID.fullmatch(row["run_id"])
                for row in account):
             return "unavailable"
-        directory = root / "runs"
-        retained = []
-        if os.path.lexists(directory):
-            if directory.is_symlink() or not directory.is_dir():
-                return "unavailable"
-            retained = sorted(directory.iterdir())
-            if any(item.is_symlink() or not item.is_dir() or not state.RUN_ID.fullmatch(item.name)
-                   for item in retained):
-                return "unavailable"
-            retained = [item for item in retained if not runs.earlier(item)]
+        retained = state.retained(root)
         active = runs.active_run(root)
         if active is not None and active not in {item.name for item in retained}:
             return "unavailable"

@@ -289,6 +289,14 @@ class EvidenceReadAheadTests(unittest.TestCase):
         config = __import__("dataclasses").replace(self.config, root=self.root.parent / "not-yet")
         self.assertEqual(control.listing(config)["credentials"], {"live": [], "demo": []})
 
+    def test_the_listing_refuses_a_runs_directory_holding_anything_but_run_directories(self):
+        runs_dir = self.root / "runs"
+        runs_dir.mkdir(exist_ok=True)
+        (runs_dir / "r1").symlink_to(self.root.parent)
+        with self.assertRaises(LiveRefusal) as caught:
+            control.listing(self.config)
+        self.assertEqual(caught.exception.code, "LIVE_RECORD_UNAVAILABLE")
+
     def test_only_asked_keys_are_read_checking_then_the_answer_and_only_an_unknown_one_again(self):
         evidence = control.Evidence()
         with patch.object(control, "_profile"), patch.object(runs, "replay_evidence") as read:

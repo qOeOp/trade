@@ -264,7 +264,7 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
     from live import compare
     try:
         with state.existing(Path(root)) as root:
-            listed = runs.listed(root)
+            listed = state.listed(root)
     except LiveRefusal:
         return {}  # no initialized root: no run
     found: dict[str, int | None] = {}
@@ -309,7 +309,7 @@ def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -
     code each run's day fails with instead, compared by no replay and with no working directory (`launch`)."""
     root = Path(root).expanduser().absolute()
     with state.existing(root) as root:
-        listed = runs.listed(root)
+        listed = state.listed(root)
     market = admission.market(market_root)
     found: dict[str, str] = {}
 

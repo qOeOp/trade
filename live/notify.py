@@ -195,7 +195,7 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     """The browser-safe view of each retained run not yet closed (views.run_view), with its source name and safe stop
     reason."""
     result = []
-    for run_id in runs.listed(config.root):
+    for run_id in state.listed(config.root):
         if run_id in skip:
             continue
         try:
