@@ -42,7 +42,7 @@ class TemporaryLedgerTests(unittest.TestCase):
         self.assertEqual(ledgers.stop(name), {"ledger": name, "stopped": True, "removed": True})
         self.assertFalse(root.exists())
         answer, error = tools.call(self.registry["ledger_sql"], {"query": "SELECT 1", "ledger": name}, self.tmp)
-        self.assertEqual((answer["code"], error), ("LEDGER_UNKNOWN", True))
+        self.assertEqual((answer["code"], error), ("TEMP_LEDGER_UNKNOWN", True))  # never a new installation
 
     def test_only_a_ledger_this_service_made_can_be_named(self) -> None:
         tool = self.registry["research_status"]
@@ -51,7 +51,7 @@ class TemporaryLedgerTests(unittest.TestCase):
             with self.subTest(name=name):
                 answer, error = tools.call(tool, {"ledger": name}, self.tmp)
                 self.assertTrue(error)
-                self.assertIn(answer["code"], ("LEDGER_UNKNOWN", "USAGE_ERROR"))
+                self.assertIn(answer["code"], ("TEMP_LEDGER_UNKNOWN", "USAGE_ERROR"))
         self.assertNotIn("ledger", self.registry["market_state"].schema["properties"])
 
     def test_calls_at_once_start_no_more_than_the_limit(self) -> None:
@@ -71,7 +71,7 @@ class TemporaryLedgerTests(unittest.TestCase):
         server.stop_service(temporary.root(made[0]) / "s")
         with self.assertRaises(Refusal) as refused:
             temporary.root(made[0])
-        self.assertEqual(refused.exception.code, "LEDGER_UNKNOWN")
+        self.assertEqual(refused.exception.code, "TEMP_LEDGER_UNKNOWN")
         shutil.rmtree(self.tmp / f"ledger-{made[0][5:]}")
 
     def test_past_the_limit_a_new_one_is_refused(self) -> None:
