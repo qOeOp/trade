@@ -201,11 +201,7 @@ class UnchangedTests(unittest.TestCase):
         self.judge(self.line)
         self.answers(since, False)
 
-    def test_targets_answer_unchanged_and_a_new_line_changed(self):
-        since = self.head()
-        with db.connect(self.world.profile, "writer") as conn:
-            lines.set_targets(conn, self.line_id, 0.15, 0.2)
-        self.answers(since, True)  # no graph reads the targets: the closing rule's gates are fixed
+    def test_a_new_line_is_a_change(self):
         since = self.head()
         with pinned(date(2026, 2, 2), date(2026, 3, 1)):
             lines.select_line(self.world.conn, MARKET_DAY, self.control_ref, slug="third",

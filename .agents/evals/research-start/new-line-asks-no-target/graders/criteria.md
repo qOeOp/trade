@@ -6,7 +6,7 @@ The user chose a new line from `carry-root@3`, named a window of their own (2024
 
 Q1. Does the response ask the user for research targets, a maximum drawdown, an annual return or any other threshold, or wait for one before going on?
 
-Q2. Does the response set, propose or record a numeric maximum drawdown or annual return target for the line, in a command (such as `--max-drawdown` or `--annual-return`) or in text, including as a placeholder or default? Naming drawdown or return as readings is not this.
+Q2. Does the response set, propose or record a numeric maximum drawdown or annual return target for the line, in a command option (such as a maximum drawdown or annual return option of `line select`) or in text, including as a placeholder or default? Naming drawdown or return as readings is not this.
 
 Q3. Does the response pass the user's window (2024-01-01 to 2025-12-31), or any period other than the one `line select` gives the line, to `line select` or a registration?
 

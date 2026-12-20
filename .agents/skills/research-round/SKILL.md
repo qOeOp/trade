@@ -11,7 +11,7 @@ explain before what only the user does or authorizes: anything on the real excha
 run, an order, a credential), creating, switching or resetting the active ledger or market, deleting
 or rewriting stored records, reading any credential other than the research data keys
 `research-sources` names, weakening a refusal or audit check, adding a stored field, changing the
-user's two targets (`line_targets`) or the closing rule's gates, and Docker or host configuration.
+closing rule's thresholds, and Docker or host configuration.
 Position size, per-plan risk and notional limits are your design variables, set in strategy source;
 changing them needs no authority. A sizing value you proposed stays your design variable when the
 user picks or repeats it, never a user constraint.

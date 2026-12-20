@@ -19,7 +19,7 @@
 
 CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不一样：写账号能在会话里关掉外键检查，所以外键挡的是产品代码的错误，`ledger review` 事后对新提交逐个外键查对不上的行（CONSTRAINT_VIOLATED）。
 
-<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design |o--|| research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
+<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design |o--|| research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
 
 ## 候选与源码审查
 
@@ -133,7 +133,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 原件：按内容只存一份；哈希由库内生成，写入方不能把改过的字节配上旧哈希。已有的内容只被引用，不再插入。
 
-## 研究线、目标与判断
+## 研究线与判断
 
 ### `research_line` [#def-table-research_line]
 
@@ -149,13 +149,6 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 - 关线前，关线历史回测的每一段都要有运行（`line history`），否则 `HISTORY_INCOMPLETE`。
 - 同一总结再关是重放；关线之后同步备份，同步失败不撤销关线，`ledger review` 报告落后的备份（BACKUP_BEHIND）。
-
-### `line_target` [#def-table-line_target]
-
-研究目标：用户给一条线（或账本默认）定的最大回撤和最低年化。目标是用户的，只照用户说的记；它指导读报告，不决定候选资格。
-
-- 改目标追加一行取代当前行；同一范围只有一条取代链。
-- 与当前目标相同的值不写。
 
 ### `judgment` [#def-table-judgment]
 
