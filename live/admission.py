@@ -46,10 +46,10 @@ def leverage(capture: object) -> object | None:
 
 
 def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> None:
-    """Live runs only a candidate its line's closing history test decided meets the targets, read at research_at
-    with the test planned on the market directory `market_root` (report.history.require_unfalsified;
-    20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged not
-    meeting them, LIVE_HISTORY_UNDECIDED for one it has not decided."""
+    """Live runs only a candidate its line's closing history test decided passes the closing rule, read at
+    research_at with the test planned on the market directory `market_root` (report.history.require_unfalsified;
+    20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged failing, LIVE_HISTORY_UNDECIDED for one
+    it has not decided."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:

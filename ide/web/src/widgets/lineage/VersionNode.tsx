@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import type { LineageNode, Targets } from "../../model/types";
+import type { LineageNode } from "../../model/types";
 import type { FoldBar } from "../../model/lineageTree";
 import { ROLE } from "../../model/semantics";
 import { RoleMark } from "../../icons/marks";
@@ -13,8 +13,8 @@ import { VersionMenu } from "../runs/VersionMenu";
 import { PaperButton } from "../paper/PaperButton";
 import { MARK_CENTRE } from "./geometry";
 
-export type VersionData = LineageNode & { targets: Targets | null };
-export type FoldData = FoldBar & { targets: Targets | null };
+export type VersionData = LineageNode;
+export type FoldData = FoldBar;
 
 // Its role and change; the prediction mark says its own on hover.
 function NodeTip({ data }: { data: VersionData }) {
@@ -39,7 +39,7 @@ export const VersionNode = memo(function VersionNode({ data }: NodeProps<Node<Ve
            className="group relative flex items-center gap-1 rounded-control px-1 py-0.5 transition-colors">
         <Handle type="target" position={Position.Left} className="!opacity-0" />
         <Tip content={<NodeTip data={data} />} side="bottom">
-          <span className="inline-flex"><VersionLine node={data} targets={data.targets} dim={masked} /></span>
+          <span className="inline-flex"><VersionLine node={data} dim={masked} /></span>
         </Tip>
         <PaperButton id={data.id} />
         <Handle type="source" position={Position.Bottom} className="!opacity-0" style={{ left: MARK_CENTRE }} />
@@ -48,7 +48,7 @@ export const VersionNode = memo(function VersionNode({ data }: NodeProps<Node<Ve
   );
 });
 
-/** An inline collapsible fold bar grouping contiguous unpassed strategies on the lineage canvas. */
+/** An inline collapsible fold bar grouping contiguous unrecommended strategies on the lineage canvas. */
 export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData>>) {
   const preview = data.nodes.slice(0, 8);
   const rest = data.nodes.length - preview.length;
@@ -58,11 +58,11 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData
       <Tip side="bottom" content={
         <div className="space-y-1">
           <div className="font-semibold text-fg">
-            {data.expanded ? "Click to fold back" : `Click to expand ${data.nodes.length} unpassed strategies`}
+            {data.expanded ? "Click to fold back" : `Click to expand ${data.nodes.length} unrecommended strategies`}
             {data.summary && <span className="font-normal text-fg-muted"> ({data.summary})</span>}
           </div>
           <div className="flex flex-col gap-0.5 pt-0.5">
-            {preview.map((n) => <VersionLine key={n.id} node={n} targets={data.targets} dim={n.role === "masked"} />)}
+            {preview.map((n) => <VersionLine key={n.id} node={n} dim={n.role === "masked"} />)}
             {rest > 0 && <div className="text-small text-fg-faint">… and {rest} more</div>}
           </div>
         </div>
@@ -71,7 +71,7 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps<Node<FoldData
                     onClick={(e) => { e.stopPropagation(); toggleBranch(data.id); }}
                     className="border border-dashed border-line-strong bg-well/90 px-2 !text-small !text-fg-muted hover:border-fg-faint hover:!text-fg">
           <span className="text-fg">{data.expanded ? "▾" : "▸"}</span>
-          <span className="font-medium text-fg">{data.expanded ? `Fold ${data.nodes.length} unpassed` : `${data.nodes.length} unpassed folded`}</span>
+          <span className="font-medium text-fg">{data.expanded ? `Fold ${data.nodes.length} unrecommended` : `${data.nodes.length} unrecommended folded`}</span>
           <span className="font-mono text-fg-faint">· {data.rangeLabel}</span>
         </TextButton>
       </Tip>

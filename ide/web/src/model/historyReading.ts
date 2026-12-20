@@ -1,5 +1,5 @@
 // What the History page says beside its readings, from `research history` as it is: why a run is invalid, where a
-// verdict falls short of the targets, how far a row is from them, the line's verdicts counted, and the holdout's years.
+// verdict of the closing rule fails, the line's verdicts counted, and the holdout's years.
 import { pct } from "../lib/format";
 import type { HistoryLine, HistoryRow, HoldoutYear } from "../lib/historyApi";
 
@@ -25,46 +25,32 @@ export function tileCause(causes: readonly string[] | undefined): string {
 export const causeSentences = (causes: readonly string[] | undefined): string[] =>
   (causes ?? []).map((c) => CAUSE_WORDS[c] ? `${c}: ${CAUSE_WORDS[c][2]}` : c);
 
-type Targets = HistoryLine["targets"];
 export type Part = "veto" | "holdout";
-/** One target a judged part falls short of: its reading, the target and the gap (reading minus target). */
-export type Shortfall = { part: Part; measure: "return" | "DD"; value: number; target: number; gap: number };
+/** The closing rule's holdout gate (report/closing_rule.py HOLDOUT_DEFLATED_SHARPE): the holdout's deflated Sharpe
+ *  with prior trials at least this. A veto year passes at an annual return of at least 0. */
+export const HOLDOUT_GATE = 0.5;
+/** A failing part and what it fails on, in words. */
+export type Failure = { part: Part; words: string };
 
-/** Where each part already judged short of the targets falls short, also while the combined verdict waits on another reading. */
-export function shortfalls(row: HistoryRow, targets: Targets): Shortfall[] {
+/** Where each part already judged failing fails, also while the combined verdict waits on another reading: the veto
+ *  years by their losing whole years and the worst of them, the holdout by its deflated Sharpe with prior trials. */
+export function failures(row: HistoryRow): Failure[] {
   const s = row.summary;
-  if (!s || !targets) return [];
-  const found: Shortfall[] = [], { annual_return: ret, max_drawdown: dd } = targets;
-  const part = (name: Part, r: number | null | undefined, d: number | null | undefined) => {
-    if (ret != null && r != null && r < ret) found.push({ part: name, measure: "return", value: r, target: ret, gap: r - ret });
-    if (dd != null && d != null && d > dd) found.push({ part: name, measure: "DD", value: d, target: dd, gap: d - dd });
-  };
-  if (s.veto.meets_targets === false) part("veto", s.veto.median_annual_return, s.veto.worst_mark_max_drawdown);
-  if (s.holdout.meets_targets === false) part("holdout", s.holdout.annual_return, s.holdout.mark_max_drawdown);
+  if (!s) return [];
+  const found: Failure[] = [];
+  if (s.veto.passes === false) found.push({ part: "veto", words: `Veto ${s.veto.losing_years} losing ${s.veto.losing_years === 1 ? "year" : "years"}, worst ${pct(s.veto.worst_annual_return)}` });
+  const dsr = s.holdout.deflated_sharpe_with_prior_trials;
+  if (s.holdout.passes === false && dsr != null) found.push({ part: "holdout", words: `Holdout DSR ${dsr.toFixed(2)} < ${HOLDOUT_GATE.toFixed(2)}` });
   return found;
 }
-/** A shortfall in words: "Holdout DD 18.67% > 15.00%". */
-export const shortfallWords = (f: Shortfall): string =>
-  `${f.part === "veto" ? "Veto" : "Holdout"} ${f.measure} ${pct(f.value)} ${f.measure === "return" ? "<" : ">"} ${pct(f.target)}`;
 
-/** How far a row is from both targets: the return it lacks plus the drawdown over the limit, summed over the veto
- *  years and the holdout, each where it is read; null without any reading or targets. Zero meets both. */
-export function gap(row: HistoryRow, targets: Targets): number | null {
-  const s = row.summary;
-  if (!s || !targets || targets.annual_return == null || targets.max_drawdown == null) return null;
-  const { annual_return: ar, max_drawdown: md } = targets;
-  const parts = [[s.veto.median_annual_return, s.veto.worst_mark_max_drawdown], [s.holdout.annual_return, s.holdout.mark_max_drawdown]]
-    .filter((p): p is [number, number] => p[0] != null && p[1] != null);
-  return parts.length ? parts.reduce((sum, [r, d]) => sum + Math.max(0, ar - r) + Math.max(0, d - md), 0) : null;
-}
+/** A row's combined verdict: true passes, false fails, null undecided (no summary included). */
+export const verdictOf = (row: HistoryRow): boolean | null => row.summary?.passes ?? null;
 
-/** A row's combined verdict: true meets, false misses, null undecided (no summary included). */
-export const verdictOf = (row: HistoryRow): boolean | null => row.summary?.meets_targets ?? null;
-
-/** The line's rows by their verdict: meeting, missing, undecided (no summary counts as undecided). */
-export function verdictCounts(line: HistoryLine): { meets: number; misses: number; undecided: number } {
+/** The line's rows by their verdict: passing, failing, undecided (no summary counts as undecided). */
+export function verdictCounts(line: HistoryLine): { passes: number; fails: number; undecided: number } {
   const of = (v: boolean | null) => line.rows.filter((r) => verdictOf(r) === v).length;
-  return { meets: of(true), misses: of(false), undecided: line.rows.length - of(true) - of(false) };
+  return { passes: of(true), fails: of(false), undecided: line.rows.length - of(true) - of(false) };
 }
 
 /** The holdout's year `index` (0 or 1) of a row, or null. */

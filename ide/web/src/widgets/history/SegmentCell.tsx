@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { pct, plural, ratio } from "../../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { counted, meetsBoth, metricStep, supersededWords, unreadLabel, type Metric } from "../../model/history";
+import { counted, metricStep, passesGate, supersededWords, unreadLabel, type Metric } from "../../model/history";
 import { cellAt, type Column } from "../../model/historyLine";
 import { causeSentences, holdoutYear, tileCause } from "../../model/historyReading";
 import { showToolWindow } from "../../state/shell";
@@ -55,22 +55,21 @@ const EMPTY: Record<Column["kind"], string> = {
 function YearCell({ row, index, metric, shortDays, td }: { row: HistoryRow; index: number; metric: Metric; shortDays: number; td: string }) {
   const y = holdoutYear(row, index);
   if (!y) return <Absent td={td} why={EMPTY.holdout_year} />;
-  const step = metric === "sharpe_365" ? null : metricStep(metric, { annual_return: y.annual_return, mark_max_drawdown: y.close_drawdown, sharpe_365: null, cycles: null, plan_win_rate: null });
+  const step = metric === "sharpe_365" ? null : metricStep(metric, { annual_return: y.annual_return, mark_max_drawdown: y.close_drawdown, sharpe_365: null });
   return (
     <td className={td}>
       <div><Tip content={<div className="space-y-0.5"><p className="font-semibold">Holdout, year {index + 1} from {y.label} · {plural(y.days, "day")}</p>
         <p>{pct(y.annual_return)} a year · drawdown {pct(y.close_drawdown)} on daily closes (the mark drawdown is sealed for the whole holdout alone)</p>
         {y.short && <p>Under {shortDays} days: annualised from a short stub, greyed as other short segments</p>}
         <p>Read in no verdict: the holdout's verdict reads both years together</p></div>}>
-        <HistoryTile step={y.short ? null : step} quiet={false} short={y.short === true} meets={false} partial={false}>
+        <HistoryTile step={y.short ? null : step} quiet={false} short={y.short === true} passes={false} partial={false}>
           <span>{pct(y.annual_return)}</span><span className="text-small opacity-80">DD {pct(y.close_drawdown)}</span></HistoryTile>
       </Tip></div>
     </td>
   );
 }
 
-/** One segment tile: the chosen metric in its own colour, a star when a segment the verdict reads meets both of the
- *  line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), "Invalid" over
+/** One segment tile: the chosen metric in its own colour, a star when a segment the verdict reads passes its gate, grey when it is too short to count, muted when no verdict reads it (a cut holdout), "Invalid" over
  *  its cause in the fail colour, and an empty slot when the row has no run there; it fills its cell; the `first` tile column opens with a
  *  rule. */
 export function SegmentCell({ row, column, line, metric, shortDays, picked, first }: {
@@ -88,7 +87,7 @@ export function SegmentCell({ row, column, line, metric, shortDays, picked, firs
     <td className={td}>
       <div><Tip content={tip(cell, row, column, shortDays)}>
         <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short} invalid={invalid}
-                     meets={meetsBoth(cell)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
+                     passes={passesGate(cell)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
                      onPick={version === null ? undefined : () => { openTrial(line.line, version, cell.trial_id); showToolWindow("inspector", "right"); }}>{text}</HistoryTile>
       </Tip></div>

@@ -88,7 +88,7 @@ export function StatusBar() {
         <MarketImportStatus />
         <UpdateStatus />
         {!live && !market && (hovered && hovered.length > 1 ? <span className="text-fg-muted">{plural(hovered.length, "version")}</span>
-          : focus && <VersionLine node={focus} targets={lineage?.targets ?? null} />)}
+          : focus && <VersionLine node={focus} />)}
         {!market && summary && <span>{lineCounts(summary)}</span>}
       </span>
     </footer>

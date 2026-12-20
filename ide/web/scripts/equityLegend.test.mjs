@@ -10,7 +10,7 @@ const { EquityLegend } = await namespace("widgets/charts/EquityLegend.tsx", { st
 
 function legend(scale, more = {}, markup = false) {
   const equity = 98814.839189912, open = -1179.88, costs = 15.48834 - 10.207529912;
-  const point = { time: 1793851860, value: equity * scale, peak: 100000 * scale, pace: null, stretch: 0 };
+  const point = { time: 1793851860, value: equity * scale, peak: 100000 * scale, stretch: 0 };
   const props = {
     name: null, point, stretch: { label: "Paper", starting: 100000, scale, selected: true }, named: null, minutes: [point], offline: null,
     reading: { balance: (equity - open) * scale, before: (equity + costs) * scale, hold: null, exposure: null, margin: null },
@@ -30,10 +30,10 @@ test("20261106-02: normalized and unscaled charts show the same real paper equit
 });
 
 test("the legend keeps to the readings of the moment and of the lines drawn", () => {
-  const text = legend(1, { point: { time: 1793851860, value: 98814.84, peak: 100000, pace: 100500, stretch: 0 },
+  const text = legend(1, { point: { time: 1793851860, value: 98814.84, peak: 100000, stretch: 0 },
     reading: { balance: 99000, before: 99100, hold: 99500, exposure: 0.25, margin: 0.1, positions: 2 }, hold: true, many: true, ret: -0.0118 });
   assert.match(text, /hold/); assert.match(text, /day−1\.18%/); assert.match(text, /below peak/);
-  for (const name of ["vs pace", "exposure", "costs", "held", "worst"]) assert.ok(!text.includes(name), name);
+  for (const name of ["exposure", "costs", "held", "worst"]) assert.ok(!text.includes(name), name);
 });
 
 test("a hold or basket that is not to be had keeps its name", () => {
@@ -42,7 +42,7 @@ test("a hold or basket that is not to be had keeps its name", () => {
 });
 
 test("an amount or return that reads as zero is neither gain nor loss (#3945)", () => {
-  const point = { time: 1793851860, value: 100000.004, peak: 100000.004, pace: null, stretch: 0 };
+  const point = { time: 1793851860, value: 100000.004, peak: 100000.004, stretch: 0 };
   const html = legend(1, { point, minutes: [point], reading: { balance: 100000.005, before: 100000, hold: null, exposure: null, margin: null }, many: true, ret: -0.00000001 }, true);
   for (const [name, text] of [["open", "0.00"], ["day", "0.00%"], ["Paper return", "0.00%"]]) {
     const at = name === "Paper return" ? html.match(/<span data-rank="1" class="([^"]*)">0\.00%<\/span>/)

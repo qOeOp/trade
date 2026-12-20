@@ -48,7 +48,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
       const measured = sizes.current.get(n.id), fresh = !measured && sizes.current.size > 0;
       return [{
         id: n.id, type: "version" as const, position: { x: n.x * UNIT - MARK_CENTRE, y: n.row * ROW - 11 },
-        data: { ...n, targets: shown.targets }, draggable: false, connectable: false,
+        data: n, draggable: false, connectable: false,
         ...(measured ? { measured } : {}), ...(fresh ? { className: "enter" } : {}),
       }];
     });
@@ -56,7 +56,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
       const measured = sizes.current.get(f.id), fresh = !measured && sizes.current.size > 0;
       return {
         id: f.id, type: "fold" as const, position: { x: f.x * UNIT - MARK_CENTRE, y: f.row * ROW - 10 },
-        data: { ...f, targets: shown.targets }, draggable: false, connectable: false, selectable: false,
+        data: f, draggable: false, connectable: false, selectable: false,
         ...(measured ? { measured } : {}), ...(fresh ? { className: "enter" } : {}),
       };
     });

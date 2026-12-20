@@ -24,7 +24,7 @@ export function refusalText(code: string | undefined): string {
   return (code && {
     LIVE_EVIDENCE_MISSING: "No replay backs this candidate yet. The Agent runs a replay of it at your wallet's balance on Live's contracts.",
     LIVE_EVIDENCE_BALANCE: "No replay started near your wallet's balance. The Agent replays the candidate at the wallet.",
-    LIVE_CANDIDATE_FALSIFIED: "The line's closing history test found this candidate short of its targets. Select a candidate it passed.",
+    LIVE_CANDIDATE_FALSIFIED: "The line's closing history test found this candidate failing the closing rule. Select a candidate it passed.",
     LIVE_HISTORY_UNDECIDED: "The line's closing history test has not decided this candidate; Strategy says what it lacks. Select a candidate the test passed.",
     LIVE_PAPER_UNRECONCILED: "No sealed Paper run of this candidate on these contracts matches its replay yet. Run it in Paper, wait for the market to cover the run, then try again.",
     LIVE_CREDENTIAL_UNAVAILABLE: "The saved API key is no longer on the server. Save it again in Settings.",

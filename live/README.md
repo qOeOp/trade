@@ -34,9 +34,10 @@ account and source checks `start` will repeat, so `status` says `preflight_faile
 any account slot is taken. Live runs only the candidate's own source, read from the ledger at that commit; there is no
 adapted file, and a source hash that is no longer the prepared one is refused (`LIVE_IDENTITY_CHANGED`). The result
 shows the candidate at that commit. Preparation first needs the candidate's closing history test, read at research_at,
-to have decided that it meets its line's targets (`report.history.require_unfalsified`): it refuses
-`LIVE_CANDIDATE_FALSIFIED` for a candidate the test judged short of them and `LIVE_HISTORY_UNDECIDED` for one it has
-not decided (no history test, or a verdict missing a reading). It also records the replay evidence at research_at: a
+to have decided that it passes the closing rule (`report.history.require_unfalsified`): it refuses
+`LIVE_CANDIDATE_FALSIFIED` for a candidate the test judged failing and `LIVE_HISTORY_UNDECIDED` for one it has
+not decided (no history test, a verdict missing a reading, or a line opened before the rule, whose verdicts are a
+display-only re-read). It also records the replay evidence at research_at: a
 passed sealed run, or a completed `replay explore` whose audit passed and whose trading window lies inside a research
 trial's window of the same source, whatever that trial's execution environment, of that exact source on exactly the
 run's symbols in `bars` at the run's leverage (the replay's effective configuration), on a replay image whose

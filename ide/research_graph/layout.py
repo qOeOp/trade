@@ -1,6 +1,6 @@
 """Graph to view model (research-graph-view): what to draw and where, in research units, no pixels.
 
-The view is a manifest (line, targets) and a list of widgets. Each widget has a type (summary, lineage, progress,
+The view is a manifest (line) and a list of widgets. Each widget has a type (summary, lineage, progress,
 scatter, table, notes, candidate-detail, sources), one widget per type, and is self-contained, so a renderer draws
 each type on its own and a widget can travel as its own document.
 
@@ -60,12 +60,12 @@ def last_run(candidate: dict) -> dict:
     return next((t for t in reversed(research_runs(candidate)) if t.get("status", "") is not None), {})
 
 
-def status(candidate: dict, targets: dict) -> str:
-    """masked | recommended | interrupted | precheck_failed | unrun | undecided | meets_targets | below_targets.
+def status(candidate: dict) -> str:
+    """masked | recommended | interrupted | precheck_failed | unrun | ran.
     Eligibility first: a version the recommendation still names whose latest research run lost its economic evidence
-    is masked now, and the summary keeps the recommendation apart from it (CF-08). The verdict is the closing history
-    test's on a segment (report/history.py _passes): both readings against both targets, so a line without both
-    targets, or a run without a drawdown, is undecided rather than judged on what it has."""
+    is masked now, and the summary keeps the recommendation apart from it (CF-08). A version that ran carries no
+    verdict here: the closing rule's development gate reads its deflated Sharpe, which moves with every overlapping
+    trial of the ledger, so a renderer reads it apart (`research multiple-testing`)."""
     last = last_run(candidate)
     if candidate.get("status") == "masked" or last.get("eligible") is False:
         return "masked"
@@ -73,12 +73,7 @@ def status(candidate: dict, targets: dict) -> str:
         return "recommended"
     if candidate.get("status") in ("interrupted", "precheck_failed"):
         return candidate["status"]
-    if last.get("annual_return") is None:
-        return "unrun"
-    if None in (targets.get("annual_return"), targets.get("max_drawdown"), last.get("max_drawdown")):
-        return "undecided"
-    meets = last["annual_return"] >= targets["annual_return"] and last["max_drawdown"] <= targets["max_drawdown"]
-    return "meets_targets" if meets else "below_targets"
+    return "unrun" if last.get("annual_return") is None else "ran"
 
 
 def prediction(candidate: dict) -> str:
@@ -162,7 +157,6 @@ def revisions(candidates: list[dict], drawn: dict[str, int]) -> list[dict]:
 
 def build_view(graph: dict) -> dict:
     candidates = graph["candidates"]
-    targets = (graph["line"].get("targets") or {})
     place = places(candidates)
     clock = Clock(candidates, place)
 
@@ -179,7 +173,7 @@ def build_view(graph: dict) -> dict:
     nodes = []
     for c in candidates:
         last = last_run(c)
-        nodes.append({"id": c["id"], "row": row[c["id"]], "x": x_of(c), "status": status(c, targets),
+        nodes.append({"id": c["id"], "row": row[c["id"]], "x": x_of(c), "status": status(c),
                       "role": c.get("status"), "change": c.get("change"),
                       "prediction": prediction(c), "failed_predictions": failed_predictions(c), "trials": [t["trial_id"] for t in c.get("trials") or []],
                       "reading": {"annual_return": last.get("annual_return"), "max_drawdown": last.get("max_drawdown")}})
@@ -217,7 +211,7 @@ def build_view(graph: dict) -> dict:
     prediction_of = {n["id"]: n["prediction"] for n in nodes}
     priority = next((e for e in reversed(graph["events"]) if e["kind"] in PRIORITY_KINDS), None)
     widgets = [
-        {"type": "summary", "targets": targets,
+        {"type": "summary",
          "recommended": current, "reading": {k: best.get(k) for k in MEASURES}
          if best else None, "status": status_of.get(current) if current else None,
          "recommendations": len(recs), "recommendations_unchanged": len(recs) - streak if current else 0,
@@ -225,7 +219,7 @@ def build_view(graph: dict) -> dict:
          "candidates": len(candidates), "research_runs": len(runs), "trial_counts": graph["line"].get("trial_counts"),
          "masked_runs": sum(1 for r in runs if r.get("eligible") is False),
          "priority": {k: priority[k] for k in ("at", "ref", "text")} if priority else None},
-        {"type": "lineage", "targets": targets,
+        {"type": "lineage",
          "axis": {"max": end, "scope_start": gap(start) if start else None},
          "rows": [{"id": i, "row": r} for i, r in sorted(row.items(), key=lambda item: item[1])],
          "nodes": nodes,
@@ -235,18 +229,18 @@ def build_view(graph: dict) -> dict:
          "decisions": decisions,
          "trials": sorted(({"trial_id": t["trial_id"], "x": place[t["trial_id"]], "candidate": c["id"], "purpose": t["purpose"]}
                            for c in candidates for t in c.get("trials") or []), key=lambda t: t["trial_id"])},
-        {"type": "progress", "targets": targets,
+        {"type": "progress",
          "axis": {"scope_start": gap(start) if start else None},
          "points": [{"id": c["id"], "trial_id": t["trial_id"], "x": place[t["trial_id"]], "annual_return": t["annual_return"],
                      "max_drawdown": t.get("max_drawdown")}
                     for c in candidates for t in research_runs(c) if t.get("annual_return") is not None],
          "recommended": sorted({t["candidate"] for t in trail})},
-        {"type": "scatter", "targets": targets,
+        {"type": "scatter",
          "points": [{"id": c["id"], "trial_id": t["trial_id"], "annual_return": t["annual_return"],
                      "max_drawdown": t["max_drawdown"], "eligible": t.get("eligible"), "status": status_of[c["id"]]}
                     for c in candidates for t in research_runs(c)
                     if t.get("annual_return") is not None and t.get("max_drawdown") is not None]},
-        {"type": "table", "targets": targets,
+        {"type": "table",
          "rows": [{"id": c["id"], "parent": c.get("parent"), "role": c.get("status"), "status": status_of[c["id"]],
                    "prediction": prediction_of[c["id"]], "failed_predictions": failed_predictions(c), "first_trial": first_trial(c), "runs": len(research_runs(c)),
                    **{k: last_run(c).get(k) for k in MEASURES}}
@@ -259,5 +253,5 @@ def build_view(graph: dict) -> dict:
          "items": [{"id": c["id"], "parent": c.get("parent") if c.get("parent") in row else None, "source": c.get("source")}
                    for c in sorted(candidates, key=lambda c: c["id"])]},
     ]
-    return {"format": VIEW_FORMAT, "source": graph["source"], "scope": graph.get("scope"), "line": graph["line"], "targets": targets,
+    return {"format": VIEW_FORMAT, "source": graph["source"], "scope": graph.get("scope"), "line": graph["line"],
             "widgets": widgets}

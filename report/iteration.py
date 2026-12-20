@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 
 from ledger import db, judgments, lines, strategies
 from registration import availability, precheck, register
-from report import candidates as report_candidates, measures, splits
+from report import candidates as report_candidates, measures
 
 
 _NUMBER = "<number>"  # what every number literal, and arithmetic over number literals only, reads as
@@ -71,41 +71,24 @@ def rules_of(source: bytes) -> str:
     return ast.dump(_Numbers().visit(tree))
 
 
-def shortfalls(facts: Mapping, targets: Mapping) -> tuple[float, float, float] | None:
-    """A run's gap to the targets (research-round): the shortfall of its worst development year (splits.dev_years;
-    its annual return for a window of one year or less) below the annual target, of its MARK maximum drawdown
-    above the drawdown target and of its annual return below the annual target, each zero once met; None when one
-    is missing."""
-    measured = measures.derive_measures(facts, wanted=("annual_return", "mark_max_drawdown"))
-    years = splits.dev_years(facts)
-    annual = measured["annual_return"]["value"]
-    worst = years["worst_year_return"] if years else annual
-    drawdown = measured["mark_max_drawdown"]["value"]
-    if worst is None or drawdown is None or annual is None:
-        return None
-    return (max(targets["annual_return"] - worst, 0.0), max(drawdown - targets["max_drawdown"], 0.0),
-            max(targets["annual_return"] - annual, 0.0))
+def development_sharpe(facts: Mapping) -> float | None:
+    """A run's development Sharpe (measures' sharpe_365, raw: not deflated, so it does not fall as trials grow), the
+    reading research-round's change of approach counts progress on (sharpe-closing-rule-20261220.zh.md 2)."""
+    return measures.derive_measures(facts, wanted=("sharpe_365",))["sharpe_365"]["value"]
 
 
-def narrows(gap: tuple[float, float, float] | None, reference: tuple[float, float, float]) -> bool:
-    """Whether a run's gap narrows the reference: the worst-year or the drawdown shortfall shrinks and no shortfall
-    widens, the annual return's included (a de-leveraged run shrinking a losing worst year narrows nothing)."""
-    return gap is not None and all(mine <= theirs for mine, theirs in zip(gap, reference, strict=True)) \
-        and any(mine < theirs for mine, theirs in zip(gap[:2], reference[:2], strict=True))
+def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | None, through: int | None) -> dict:
+    """The recommended candidate's development Sharpe and how many of the line's sealed research runs since one
+    raised it.
 
-
-def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | None, targets: Mapping | None,
-                 through: int | None) -> dict:
-    """The recommended candidate's gap and how many of the line's sealed research runs since it last narrowed.
-
-    The reference is the gap of the recommended candidate's latest passed research run with economic evidence on
-    the line's development window; each later such run that narrows it (narrows) becomes the reference. Counted are
-    the line's sealed research runs (any status: one without economic evidence never narrows) after the reference
-    run and after `through`, the newest trial a `Change of approach.` priority judgment names."""
-    found: dict = {"reference_trial": None, "worst_year_shortfall": None, "drawdown_shortfall": None,
-                   "runs_without_narrowing": None, "null_reason": None}
-    if recommended is None or targets is None:
-        found["null_reason"] = "no recommendation" if recommended is None else "no targets in force"
+    The reference is the development Sharpe of the recommended candidate's latest passed research run with economic
+    evidence on the line's development window; each later such run with a higher one becomes the reference. Counted
+    are the line's sealed research runs (any status: one without economic evidence never raises it) after the
+    reference run and after `through`, the newest trial a `Change of approach.` priority judgment names."""
+    found: dict = {"reference_trial": None, "development_sharpe": None, "runs_without_narrowing": None,
+                   "null_reason": None}
+    if recommended is None:
+        found["null_reason"] = "no recommendation"
         return found
     strategy_id, _, revision = recommended.rpartition("@")
     own = [trial_id for (trial_id,) in conn.rows(
@@ -123,24 +106,22 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     reference_trial, reference = start["trial_id"], None
     for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed
                                                       if row["trial_id"] >= start["trial_id"]]):
-        gap = shortfalls(facts, targets)
+        sharpe = development_sharpe(facts)
         if trial_id == start["trial_id"]:
-            reference = gap
-        elif reference is not None and narrows(gap, reference):
-            reference_trial, reference = trial_id, gap
+            reference = sharpe
+        elif reference is not None and sharpe is not None and sharpe > reference:
+            reference_trial, reference = trial_id, sharpe
     if reference is None:
-        found.update(reference_trial=reference_trial,
-                     null_reason="the recommended run's annual return, worst year or MARK drawdown is missing")
+        found.update(reference_trial=reference_trial, null_reason="the recommended run's development Sharpe is missing")
         return found
     since = max(reference_trial, through or 0)
     (runs,), = conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE t.purpose = "
                          "'research' AND t.line_id = %s AND r.trial_id > %s", (record["line_id"], since))
-    found.update(reference_trial=reference_trial, worst_year_shortfall=reference[0], drawdown_shortfall=reference[1],
-                 runs_without_narrowing=int(runs))
+    found.update(reference_trial=reference_trial, development_sharpe=reference, runs_without_narrowing=int(runs))
     return found
 
 
-def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | None, targets: Mapping | None) -> dict:
+def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | None) -> dict:
     """What the line's search has repeated or left alone, at the commit `conn` reads (research-round's counts):
 
     - `retunes`: per core with a retune on the line, as {core, count, registrations}: the line's registrations
@@ -148,7 +129,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
       whose change is no retune; a root is a core). A retune changes only numbers (rules_of equal) or trades its
       parent's path (same_path: a sizing change written as code, or a rule that never fires). A run without cycles
       trades no path: nothing sized there tells a sizing change from a rule.
-    - `gap` (_gap_reading): the recommended candidate's gap and `runs_without_narrowing`, after
+    - `gap` (_gap_reading): the recommended candidate's development Sharpe and `runs_without_narrowing`, after
       `approach_changed_through` (the newest trial a `Change of approach.` priority judgment names, superseded ones
       included).
     - `untouched_duties`: the duties no registration of the line names in changed_duties; `recommended_default_duties`:
@@ -253,7 +234,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
                             "j.judgment_id WHERE j.line_id = %s AND j.kind = 'priority' AND LEFT(j.body, %s) = %s",
                             (line_id, len(judgments.DECISION_OPENINGS[0]), judgments.DECISION_OPENINGS[0]))
     found["approach_changed_through"] = through
-    found["gap"] = _gap_reading(conn, record, recommended, targets, through)
+    found["gap"] = _gap_reading(conn, record, recommended, through)
     changed = set().union(*(item["duties"] for item in registrations.values()))
     found["untouched_duties"] = sorted(strategies.DUTIES - changed)
     firsts = [(item["grid"][0], parent_of[item["grid"][0]]) for item in registrations.values()

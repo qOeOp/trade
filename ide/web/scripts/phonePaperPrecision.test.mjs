@@ -37,7 +37,7 @@ async function page(positions, lines) {
     "ui/hooks/useNow": { useNow: () => NOW },
     "shell/phone/PhoneTop": { PhoneTop: () => null },
     "icons/Icon": { Icon: () => null },
-    // The page's frame, health, equity line and targets card: not what this test reads.
+    // The page's frame, health, equity line and readings card: not what this test reads.
     "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },
     "widgets/detail/ReadingsBoard": { Board: () => null },

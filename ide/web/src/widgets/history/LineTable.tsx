@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import type { Metric } from "../../model/history";
-import { invalidAt, pctTarget, shortName, widths, type Column, type Group } from "../../model/historyLine";
+import { invalidAt, REREAD, shortName, widths, type Column, type Group } from "../../model/historyLine";
 import { tileWord } from "../../model/historyReading";
 import { Tip } from "../../ui/Tip";
 import type { Picked } from "./LinePanels";
@@ -22,24 +22,23 @@ const Head = ({ span = 1, zone, opens, bold = false, tip, note, children }: { sp
 const slotLabel = (c: Column) => (c.kind === "development" ? "Dev" : c.label);
 
 /** One line's participants against its own columns, `table-layout: fixed`, in zones: the participant and its verdict,
- *  the veto years, the holdout, then each segment replayed from flat. One head row names each zone with its targets;
- *  each reading carries its own key; the rows run in their verdict groups' order, meets, misses, then undecided, with no
+ *  the veto years, the holdout, then each segment replayed from flat. One head row names each zone with its gate;
+ *  each reading carries its own key; the rows run in their verdict groups' order, passes, fails, then undecided, with no
  *  row between groups, as the verdict column says which each is in. */
 export function LineTable({ line, cols, groups, prefix, near, metric, shortDays, picked }: {
   line: HistoryLine; cols: readonly Column[]; groups: readonly Group[]; prefix: string; near: HistoryRow | null; metric: Metric; shortDays: number;
   picked: Picked;
 }) {
-  const narrow = useNarrow(), t = line.targets, w = widths(cols, narrow, usePaneWidth()), d = line.discount;
-  const targets = t ? `≥ ${pctTarget(t.annual_return)} · ≤ ${pctTarget(t.max_drawdown)}` : "no targets set";
+  const narrow = useNarrow(), w = widths(cols, narrow, usePaneWidth()), d = line.discount;
   return (
     <table className="table-fixed border-separate border-spacing-0 text-dense tabular-nums" style={{ width: w.reduce((a, b) => a + b, 0) }}>
       <colgroup>{w.map((x, i) => <col key={i} style={{ width: x }} />)}</colgroup>
       <thead>
         <tr>
           <Head zone={ZONE_HEAD.participant} opens={false} tip={prefix ? `Names without the line's prefix ${prefix}` : null}>Participant</Head>
-          <Head zone={ZONE_HEAD.participant} opens={false} tip="Both targets, on the veto years and the holdout">Verdict</Head>
-          <Head span={3} zone={ZONE_HEAD.veto} opens bold note={targets} tip="The whole veto years' median annual return and worst mark drawdown against the targets, then whole years · profitable · meeting both targets and the worst whole year's annual return">Veto years</Head>
-          <Head span={3} zone={ZONE_HEAD.holdout} opens bold note={targets} tip={`The holdout's annual return and mark drawdown against the targets, then its deflated Sharpe over ${d ? `${d.trials} participants (${d.trials_with_prior ?? "–"} with the earlier holdout searches, in each value's tip)` : "the participants"}`}>Holdout</Head>
+          <Head zone={ZONE_HEAD.participant} opens={false} tip={line.reread ? `The closing rule, on the veto years and the holdout. ${REREAD}` : "The closing rule, on the veto years and the holdout"}>Verdict</Head>
+          <Head span={3} zone={ZONE_HEAD.veto} opens bold note="every year ≥ 0" tip="The worst whole veto year's annual return against the rule (every whole year at least 0), then the worst mark drawdown and whole years · profitable · losing and the worst day, readings only">Veto years</Head>
+          <Head span={3} zone={ZONE_HEAD.holdout} opens bold note="DSR ≥ 0.50" tip={`The holdout's deflated Sharpe over ${d ? `${d.trials_with_prior ?? "–"} trials (${d.trials} participants with the earlier holdout searches)` : "the participants with the earlier holdout searches"} against the gate (at least 0.50), then its annual return and mark drawdown, readings only`}>Holdout</Head>
           {cols.map((c, i) => {
             const x = c.kind === "holdout_year" || c.none ? null : invalidAt(line, c);
             const tip = c.none ? "No such segment on this line" : <div className="space-y-0.5"><p className="font-semibold">{c.kind === "development" ? "Development period" : c.label} · {c.sub}</p>
@@ -57,8 +56,8 @@ export function LineTable({ line, cols, groups, prefix, near, metric, shortDays,
         {groups.flatMap((g) => g.rows).map((r) => (
           <tr key={r.run} className="h-11 *:border-b *:border-line hover:bg-row-hover">
             <NameCell row={r} name={shortName(r, prefix)} near={r === near} />
-            <VerdictCell row={r} line={line} />
-            <VetoCells row={r} line={line} />
+            <VerdictCell row={r} />
+            <VetoCells row={r} />
             <HoldoutCells row={r} line={line} />
             {cols.map((c, i) => <SegmentCell key={c.id} row={r} column={c} line={line} metric={metric} shortDays={shortDays} picked={picked} first={i === 0} />)}
           </tr>

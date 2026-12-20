@@ -27,7 +27,7 @@ from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
 from replay import entry, history, seams as replay_seams
-from report import graph, history as report_history, measures, runs, single, status
+from report import closing_rule, graph, history as report_history, measures, runs, single, status
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -57,6 +57,18 @@ class YearsMarket(Market):
 
     def days(self, market_day):
         return date(2023, 12, 1), date(2026, 7, 31)
+
+
+def passing_holdouts():
+    """report.history._discount with every participant's countable holdout passing the holdout gate: the fixture's
+    one participant leaves the deflated Sharpe undefined (DiscountTests read the formula), and these tests read the
+    segments, controls and missing readings around it."""
+    real = report_history._discount
+
+    def discount(holdouts, returns, prior):
+        _, found = real(holdouts, returns, prior)
+        return {sha: (None, None) if trial is None else (0.9, 0.8) for sha, trial in holdouts.items()}, found
+    return patch.object(report_history, "_discount", discount)
 
 
 class SegmentTests(unittest.TestCase):
@@ -102,123 +114,127 @@ class SegmentTests(unittest.TestCase):
 
 
 class VerdictTests(unittest.TestCase):
-    """3.7 (user 2026-11-11, "否决和留出分开都要过"): the veto years and the holdout are judged apart on the two targets,
-    and a candidate meets them when both pass; a test with no whole veto year is judged on the holdout alone. A verdict
-    needs every reading it is defined on (20261114-12, user 2026-11-15): with one missing it is undecided."""
+    """The closing rule (sharpe-closing-rule-20261220.zh.md, owner 2026-12-20: 「选 0.5，批准设计」): the veto years and
+    the holdout are judged apart, and a candidate passes when both do (3.7, user 2026-11-11, "否决和留出分开都要过"):
+    every whole veto year of SHORT_DAYS or more returns at least 0, and the holdout's deflated Sharpe with its prior
+    trials is at least 0.5; a test with no whole veto year is judged on the holdout alone. A verdict needs every
+    reading it is defined on (20261114-12, user 2026-11-15): with one missing it is undecided, and so is a holdout whose
+    deflated Sharpe cannot be computed."""
 
-    TARGETS = {"max_drawdown": 0.2, "annual_return": 0.3}
+    PASSING = (0.8, 0.6)  # the holdout's deflated Sharpe at the participants, and with its prior trials
     HOLDOUT = {"kind": "holdout", "label": "holdout", "whole_year": False, "short": False,
-               "measures": {"annual_return": 0.35, "mark_max_drawdown": 0.12}}
+               "measures": {"annual_return": 0.35, "mark_max_drawdown": 0.12, "worst_day_return": -0.04}}
 
     @staticmethod
     def cell(kind, annual, drawdown, whole=True, short=False, label="2020"):
         return {"kind": kind, "label": label, "whole_year": kind == "veto" and whole, "short": short,
-                "status": "passed", "measures": {"annual_return": annual, "mark_max_drawdown": drawdown}}
+                "status": "passed", "measures": {"annual_return": annual, "mark_max_drawdown": drawdown,
+                                                 "worst_day_return": -0.05}}
 
     @staticmethod
     def unread(label, status="invalid"):
         """A whole veto year whose run is invalid, or whose trial has no run (status None): no measures."""
         return {"kind": "veto", "label": label, "whole_year": True, "short": False, "status": status}
 
-    @staticmethod
-    def summary(*cells, targets=TARGETS, control=True, planned=None):
+    @classmethod
+    def summary(cls, *cells, deflated=None, control=True, planned=None):
         """The summary of `cells`, the test planning the veto years among them unless `planned` says which."""
         planned = {cell["label"] for cell in cells if cell["kind"] == "veto"} if planned is None else planned
-        return report_history._summary(list(cells), targets, control, planned)
+        return report_history._summary(list(cells), cls.PASSING if deflated is None else deflated, control, planned)
 
     @staticmethod
     def verdict(found):
-        return found["meets_targets"], found["judged_on"], found["missing"]
+        return found["passes"], found["judged_on"], found["missing"]
 
     def test_the_star_marks_only_the_segments_a_verdict_reads(self):
-        """The History page's star (a cell's meets_targets) is the verdict's own per-segment judgment: a whole veto year
-        of its full length and the countable holdout; a part year, a short year and a cut holdout read in no verdict, so
-        they take none, and a line without targets judges no segment."""
-        whole, over = self.cell("veto", 0.5, 0.1, label="2019"), self.cell("veto", 0.5, 0.25, label="2020")
-        part = self.cell("veto", 0.5, 0.1, whole=False, label="2021-01")
-        short = self.cell("veto", 0.5, 0.1, short=True, label="2022")
+        """The History page's star (a cell's passes) is the verdict's own per-segment judgment: a whole veto year of
+        its full length and the countable holdout; a part year, a short year and a cut holdout read in no verdict, so
+        they take none."""
+        whole, losing = self.cell("veto", 0.5, 0.1, label="2019"), self.cell("veto", -0.01, 0.02, label="2020")
+        part = self.cell("veto", -0.5, 0.1, whole=False, label="2021-01")
+        short = self.cell("veto", -0.5, 0.1, short=True, label="2022")
         cut = {**self.cell("holdout", 0.35, 0.12, label="holdout"), "cut": True}
         holdout = self.cell("holdout", 0.35, 0.12, label="holdout")
-        cells = [whole, over, part, short, cut, holdout]
+        cells = [whole, losing, part, short, cut, holdout]
         self.summary(*cells)
-        self.assertEqual([cell.get("meets_targets") for cell in cells], [True, False, None, None, None, True])
-        self.summary(*cells, targets=None)
-        self.assertEqual([cell.get("meets_targets") for cell in cells], [None] * 6)
+        self.assertEqual([cell.get("passes") for cell in cells], [True, False, None, None, None, True])
+        self.summary(*cells, deflated=(0.6, 0.4))
+        self.assertIs(holdout["passes"], False, "the holdout's star reads the deflated Sharpe with prior trials")
 
     def test_both_must_pass(self):
-        years = [self.cell("veto", 0.1, 0.15, label="2019"), self.cell("veto", 0.5, 0.1),
-                 self.cell("veto", 0.4, 0.18, label="2021")]
+        years = [self.cell("veto", 0.0, 0.45, label="2019"), self.cell("veto", 0.5, 0.1),
+                 self.cell("veto", 0.04, 0.38, label="2021")]
         passed = self.summary(*years, self.HOLDOUT)
-        self.assertEqual((passed["veto"]["meets_targets"], passed["holdout"]["meets_targets"], *self.verdict(passed)),
+        self.assertEqual((passed["veto"]["passes"], passed["holdout"]["passes"], *self.verdict(passed)),
                          (True, True, True, "veto and holdout", []),
-                         "a year below the return target is fine while the median reaches it")
-        self.assertEqual(self.verdict(self.summary(*years, self.cell("holdout", 0.25, 0.12))),
-                         (False, "veto and holdout", []))
-        self.assertIs(self.summary(*years[:2], self.cell("veto", 0.9, 0.25, label="2021"), self.HOLDOUT)
-                      ["meets_targets"], False, "one veto year over the drawdown target fails the veto")
+                         "a flat year and any drawdown pass: drawdown is a reading only")
+        self.assertEqual((passed["veto"]["losing_years"], passed["veto"]["worst_mark_max_drawdown"],
+                          passed["veto"]["worst_day_return"], passed["holdout"]["worst_day_return"]), (0, 0.45, -0.05, -0.04))
+        self.assertEqual(self.verdict(self.summary(*years, self.HOLDOUT, deflated=(0.9, 0.49))),
+                         (False, "veto and holdout", []), "the gate reads the deflated Sharpe with prior trials")
+        self.assertEqual(self.verdict(self.summary(*years, self.HOLDOUT, deflated=(0.4, 0.5))),
+                         (True, "veto and holdout", []), "0.5 itself passes")
+        losing = self.summary(*years[:2], self.cell("veto", -0.001, 0.05, label="2021"), self.HOLDOUT)
+        self.assertEqual((losing["passes"], losing["veto"]["losing_years"]), (False, 1),
+                         "one losing whole year fails the veto, whatever the median")
         short = [self.summary(self.cell("veto", annual, dd, short=True), self.HOLDOUT)
-                 for annual, dd in ((-0.5, 0.6), (None, 1.0), (-0.5, 0.15), (-0.5, None))]
-        self.assertEqual([(found["meets_targets"], found["veto"]["years_meeting_targets"]) for found in short],
-                         [(False, 0), (False, 0), (True, 0), (None, None)], "#3823: on its drawdown alone, never meeting both")
-        self.assertEqual(self.verdict(short[-1]), (None, None, ["veto 2020"]),
-                         "#4096: a short whole year without its drawdown is missing, not passed")
+                 for annual, dd in ((-0.5, 0.6), (None, None))]
+        self.assertEqual([(found["passes"], found["veto"]["passes"]) for found in short], [(True, True), (True, True)],
+                         "#3823: a short whole year is shown and judged on nothing")
+        self.assertEqual(self.verdict(self.summary({**self.unread("2020"), "short": True}, self.HOLDOUT)),
+                         (None, None, ["veto 2020"]), "#4096: a short whole year without a passed run is missing")
 
     def test_a_test_without_a_whole_veto_year_is_judged_on_the_holdout_alone(self):
         found = self.summary(self.cell("veto", -0.5, 0.6, whole=False), self.HOLDOUT)
-        self.assertEqual((found["veto"]["whole_years"], found["veto"]["meets_targets"], *self.verdict(found)),
+        self.assertEqual((found["veto"]["whole_years"], found["veto"]["passes"], *self.verdict(found)),
                          (0, None, True, "holdout", []))
 
     def test_a_whole_veto_year_without_readings_leaves_the_verdict_undecided(self):
         """Before, such a year left the veto's denominator: the others, or the holdout alone, decided."""
         every = self.summary(self.unread("2020"), self.unread("2021", status=None), self.HOLDOUT)
-        self.assertEqual((every["veto"]["whole_years"], every["veto"]["meets_targets"], every["holdout"]["meets_targets"]),
+        self.assertEqual((every["veto"]["whole_years"], every["veto"]["passes"], every["holdout"]["passes"]),
                          (2, None, True), "the years stay counted, and the holdout keeps its own verdict")
         self.assertEqual(self.verdict(every), (None, None, ["veto 2020", "veto 2021"]), "not the holdout alone")
         one = self.summary(self.cell("veto", 0.5, 0.1, label="2019"), self.unread("2020"),
                            self.cell("veto", 0.4, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(one), (None, None, ["veto 2020"]))
         self.assertEqual((one["veto"]["whole_years"], one["veto"]["profitable_years"], one["veto"]["median_annual_return"],
-                          one["veto"]["years_meeting_targets"], one["veto"]["meets_targets"]), (3, 2, 0.45, None, None),
+                          one["veto"]["passes"]), (3, 2, 0.45, None),
                          "the readings are those of the years read; no verdict on a part of the years")
-        over = self.summary(self.unread("2020"), self.cell("veto", 0.4, 0.5, label="2021"), self.HOLDOUT)
-        self.assertEqual(self.verdict(over), (None, None, ["veto 2020"]),
-                         "a whole year missing: undecided whatever the other years read (a part year, #4072, below)")
         unknown = self.summary(self.cell("veto", None, 0.1), self.cell("veto", 0.4, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(unknown), (None, None, ["veto 2020"]), "a passed year without its annual return")
 
-    def test_a_part_decided_short_of_the_targets_decides_whatever_is_missing(self):
-        """#3895 (owner 2026-11-29, "Approve both"): three-valued `and`. The issue's probe: a veto year whose run is
-        invalid and a holdout at -6.8% a year and 23.7% drawdown against 20% / 15% is falsified on the holdout, not
-        undecided; the control, the veto year read, is falsified on both."""
-        targets = {"max_drawdown": 0.15, "annual_return": 0.2}
-        losing = self.cell("holdout", -0.068, 0.237)
-        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), losing, targets=targets)),
+    def test_a_part_that_fails_decides_whatever_is_missing(self):
+        """#3895 (owner 2026-11-29, "Approve both"): three-valued `and`. A losing year decides the veto whatever
+        another year lacks, and a failing holdout decides the row whatever a veto year lacks."""
+        failing = self.cell("holdout", -0.068, 0.237)
+        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), failing, deflated=(0.2, 0.1))),
                          (False, "holdout", ["veto 2021-01"]))
-        self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.3, 0.1, label="2021-01"), losing, targets=targets)),
-                         (False, "veto and holdout", []))
-        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), losing, targets=targets, control=False)),
+        self.assertEqual(self.verdict(self.summary(self.cell("veto", -0.3, 0.1, label="2021-01"), failing,
+                                                   deflated=(0.2, 0.1))), (False, "veto and holdout", []))
+        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), failing, deflated=(0.2, 0.1), control=False)),
                          (None, None, ["veto 2021-01", "control"]), "a control yet to run may void the row")
-        failing = self.cell("veto", 0.4, 0.5)
-        self.assertEqual(self.verdict(self.summary(failing, {**self.HOLDOUT, "measures": None})),
+        losing = self.cell("veto", -0.4, 0.5)
+        self.assertEqual(self.verdict(self.summary(losing, self.unread("2021"), self.HOLDOUT)),
+                         (False, "veto", ["veto 2021"]), "a losing year fails the veto whatever another year lacks")
+        self.assertEqual(self.verdict(self.summary(losing, {**self.HOLDOUT, "measures": None})),
                          (False, "veto", ["holdout"]))
-        self.assertEqual(self.verdict(self.summary(failing, {**losing, "short": True}, targets=targets)),
-                         (False, "veto", ["holdout"]))
-        self.assertEqual(self.verdict(self.summary(self.unread("2020"), losing, targets=None)),
-                         (None, None, ["veto 2020", "targets"]), "without targets nothing is decided")
+        self.assertEqual(self.verdict(self.summary(losing, self.HOLDOUT, deflated=(None, None))),
+                         (False, "veto", ["holdout deflated Sharpe"]))
 
     def test_a_part_veto_year_without_a_passed_run_blocks_only_a_passing_verdict(self):
         """20261120-01: the first veto year starts after the market's first day plus warm-up; its run sealed invalid
         (UNPROTECTED_POSITION) was neither read nor missing, so the holdout alone decided. #4072 (user 2026-12-01):
-        a part year is read in no summary, so whole years read short of the targets decide False whatever it holds."""
+        a part year is read in no summary, so a whole year that fails decides False whatever it holds."""
         part = {"trial_id": 41, "kind": "veto", "label": "2020", "trade_start": "2020-01-31T00:00:00",
                 "trade_end": "2021-01-01T00:00:00", "status": "invalid", "whole_year": False, "short": False}
         alone = self.summary(part, self.HOLDOUT)
         self.assertEqual((alone["veto"]["whole_years"], *self.verdict(alone)), (0, None, None, ["veto 2020"]))
         years = self.summary(part, self.cell("veto", 0.5, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(years), (None, None, ["veto 2020"]))
-        short = self.summary(part, self.cell("veto", 0.05, 0.1, label="2021"), self.HOLDOUT)
-        self.assertEqual((short["veto"]["meets_targets"], short["veto"]["years_meeting_targets"], *self.verdict(short)),
-                         (False, 0, False, "veto", ["veto 2020"]), "the whole year read misses the annual target")
+        losing = self.summary(part, self.cell("veto", -0.05, 0.1, label="2021"), self.HOLDOUT)
+        self.assertEqual((losing["veto"]["passes"], losing["veto"]["losing_years"], *self.verdict(losing)),
+                         (False, 1, False, "veto", ["veto 2020"]), "the whole year read loses money")
         rerun = self.summary(part, {**part, "trial_id": 42, "status": "passed",
                                     "measures": {"annual_return": -0.5, "mark_max_drawdown": 0.6}}, self.HOLDOUT)
         self.assertEqual(self.verdict(rerun), (True, "holdout", []), "a passed part year is read in no summary")
@@ -233,7 +249,7 @@ class VerdictTests(unittest.TestCase):
         trial, and the years present alone decided: the holdout alone with none, the one year replayed of three."""
         planned = ["2019", "2020", "2021"]
         none = self.summary(self.HOLDOUT, planned=planned)
-        self.assertEqual((none["veto"]["whole_years"], none["holdout"]["meets_targets"], *self.verdict(none)),
+        self.assertEqual((none["veto"]["whole_years"], none["holdout"]["passes"], *self.verdict(none)),
                          (0, True, None, None, ["veto 2019", "veto 2020", "veto 2021"]), "not the holdout alone")
         one = self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, planned=planned)
         self.assertEqual((one["veto"]["whole_years"], *self.verdict(one)), (1, None, None, ["veto 2019", "veto 2021"]))
@@ -242,20 +258,22 @@ class VerdictTests(unittest.TestCase):
 
     def test_without_a_control_run_nothing_is_decided(self):
         found = self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, control=False)
-        self.assertEqual((found["veto"]["meets_targets"], found["holdout"]["meets_targets"], *self.verdict(found)),
+        self.assertEqual((found["veto"]["passes"], found["holdout"]["passes"], *self.verdict(found)),
                          (True, True, None, None, ["control"]))
 
-    def test_without_a_countable_holdout_or_targets_nothing_is_decided(self):
+    def test_without_a_countable_holdout_or_its_deflated_sharpe_nothing_is_decided(self):
         short = self.summary(self.cell("veto", 0.5, 0.1), self.cell("holdout", 0.35, 0.12, short=True))
         self.assertEqual(self.verdict(short), (None, None, ["holdout"]), "a short holdout counts in nothing")
         invalid = self.summary(self.cell("veto", 0.5, 0.1), {"kind": "holdout", "label": "holdout", "short": False})
         self.assertEqual(self.verdict(invalid), (None, None, ["holdout"]))
-        self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.5, 0.1), self.cell("holdout", 0.35, None))),
-                         (None, None, ["holdout"]))
-        every = self.summary(self.unread("2020"), control=False, targets=None)
-        self.assertEqual(self.verdict(every), (None, None, ["veto 2020", "control", "holdout", "targets"]))
-        self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, targets=None)),
-                         (None, None, ["targets"]))
+        every = self.summary(self.unread("2020"), control=False)
+        self.assertEqual(self.verdict(every), (None, None, ["veto 2020", "control", "holdout"]))
+        for deflated in ((None, None), (0.9, None)):
+            with self.subTest(deflated=deflated):
+                found = self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, deflated=deflated)
+                self.assertEqual((found["holdout"]["passes"], *self.verdict(found)),
+                                 (None, None, None, ["holdout deflated Sharpe"]),
+                                 "an undefined deflated Sharpe (one participant, prior trials unread) is undecided")
 
 
 class ReadingTests(unittest.TestCase):
@@ -301,11 +319,11 @@ class UnfalsifiedTests(unittest.TestCase):
     SOURCE = "a" * 64
 
     @staticmethod
-    def line(name, *rows):
-        return {"line": name, "rows": list(rows)}
+    def line(name, *rows, reread=False):
+        return {"line": name, "reread": reread, "rows": list(rows)}
 
-    def row(self, *cells, control=True, reproduces=True, source=SOURCE, planned=None):
-        summary = VerdictTests.summary(*cells, control=control, planned=planned) if reproduces else None
+    def row(self, *cells, control=True, reproduces=True, source=SOURCE, planned=None, deflated=None):
+        summary = VerdictTests.summary(*cells, control=control, planned=planned, deflated=deflated) if reproduces else None
         return {"source_sha256": source, "candidate": "rsi@1", "run": 7, "summary": summary}
 
     def refused(self, *tested):
@@ -314,7 +332,7 @@ class UnfalsifiedTests(unittest.TestCase):
 
     def test_a_decided_verdict_admits_and_a_falsified_one_refuses(self):
         passed = self.row(VerdictTests.HOLDOUT)
-        failed = self.row(VerdictTests.cell("holdout", 0.25, 0.12))
+        failed = self.row(VerdictTests.HOLDOUT, deflated=(0.6, 0.3))
         self.assertEqual(report_history.verdict(self.SOURCE, [self.line("one", passed)]),
                          {"line": "one", "judged_on": "holdout"})
         self.assertEqual(self.refused(self.line("one", failed)), ("CANDIDATE_FALSIFIED", ["one"]))
@@ -324,6 +342,18 @@ class UnfalsifiedTests(unittest.TestCase):
         found = report_history.decision(self.SOURCE, [self.line("one", passed), self.line("two", failed)])
         self.assertEqual((found["state"], found["line"]), ("falsified", "two"))
         self.assertEqual(report_history.decision(self.SOURCE, [])["state"], "undecided")
+
+    def test_a_line_opened_before_the_rule_decides_nothing(self):
+        """The design's 3: a line opened before the closing rule is re-read for display; its verdict, passing or
+        failing, admits and refuses no Live run."""
+        passed, failed = self.row(VerdictTests.HOLDOUT), self.row(VerdictTests.HOLDOUT, deflated=(0.6, 0.3))
+        self.assertEqual(self.refused(self.line("old", passed, reread=True)),
+                         ("HISTORY_UNDECIDED", ["old: opened before the closing rule"]))
+        self.assertEqual(report_history.verdict(self.SOURCE, [self.line("old", failed, reread=True),
+                                                              self.line("new", passed)]),
+                         {"line": "new", "judged_on": "holdout"}, "an old line's failing re-read falsifies nothing")
+        self.assertEqual((closing_rule.reread(datetime(2026, 12, 19, 23, 59)), closing_rule.reread(closing_rule.RULE_FROM)),
+                         (True, False))
 
     def test_an_undecided_verdict_is_refused_apart_and_names_what_it_lacks(self):
         self.assertEqual(self.refused(), ("HISTORY_UNDECIDED", ["line history"]), "no history trial of the source")
@@ -344,39 +374,35 @@ class DiscountTests(unittest.TestCase):
     """3.7: a candidate picked by these readings is picked among the participants, so each holdout's deflated Sharpe
     takes the participant count as its trials, through the one formula (measures.deflated_sharpe)."""
 
-    @staticmethod
-    def row(run, holdout, short=False, summary=True):
-        return {"run": run, "cells": [{"kind": "veto", "trial_id": run * 10, "short": False},
-                                      {"kind": "holdout", "trial_id": holdout, "short": short}],
-                "summary": {"holdout": {}} if summary else None}
-
     def test_each_holdout_is_deflated_at_the_participant_count(self):
         rng = random.Random(4548)
         returns = {trial: [rng.gauss(mean, 0.01) for _ in range(100)] for trial, mean in ((1, 0.004), (2, 0.0), (3, -0.002))}
-        rows = [self.row(1, 1), self.row(2, 2), self.row(3, 3), self.row(4, None, summary=False)]
-        found = report_history._discount(rows, returns, 6)
+        holdouts = {"a": 1, "b": 2, "c": 3, "d": None}
+        found, discount = report_history._discount(holdouts, returns, 6)
         daily = [measures.sharpe_365(returns[trial]) / math.sqrt(365) for trial in (1, 2, 3)]
-        self.assertEqual(found, {"trials": 4, "trials_with_prior": 10, "holdouts_with_returns": 3,
-                                 "daily_sharpe_variance": statistics.variance(daily)})
-        for row, trial in zip(rows[:3], (1, 2, 3), strict=True):
-            self.assertEqual(row["summary"]["holdout"]["deflated_sharpe"],
-                             measures.deflated_sharpe(returns[trial], 4, statistics.variance(daily)))
-            self.assertEqual(row["summary"]["holdout"]["deflated_sharpe_with_prior_trials"],
-                             measures.deflated_sharpe(returns[trial], 10, statistics.variance(daily)),
+        self.assertEqual(discount, {"trials": 4, "trials_with_prior": 10, "holdouts_with_returns": 3,
+                                    "daily_sharpe_variance": statistics.variance(daily)})
+        for sha, trial in zip("abc", (1, 2, 3), strict=True):
+            plain, prior = found[sha]
+            self.assertEqual(plain, measures.deflated_sharpe(returns[trial], 4, statistics.variance(daily)))
+            self.assertEqual(prior, measures.deflated_sharpe(returns[trial], 10, statistics.variance(daily)),
                              "the trials that already looked at the holdout join the participants")
-            self.assertLess(row["summary"]["holdout"]["deflated_sharpe_with_prior_trials"],
-                            row["summary"]["holdout"]["deflated_sharpe"])
-        self.assertGreater(rows[0]["summary"]["holdout"]["deflated_sharpe"], rows[2]["summary"]["holdout"]["deflated_sharpe"])
-        self.assertIsNone(rows[3]["summary"], "a row whose control does not reproduce gets no summary")
+            self.assertLess(prior, plain)
+        self.assertGreater(found["a"][0], found["c"][0])
+        self.assertEqual(found["d"], (None, None), "a participant without a countable holdout")
 
-    def test_a_short_or_missing_holdout_has_no_deflated_sharpe(self):
-        rows = [self.row(1, 1, short=True), self.row(2, 2)]
-        found = report_history._discount(rows, {2: [0.01, -0.01, 0.02] * 10}, None)
-        self.assertEqual((found["holdouts_with_returns"], found["daily_sharpe_variance"]), (1, None))
-        self.assertIsNone(rows[0]["summary"]["holdout"]["deflated_sharpe"])
-        self.assertIsNone(rows[1]["summary"]["holdout"]["deflated_sharpe"], "one holdout leaves no variance")
-        self.assertIsNone(rows[1]["summary"]["holdout"]["deflated_sharpe_with_prior_trials"])
-        self.assertIsNone(found["trials_with_prior"], "no prior count read")
+    def test_a_single_holdout_has_no_deflated_sharpe(self):
+        found, discount = report_history._discount({"a": None, "b": 2}, {2: [0.01, -0.01, 0.02] * 10}, None)
+        self.assertEqual((discount["holdouts_with_returns"], discount["daily_sharpe_variance"]), (1, None))
+        self.assertEqual(found, {"a": (None, None), "b": (None, None)}, "one holdout leaves no variance")
+        self.assertIsNone(discount["trials_with_prior"], "no prior count read")
+
+    def test_a_holdout_cell_counts_only_when_countable_with_returns(self):
+        cells = [{"kind": "veto", "trial_id": 1, "short": False}, {"kind": "holdout", "trial_id": 2, "short": True},
+                 {"kind": "holdout", "trial_id": 3, "short": False, "cut": True},
+                 {"kind": "holdout", "trial_id": 4, "short": False}]
+        self.assertEqual(report_history._holdout_trial(cells, {2: [], 3: [], 4: []}), 4)
+        self.assertIsNone(report_history._holdout_trial(cells, {2: [], 3: []}))
 
 
 class ReservationTests(unittest.TestCase):
@@ -501,10 +527,10 @@ class HistoryRunTests(unittest.TestCase):
                          ("2026-02-01T00:00:00", "2026-04-01T00:00:00"), "the holdout, cut at the market's last day")
         self.assertEqual(row["summary"]["veto"]["whole_years"], 0)
         self.assertTrue(cells["holdout"]["short"], "two months of holdout in the fixture market")
-        self.assertEqual((row["summary"]["meets_targets"], row["summary"]["judged_on"], row["summary"]["missing"]),
-                         (None, None, ["holdout", "targets"]),
+        self.assertEqual((row["summary"]["passes"], row["summary"]["judged_on"], row["summary"]["missing"]),
+                         (None, None, ["holdout"]),
                          "no whole veto year and the part year passed, so it is read in no summary; "
-                         "no countable holdout to judge by, and the fixture line has no targets")
+                         "no countable holdout to judge by")
         with patch.object(report_history, "research_history", lambda *_: {"lines": [read]}), \
              patch.object(research_commands, "research_profile", lambda _: world.profile):
             shown, whole = (research_commands.research_history(SimpleNamespace(
@@ -513,7 +539,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual([cell["kind"] for cell in shown["rows"][0]["cells"]], ["veto", "control"],
                          "another line of the quarter holds the rest out")
         self.assertEqual(shown["rows"][0]["summary"], {"veto": row["summary"]["veto"], "holdout": None,
-                                                       "meets_targets": None, "judged_on": None, "missing": None})
+                                                       "passes": None, "judged_on": None, "missing": None})
         self.assertEqual((shown["discount"], shown["withheld"]), (None, ["holdout"]))
         self.assertEqual(undecided(), [f"{line}: {item}" for item in row["summary"]["missing"]],
                          "a candidate is refused while the verdict lacks a reading")
@@ -682,7 +708,7 @@ class HistoryRunTests(unittest.TestCase):
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIsNone(row["control_reproduces"])
         self.assertIn("control", row["summary"]["missing"])
-        self.assertIsNone(row["summary"]["meets_targets"])
+        self.assertIsNone(row["summary"]["passes"])
         history.run_history(world.profile, world.market, MARKET_DAY, line)
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], True, "resuming replays the control")
@@ -753,11 +779,11 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_an_invalid_whole_veto_year_or_a_missing_control_leaves_the_verdict_undecided(self):
         """20261114-12: before, the invalid year left the veto's denominator and a row without a control run was
-        judged all the same, so this row read `meets_targets` true twice."""
+        judged all the same, so this row read `passes` true twice."""
         world = self.world
         line = world.line["line"]
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         segments = lines.history_segments
@@ -781,17 +807,16 @@ class HistoryRunTests(unittest.TestCase):
                 self.assertEqual(replay(1), [("holdout", "passed")])
             reproduces, found = summary()
             self.assertIsNone(reproduces)
-            self.assertEqual((found["veto"]["whole_years"], found["veto"]["meets_targets"], found["holdout"]["meets_targets"]),
+            self.assertEqual((found["veto"]["whole_years"], found["veto"]["passes"], found["holdout"]["passes"]),
                              (2, None, True), "2024 and 2025; 2023 starts in December")
-            self.assertEqual((found["meets_targets"], found["judged_on"], found["missing"]),
+            self.assertEqual((found["passes"], found["judged_on"], found["missing"]),
                              (None, None, ["veto 2024-01", "control"]))
-            self.assertIsNone(found["holdout"]["deflated_sharpe"], "one participant leaves no variance")
             self.assertEqual(replay(1), [("development", "passed")], "a segment without a run before a rerun")
             reproduces, found = summary()
             self.assertTrue(reproduces)
-            self.assertEqual((found["veto"]["median_annual_return"] > 0.2, found["holdout"]["meets_targets"]),
-                             (True, True), "the year read and the holdout both reach the targets")
-            self.assertEqual((found["meets_targets"], found["judged_on"], found["missing"]), (None, None, ["veto 2024-01"]))
+            self.assertEqual((found["veto"]["median_annual_return"] > 0, found["holdout"]["passes"]),
+                             (True, True), "the year read and the holdout both pass")
+            self.assertEqual((found["passes"], found["judged_on"], found["missing"]), (None, None, ["veto 2024-01"]))
 
             # 20261120-03: an invalid segment is replayed again, once per call; one failing again stays invalid
             (first,), = world.conn.rows("SELECT t.trial_id FROM trial t JOIN run r ON r.trial_id = t.trial_id "
@@ -804,7 +829,7 @@ class HistoryRunTests(unittest.TestCase):
                 self.assertEqual((again["left"], again["invalid_left"]), (0, 0))
                 self.assertEqual(replay(None), [("2024-01", "passed")], "the next call replays it again")
         reproduces, found = summary()
-        self.assertEqual((found["meets_targets"], found["judged_on"], found["missing"]),
+        self.assertEqual((found["passes"], found["judged_on"], found["missing"]),
                          (True, "veto and holdout", []), "the rerun supersedes the invalid year")
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         (year,) = [cell for cell in row["cells"] if cell["label"] == "2024-01"]
@@ -820,7 +845,7 @@ class HistoryRunTests(unittest.TestCase):
         world = self.world
         line = world.line["line"]
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))
@@ -836,7 +861,7 @@ class HistoryRunTests(unittest.TestCase):
         def verdict():
             (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
             caught = refused(report_history.require_unfalsified, world.conn, source["source_sha256"], world.market)
-            return (row["summary"]["holdout"]["meets_targets"], row["summary"]["meets_targets"],
+            return (row["summary"]["holdout"]["passes"], row["summary"]["passes"],
                     row["summary"]["missing"], caught.code, list(caught.missing))
 
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
@@ -861,7 +886,7 @@ class HistoryRunTests(unittest.TestCase):
         line = world.line["line"]
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
         world.market.tracks = {"metrics": months_rows([month for month in YEARS_MONTHS if month >= "2025-01"])}
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, [*RUNNER_ARGV, "--metrics"],
                   registration=registration)
@@ -880,7 +905,7 @@ class HistoryRunTests(unittest.TestCase):
         world = self.world
         line = world.line["line"]
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
 
@@ -915,8 +940,8 @@ class HistoryRunTests(unittest.TestCase):
                     item for item in segments(*args) if item["kind"] == "holdout"]):
                 self.assertEqual(replay(), ("holdout", "passed"))
         found = row()["summary"]
-        self.assertEqual((found["veto"]["whole_years"], found["veto"]["uncovered"], found["veto"]["meets_targets"]),
-                         (1, ["2024-01"], True), "2025 on its drawdown alone; 2024 read in no verdict, and named")
+        self.assertEqual((found["veto"]["whole_years"], found["veto"]["uncovered"], found["veto"]["passes"]),
+                         (1, ["2024-01"], True), "2025 short, judged on nothing; 2024 read in no verdict, and named")
         self.assertEqual(VerdictTests.verdict(found), (True, "veto and holdout", []))
 
     def test_a_run_requiring_data_the_line_start_did_not_names_the_years_it_cannot_cover(self):
@@ -981,7 +1006,7 @@ class HistoryRunTests(unittest.TestCase):
                 return date(2023, 12, 1), latest
 
         world.market = Growing({day: months_rows(YEARS_MONTHS) for day in (early, MARKET_DAY, newest)})
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))["source_sha256"]
@@ -994,7 +1019,7 @@ class HistoryRunTests(unittest.TestCase):
             (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
             holdout = next(cell for cell in row["cells"] if cell["kind"] == "holdout")
             self.assertEqual((holdout["trade_end"], holdout["short"]), ("2026-06-01T00:00:00", False))
-            self.assertEqual((row["summary"]["meets_targets"], row["summary"]["missing"]), (None, ["holdout"]))
+            self.assertEqual((row["summary"]["passes"], row["summary"]["missing"]), (None, ["holdout"]))
             caught = refused(report_history.require_unfalsified, world.conn, source, world.market)
             self.assertEqual((caught.code, list(caught.missing)), ("HISTORY_UNDECIDED", [f"{line}: holdout"]))
             history.run_history(world.profile, world.market, newest, line)  # the holdout to the market's end
@@ -1228,14 +1253,19 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def test_one_source_s_decision_reads_its_own_runs_alone(self):
         """#4911: Live's check (tested_lines) read every participant's runs of the line to decide
-        one source; read for that source alone, its row and decision are the whole test's."""
+        one source; read for that source alone, its row and decision are the whole test's, and of the other
+        participants it reads only their research runs (whether each still counts as a participant) and the holdout
+        runs their shared deflated Sharpe counts."""
         world = self.world("history-one", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}))
-        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        self.enterContext(passing_holdouts())
         history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
         days = report_history.market_days(world.market)
         checker, records = report_history.availability.check_identity(), precheck.review_records(world.conn)
-        whole = report_history.line_history(world.conn, world.line["line"], None, checker, records, days)
+        whole = report_history.line_history(world.conn, world.line["line"], status.counted_trials(world.conn)["counted"],
+                                            checker, records, days)
         self.assertEqual(len(whole["rows"]), 2)
+        holdouts = {row["source_sha256"]: next(cell["trial_id"] for cell in row["cells"] if cell["kind"] == "holdout")
+                    for row in whole["rows"]}
         for row in whole["rows"]:
             loaded = []
             with patch.object(report_history.sealed_runs, "load_runs",
@@ -1244,15 +1274,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 (scoped,) = report_history.tested_lines(world.conn, row["source_sha256"], world.market)
             (own,) = scoped["rows"]
             mine = {row["run"], *(cell["trial_id"] for cell in row["cells"])}
-            self.assertEqual(set(loaded), mine, "its research run and its history runs, no other participant's")
-            deflated = ("deflated_sharpe", "deflated_sharpe_with_prior_trials")  # counted over the participants
-            for found in (own, row):
-                for key in deflated:
-                    found["summary"]["holdout"].pop(key)
-            self.assertEqual(own, row)
+            self.assertEqual(set(loaded), mine | set(holdouts.values()) | {other["run"] for other in whole["rows"]},
+                             "its research run and its history runs, and of the others their research runs and holdouts")
+            self.assertEqual((own, scoped["discount"]), (row, whole["discount"]))
             self.assertEqual(report_history.decision(row["source_sha256"], [scoped]),
                              report_history.decision(row["source_sha256"], [whole]))
-            self.assertIsNotNone(row["summary"]["meets_targets"], "a decided verdict is compared")
+            self.assertIsNotNone(row["summary"]["passes"], "a decided verdict is compared")
 
     def test_participants_of_a_segment_share_one_export(self):
         """#4552: two participants of one selection replay each segment over the same inputs, exported once and

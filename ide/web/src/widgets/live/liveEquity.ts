@@ -1,21 +1,18 @@
 // A live run's account as the equity chart's one line: its budget plus its result at the venue's mark, a point
-// a minute (engine/live_session.py record_minute), with the pace the minimum annual return asks for from the budget
-// over the time the run has run. A minute whose result is unknown (a position open without a price) is left
+// a minute (engine/live_session.py record_minute). A minute whose result is unknown (a position open without a price) is left
 // out, so the line runs across it.
 import type { Equity } from "../charts/EquityReading";
 import { withDowns } from "../charts/equityResolution";
 import { entryLows, stretchPoints, type Line } from "../charts/equityStretches";
 import { fixed } from "../../lib/paperApi";
-import { YEAR_S } from "../../lib/time";
 import type { LiveRun } from "../../model/liveTrading";
 
-/** The line of `equity`, a pace for `annual` a year (none when null); null while no minute is known. */
-export function liveLine(equity: NonNullable<LiveRun["equity"]>, annual: number | null): Line | null {
+/** The line of `equity`; null while no minute is known. */
+export function liveLine(equity: NonNullable<LiveRun["equity"]>): Line | null {
   const { budget } = equity, known = equity.minutes.filter((m): m is readonly [number, number] => m[1] !== null);
   if (!known.length) return null;
-  const t0 = known[0]![0];
   // A run's last row is the minute it stopped in, after that minute's first mark: the later one stands.
-  const own = stretchPoints(known, 1, budget, 0, annual === null ? null : (time) => budget * (1 + annual) ** ((time - t0) / YEAR_S));
+  const own = stretchPoints(known, 1, budget, 0);
   entryLows(own);
   const minutes = withDowns(own, []);
   return {

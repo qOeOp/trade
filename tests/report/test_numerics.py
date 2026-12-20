@@ -11,7 +11,7 @@ import unittest
 import numpy as np
 
 from ledger import native_reports
-from report import attribution, comparison, measures, splits
+from report import attribution, closing_rule, comparison, measures, splits
 from tests.helpers import refused
 from tests.ledger.dolt import DAY, JAN
 
@@ -459,8 +459,8 @@ class DevYearTests(unittest.TestCase):
                         for k in range(self.days)]
         self.run = {"returns": self.returns, "trade_start_ns": ns(self.start), "trade_end_ns": ns(date(2024, 10, 1))}
 
-    def test_each_year_compounds_its_own_days_and_reads_against_the_target(self):
-        found = splits.dev_years(self.run, 0.2)
+    def test_each_year_compounds_its_own_days(self):
+        found = splits.dev_years(self.run)
         assert found is not None
         lengths = [365, 365, 366]
         expected = [(1 + rate) ** n - 1 for rate, n in zip((-0.0003, -0.0001, 0.002), lengths, strict=True)]
@@ -469,9 +469,6 @@ class DevYearTests(unittest.TestCase):
                           ("2023-10-01", "2024-10-01", False)])
         for item, value in zip(found["years"], expected, strict=True):
             self.assertAlmostEqual(item["return"], value, places=12)
-            self.assertEqual(item["at_target"], value >= 0.2)
-            self.assertAlmostEqual(item["short_by"], max(0.2 - value, 0.0), places=12)
-        self.assertEqual(found["years_at_target"], 1)
         self.assertAlmostEqual(found["worst_year_return"], expected[0], places=12)
         growth = (1 + expected[0]) * (1 + expected[1])
         self.assertAlmostEqual(found["return_without_best_year"], growth ** (365 / 730) - 1, places=12)
@@ -489,33 +486,25 @@ class DevYearTests(unittest.TestCase):
         assert found is not None
         self.assertIsNone(found["years"][0]["mark_max_drawdown"], "a reading without yearly drawdowns")
 
-    def test_without_a_target_the_years_carry_no_mark(self):
-        found = splits.dev_years(self.run)
-        assert found is not None
-        self.assertIsNone(found["years_at_target"])
-        self.assertNotIn("at_target", found["years"][0])
-
     def test_a_window_of_whole_years_and_quarters_ends_in_a_partial_segment(self):
         end = date(2023, 7, 1)  # 7 quarters: one whole year and three quarters
         run = {**self.run, "trade_end_ns": self.ns(end),
                "returns": [item for item in self.returns if item[0] < self.ns(end)]}
-        found = splits.dev_years(run, 0.2)
+        found = splits.dev_years(run)
         assert found is not None
         self.assertEqual([(item["start"], item["end"], item["partial"]) for item in found["years"]],
                          [("2021-10-01", "2022-10-01", False), ("2022-10-01", "2023-07-01", True)])
         first, tail = (1 - 0.0003) ** 365 - 1, (1 - 0.0001) ** 273 - 1
         self.assertAlmostEqual(found["years"][1]["return"], tail, places=12)
-        self.assertNotIn("at_target", found["years"][1], "a part year is not read against an annual target")
-        self.assertEqual(found["years_at_target"], 0, "only whole years are counted")
         self.assertAlmostEqual(found["worst_year_return"], first, places=12, msg="only whole years are compared")
         self.assertAlmostEqual(found["return_without_best_year"], (1 + tail) ** (365 / 273) - 1, places=12,
                                msg="the window's days without the best whole year, the part year's included")
 
     def test_a_window_of_one_year_or_less_has_none(self):
         one_year = {**self.run, "trade_end_ns": self.ns(date(2022, 10, 1))}
-        self.assertIsNone(splits.dev_years(one_year, 0.2), "a 4-quarter window is one year: the window itself")
+        self.assertIsNone(splits.dev_years(one_year), "a 4-quarter window is one year: the window itself")
         short = {**self.run, "trade_end_ns": self.ns(date(2022, 9, 30))}
-        self.assertIsNone(splits.dev_years(short, 0.2))
+        self.assertIsNone(splits.dev_years(short))
 
 
     def test_a_window_under_two_years_is_cut_into_quarters(self):
@@ -609,6 +598,17 @@ class SerialCorrelationTests(unittest.TestCase):
 
 
 class DeflatedSharpeTests(unittest.TestCase):
+    def test_the_closing_rule_gates_reach_their_threshold_or_stay_undecided(self):
+        """sharpe-closing-rule-20261220 2: fixed gates, and an undefined deflated Sharpe decides nothing."""
+        for gate in (closing_rule.development, closing_rule.holdout):
+            self.assertEqual((gate(None), gate(0.5), gate(0.4999), gate(0.97)), (None, True, False, True))
+        self.assertEqual((closing_rule.veto_year(0.0), closing_rule.veto_year(-1e-9), closing_rule.veto_year(None)),
+                         (True, False, None), "a flat whole year passes, any loss fails")
+
+    def test_the_worst_day_is_the_lowest_daily_return(self):
+        self.assertEqual(measures.worst_day([0.01, -0.03, 0.02]), -0.03)
+        self.assertIsNone(measures.worst_day([]))
+
     def test_the_published_example(self):
         """Bailey & López de Prado (2014), section 6: annual Sharpe 2.5 over five years of daily returns
         (T = 1250, 250 a year), skewness -3, kurtosis 10, N = 100 and an annual variance of 0.5 give 0.9004."""

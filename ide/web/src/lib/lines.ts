@@ -47,7 +47,6 @@ export function trialHref(href: string, line: string, version: string, trial: nu
  *  `dev_end`, UTC days), `candidates`, the candidates its research graph draws, and a closed line's closing `summary`. */
 export type ResearchLine = {
   name: string; start: string; dev_start: string; dev_end: string; closed: boolean; candidates: string[]; summary?: string | null;
-  targets?: { max_drawdown?: number | null; annual_return?: number | null } | null;
 };
 
 /** A line's versions in the order the version pickers offer them (a phone's Run paper, the release host's toolbar): its recommended one first, then the newest first. */

@@ -1,7 +1,5 @@
 import { useEffect } from "react";
 import { useView } from "../../model/view";
-import { meets } from "../../model/semantics";
-import type { Targets } from "../../model/types";
 import { pct } from "../../lib/format";
 import { lineHref, type ResearchLine } from "../../lib/lines";
 import { readResearchLines, type LineIndex } from "../../state/researchLines";
@@ -13,28 +11,20 @@ import { Missing, Skeleton } from "../../ui/Missing";
 const COLS = "grid-cols-[1.5rem_repeat(3,max-content)_repeat(2,minmax(5rem,max-content))]";
 const NAME = "pl-2", DEV = "pl-4 tabular-nums", VERSION = "pl-4", NUMBER = "pl-3 text-right tabular-nums";
 
-/** The targets every line shares, or null when they differ. */
-function shared(lines: readonly ResearchLine[]): Targets | null {
-  const key = (l: ResearchLine) => `${l.targets?.annual_return ?? ""}|${l.targets?.max_drawdown ?? ""}`, first = lines[0];
-  return first && lines.every((l) => key(l) === key(first)) ? first.targets ?? null : null;
-}
-
 /** A development window by months when every window is whole months, else by days on every row. */
 const monthly = (lines: readonly ResearchLine[]) => lines.every((l) => {
   const [y = 0, m = 0, d = 0] = l.dev_end.split("-").map(Number);
   return l.dev_start.endsWith("-01") && new Date(Date.UTC(y, m, 0)).getUTCDate() === d;
 });
 
-/** One reading against its target: plain when it meets it or has none, the misses colour when it does not. */
-function Value({ value, target, higher, name }: { value: number | null; target: number | null | undefined; higher: boolean; name: string }) {
+/** One reading, judged against nothing. */
+function Value({ value, name }: { value: number | null; name: string }) {
   if (value === null) return <span className={NUMBER}><Missing /></span>;
-  const missed = meets(value, target, higher) === false;
-  return <span className={`${NUMBER} ${missed ? "text-misses-fg" : ""}`}
-               title={`${name} ${pct(value)}${target == null ? "" : ` · ${higher ? "at least" : "limit"} ${pct(target)}`}`}>{pct(value)}</span>;
+  return <span className={NUMBER} title={`${name} ${pct(value)}`}>{pct(value)}</span>;
 }
 
 /** The recommendation's cells: version, annual return, max drawdown; the wording of the phone's Research tab. */
-function Recommendation({ r, targets, reading, closed }: { r: LineReading | null | undefined; targets: Targets | null; reading: boolean; closed: boolean }) {
+function Recommendation({ r, reading, closed }: { r: LineReading | null | undefined; reading: boolean; closed: boolean }) {
   if (r === undefined) {
     const cell = reading ? <Skeleton /> : <Missing />;
     return <><span className={VERSION}>{cell}</span><span className={NUMBER}>{cell}</span><span className={NUMBER}>{cell}</span></>;
@@ -45,8 +35,8 @@ function Recommendation({ r, targets, reading, closed }: { r: LineReading | null
   if (r.eligible === false) return <>{version}<span className={`${NUMBER} col-span-2 text-misses-fg`}
     title={`Its latest research run${r.trial_id ? ` (trial ${r.trial_id})` : ""} no longer carries economic evidence.`}>Ineligible now</span></>;
   return <>{version}
-    <Value value={r.annual_return} target={targets?.annual_return} higher name="Annual return" />
-    <Value value={r.max_drawdown} target={targets?.max_drawdown} higher={false} name="Max drawdown" /></>;
+    <Value value={r.annual_return} name="Annual return" />
+    <Value value={r.max_drawdown} name="Max drawdown" /></>;
 }
 
 /** The preloaded index remains visible while a newer ledger head refreshes it: open lines then closed ones, newest
@@ -57,11 +47,9 @@ export function ResearchLines({ index }: { index: LineIndex }) {
   const { lines, loaded, loading, error } = index;
   const { lines: readings, read } = useLineReadings();
   useEffect(() => { followReadings(true); return () => followReadings(false); }, []);
-  const newest = [...lines].reverse(), common = shared(lines), byMonth = monthly(lines);
+  const newest = [...lines].reverse(), byMonth = monthly(lines);
   const sections = [["Open", newest.filter((l) => !l.closed)], ["Closed", newest.filter((l) => l.closed)]] as const;
   const when = (l: ResearchLine) => byMonth ? `${l.dev_start.slice(0, 7)} → ${l.dev_end.slice(0, 7)}` : `${l.dev_start} → ${l.dev_end}`;
-  const goal = (label: string, target: number | null | undefined, sign: string) =>
-    <span className={NUMBER}>{label}{common && target != null && <span className="block">{sign}{pct(target)}</span>}</span>;
   return <>
     {!loaded && !error && <DropdownGrid cols={COLS}>
       <DropdownGridLabel sticky>
@@ -81,13 +69,13 @@ export function ResearchLines({ index }: { index: LineIndex }) {
           <span className={NAME}>{title} · {rows.length}{i === 0 && loading ? " · Updating…" : ""}</span>
           {i === 0 && <>
             <span className={DEV}>Development</span><span className={VERSION}>Recommended</span>
-            {goal("Annual", common?.annual_return, "≥")}{goal("Max DD", common?.max_drawdown, "≤")}
+            <span className={NUMBER}>Annual</span><span className={NUMBER}>Max DD</span>
           </>}
         </DropdownGridLabel>
         {rows.map((item) => <DropdownGridLink key={item.name} href={lineHref(window.location.href, item.name)} current={item.name === line.name}>
           <span title={item.name} className={`${NAME} block max-w-[22ch] truncate font-mono ${item.closed ? "text-fg-muted" : ""}`}>{item.name}</span>
           <span className={`${DEV} text-fg-faint`} title={byMonth ? `${item.dev_start} → ${item.dev_end}` : undefined}>{when(item)}</span>
-          <Recommendation r={readings[item.name]} targets={item.targets ?? null} reading={!read} closed={item.closed} />
+          <Recommendation r={readings[item.name]} reading={!read} closed={item.closed} />
         </DropdownGridLink>)}
       </div>)}
     </DropdownGrid>}

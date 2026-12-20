@@ -1,6 +1,6 @@
 """If this fails, `research unchanged` can call a line's graph the same when it is not, and the served page would show
 a wrong graph with no draw to correct it: each kind of input a graph reads (its own runs, a control's review, a joining
-version, its judgments, targets and line record, a changed row, the schema) must answer
+version, its judgments and line record, a changed row, the schema) must answer
 changed, and what it says is unchanged must draw equal, comparisons included, its trial counts aside: those are read apart,
 and `line_counts` must give what a graph with them gives, refusing alike. A throwaway ledger, never the active one."""
 
@@ -201,15 +201,11 @@ class UnchangedTests(unittest.TestCase):
         self.judge(self.line)
         self.answers(since, False)
 
-    def test_targets_and_a_new_line_answer_changed(self):
+    def test_targets_answer_unchanged_and_a_new_line_changed(self):
         since = self.head()
         with db.connect(self.world.profile, "writer") as conn:
             lines.set_targets(conn, self.line_id, 0.15, 0.2)
-        self.answers(since, False)
-        since = self.head()
-        with db.connect(self.world.profile, "writer") as conn:
-            lines.set_targets(conn, self.other_line_id, 0.15, 0.2)
-        self.answers(since, False, same=True)
+        self.answers(since, True)  # no graph reads the targets: the closing rule's gates are fixed
         since = self.head()
         with pinned(date(2026, 2, 2), date(2026, 3, 1)):
             lines.select_line(self.world.conn, MARKET_DAY, self.control_ref, slug="third",

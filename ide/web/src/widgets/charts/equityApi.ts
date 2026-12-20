@@ -1,11 +1,10 @@
 // The equity chart's Lightweight Charts objects (EquityChart.tsx), made once: the chart, its series (the
-// pace, the replay, the equity), the primitives on the equity series (spanMark, equityLayers, equityNotes,
+// replay, the equity), the primitives on the equity series (spanMark, equityLayers, equityNotes,
 // equityCloses, stretchCaptions), the extras' series (equityExtras) and the axis ticks (axisTicks). The
 // view never leaves the points: a pan stops at the first, ROOM points right of the last, and zooming out
 // stops at all of them (candleView's fence). The pane is in bands (equityZones.ts): the value axis fits the
 // plot, to the shown stretch's points in view while they are most of those in view (focused), so the end of
-// the stretch before it may run off the plot, and all of them otherwise; the pace widens it only while equity has
-// not moved, whose flat line alone would get an axis of a few USDT.
+// the stretch before it may run off the plot, and all of them otherwise.
 import { useEffect } from "react";
 import { createChart, LineSeries, LineStyle, MismatchDirection, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type LineWidth } from "lightweight-charts";
 import { AxisTicks } from "./axisTicks";
@@ -15,7 +14,7 @@ import { CEILING } from "./equityBands";
 import { headOf, plotOf, type Plot } from "./equityZones";
 import { EquityCloses } from "./equityCloses";
 import type { EquityExtras } from "./equityExtras";
-import { EquityLayers, HALO, unmoved, type EquityPoint } from "./equityLayers";
+import { EquityLayers, HALO, type EquityPoint } from "./equityLayers";
 import { EquityNotes } from "./equityNotes";
 import { useAtom } from "../../state/atom";
 import { focused, shownReach } from "./equityStretches";
@@ -28,7 +27,7 @@ import { xAt } from "./equityPlace";
 import { spacing } from "./viewAnchor";
 
 export type Api = {
-  chart: IChartApi; equity: ISeriesApi<"Line">; pace: ISeriesApi<"Line">; replay: ISeriesApi<"Line">;
+  chart: IChartApi; equity: ISeriesApi<"Line">; replay: ISeriesApi<"Line">;
   layers: EquityLayers; notes: EquityNotes; closes: EquityCloses; captions: StretchCaptions; ticks: AxisTicks; start: IPriceLine | null;
   /** The span picked in a table, marked (spanMark.ts). */
   picked: SpanMark;
@@ -51,12 +50,8 @@ export function equityApi(host: HTMLElement, extras: EquityExtras, now: () => No
                       lockVisibleTimeRangeOnResize: true, enableConflation: false }) });
   chart.applyOptions({ handleScale: { axisPressedMouseMove: { time: true, price: false } }, handleScroll: { vertTouchDrag: false } });
   const quiet = { lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false };
-  // The value axis fits the equity shown, not the pace, which may run far below it once zoomed in; while
-  // equity has not moved it takes in the pace too. The layers draw the pace's line, inside the plot; the
-  // series keeps its format.
-  const pace = chart.addSeries(LineSeries, { ...quiet, lineVisible: false, priceFormat: priceFormat(0),
-    autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => (unmoved(now().points) ? base() : null) });
-  const replay = chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, priceFormat: priceFormat(2, 0) });
+  // The replay, added first, gives the value axis its format (whole USDT).
+  const replay = chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, priceFormat: priceFormat(0) });
   // The layers draw the equity line; the series keeps the scale, the last value and the pointer's dot, and
   // keeps the line above the foot's exposure, its shadow's reach (HALO) inside the plot.
   const equity = chart.addSeries(LineSeries, { lineVisible: false, lineWidth: 2 as LineWidth, priceLineVisible: false,
@@ -67,7 +62,7 @@ export function equityApi(host: HTMLElement, extras: EquityExtras, now: () => No
       return r && { ...r, priceRange: extras.reach(reach ?? r.priceRange, view), margins: { above: p.top + HALO.above, below: h - p.bottom + HALO.below } };
     } });
   equity.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 }, entireTextOnly: true });
-  // The notes first, so the line draws over their floor and brackets; the closes' arrows and the notes'
+  // The notes first, so the line draws over their brackets; the closes' arrows and the notes'
   // names above it, the depths over the arrows; the stretches' names over all.
   const view = () => chart.timeScale().getVisibleLogicalRange(), foot = () => extras.foot(view()), head = (): number => headOf(layers.captionsShown());
   const plot = (): Plot => { const h = chart.paneSize(0).height, v = view(), f = extras.foot(v); return plotOf(h, f, layers.barsHigh(v, h, f), layers.dotsHigh(v, h), head()); };
@@ -87,15 +82,15 @@ export function equityApi(host: HTMLElement, extras: EquityExtras, now: () => No
   // (at the last point in view even in part, as the chart takes it) or the pointer's tag, none in the live
   // note's room; those written get the gridlines (the layers draw them). Every series on the scale carries
   // the format: the chart labels the axis with the format of the series added first.
-  const ticks = new AxisTicks(chart, [equity, pace, replay], { base: () => priceFormat(0), clear: CLEAR, most: TICKS, within: plot, shown: (prices) => layers.grid(prices),
+  const ticks = new AxisTicks(chart, [equity, replay], { base: () => priceFormat(0), clear: CLEAR, most: TICKS, within: plot, shown: (prices) => layers.grid(prices),
     marks: () => [...layers.onAxis(), ...captions.onAxis()], tags: () => {
       const range = chart.timeScale().getVisibleLogicalRange();  // the last point in view, looked up, not copied
       const last = equity.dataByIndex(Math.max(0, Math.ceil(range?.to ?? Number.MAX_SAFE_INTEGER)), MismatchDirection.NearestLeft) as { value: number } | null;
-      return [...[last?.value, now().starting].flatMap((v) => (v === undefined ? [] : [equity.priceToCoordinate(v)])).filter((y) => y !== null), ...notes.tags()];
+      return [...[last?.value, now().starting].flatMap((v) => (v === undefined ? [] : [equity.priceToCoordinate(v)])).filter((y) => y !== null)];
     } });
   ticks.refresh();
   const fenced = fence(chart.timeScale(), () => now().points.length, 0.01);
-  return { chart, equity, pace, replay, layers, notes, closes, captions, ticks, start: null, fenced, picked };
+  return { chart, equity, replay, layers, notes, closes, captions, ticks, start: null, fenced, picked };
 }
 
 /** The span picked in a table (a trade, a cycle, a compared order group) marked on the chart and glided to, as many

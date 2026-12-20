@@ -17,7 +17,7 @@ const EMPTY_ENTRY: TreeEntry = { node: null, fold: null };
 
 // The versions as a tree by lineage, like IntelliJ's Project view: indent guides, a chevron per
 // parent, each version's VersionLine, how many versions descend from it and how many failed attempts it retires
-// (model/lineageTree.ts retiredVersions; the version table lists them), with inline FoldBars for unpassed runs.
+// (model/lineageTree.ts retiredVersions; the version table lists them), with inline FoldBars for unrecommended runs.
 export function VersionTree({ widget: rawWidget }: { widget: LineageWidget }) {
   const mode = useLineageMode();
   const expanded = useExpandedBranches();
@@ -67,7 +67,7 @@ export function VersionTree({ widget: rawWidget }: { widget: LineageWidget }) {
                      level={level} folder={false} expanded={false} selected={false}>
               <span className="inline-flex items-center gap-1.5 rounded-control border border-dashed border-line-strong bg-well/80 px-1.5 py-px text-small text-fg-muted group-hover:border-fg-faint group-hover:text-fg">
                 <span className="text-fg">{f.expanded ? "▾" : "▸"}</span>
-                <span className="font-medium text-fg">{f.expanded ? `Fold ${f.nodes.length} unpassed` : `${f.nodes.length} unpassed folded`}</span>
+                <span className="font-medium text-fg">{f.expanded ? `Fold ${f.nodes.length} unrecommended` : `${f.nodes.length} unrecommended folded`}</span>
                 <span className="font-mono text-fg-faint">· {f.rangeLabel}</span>
                 {f.attempts > 0 && !f.expanded && <span className="text-fg-faint">· +{f.attempts} failed</span>}
               </span>
@@ -81,7 +81,7 @@ export function VersionTree({ widget: rawWidget }: { widget: LineageWidget }) {
           <VersionMenu key={id} id={id}>
             <TreeRow {...item.getProps()} {...hoverProps(id)} onDoubleClick={() => openSource(id)} className="group"
                      level={level} folder={item.isFolder()} expanded={item.isExpanded()} selected={item.isSelected()}>
-              <VersionLine node={node} targets={widget.targets} dim={node.role === "masked"} />
+              <VersionLine node={node} dim={node.role === "masked"} />
               {count > 0 && <span className="ml-1 shrink-0 text-fg-faint">{count}</span>}
               {failed && (
                 <Tip content={`Failed attempts before it, in the version table: ${failed.join(", ")}`}>

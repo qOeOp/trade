@@ -6,15 +6,13 @@
 // unbroken, but for an invalid one's (model/ending.ts): its evidence is untrusted, so the next starts
 // where the one before it ended, the line broken between them, as nothing joins onto an invalid run in a
 // chain either (model/chain.ts); its peak is its own, so no stretch carries a drawdown its own account
-// never had; the pace is one curve from the first stretch's start, compounding over the time something
-// ran only (not between two stretches, nor while no run ran inside the paper one), so it and the fill
-// against it run on across a seam. What the chart
+// never had. What the chart
 // reads beside equity is each stretch's own, scaled likewise: the shown stretch's in full, the others'
 // exposure alone, as they draw no more. A day's point sits at the day's start and is the account at its
 // close, as a coarser step's point is (equityResolution.ts).
 import { amount, type PaperRun } from "../../lib/paperApi";
 import { firstAtOrAfter } from "../../lib/search";
-import { DAY_S, YEAR_S, dayStart } from "../../lib/time";
+import { dayStart } from "../../lib/time";
 import type { Backtest } from "../../model/backtest";
 import { START } from "../../model/chain";
 import { dailyHold, equityReadings, type DailyCloses, type Reading } from "../../model/equityReadings";
@@ -37,11 +35,10 @@ export type Placed = { label: string; run: PaperRun | null; tested: boolean; sel
  *  days and, when it is the backtest, its sealed deepest drawdown at the days that hold its ends (null:
  *  found from the points); `sealed` the backtest's sealed depth, the dot band's scale at least. */
 export type Line = { minutes: EquityPoint[]; placed: Placed[]; restarts: Restart[]; readings: Map<number, Reading>; days: DayBar[]; drops: Episode[] | null; sealed: number };
-/** A stretch to join: its points' own equity by time (s), when its own clock starts (s), how far a
- *  point's value lies after its time (s), the seconds before a time when no run ran, and what the chart
- *  reads of it. */
+/** A stretch to join: its points' own equity by time (s), whether a point is a day's (a backtest's), and what
+ *  the chart reads of it. */
 type Segment = {
-  label: string; run: PaperRun | null; selected: boolean; path: [number, number][]; starting: number; t0: number; lead: number; invalid: boolean; idle: (t: number) => number;
+  label: string; run: PaperRun | null; selected: boolean; path: [number, number][]; starting: number; day: boolean; invalid: boolean;
   restarts: Restart[]; days: () => DayBar[]; readings: () => Map<number, Reading>;
 };
 
@@ -50,12 +47,10 @@ const scaled = (v: number | null, k: number) => (v === null ? null : v * k);
 
 function paper({ chain, piece, selected, run }: Stretch): Segment {
   const ns = piece.readings?.equity ?? [], starting = amount(piece.readings?.starting_balance_usdt) ?? START;
-  const started = piece.readings?.started_ns ?? piece.seal?.started_ns ?? null, restarts = restartsOf(piece.lines);
-  const idle = restarts.filter((r) => r.gap === "idle").map((r) => [r.from / 1000, r.to / 1000] as const);
+  const restarts = restartsOf(piece.lines);
   return {
     label: stretchName(chain), run, selected, path: ns.map(([t, v]) => [Math.floor(t / 1e9), v]), starting,
-    t0: Math.floor((started ?? ns[0]?.[0] ?? 0) / 1e9), lead: 0, invalid: chain.at(-1)!.status === "invalid", restarts,
-    idle: (t) => idle.reduce((n, [a, b]) => n + Math.max(0, Math.min(t, b) - a), 0),
+    day: false, invalid: chain.at(-1)!.status === "invalid", restarts,
     days: () => daysOf(ns, starting, []).map((d) => ({ from: dayStart(d.day), ret: d.ret })),
     readings: () => equityReadings(ns, piece.lines, fillsOf(piece.lines), piece.closes, starting),
   };
@@ -65,22 +60,21 @@ function tested(b: Backtest, selected: boolean, closes: DailyCloses | null): Seg
   const hold = closes && dailyHold(b.days.map((d) => d.time), closes, b.starting!);
   return {
     label: `${selected ? "" : "Backtest · "}trial ${b.trial}`, run: null, selected, path: b.days.map((d) => [d.time, d.equity]), starting: b.starting!,
-    t0: b.window[0] / 1000, lead: DAY_S, invalid: false, restarts: [], idle: () => 0, days: () => b.days.map((d) => ({ from: d.time, ret: d.ret })),
+    day: true, invalid: false, restarts: [], days: () => b.days.map((d) => ({ from: d.time, ret: d.ret })),
     readings: () => new Map(b.days.map((d) => [d.time, { balance: null, before: null, margin: null, exposure: d.exposure, hold: hold?.get(d.time) ?? null, positions: d.held,
                                                      basket: d.basket === null ? null : b.starting! * d.basket }])),
   };
 }
 
 /** One stretch's points (`k`) from its own equity `path` (time s, value) times `scale`, each with its peak from
- *  `starting` on and the pace `pace` gives at its time (none when null), a day's when `day`; a later point at
- *  a time already held stands in its place. */
-export function stretchPoints(path: readonly (readonly [number, number])[], scale: number, starting: number, k: number, pace: ((time: number) => number) | null, day = false): EquityPoint[] {
+ *  `starting` on, a day's when `day`; a later point at a time already held stands in its place. */
+export function stretchPoints(path: readonly (readonly [number, number])[], scale: number, starting: number, k: number, day = false): EquityPoint[] {
   const own: EquityPoint[] = [];
   let peak = starting * scale;
   for (const [time, v] of path) {
     const value = v * scale;
     peak = Math.max(peak, value);
-    const p: EquityPoint = { time, value, peak, low: value, pace: pace === null ? null : pace(time), stretch: k, ...(day ? { day: true } : {}) };
+    const p: EquityPoint = { time, value, peak, low: value, stretch: k, ...(day ? { day: true } : {}) };
     if (own.at(-1)?.time === time) own[own.length - 1] = p; else own.push(p);
   }
   return own;
@@ -93,19 +87,18 @@ export function entryLows(points: EquityPoint[]): void {
 }
 
 /** The backtest (`backtest`, with a starting balance, shown when `testing`, its contracts' daily closes
- *  `closes` for its buy and hold) and the paper stretches as one line, a pace for `annual` a year (none
- *  when null); `readings` whether to read beside equity at all.
+ *  `closes` for its buy and hold) and the paper stretches as one line; `readings` whether to read beside
+ *  equity at all.
  *  A stretch that would start before the last one ends is left out. */
-export function continuous(stretches: readonly Stretch[], annual: number | null, readings: boolean, backtest: Backtest | null = null, testing = false, closes: DailyCloses | null = null): Line {
+export function continuous(stretches: readonly Stretch[], readings: boolean, backtest: Backtest | null = null, testing = false, closes: DailyCloses | null = null): Line {
   const line: Line = { minutes: [], placed: [], restarts: [], readings: new Map(), days: [], drops: null, sealed: 0 }, { minutes, placed } = line;
   const segments = [...(backtest?.starting != null && backtest.days.length ? [tested(backtest, testing, closes)] : []), ...stretches.map(paper)];
-  let carried: number | null = null, elapsed = 0, base: number | null = null, anew = false;
+  let carried: number | null = null, anew = false;
   for (const g of segments) {
     const { path, starting } = g;
     if (!path.length || path[0]![0] <= (minutes.at(-1)?.time ?? -Infinity)) continue;
     const scale: number = carried === null ? 1 : carried / starting, k = placed.length;
-    const origin = (base ??= starting), before = elapsed;
-    const own = stretchPoints(path, scale, starting, k, annual === null ? null : (time) => origin * (1 + annual) ** ((before + time + g.lead - g.t0 - g.idle(time)) / YEAR_S), g.lead > 0);
+    const own = stretchPoints(path, scale, starting, k, g.day);
     if (anew) own[0] = { ...own[0]!, cut: true };
     entryLows(own);
     const points = withDowns(own, g.restarts), first = minutes.length;
@@ -114,7 +107,6 @@ export function continuous(stretches: readonly Stretch[], annual: number | null,
     placed.push({ label: g.label, run: g.run, tested: g.run === null, selected: g.selected, from: points[0]!.time, to: points.at(-1)!.time, first, last: minutes.length - 1, scale, starting });
     anew = g.invalid;  // the next stretch does not carry on from this one: the line breaks
     if (!anew) carried = path.at(-1)![1] * scale;
-    elapsed += points.at(-1)!.time + g.lead - g.t0 - g.idle(Infinity);
     if (g.selected) line.days = g.days();
     if (!readings) continue;
     for (const [t, r] of g.readings()) {

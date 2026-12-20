@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { cause, CAUSES_SAID, colourWords, noEdge, ordered, type Cause, type Metric, type Order } from "../../model/history";
-import { closest, commonPrefix, groups, openingLine, pageSlots, slotted, type Slots } from "../../model/historyLine";
+import { commonPrefix, leading, groups, openingLine, pageSlots, slotted, type Slots } from "../../model/historyLine";
 import { verdictCounts } from "../../model/historyReading";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
@@ -20,34 +20,34 @@ import { TextButton } from "../../ui/TextButton";
 
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
                  { value: "sharpe_365", label: "Sharpe" }] as const;
-const ORDERS = [{ value: "closest", label: "Closest to targets" }, { value: "development", label: "Development Sharpe" }, { value: "median", label: "Median whole-year return" },
-                { value: "meeting", label: "Years meeting targets" }, { value: "holdout_return", label: "Holdout annual return" },
+const ORDERS = [{ value: "verdict", label: "Verdict, holdout DSR" }, { value: "development", label: "Development Sharpe" }, { value: "median", label: "Median whole-year return" },
+                { value: "holdout_return", label: "Holdout annual return" },
                 { value: "holdout_sharpe", label: "Holdout Sharpe" }, { value: "holdout_drawdown", label: "Holdout max drawdown" }] as const;
 type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
 
-/** Every line as an accordion in one box, "Does any participant meet the targets?": the column heads, then a head row
+/** Every line as an accordion in one box, "Does any participant pass the closing rule?": the column heads, then a head row
  *  per line, the first line open; a click on a head row opens or closes its line, and the box's bar opens or closes all. */
 function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
   lines: readonly HistoryLine[]; slots: Slots; metric: Metric; order: Order; off: (r: HistoryRow) => boolean; shortDays: number; picked: Picked;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null), summaries = useResearchLines().lines;
-  const first = openingLine(lines, (l) => closest(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
+  const first = openingLine(lines, (l) => leading(l, l.rows.filter((r) => !off(r)))), open = opened ?? new Set(first ? [first.line] : []);
   const narrow = useNarrow(), paneWidth = usePaneWidth(), toggle = (name: string) => { const next = new Set(open); if (!next.delete(name)) next.add(name); setOpened(next); };
   return (
     <section className="w-max min-w-full rounded-card border border-card-border bg-island">
       <div className="sticky left-0 flex h-12 w-[calc(100cqw-18px)] items-center gap-3 px-4">
-        <h3 className="text-ui font-semibold whitespace-nowrap">Does any participant meet the targets?</h3>
+        <h3 className="text-ui font-semibold whitespace-nowrap">Does any participant pass the closing rule?</h3>
         <span className="min-w-0 flex-1 truncate text-fg-faint">{plural(lines.length, "line")} · each segment replayed from flat</span>
         <TextButton onClick={() => setOpened(new Set(lines.map((l) => l.line)))}>Expand all</TextButton>
         <TextButton onClick={() => setOpened(new Set())}>Collapse all</TextButton>
       </div>
       {/* the list as wide as a line's table fills, never narrower than its columns' content */}
       <div className="grid min-w-min" style={{ gridTemplateColumns: listColumns(narrow), width: paneWidth + 32 }}>
-      <HeadColumns lines={lines} />
+      <HeadColumns />
       {lines.map((line) => {
-        const rows = ordered(line.rows, order, line.targets), shown = rows.filter((r) => !off(r));
-        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} near={closest(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
+        const rows = ordered(line.rows, order), shown = rows.filter((r) => !off(r));
+        return <LineRow key={line.line} line={line} cols={slotted(line, slots)} near={leading(line, shown)} prefix={commonPrefix(line.rows.map((r) => r.candidate))}
                         groups={groups(shown)} metric={metric} shortDays={shortDays} picked={picked} hidden={verdictCounts({ ...line, rows: line.rows.filter(off) })}
                         summary={summaries.find((s) => s.name === line.line)?.summary} open={open.has(line.line)} toggle={() => toggle(line.line)} />;
       })}
@@ -57,12 +57,12 @@ function Lines({ lines, slots, metric, order, off, shortDays, picked }: {
 }
 
 /** The line-close history page (docs/plans/line-close-history-test-20261110.zh.md 4): first whether any participant
- *  of each closed or closing line meets the targets, then one section per line, its participants grouped by verdict
+ *  of each closed or closing line passes the closing rule, then one section per line, its participants grouped by verdict
  *  against the line's own segment columns, each a separate replay from flat; the verdicts and the participant-deflated
  *  Sharpe as `research history` gives them. A falsification test, not out-of-sample validation. */
 export function HistoryPage() {
   const { history, reading, error, next } = useHistory();
-  const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("closest"), [all, setAll] = useState(false);
+  const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("verdict"), [all, setAll] = useState(false);
   const [only, setOnly] = useState<Causes>("all");
   // A Cause shows its rows whatever their edge, so the no-edge filter applies only to All.
   const off = (r: HistoryRow) => (!all && only === "all" && noEdge(r)) || (only !== "all" && cause(r) !== only);
@@ -83,9 +83,9 @@ export function HistoryPage() {
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Tiles show" label="Tiles show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
-          <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
-            + "Readings: a tick and hold in green, a cross and miss in amber, the gap in points in the tip. By segment: the closest participant's return in each segment, a point per segment, dashed the return target. Replays: valid, invalid (red), not run yet, the counts in the tip. "
-            + "Rows run by verdict, meets, misses, then undecided; the closest is the first by verdict, then by its gap to the targets. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
+          <InfoTip label="How to read it" text={`Each tile: annual return over max drawdown (DD) · colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that passes its gate${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: judged on nothing)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+            + "Gates: every whole veto year's annual return at least 0, the holdout's deflated Sharpe with prior trials at least 0.50; a tick and pass in green, a cross and fail in amber, a deflated Sharpe that cannot be computed undecided. Returns, drawdowns and worst days are readings only. By segment: the leading participant's return in each segment, a point per segment. Replays: valid, invalid (red), not run yet, the counts in the tip. "
+            + "Rows run by verdict, passes, fails, then undecided; the leading one is the first by verdict, then by its holdout deflated Sharpe. A line opened before the rule is a re-read that decides nothing. The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>
       <div ref={pane} className="@container relative min-h-0 flex-1 overflow-auto">

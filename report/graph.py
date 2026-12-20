@@ -15,7 +15,6 @@ import multiprocessing
 from ledger import db, lines, sealed_runs
 from ledger.judgments import DECISION_OPENINGS
 from ledger.trials import RUN_PURPOSES
-from ledger import targets as line_targets
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import availability, precheck, register
@@ -282,8 +281,7 @@ def _comparisons(profile, jobs: list[tuple[int, int]], at: str, checker: Mapping
 
 def research_graph(profile, line: str | None = None, at: str | None = None, *, since: str | None = None,
                    workers: int = 1, comparisons: bool = True, counts: bool = True) -> dict:
-    """The research-graph@4 document of a line at a ledger version, with the user's targets in force for
-    the line at that version (ledger.targets); `since` marks where the scope under study starts. When the
+    """The research-graph@4 document of a line at a ledger version; `since` marks where the scope under study starts. When the
     ledger or market service cannot be read as this code expects it refuses rather than drawing a graph
     whose missing comparisons and measures would look like research facts. With `workers` above one the
     comparisons run in that many processes (the seams in force must pickle); the document is the same.
@@ -303,7 +301,7 @@ def research_graph(profile, line: str | None = None, at: str | None = None, *, s
 
 # Tables by how a row added between two commits can reach one line's graph (unchanged_since). A table not named here
 # means the graph changed: a new table, or one a change of this module started reading, can only cost a draw.
-_UNREAD = frozenset({"ledger_head"})
+_UNREAD = frozenset({"ledger_head", "line_target"})  # the targets: no graph reads them
 # A registration's grid points and comparison design are read only through a trial that names it, and the trial is
 # added after them: added rows of these reach nothing by themselves. A registration itself is also read by its line's
 # gates (register.require_line_records reads retry_of), so _changed looks at it.
@@ -334,7 +332,7 @@ def _changed(conn, line: str, since: str, commit: str) -> str | None:
     - a source review of one of those sources, or a failed review whose source has the code of one of them
       (precheck.code_digests);
     - a registration of this line naming another in retry_of (it can lift the line's INTERPRETATION_REQUIRED gate);
-    - a judgment of this line, a line declaration or closing, the targets, the schema, or any file added to an
+    - a judgment of this line, a line declaration or closing, the schema, or any file added to an
       existing bundle.
     A review of another source, another line's judgment or any other registration is read by nothing here."""
     pair = (since, commit)
@@ -427,7 +425,6 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         commit = db.head_commit(conn)
         line = line_name or lines.open_line(conn)["name"]
         record = lines.read_line(conn, line)
-        in_force = line_targets.targets_for(conn, record["line_id"])
         members, on_line = _Lineage(_candidate_rows(conn), research_trials(conn)).members(record["line_id"],
                                                                                           record["start"])
         source_of = {f"{r['strategy_id']}@{r['revision']}": r["source_sha256"] for r in members}
@@ -584,12 +581,11 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
     events.append({"at": _iso(record["created_at"]), "kind": "line_change", "ref": line,
                    "text": f"line selected; start {record['start']}", "recommends": None})
     events.sort(key=lambda e: e["at"] or "")
-    targets = None if in_force is None else {key: in_force[key] for key in ("max_drawdown", "annual_return")}
     return {
         "format": FORMAT, "source": "ledger",
         "scope": {"ledger_commit": commit, "start": _iso(since_at["date"]) if since_at else None, "end": None},
         "line": {"name": line, "start": record["start"], "window": [record["dev_start"], record["dev_end"]],
-                 "market_day": record["market_day"], "targets": targets, "trial_counts": trial_counts,
+                 "market_day": record["market_day"], "trial_counts": trial_counts,
                  "gates": gates},
         "candidates": candidates, "events": events,
         "gaps": [
@@ -604,5 +600,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "Research and history runs carry their eligibility and measures; other trials carry neither.",
             "Interpretation is the latest current interpretation judgment naming the version's registration or trials.",
             "Times are the ledger's UTC times without a zone.",
-        ] + ([] if targets else ["No targets are set for this line or as the ledger default at this version."]),
+            "No run carries the closing rule's development gate: its deflated Sharpe moves with every overlapping "
+            "trial of the ledger, so `research multiple-testing` reads it apart.",
+        ],
     }

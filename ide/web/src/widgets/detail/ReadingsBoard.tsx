@@ -1,26 +1,23 @@
 import { Fragment, type ReactNode } from "react";
 import { ANNUAL_DAYS } from "../../model/account";
-import { meets } from "../../model/semantics";
 import { duration } from "../../lib/format";
 import { signed } from "../../lib/paperApi";
 import { pnlClass } from "../../theme/roles";
 import { Missing, Skeleton } from "../../ui/Missing";
 import { Tip } from "../../ui/Tip";
 
-const STEPS = 5;  // the drawdown track is graduated in fifths of the limit
-
 type N = number | null | undefined;
 /** One stage's readings. `account` and `stats` are absent where the page has none (the graph page),
  *  their values null until read; `reading` and `stale` mark figures still being read so each shows a
  *  pulsing placeholder instead of a missing hyphen. `dd` is the drawdown at the end (`ended`) or when
- *  last seen, or the run's stop. */
+ *  last seen, or the run's stop. Every figure is a reading: nothing here judges one against a threshold. */
 export type Facts = {
-  basis: string; limit: number | null; minimum: number | null;
+  basis: string;
   mdd: N; annual: N; short?: number;
   /** Absent where the page cannot compute them (a phone's paper run): the Ratios group then stays out.
    *  `plans`: the win rate is a sealed run's plan win rate, not the share of closed trades that won. */
   sharpe?: N; winRate?: N; plans?: boolean; reading?: boolean;
-  account?: { ret: N; needed: N; ahead: N; usdt: N; dd: N | "stop"; ended: boolean; stale: boolean };
+  account?: { ret: N; dd: N | "stop"; ended: boolean; stale: boolean };
   stats?: { pf: N; avgWin: N; avgLoss: N; perTrade: N; hold: N; inMarket: N; streak: N; stale: boolean };
 };
 
@@ -31,10 +28,11 @@ const sign = (n: number, plus = true) => (n > 0 && plus ? "+" : n < 0 ? "−" : 
 const factor = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "No losses");
 const shown = (n: N, text: (n: number) => ReactNode, busy = false) => (n == null ? (busy ? <Skeleton /> : <Missing />) : text(n));
 const amount = (n: N, busy = false) => shown(n, (v) => <span className={pnlClass(v, 2)}>{signed(v)}</span>, busy);
-const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <span className={ok ? "text-meets-fg" : "text-misses-fg"}>{ok ? yes : no}</span>;
 
-/** The deepest drawdown so far (quiet) and the drawdown now (in the text colour) along a track to the
- *  limit, graduated in fifths, its end marked in the missed-target colour. */
+const STEPS = 5;  // the drawdown track is graduated in fifths of its end
+
+/** The deepest drawdown so far (quiet) and the drawdown now (in the text colour) along a track to its end (a Live
+ *  run's drawdown brake), graduated in fifths, its end marked in the amber. */
 export function Track({ used, now }: { used: number; now: number }) {
   return (
     <div className="relative h-1.5">
@@ -53,32 +51,24 @@ export function Track({ used, now }: { used: number; now: number }) {
     </div>
   );
 }
-const track = (f: Facts) => f.limit === null || f.mdd == null ? null
-  : <Track used={f.mdd / f.limit} now={(typeof f.account?.dd === "number" ? f.account.dd : f.mdd) / f.limit} />;
 const Drawdown = ({ f }: { f: Facts }) => <Tip content={f.basis}><span>Max drawdown</span></Tip>;
 
-type Row = { name: ReactNode; n?: ReactNode; u?: string; sub?: boolean; tone?: string; track?: ReactNode };
+type Row = { name: ReactNode; n?: ReactNode; u?: string; sub?: boolean };
 type Group = { title: string; aside?: string; rows: Row[] };
 const num = (n: N, text: (n: number) => string, u?: string, busy = false): Pick<Row, "n" | "u"> =>
   n == null ? { n: busy ? <Skeleton /> : <Missing /> } : { n: text(n), u };
 
 /** Narrow: one ledger. Each reading a line, its name at the left, its number on one right edge and its
- *  unit in a faint column after it; what a target asks and the verdict stand indented under it. */
+ *  unit in a faint column after it; what qualifies it stands indented under it. */
 function Ledger({ f }: { f: Facts }) {
-  const { account: a, stats: t } = f, dd = meets(f.mdd, f.limit, false), yearly = meets(f.annual, f.minimum, true);
+  const { account: a, stats: t } = f;
   const hold = t?.hold == null ? null : duration(t.hold);
   const groups: Group[] = [
-    { title: "Targets", rows: [
-      { name: <Drawdown f={f} />, ...num(f.mdd, digits, "%", f.reading), track: track(f) },
-      ...f.limit === null ? [] : [{ name: dd === null ? "The limit" : <><Said ok={dd} yes="Within" no="Over" /> the limit</>, ...num(f.limit, digits, "%"), sub: true }],
+    { title: "Readings", rows: [
+      { name: <Drawdown f={f} />, ...num(f.mdd, digits, "%", f.reading) },
       ...a ? [a.dd === "stop" ? { name: "At the stop", sub: true } : { name: a.ended ? "Below peak at end" : "Below peak, last seen", ...num(a.dd, digits, "%", a.stale), sub: true },
-        { name: "Return", ...num(a.ret, (n) => `${sign(n)}${digits(n)}`, "%", a.stale) },
-        // what the minimum annual return asks for by now, and the pace against it, where there is a minimum
-        ...f.minimum === null ? [] : [{ name: a.ended ? "Needed" : "Needed by now", ...num(a.needed, (n) => `${sign(n)}${digits(n)}`, "%", a.stale), sub: true },
-          { name: a.ahead == null ? "Pace" : <><Said ok={a.ahead >= 0} yes="On pace" no="Behind pace" /> · {signed(a.usdt ?? null, 0)} USDT</>,
-            ...num(a.ahead, (n) => signed(n * 100), "pt", a.stale), sub: true }]] : [],
+        { name: "Return", ...num(a.ret, (n) => `${sign(n)}${digits(n)}`, "%", a.stale) }] : [],
       { name: "Annual return", ...num(f.annual, (n) => `${sign(n)}${digits(n)}`, "%", f.reading) },
-      ...f.minimum === null ? [] : [{ name: yearly === null ? "The minimum" : <><Said ok={yearly} yes="Meets" no="Misses" /> the minimum</>, ...num(f.minimum, digits, "%"), sub: true }],
       ...f.short == null ? [] : [{ name: `Too short: ${Math.floor(f.short)} of ${ANNUAL_DAYS} days`, sub: true }],
     ] },
     ...f.sharpe === undefined && f.winRate === undefined && !t ? [] : [{ title: "Ratios", rows: [
@@ -107,7 +97,6 @@ function Ledger({ f }: { f: Facts }) {
                 <span className={`text-right whitespace-nowrap tabular-nums ${r.sub ? "text-fg-muted" : ""}`}>{r.n}</span>
                 <span className="min-w-[2ch] pl-px text-fg-faint">{r.u}</span>
               </div>
-              {r.track && <div className="col-span-full grid grid-cols-subgrid pt-0.5 pb-1.5"><div className="col-span-2">{r.track}</div></div>}
             </Fragment>
           ))}
         </Fragment>
@@ -118,24 +107,22 @@ function Ledger({ f }: { f: Facts }) {
 
 type Cell = { name: string; value: ReactNode };
 
-/** Wide: the drawdown and the return each a line, the value with what the target asks at the right edge
- *  and the verdict under it; every other reading in two columns of cells divided by rules, name at the
+/** Wide: the drawdown and the return each a line, the value at the right edge and what qualifies it under
+ *  it; every other reading in two columns of cells divided by rules, name at the
  *  left and value at the cell's right edge, under small group headings. The grid is pulled out by a
  *  cell's padding and its rule and clipped, so the left cells start at the card's edge and the right
  *  cells end at it. */
 function Strip({ f }: { f: Facts }) {
-  const { account: a, stats: t } = f, dd = meets(f.mdd, f.limit, false);
+  const { account: a, stats: t } = f;
   const ddNote = a?.dd === "stop" ? "at the stop" : typeof a?.dd === "number" ? (a.ended ? `${pct(a.dd)} below the peak at the end` : `last seen ${pct(a.dd)} below the peak`) : null;
   const lines = [
-    { name: "Max drawdown", value: shown(f.mdd, pct, f.reading), context: f.limit === null ? null : `of ${pct(f.limit, 0)} limit`, track: track(f),
-      note: [dd === null ? null : <Said ok={dd} yes="Within limit" no="Over limit" />, ddNote] },
-    ...a ? [{ name: "Return", value: shown(a.ret, (n) => `${sign(n)}${pct(n)}`, a.stale), context: a.needed == null ? null : `of ${sign(a.needed)}${pct(a.needed)} needed`, track: null,
-      note: a.ahead == null ? [] : [<Said ok={a.ahead >= 0} yes="On pace" no="Behind pace" />, `${signed(a.ahead * 100)} pt`, `${signed(a.usdt ?? null, 0)} USDT`] }] : [],
+    { name: "Max drawdown", value: shown(f.mdd, pct, f.reading), note: [ddNote] },
+    ...a ? [{ name: "Return", value: shown(a.ret, (n) => `${sign(n)}${pct(n)}`, a.stale), note: [] }] : [],
   ];
   const annual = f.short != null ? <span className="text-small text-fg-faint">Too short · {Math.floor(f.short)} of {ANNUAL_DAYS} d</span>
-    : shown(f.annual, (n) => { const ok = meets(n, f.minimum, true); return <span className={ok === null ? pnlClass(n * 100, 2) : ok ? "text-meets-fg" : "text-misses-fg"}>{sign(n)}{pct(n)}</span>; }, f.reading);
+    : shown(f.annual, (n) => <span className={pnlClass(n * 100, 2)}>{sign(n)}{pct(n)}</span>, f.reading);
   const groups: { title: string; aside?: string; cells: Cell[] }[] = [
-    { title: "Returns", aside: f.minimum === null ? undefined : `minimum ${pct(f.minimum, 0)} a year`, cells: [
+    { title: "Returns", cells: [
       { name: "Annual return", value: annual }, { name: "Sharpe", value: shown(f.sharpe ?? null, (n) => `${sign(n, false)}${Math.abs(n).toFixed(2)}`, f.reading) },
       ...t ? [{ name: "Profit factor", value: shown(t.pf, factor, t.stale) }] : [], { name: f.plans ? "Plan win rate" : "Win rate", value: shown(f.winRate ?? null, pct, f.reading) }] },
     ...t ? [
@@ -151,9 +138,8 @@ function Strip({ f }: { f: Facts }) {
           <div key={l.name} className={`flex flex-col gap-1 py-1.5 ${i > 0 ? "border-t border-line" : ""}`}>
             <div className="flex items-baseline justify-between gap-3 whitespace-nowrap">
               <span className="text-fg-muted">{l.name === "Max drawdown" ? <Drawdown f={f} /> : l.name}</span>
-              <span className="tabular-nums">{l.value}{l.context && <span className="text-fg-faint"> {l.context}</span>}</span>
+              <span className="tabular-nums">{l.value}</span>
             </div>
-            {l.track}
             {l.note.some(Boolean) && <p className="text-small text-fg-faint">{l.note.filter(Boolean).map((x, j) => <span key={j}>{j > 0 && " · "}{x}</span>)}</p>}
           </div>
         ))}

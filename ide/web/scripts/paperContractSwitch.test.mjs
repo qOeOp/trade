@@ -91,7 +91,7 @@ async function chart(data) {
     "widgets/charts/equityStretches": { continuous: () => null, stretchName: () => "" }, "widgets/charts/ChartSwitches": { ChartSwitches: empty }, "widgets/paper/Observation": { Observation: empty },
   } });
   return renderToStaticMarkup(createElement(ChartCard, { version: "pool@20", run: run2, view: data.view, s: data.s, a: data.a, fills: data.fills,
-    stretches: data.stretches, targets: { limit: null, annual: null }, trial: null, backtest: null, testing: false, paper: null }));
+    stretches: data.stretches, trial: null, backtest: null, testing: false, paper: null }));
 }
 
 // What the page shows right after picking CYBERUSDT, its own stream not answered yet.

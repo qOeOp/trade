@@ -7,7 +7,7 @@ import { Spinner } from "../../ui/primitives";
 import { MISSING } from "../../lib/format";
 
 /** A row's mark before its label, so the answer reads first: a green check or red cross for a start condition, the
- *  amber of a missed target for a row shown only, a dashed ring while unanswered, a turning ring while the service
+ *  amber for a row that does not block starting, a dashed ring while unanswered, a turning ring while the service
  *  is reading it, nothing for a value with no condition. */
 function RowMark({ mark, required, busy }: { mark: Mark; required: boolean; busy: boolean }) {
   if (mark === "shown") return <span aria-hidden="true" className="size-4" />;

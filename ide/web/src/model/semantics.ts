@@ -1,6 +1,6 @@
 // What the view model's states mean on the page: labels, hints and which colour role each takes.
 // Colour roles are named, never valued, here (theme/roles.ts maps them).
-import type { Prediction, Role, Targets } from "./types";
+import type { Prediction, Role } from "./types";
 
 // `short` is the label inside a version's reading badge when it has no readings to show.
 export const ROLE: Record<Role, { label: string; short: string; hint: string }> = {
@@ -21,17 +21,11 @@ export const PREDICTION: Record<Prediction, { label: string; tone: "meets" | "mi
 
 export type Reading = { annual_return: number | null; max_drawdown: number | null };
 
-/** Whether a reading meets its target: null when either is unknown. */
-export function meets(value: number | null | undefined, target: number | null | undefined, higher: boolean): boolean | null {
-  if (value == null || target == null) return null;
-  return higher ? value >= target : value <= target;
-}
-
-export function verdict(reading: Reading, targets: Targets | null) {
-  return { ret: meets(reading.annual_return, targets?.annual_return, true), dd: meets(reading.max_drawdown, targets?.max_drawdown, false) };
-}
-
-/** A reading's text colour: marked only when it misses its target. */
-export const tone = (ok: boolean | null): "misses" | "fg" => (ok === false ? "misses" : "fg");
+/** The closing rule's development gate of a version's research run (`research multiple-testing`'s development_passes:
+ *  its deflated Sharpe at the line's effective trials at least 0.5): true passes, false fails, null undecided (that
+ *  deflated Sharpe cannot be computed), undefined not read. Annual return and drawdown are readings only. */
+export type Gate = boolean | null | undefined;
+export const gateWords = (gate: Gate): string | null => gate === true ? "Passes the development gate (deflated Sharpe ≥ 0.5)"
+  : gate === false ? "Fails the development gate (deflated Sharpe < 0.5)" : gate === null ? "Development gate undecided: no deflated Sharpe" : null;
 
 export const PURPOSE: Record<string, string> = { research: "Research", precheck: "Precheck", explore: "Explore", history: "History" };
