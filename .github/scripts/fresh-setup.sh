@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# A first install the way a distribution machine gets one: the entry image of this build run as the setup container
+# (deploy/setup.py, docs/plans/product-distribution-20261208.zh.md §4.2), from an empty data directory to healthy
+# services, then the same release again, which changes nothing. Run by the fresh-install job of
+# .github/workflows/ide-image.yml with this build's images.
+#
+#   fresh-setup.sh ENTRY_IMAGE IDE_IMAGE SERVICE_IMAGE RUNTIME_IMAGE   (each name@sha256:digest)
+#
+# The release the image will carry once released (deploy/setup.py RELEASE) is mounted over its place instead, since
+# this build's images are not a release. The ledger is the runner's own, new and kept on this computer (no DoltHub);
+# market-import is not started, as on a first install. It removes what it made when it ends.
+set -euo pipefail
+
+entry="$1" ide="$2" service="$3" runtime="$4"
+D="${RUNNER_TEMP:?}/trade-setup-data"
+project=trade-ide
+existing=$(docker ps -aq --filter "label=com.docker.compose.project=$project")  # set -e: a failing docker ps stops here
+if [ -e "$D" ] || [ -n "$existing" ]; then
+  echo "fresh-setup: $D or compose project $project exists; this needs an empty host state" >&2
+  exit 2
+fi
+mkdir -p "$D"
+release="$RUNNER_TEMP/release.json"
+revision="$(git rev-parse HEAD)"
+version="$(uv run --frozen python -c 'from shared.version import product_version; print(product_version())')"
+uv run --frozen python - "$release" "$version" "$revision" "$ide" "$service" "$runtime" <<'EOF'
+import json, sys
+from deploy.generation import line
+path, version, revision, ide, service, runtime = sys.argv[1:]
+json.dump({"version": version, "revision": revision, "line": line(version), "TRADE_IDE_IMAGE": ide,
+           "TRADE_SERVICE_IMAGE": service, "TRADE_RUNTIME_IMAGE": runtime}, open(path, "w"))
+EOF
+
+finish() {
+  code=$?
+  definition="$D/deploy/$revision/compose.yaml"
+  compose=(docker compose -p "$project" --env-file "$D/deploy/.env" -f "$definition" --profile mcp)
+  if [ "$code" != 0 ]; then
+    cat "$D"/deploy/setup/*.json 2>/dev/null || true
+    docker logs trade-setup 2>&1 | tail -100 || true
+    [ -f "$definition" ] && { "${compose[@]}" ps -a || true; "${compose[@]}" logs --no-color --tail 200 || true; }
+  fi
+  docker rm --force trade-setup >/dev/null 2>&1 || true
+  [ -f "$definition" ] && "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$D"  # the services wrote as the runner's user, the data directory's owner
+  exit "$code"
+}
+trap finish EXIT
+
+# What an entry container does (deploy/setup.py, §4.2): the setup container in the background under its fixed name,
+# as the data directory's owner, with the Docker socket's group, the data directory at its own path.
+setup() {
+  local task="$1" action="${2:-prepare}"
+  docker run -d --name trade-setup --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$D:$D" -v "$release:/opt/trade-entry/deploy/release.json:ro" \
+    --entrypoint python "$entry" -m deploy.setup "$action" --data "$D" --task "$task" >/dev/null
+  test "$(docker wait trade-setup)" = 0 || { echo "fresh-setup: the setup container failed ($task)" >&2; exit 1; }
+  docker rm trade-setup >/dev/null
+  python3 -c 'import json, sys; state = json.load(open(sys.argv[1])); print(json.dumps(state)); \
+    assert state["state"] == "done" and state["message"] == sys.argv[2], state' \
+    "$D/deploy/setup/$task.json" "$3"
+}
+
+echo "::group::check, which changes nothing"
+setup check-1 check first
+test ! -e "$D/deploy/.env"
+test ! -e "$D/deploy/current"
+echo "::endgroup::"
+
+echo "::group::a first install from an empty data directory"
+setup install-1 prepare first
+test "$(readlink "$D/deploy/current")" = "$revision"
+grep -qx 'TRADE_RESEARCH_ORIGIN=local' "$D/deploy/.env"
+for service in ide ledger paper docker-api mcp; do
+  state="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+    "$project-$service-1")"
+  echo "$service: $state"
+  case "$state" in "running healthy" | "running ") ;; *) exit 1 ;; esac
+  # The one-manager check (deploy/setup.py manager) reads this label: compose must set it to the setup's env file.
+  test "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.environment_file"}}' \
+    "$project-$service-1")" = "$D/deploy/.env"
+done
+imports="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+  --filter label=com.docker.compose.service=market-import)"  # a failing docker ps ends the script here
+test -z "$imports"
+curl --fail --silent --show-error --max-time 30 -o /dev/null "http://127.0.0.1:${TRADE_IDE_PORT:-8765}/"
+# The ledger kept here: no remote.
+docker exec "$project-ledger-1" python -c 'import json; from ledger import db, publish; \
+  where = publish.where(db.load_profile("research")); print(json.dumps(where)); assert where["remote"] is None'
+echo "::endgroup::"
+
+echo "::group::the same release again: nothing to move"
+ids() { for service in ide ledger paper docker-api mcp; do docker inspect --format '{{.Id}}' "$project-$service-1"; done; }
+before="$(ids)"
+setup install-2 prepare same
+test "$(ids)" = "$before"
+echo "::endgroup::"
