@@ -12,7 +12,7 @@
 // Charts' axis label: the font's size and 2.5/12 of it above and below, its middle snapped as the
 // chart snaps it). While the run is live the last price's tag has a second one just under it, in the same
 // colours, as TradingView's countdown: the time left in the candle forming now.
-import type { Rect } from "./tradeMarks";
+import type { Rect } from "./arrowMark";
 import type { IPrimitivePaneView, ISeriesPrimitiveAxisView } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 

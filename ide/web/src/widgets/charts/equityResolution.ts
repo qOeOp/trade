@@ -8,7 +8,7 @@
 // chart picks its period the same way, its candles a few pixels wide instead.
 import type { Restart } from "../../model/paper";
 import { downsOf, downSlots } from "./downLook";
-import type { EquityPoint } from "./equityLayers";
+import type { EquityPoint } from "./equityPlace";
 
 export const STEPS = [60, 300, 900, 1_800, 3_600, 7_200, 14_400, 43_200, 86_400] as const;  // s: 1m 5m 15m 30m 1h 2h 4h 12h 1d
 const PX = 1.5;      // px: points no closer than this, dense enough that the line keeps its grain

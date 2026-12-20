@@ -9,7 +9,7 @@
 import type { AutoscaleInfo, IPrimitivePaneView, Logical, LogicalRange } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 import type { Reading } from "../../model/equityReadings";
-import type { EquityPoint } from "./equityLayers";
+import type { EquityPoint } from "./equityPlace";
 import { perColumn } from "./equityPlace";
 import { inPlot, toEdges, type Plot } from "./equityZones";
 

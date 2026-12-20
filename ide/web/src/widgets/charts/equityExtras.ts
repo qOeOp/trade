@@ -10,7 +10,7 @@
 import { BaselineSeries, LineType, type AutoscaleInfo, type IChartApi, type ISeriesApi, type LogicalRange, type UTCTimestamp } from "lightweight-charts";
 import type { Reading } from "../../model/equityReadings";
 import { EquityFills, type FillsLook, type HoldLook } from "./equityFills";
-import type { EquityPoint } from "./equityLayers";
+import type { EquityPoint } from "./equityPlace";
 import type { Plot } from "./equityZones";
 
 type ExtrasLook = { fills: FillsLook; hold: HoldLook; basket: string; exposure: string; exposureFill: string };

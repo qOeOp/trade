@@ -6,10 +6,10 @@
 import type { IPrimitivePaneView, PrimitiveHoveredItem } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 import { arrowAt, drawArrow } from "./arrowMark";
-import type { EquityPoint } from "./equityLayers";
+import type { EquityPoint } from "./equityPlace";
 import { lineReach, valueAt, xAt } from "./equityPlace";
 import type { Plot } from "./equityZones";
-import type { Rect } from "./tradeMarks";
+import type { Rect } from "./arrowMark";
 
 export type Close = { id: string; time: number; pnl: number };
 type ClosesLook = { up: string; down: string; halo: string };

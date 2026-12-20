@@ -19,10 +19,11 @@ import { dailyHold, equityReadings, type DailyCloses, type Reading } from "../..
 import { days as daysOf, fills as fillsOf, restartsOf, type Restart } from "../../model/paper";
 import type { Stretch } from "../../model/stretches";
 import type { DayBar } from "./equityBands";
-import type { EquityPoint } from "./equityLayers";
-import type { Episode } from "./equityNotes";
+import type { EquityPoint } from "./equityPlace";
 import { stepFor, withDowns } from "./equityResolution";
 import { FIRST_SHARE } from "./viewAnchor";
+
+export type Episode = { from: number; to: number; peak: number; trough: number; depth: number };
 
 /** A paper stretch's name, said invalid when it is. */
 export const stretchName = (chain: readonly PaperRun[]) => `Paper${chain.at(-1)!.status === "invalid" ? " · invalid" : ""}`;
