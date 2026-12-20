@@ -11,10 +11,14 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
 - the services' version need not be this entry's: a newer one is the normal state after an upgrade;
 - before registration, replay and the history test, that the services run the newest release of their version
   line (§7; a newer line waits for the user's confirmation, §4.7, so research goes on on the old line's newest
-  patch): the release list is read here, since the service image reads no network, once per ten minutes. Until the
-  plugin repository exists the list is this repository's GitHub releases.
+  patch): the release list (deploy/release-list.md) is read here, since the service image reads no network, at
+  `status` and at those calls, one read serving ten minutes;
+- the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
+  is queued or running, the entry starts that release's service image as the setup container under its fixed name,
+  which moves them (deploy/setup.py); a running task is waited for. Forward only, and never across a line, which
+  `status` leaves to the user's confirmation in the IDE (CONFIRM_IN_IDE). An unreadable list moves nothing.
 
-Its own tool, `status`, reports the three versions. Setup and upgrade are the setup container's (§4.2), not here.
+Its own tool, `status`, reports the three versions.
 """
 
 from __future__ import annotations
@@ -25,13 +29,16 @@ from contextlib import suppress
 import contextvars
 from dataclasses import dataclass, field
 import http.client
+import io
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import tarfile
 import time
 from typing import Any
+import urllib.parse
 import urllib.request
 
 import anyio
@@ -46,8 +53,12 @@ import mcp_types as types
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
 SOCKET = "/var/run/docker.sock"
-RELEASES = "https://api.github.com/repos/qOeOp/trade/releases?per_page=100"
+RELEASES = "https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json"  # deploy/release-list.md
 RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
+# A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
+RELEASE_KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
+SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
+PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
 # services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
@@ -81,6 +92,11 @@ def line(version: tuple[int, int, int]) -> tuple[int, ...]:
     return version[:2] if version[0] == 0 else version[:1]
 
 
+def line_name(version: tuple[int, int, int]) -> str:
+    """A line as the release list names it: v0.<minor> before 1.0, v<major> from 1.0."""
+    return "v" + ".".join(map(str, line(version)))
+
+
 def refusal(code: str, message: str, *actions: str) -> dict:
     return {"code": code, "message": message, "next_actions": list(actions)}
 
@@ -106,18 +122,22 @@ class Refused(Exception):
         self.answer = answer
 
 
-def _docker(socket_path: str, method: str, path: str, body: dict | None = None) -> tuple[int, str]:
-    """One Docker API request over its Unix socket: the status and the body."""
+def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None = None,
+            seconds: float = JOIN_SECONDS) -> tuple[int, str]:
+    """One Docker API request over its Unix socket: the status and the body. A bytes body is a tar archive."""
     class Connection(http.client.HTTPConnection):
         def connect(self):
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(_left(JOIN_SECONDS))
+            self.sock.settimeout(_left(seconds))
             self.sock.connect(socket_path)
 
     connection = Connection("docker")
     try:
-        connection.request(method, path, None if body is None else json.dumps(body),
-                           {"Content-Type": "application/json"} if body is not None else {})
+        if isinstance(body, bytes):
+            connection.request(method, path, body, {"Content-Type": "application/x-tar"})
+        else:
+            connection.request(method, path, None if body is None else json.dumps(body),
+                               {"Content-Type": "application/json"} if body is not None else {})
         response = connection.getresponse()
         return response.status, response.read().decode(errors="replace")
     finally:
@@ -150,22 +170,93 @@ def setup_running(socket_path: str = SOCKET) -> bool:
         return False
 
 
-def releases(url: str = RELEASES) -> list[tuple[int, int, int]]:
-    """The published release versions of the release list (drafts, pre-releases and other tags left out)."""
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "trade-entry"})
+@dataclass(frozen=True)
+class Release:
+    """One entry of the release list."""
+    version: tuple[int, int, int]
+    release: dict  # what the setup container installs: the entry's RELEASE_KEYS
+    withdrawn: bool
+
+    @property
+    def text(self) -> str:
+        return ".".join(map(str, self.version))
+
+
+def releases(url: str = RELEASES) -> list[Release]:
+    """The release list (deploy/release-list.md), oldest first; ValueError for one not of its format, read whole."""
+    request = urllib.request.Request(url, headers={"User-Agent": "trade-entry"})
     with urllib.request.urlopen(request, timeout=_left(LIST_SECONDS)) as response:
         listed = json.load(response)
-    found = []
-    for item in listed:
-        if item.get("draft") or item.get("prerelease"):
-            continue
-        try:
-            found.append(parse(str(item.get("tag_name", ""))))
-        except ValueError:
-            continue
-    if not found:
+    items = listed.get("releases") if isinstance(listed, dict) and set(listed) == {"releases"} else None
+    if not isinstance(items, list) or not items:
         raise ValueError("the release list names no release")
+    found = []
+    for item in items:
+        if (not isinstance(item, dict) or set(item) != {*RELEASE_KEYS, "withdrawn"}
+                or not isinstance(item["withdrawn"], bool) or not isinstance(item["version"], str)):
+            raise ValueError(f"the release list holds an entry not of its format: {str(item)[:200]}")
+        version = parse(item["version"])
+        if item["line"] != line_name(version):
+            raise ValueError(f"the release list names line {item['line']!r} for version {item['version']}")
+        found.append(Release(version, {key: item[key] for key in RELEASE_KEYS}, item["withdrawn"]))
     return found
+
+
+def newest(found: list[Release], version: str) -> tuple[Release, Release]:
+    """The newest release of `version`'s line and of any line, withdrawn ones left out (deploy/release-list.md)."""
+    kept = [release for release in found if not release.withdrawn]
+    own = line(parse(version))
+    same = [release for release in kept if line(release.version) == own]
+    if not same:  # a list that names nothing of this line cannot say this version is its newest
+        raise Unlisted(f"the release list names no release of version {version}'s line")
+    return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)
+
+
+def start_setup(socket_path: str, release: Release, task: str) -> None:
+    """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
+    fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
+    connection's group, the data directory at its own path, the release passed as a file. Both read from the
+    running services: the data directory from the env file compose names, the owner from mcp's user. A name already
+    taken (another session's start) is that session's upgrade. RuntimeError when Docker refuses a step."""
+    def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
+             seconds: float = JOIN_SECONDS) -> str:
+        status, text = _docker(socket_path, method, path, body, seconds)
+        if status not in ok:
+            raise RuntimeError(f"Docker answered {method} {path.split('?')[0]} with {status}: {text[:300]}")
+        return text
+
+    services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
+    env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
+    data, user = Path(env).parent.parent, services["Config"]["User"]
+    if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
+        raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
+                           f"{user!r})")
+    own = json.loads(call("GET", f"/containers/{socket.gethostname()}/json"))
+    host = next((mount["Source"] for mount in own.get("Mounts", []) if mount.get("Destination") == socket_path), None)
+    if host is None:
+        raise RuntimeError(f"this container's Docker connection {socket_path} is not a mount Docker names")
+    image = release.release["TRADE_SERVICE_IMAGE"]
+    name, digest = image.split("@")
+    pulled = call("POST", "/images/create?" + urllib.parse.urlencode({"fromImage": name, "tag": digest}),
+                  seconds=PULL_SECONDS)
+    if '"error"' in pulled:
+        raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
+    command = ["-m", "deploy.setup", "prepare", "--data", str(data), "--task", task, "--release", "/tmp/release.json"]
+    created = call("POST", f"/containers/create?name={SETUP}", {
+        "Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
+        "HostConfig": {"AutoRemove": True, "GroupAdd": [str(os.stat(socket_path).st_gid)],
+                       "Binds": [f"{host}:/var/run/docker.sock", f"{data}:{data}"]}}, ok=(201, 409))
+    if '"Id"' not in created:  # 409: the name is taken, the lock between sessions
+        return
+    container = json.loads(created)["Id"]
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        text = json.dumps(release.release).encode()
+        info = tarfile.TarInfo("release.json")
+        info.size, info.mode = len(text), 0o644
+        tar.addfile(info, io.BytesIO(text))
+    call("PUT", f"/containers/{container}/archive?path=/tmp", archive.getvalue())
+    call("POST", f"/containers/{container}/start", ok=(204,))
 
 
 @dataclass(frozen=True)
@@ -184,29 +275,42 @@ class Entry:
     version: str
     service: Callable[[], Any] = lambda: SERVICE  # what `mcp.Client` connects to
     join: Callable[[], None] = join_network
-    listed: Callable[[], list[tuple[int, int, int]]] = releases
+    listed: Callable[[], list[Release]] = releases
     setup: Callable[[], bool] = setup_running
+    start: Callable[[Release, str], None] = lambda release, task: start_setup(SOCKET, release, task)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
-    _release: tuple[float, list[tuple[int, int, int]]] | None = field(default=None, init=False)
+    _release: tuple[float, list[Release]] | None = field(default=None, init=False)
+    _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
-    def released(self) -> list[tuple[int, int, int]]:
+    def released(self) -> list[Release]:
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
             self._release = (self.clock(), self.listed())
         return self._release[1]
 
-    def newest(self, version: str) -> tuple[str, str]:
+    def newest(self, version: str) -> tuple[Release, Release]:
         """The newest release of `version`'s line, and the newest release of any line."""
-        found = self.released()
-        own = line(parse(version))
-        same = [listed for listed in found if line(listed) == own]
-        if not same:  # a list that names nothing of this line cannot say this version is its newest
-            raise Unlisted(f"the release list names no release of version {version}'s line")
-        text = lambda listed: ".".join(map(str, listed))  # noqa: E731
-        return text(max(same)), text(max(found))
+        return newest(self.released(), version)
+
+    def target(self, services: str) -> Release | None:
+        """The release to move the services to, by the list a status or research call read last and not one started
+        on that read already: a newer one of their line. None reads nothing."""
+        if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
+            return None
+        try:
+            found, _ = newest(self._release[1], services)
+        except (Unlisted, ValueError):
+            return None
+        if found.version <= parse(services) or self._tried == (self._release[0], found.text):
+            return None
+        return found
+
+    def tried(self, release: Release) -> None:
+        assert self._release is not None
+        self._tried = (self._release[0], release.text)
 
     def begin(self) -> int:
         """Number a read of the services as it starts."""
@@ -279,10 +383,10 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                        "Check the network, then call the tool again; research waits for the list.")
-    if parse(newest) > parse(services):
-        return refusal("UPGRADE_REQUIRED", f"release {newest} is newer than the services' {services}: research "
+    if newest.version > parse(services):
+        return refusal("UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research "
                                            "runs on the newest release of its line",
-                       "Call `status`; call the tool again once the services run it.")
+                       "The services move to it once none of their tasks runs; call the tool again then.")
     return None
 
 
@@ -301,8 +405,8 @@ async def _services_version(entry: Entry) -> tuple[str | None, dict | None]:
 async def _newest(entry: Entry, version: str) -> tuple[str | None, str | None, dict | None]:
     """The newest release of `version`'s line and of any line, or Nones and the refusal that says why."""
     try:
-        newest, any_line = await anyio.to_thread.run_sync(entry.newest, version, abandon_on_cancel=True)
-        return newest, any_line, None
+        found, any_line = await anyio.to_thread.run_sync(entry.newest, version, abandon_on_cancel=True)
+        return found.text, any_line.text, None
     except Unlisted as error:
         return None, None, refusal("RELEASE_NOT_LISTED", str(error),
                                    "Ask the user to set up the services from a listed release.")
@@ -350,6 +454,12 @@ async def _status(entry: Entry) -> dict:
         answer["services_refusal"] = unknown or found["services_refusal"]
     if found["release_refusal"]:
         answer["release_refusal"] = found["release_refusal"]
+    elif answer["newest_release"] and answer["newest_in_line"] and \
+            line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
+        answer["upgrade_refusal"] = refusal(
+            "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
+                              "ledger and Paper runs, so only the user starts it (§4.4)",
+            "Tell the user a new line is out; they confirm it in the IDE. Research goes on on this line meanwhile.")
     return answer
 
 
@@ -389,8 +499,35 @@ async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolRe
         await client.__aexit__(None, None, None)
 
 
+async def _busy(entry: Entry) -> bool:
+    """Whether a task of the services is queued or running (mcp_service/tasks.py task_status); True unless they say."""
+    try:
+        with anyio.fail_after(CALL_SECONDS):
+            await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
+            async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+                result = await client.call_tool("task_status", {})
+        tasks = (result.structured_content or {})["tasks"]  # a KeyError, as any other, is services that cannot say
+        return result.is_error or any(task["state"] != "finished" for task in tasks)
+    except Exception:  # noqa: BLE001 - services that cannot say are not moved
+        return True
+
+
+async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
+    """Start the setup container on the release the services should run, unless a task of theirs runs (§15.2)."""
+    if listing is None or _version_refusal(listing.version) is not None:
+        return
+    found = entry.target(listing.version)
+    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True) or await _busy(entry):
+        return
+    entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
+    task = f"upgrade-{found.text}-{int(time.time())}"
+    with suppress(Exception):  # its progress file says how it went; the services keep running until it moves them
+        await anyio.to_thread.run_sync(entry.start, found, task, abandon_on_cancel=True)
+
+
 async def watch_once(entry: Entry) -> None:
-    """One read of the services, recorded: the client hears when they came up, changed version or tools, or went."""
+    """One read of the services, recorded: the client hears when they came up, changed version or tools, or went;
+    then their upgrade, when one is due."""
     read = entry.begin()
     try:
         with anyio.fail_after(CALL_SECONDS):
@@ -398,6 +535,7 @@ async def watch_once(entry: Entry) -> None:
     except Exception:  # noqa: BLE001 - not answering is a state, not a failure
         listing = None
     await entry.saw(listing, read)
+    await upgrade_once(entry, listing)
 
 
 async def watch(entry: Entry, seconds: float = WATCH_SECONDS) -> None:
@@ -414,8 +552,9 @@ def _answer(value: dict, error: bool) -> types.CallToolResult:
 
 STATUS = types.Tool(name="status", description=(
     "This plugin's version, the local services' version, the newest release of their version line and of any line "
-    "(a newer line waits for the user's confirmation in the IDE), and whether research can run (`research`: ready "
-    "or waiting, with the refusal that says why)."),
+    "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE), and whether "
+    "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
+    "newest release of their line by themselves once none of their tasks runs."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 OWN = (STATUS,)
@@ -511,7 +650,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(f"{exc}: give --version or TRADE_VERSION, or the VERSION file beside the server")
     entry = Entry(args.version, join=lambda: join_network(args.docker_socket),
-                  setup=lambda: setup_running(args.docker_socket))
+                  setup=lambda: setup_running(args.docker_socket),
+                  start=lambda release, task: start_setup(args.docker_socket, release, task))
     server = build(entry)
 
     async def serve() -> None:

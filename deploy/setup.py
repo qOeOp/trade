@@ -2,9 +2,10 @@
 (docs/plans/product-distribution-20261208.zh.md §4.2, §4.3, §4.7, §4.8).
 
 The entry container starts it in the background (`docker run -d --name trade-setup`, the fixed name being the lock
-between Agent sessions) on its own image, which carries this version's release (RELEASE: the images by digest, the
-revision, the version and its line) and its compose.yaml. So an update reads nothing from GitHub: the release and
-the definition are the ones the image was built with, and `deploy.update`'s rules do the rest, imported unchanged:
+between Agent sessions) on the service image of the release it installs (§15.2, entry/server.py start_setup), with
+that release's entry of the release list as a file (RELEASE: the images by digest, the revision, the version and its
+line). So this code and its compose.yaml are the release's own and an update reads nothing from GitHub, and
+`deploy.update`'s rules do the rest, imported unchanged:
 
 - One definition owns the deployment, as `deploy.update` keeps it: `$TRADE_DATA/deploy/<revision>/compose.yaml` with
   `images.env` and RELEASE beside it, and `current` naming the last one; every compose call names it, the env file
@@ -42,7 +43,7 @@ from . import generation
 from .images import ARCHITECTURES, write_env, write_file
 from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
 
-RELEASE = "release.json"  # beside the definition, in the image and in each `$TRADE_DATA/deploy/<revision>/`
+RELEASE = "release.json"  # passed to the container (--release), and kept in each `$TRADE_DATA/deploy/<revision>/`
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -67,7 +68,7 @@ class Refused(RuntimeError):
 
 
 def release_of(path: Path) -> dict:
-    """The release the image carries, checked: anything else would name what this code cannot vouch for."""
+    """The release passed in, checked: anything else would name what this code cannot vouch for."""
     try:
         value = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
@@ -367,7 +368,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
     parser.add_argument("--task", required=True, type=task_id, help="the task id its progress file is named by")
     here = Path(__file__).resolve().parent
-    parser.add_argument("--release", type=Path, default=here / RELEASE, help="the release this image carries")
+    parser.add_argument("--release", type=Path, required=True, help="the release to install: a release list entry "
+                        "without `withdrawn` (deploy/release-list.md)")
     parser.add_argument("--definition", type=Path, default=here / "compose.yaml", help="its compose.yaml")
     args = parser.parse_args(argv)
     data = args.data.resolve()

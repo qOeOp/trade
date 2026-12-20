@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# A first install the way a distribution machine gets one: the entry image of this build run as the setup container
-# (deploy/setup.py, docs/plans/product-distribution-20261208.zh.md §4.2), from an empty data directory to healthy
-# services, then the same release again, which changes nothing. Run by the fresh-install job of
+# A first install the way a distribution machine gets one: the service image of this build run as the setup container
+# (deploy/setup.py, docs/plans/product-distribution-20261208.zh.md §4.2, §15.2), from an empty data directory to
+# healthy services, then the same release again, which changes nothing. Run by the fresh-install job of
 # .github/workflows/ide-image.yml with this build's images.
 #
-#   fresh-setup.sh ENTRY_IMAGE IDE_IMAGE SERVICE_IMAGE RUNTIME_IMAGE   (each name@sha256:digest)
+#   fresh-setup.sh IDE_IMAGE SERVICE_IMAGE RUNTIME_IMAGE   (each name@sha256:digest)
 #
-# The release the image will carry once released (deploy/setup.py RELEASE) is mounted over its place instead, since
-# this build's images are not a release. The ledger is the runner's own, new and kept on this computer (no DoltHub);
-# market-import starts too and waits, with no range, for one (market_follow). It removes what it made when it ends.
+# The release is passed as a file, as the entry container passes the release list's entry (entry/server.py
+# start_setup); this build's images are not a release. The ledger is the runner's own, new and kept on this computer
+# (no DoltHub); market-import starts too and waits, with no range, for one (market_follow). It removes what it made
+# when it ends.
 set -euo pipefail
 
-entry="$1" ide="$2" service="$3" runtime="$4"
+ide="$1" service_image="$2" runtime="$3"
 D="${RUNNER_TEMP:?}/trade-setup-data"
 project=trade-ide
 existing=$(docker ps -aq --filter "label=com.docker.compose.project=$project")  # set -e: a failing docker ps stops here
@@ -23,7 +24,7 @@ mkdir -p "$D"
 release="$RUNNER_TEMP/release.json"
 revision="$(git rev-parse HEAD)"
 version="$(uv run --frozen python -c 'from shared.version import product_version; print(product_version())')"
-uv run --frozen python - "$release" "$version" "$revision" "$ide" "$service" "$runtime" <<'EOF'
+uv run --frozen python - "$release" "$version" "$revision" "$ide" "$service_image" "$runtime" <<'EOF'
 import json, sys
 from deploy.generation import line
 path, version, revision, ide, service, runtime = sys.argv[1:]
@@ -52,8 +53,9 @@ trap finish EXIT
 setup() {
   local task="$1" action="${2:-prepare}"
   docker run -d --name trade-setup --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
-    -v /var/run/docker.sock:/var/run/docker.sock -v "$D:$D" -v "$release:/opt/trade-entry/deploy/release.json:ro" \
-    --entrypoint python "$entry" -m deploy.setup "$action" --data "$D" --task "$task" >/dev/null
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$D:$D" -v "$release:/tmp/release.json:ro" \
+    --entrypoint python "$service_image" -m deploy.setup "$action" --data "$D" --task "$task" --release /tmp/release.json \
+    >/dev/null
   test "$(docker wait trade-setup)" = 0 || { echo "fresh-setup: the setup container failed ($task)" >&2; exit 1; }
   docker rm trade-setup >/dev/null
   python3 -c 'import json, sys; state = json.load(open(sys.argv[1])); print(json.dumps(state)); \
