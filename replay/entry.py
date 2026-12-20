@@ -555,7 +555,7 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
     reads the market day or runs the runtime image its registration pins."""
     if output is not None:
         output = paths.temporary_path(output)
-    registration_runner.require_current(registration_seams.current.checkout())
+    pairing.require_pair()
     with db.connect(ledger, "writer") as conn:
         revision = strategies.read_candidate(conn, strategy)
         found, _ = register.require_grid_point(conn, registration, revision["source_sha256"], binding=False)

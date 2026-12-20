@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from registration import runner, seams
+from registration import seams
 from runtime import pairing
 from tests.helpers import refused
 
@@ -88,15 +88,13 @@ class SeamTests(unittest.TestCase):
                 self.assertEqual(refused(check, {**self.IDENTITY, "image_ref": OTHER}, {}).code, "RUNTIME_NOT_PAIRED")
                 checkout_check.assert_not_called()
 
-    def test_the_image_has_no_checkout_to_compare_but_needs_its_pair(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            not_a_checkout = Path(tmp)
-            with in_image():
-                runner.require_current(not_a_checkout)
-            with in_image(None):
-                self.assertEqual(refused(runner.require_current, not_a_checkout).code, "RUNTIME_UNPAIRED")
-            with mock.patch.dict(os.environ, {pairing.CODE: ""}):
-                self.assertEqual(refused(runner.require_current, not_a_checkout).code, "STALE_CHECKOUT")
+    def test_research_in_the_image_needs_its_pair_and_a_checkout_nothing(self):
+        with in_image():
+            pairing.require_pair()
+        with in_image(None):
+            self.assertEqual(refused(pairing.require_pair).code, "RUNTIME_UNPAIRED")
+        with mock.patch.dict(os.environ, {pairing.CODE: ""}), mock.patch.object(pairing, "PAIR", Path("/nonexistent")):
+            pairing.require_pair()
 
 
 if __name__ == "__main__":

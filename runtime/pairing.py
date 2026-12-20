@@ -1,11 +1,12 @@
 """Code identity in the service image (docs/plans/product-distribution-20261208.zh.md, section 7).
 
-A checkout's research runs from the commit it has fetched and checked (`registration.runner.require_current`) on a
-runtime image CI built (`runtime.image.require_ci_build`, `require_main_build`). In the product images there is no
-writable checkout: the code is the image, whose read-only `.git` names the commit a run records, and the replay
-runtime is the one the image pairs with, which CI wrote into it when it built it (`/etc/trade/replay-runtime`,
-.github/scripts/replay-pair.py; empty when the build paired none). Whether the running image is the newest release is the entry container's check, not
-this module's: the service image reads no release list (it pulls the pair when research first needs it).
+A checkout's research runs from its HEAD (ledger.metrics.product_commit) on a runtime image CI built
+(`runtime.image.require_ci_build`, `require_main_build`). In the product images there is no writable checkout: the code
+is the image, whose read-only `.git` names the commit a run records, and the replay runtime is the one the image pairs
+with, which CI wrote into it when it built it (`/etc/trade/replay-runtime`, .github/scripts/replay-pair.py; empty when
+the build paired none). Whether the running image is the newest release of its line is the entry container's check,
+before it forwards registration, replay and the history test: it reads the release list (deploy/release-list.md),
+while the services reach no network.
 """
 
 from __future__ import annotations
@@ -38,6 +39,13 @@ def paired() -> str:
         raise refuse("RUNTIME_UNPAIRED", f"this image has no paired replay runtime ({PAIR} holds "
                                          f"{value or 'nothing'}): its build paired none", missing=(str(PAIR),))
     return value
+
+
+def require_pair() -> None:
+    """Before registration, replay and the history test: in the image, refuse one whose build paired no runtime;
+    nothing in a checkout."""
+    if in_image():
+        paired()
 
 
 def check(identity: dict) -> None:

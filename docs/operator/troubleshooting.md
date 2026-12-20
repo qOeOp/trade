@@ -57,7 +57,7 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 |---|---|
 | `LEDGER_WRITE_OUTSIDE_IMAGE` | The active research ledger takes writes only from the service image: research through the Atelier research tools. A checkout is for developing the product, with a ledger from `ledger temp`. |
 | `RUNTIME_UNAVAILABLE` | Docker could not pull or inspect the runtime image. Check `docker pull` of that image by hand; a hung credential helper (`credsStore` in `~/.docker/config.json`) is a common cause. |
-| `STALE_CHECKOUT` | A research `registration add` or `replay run` needs `HEAD` at the fetched `origin/main` and no uncommitted change to a tracked file (untracked files do not count): `git fetch origin main`, then `git checkout --detach origin/main` in a research worktree with no uncommitted tracked change, or open a fresh one; never stash or commit in it. |
+| `SOURCE_UNKNOWN` | A sealed run records the commit it ran from, and the product is neither a Git checkout nor a product image: run it from a `git clone` or from its image, not from a downloaded archive. |
 | `RUNTIME_MISMATCH` | The local image disagrees with its recorded identity. Pull it by digest again; if it still disagrees, report the image. |
 | `RUNTIME_NOT_MAIN` | A reproduction on another image needs a `main` build of the runtime: merge first, then rerun on the `main` runtime. |
 

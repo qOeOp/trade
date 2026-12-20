@@ -97,7 +97,7 @@ class SealedReportTests(unittest.TestCase):
     def test_a_directory_outside_a_git_checkout_is_refused_by_name(self):
         with tempfile.TemporaryDirectory() as directory:
             caught = refused(metrics.product_commit, Path(directory))
-        self.assertEqual(caught.code, "STALE_CHECKOUT")
+        self.assertEqual(caught.code, "SOURCE_UNKNOWN")
         self.assertIn("git clone", str(caught))
 
     def test_the_bar_close_mark_path_gives_drawdown_capital_and_the_daily_notional(self):
