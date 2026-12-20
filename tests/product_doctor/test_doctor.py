@@ -476,6 +476,8 @@ class DoctorTests(unittest.TestCase):
         for sig, exc_type in ((signal.SIGTERM, SystemExit), (signal.SIGINT, KeyboardInterrupt)):
             spawned: list[int] = []
             previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+            # Python's own SIGINT handler, since a job started in the background inherits SIGINT ignored
+            previous_int = signal.signal(signal.SIGINT, signal.default_int_handler)
             def popen_with_signal(*args, _sig=sig, _spawned=spawned, **kwargs):
                 proc = real_popen(*args, **kwargs)
                 _spawned.append(proc.pid)
@@ -487,6 +489,7 @@ class DoctorTests(unittest.TestCase):
                         doctor.child(self.home, "import time; time.sleep(60)", (), timeout=30)
             finally:
                 signal.signal(signal.SIGTERM, previous)
+                signal.signal(signal.SIGINT, previous_int)
             self.assertEqual(len(spawned), 1)
             with self.assertRaises(ProcessLookupError):
                 for _ in range(50):
