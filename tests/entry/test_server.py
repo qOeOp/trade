@@ -250,24 +250,22 @@ class VersionTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     def test_the_release_checked_tools_are_registration_replay_and_history(self):
-        # Product commands today; the services do not serve them yet (mcp_service/tools.py WRITES), so the check runs
-        # once they do. A name that is no command would leave registration unchecked then.
+        # The services serve them as tasks (mcp_service/tools.py LONG): the entry reads the release list before it
+        # forwards the call that submits one. A name that is no served tool would leave registration unchecked.
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
-        commands = {f"{command.noun}_{command.verb}".replace("-", "_") for command in COMMANDS}
-        self.assertLessEqual(entry.RELEASE_CHECKED, commands)
-        self.assertTrue(entry.RELEASE_CHECKED.isdisjoint(tools.registry(COMMANDS, build_parser())),
-                        "the services serve one of these now: the tests above cover the check, and the PR that serves "
-                        "it says the release list is read before it")
+        self.assertLessEqual(entry.RELEASE_CHECKED, set(tools.registry(COMMANDS, build_parser())))
 
     def test_the_image_lists_the_services_registry(self):
         listed = listing.listing()
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
+        from mcp_service import tasks
         registry = tools.registry(COMMANDS, build_parser())
-        self.assertEqual([tool["name"] for tool in listed], list(registry))
+        self.assertEqual([tool["name"] for tool in listed], [*registry, *tasks.TOOLS])
         self.assertEqual({tool["name"]: tool["writes"] for tool in listed},
-                         {name: tool.writes for name, tool in registry.items()})
+                         {**{name: tool.writes for name, tool in registry.items()},
+                          **{name: writes for name, (_, _, writes) in tasks.TOOLS.items()}})
 
 
 class IsolationTests(unittest.TestCase):

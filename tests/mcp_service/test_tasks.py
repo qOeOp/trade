@@ -1,0 +1,239 @@
+"""The long tools as tasks: a call answers a task id at once, the command runs without the call's time limit, its
+progress and result are read by task tools, tasks start in order as the Docker engine's memory has room, a history
+test runs alone, and a cancel or a stop ends a running command with SIGTERM. If this fails, an Agent's replay either
+times out its client, cannot be followed or fetched, or starts more replays than Docker's memory holds."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import anyio
+import mcp
+
+from cli.main import COMMANDS, build_parser
+from mcp_service import server, tasks, tools
+from runtime.container import STAGE_MEMORY_BYTES
+
+# A command that says it started, then waits for its release file, as a replay waits for its stages; on SIGTERM it
+# exits 143 with no JSON, as a replay sealed as interrupted does (replay.entry).
+SCRIPT = """
+import json, pathlib, signal, sys, time
+def interrupted(*_):
+    sys.exit(143)
+signal.signal(signal.SIGTERM, interrupted)
+release = pathlib.Path(sys.argv[1]) / sys.argv[2]
+print("started " + sys.argv[2], file=sys.stderr, flush=True)
+while not release.exists():
+    time.sleep(0.05)
+print(json.dumps({"argv": sys.argv[3:]}))
+"""
+
+
+def registry() -> dict[str, tools.Tool]:
+    return tools.registry(COMMANDS, build_parser())
+
+
+def memory(stages: int):
+    return lambda: tasks.MARGIN + stages * STAGE_MEMORY_BYTES
+
+
+class TaskTests(unittest.TestCase):
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        patcher = patch.object(tools, "command", self.command)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def command(self, line: list[str]) -> list[str]:
+        """The stand-in command, released by the file named as its first option (release)."""
+        return [sys.executable, "-c", SCRIPT, str(self.home), line[2], *line]
+
+    def tasks(self, stages: int = 3) -> tasks.Tasks:
+        found = tasks.Tasks(self.home, memory=memory(stages))
+        self.addCleanup(found.stop, 5)
+        return found
+
+    def release(self, label: str) -> None:
+        (self.home / label).touch()
+
+    def until(self, check, seconds: float = 10.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            found = check()
+            if found:
+                return found
+            time.sleep(0.05)
+        self.fail("timed out")
+
+    def state(self, found: tasks.Tasks, task_id: str) -> dict:
+        status, error = found.status(task_id)
+        self.assertFalse(error, status)
+        return status
+
+    def test_a_call_answers_a_task_and_its_result_is_the_commands(self) -> None:
+        found = self.tasks()
+        with patch.object(tools, "TIMEOUT_SECONDS", 0.2):
+            submitted, error = found.submit(registry()["replay_reproduce"], {"trial_id": 7, "output": "out"})
+            self.assertFalse(error, submitted)
+            self.assertIn(submitted["state"], ("queued", "running"))
+            task_id = submitted["task_id"]
+            running = self.until(lambda: (status := self.state(found, task_id))["progress"] and status)
+            self.assertEqual(running["state"], "running")
+            self.assertEqual(running["progress"], ["started --trial-id=7"])
+            refused, error = found.result(task_id)
+            self.assertTrue(error)
+            self.assertEqual(refused["code"], "TASK_RUNNING")
+            time.sleep(0.5)  # past the call's time limit, which a task has none of
+            self.release("--trial-id=7")
+            self.until(lambda: self.state(found, task_id)["state"] == "finished")
+        answer, error = found.result(task_id)
+        self.assertFalse(error, answer)
+        self.assertEqual(answer["argv"][:3], ["replay", "reproduce", "--trial-id=7"])
+        self.assertTrue(answer["argv"][3].startswith("--output="))
+
+    def test_arguments_outside_the_schema_start_no_task(self) -> None:
+        found = self.tasks()
+        answer, error = found.submit(registry()["replay_run"], {"candidate": "a@1"})
+        self.assertTrue(error)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
+        self.assertEqual(found.status()[0]["tasks"], [])
+
+    def test_runner_arguments_follow_the_options(self) -> None:
+        found = self.tasks()
+        submitted, _ = found.submit(registry()["replay_run"], {"candidate": "a@1", "registration": 3,
+                                                               "runner": ["--start", "2024-01-01T00:00Z"]})
+        self.release("--candidate=a@1")
+        self.until(lambda: self.state(found, submitted["task_id"])["state"] == "finished")
+        answer, error = found.result(submitted["task_id"])
+        self.assertFalse(error, answer)
+        self.assertEqual(answer["argv"], ["replay", "run", "--candidate=a@1", "--registration=3", "--", "--start",
+                                          "2024-01-01T00:00Z"])
+
+    def test_tasks_start_in_order_as_the_engines_memory_has_room(self) -> None:
+        found = self.tasks(stages=2)
+        tool = registry()["replay_reproduce"]
+        ids = [found.submit(tool, {"trial_id": index + 1, "output": f"out{index}"})[0]["task_id"]
+               for index in range(3)]
+        self.until(lambda: [self.state(found, task_id)["state"] for task_id in ids] == ["running", "running", "queued"])
+        self.release("--trial-id=2")
+        self.until(lambda: self.state(found, ids[2])["state"] == "running")
+        self.assertEqual(self.state(found, ids[0])["state"], "running")
+
+    def test_a_history_test_runs_alone(self) -> None:
+        found = self.tasks(stages=3)
+        replay = found.submit(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"})[0]["task_id"]
+        history = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
+        later = found.submit(registry()["replay_reproduce"], {"trial_id": 2, "output": "out2"})[0]["task_id"]
+        self.until(lambda: self.state(found, replay)["state"] == "running")
+        time.sleep(0.3)
+        self.assertEqual([self.state(found, history)["state"], self.state(found, later)["state"]], ["queued", "queued"])
+        self.release("--trial-id=1")
+        self.until(lambda: self.state(found, history)["state"] == "running")
+        self.assertEqual(self.state(found, later)["state"], "queued", "a later task waits behind the history test")
+        self.release("--line=ema")
+        self.until(lambda: self.state(found, later)["state"] == "running")
+
+    def test_a_cancel_ends_a_queued_task_before_it_starts_and_a_running_one_with_sigterm(self) -> None:
+        found = self.tasks(stages=1)
+        tool = registry()["replay_reproduce"]
+        running = found.submit(tool, {"trial_id": 1, "output": "out"})[0]["task_id"]
+        queued = found.submit(tool, {"trial_id": 2, "output": "out2"})[0]["task_id"]
+        self.until(lambda: self.state(found, running)["progress"])
+        found.cancel(queued)
+        answer, error = found.result(queued)
+        self.assertEqual((answer["code"], error), ("TASK_CANCELLED", True))
+        found.cancel(running)
+        self.until(lambda: self.state(found, running)["state"] == "finished")
+        answer, error = found.result(running)
+        self.assertEqual((answer["code"], error), ("TASK_INTERRUPTED", True))
+        self.assertIn("research runs", answer["next_actions"][0])
+
+    def test_a_stop_ends_running_commands_with_sigterm(self) -> None:
+        found = self.tasks()
+        running = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
+        self.until(lambda: self.state(found, running)["progress"])
+        found.stop(10)
+        self.assertEqual(found.result(running)[0]["code"], "TASK_INTERRUPTED")
+        answer, error = found.submit(registry()["line_history"], {"line": "ema"})
+        self.assertEqual((answer["code"], error), ("TASK_LIMIT", True))
+
+    def test_an_output_another_task_makes_or_that_exists_is_refused_at_submit(self) -> None:
+        found = self.tasks(stages=1)
+        tool = registry()["replay_reproduce"]
+        self.assertFalse(found.submit(tool, {"trial_id": 1, "output": "out"})[1])
+        (self.home / "made").mkdir()
+        for output in ("out", "./out", "made"):
+            answer, error = found.submit(tool, {"trial_id": 2, "output": output})
+            self.assertEqual((answer["code"], error), ("PATH_EXISTS", True), output)
+        answer, error = found.submit(tool, {"trial_id": 2, "output": "../elsewhere"})
+        self.assertEqual((answer["code"], error), ("USAGE_ERROR", True))
+        self.release("--trial-id=1")
+
+    def test_an_unknown_task_is_refused(self) -> None:
+        found = self.tasks()
+        for answer, error in (found.status("t-000000000000"), found.result("t-000000000000"),
+                              found.cancel("t-000000000000")):
+            self.assertEqual((answer["code"], error), ("TASK_UNKNOWN", True))
+
+    def test_the_tasks_waiting_are_bounded(self) -> None:
+        found = self.tasks(stages=1)
+        with patch.object(tasks, "WAITING", 2):
+            for index in range(2):
+                self.assertFalse(found.submit(registry()["replay_reproduce"],
+                                              {"trial_id": index + 1, "output": f"o{index}"})[1])
+            answer, error = found.submit(registry()["replay_reproduce"], {"trial_id": 3, "output": "o3"})
+        self.assertEqual((answer["code"], error), ("TASK_LIMIT", True))
+
+    def test_slots_follow_the_engines_memory(self) -> None:
+        self.assertEqual(tasks.slots(0), 1)
+        self.assertEqual(tasks.slots(tasks.MARGIN + 3 * STAGE_MEMORY_BYTES + 1), 3)
+        self.assertEqual(tasks.slots(62 * 2**30), 3)  # the owner's Docker VM, 62.7 GiB
+
+
+class ServerTaskTests(unittest.TestCase):
+    """A long tool and the task tools through an MCP client, as an Agent sees them."""
+
+    def test_a_long_tool_answers_a_task_the_task_tools_follow(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
+            found = tasks.Tasks(Path(home), memory=memory(1))
+
+            async def session():
+                async with mcp.Client(server.build(Path(home), tasks=found)) as client:
+                    listed = {tool.name: tool for tool in (await client.list_tools()).tools}
+                    submitted = await client.call_tool("line_history", {"line": "ema"})
+                    task_id = json.loads(submitted.content[0].text)["task_id"]
+                    for _ in range(200):
+                        status = json.loads((await client.call_tool("task_status", {"task_id": task_id}))
+                                            .content[0].text)
+                        if status["state"] == "finished":
+                            break
+                        await anyio.sleep(0.05)
+                    return listed, submitted, await client.call_tool("task_result", {"task_id": task_id}), \
+                        await client.call_tool("task_result", {"task_id": "nope"})
+
+            with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+                listed, submitted, result, invalid = anyio.run(session)
+            found.stop(5)
+        self.assertLessEqual({"task_status", "task_result", "task_cancel"}, set(listed))
+        self.assertTrue(listed["task_status"].annotations.read_only_hint)
+        self.assertFalse(listed["task_cancel"].annotations.read_only_hint)
+        self.assertIn("task_status", listed["line_history"].description)
+        self.assertFalse(submitted.is_error)
+        self.assertFalse(result.is_error)
+        self.assertEqual(json.loads(result.content[0].text)["argv"], ["line", "history", "--line=ema"])
+        self.assertTrue(invalid.is_error)
+        self.assertEqual(json.loads(invalid.content[0].text)["code"], "USAGE_ERROR")
+
+
+if __name__ == "__main__":
+    unittest.main()

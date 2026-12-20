@@ -4,7 +4,8 @@ A tool's input schema comes from its command's own options (argparse), so a tool
 under the option's name with - as _, and the command's parser refuses as it does on the command line. A call runs
 the command line in its own process and returns its JSON: the result on success, the refusal (code, message,
 missing, expected, ...) as an error result. A result larger than INLINE_BYTES is written to the workspace, and the
-tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context.
+tool returns its path, size and top-level keys, so a large answer does not fill the Agent's context. A LONG tool's
+call runs as a task (tasks.py): the call answers a task id at once, and its command runs without a time limit.
 
 The WRITES tools write the research ledger with the service's own profile. A file they read or a path they make is
 named by a PATHS option, which must lie in the workspace (a relative path is taken from it). A file a command reads is
@@ -28,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,7 +37,7 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import Command, _count
+from cli.common import RUNNER_USAGE, Command, _count
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -45,17 +46,20 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
              ("research", "status"), ("research", "runs"), ("research", "history"), ("research", "unchanged"),
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
-             ("market", "bars"), ("replay", "report"))
-# The writes that run within one call and need neither Docker nor the product checkout's origin/main: registration,
-# replay, source review (it resolves a runtime image) and line history come with the long tasks and code identity.
+             ("market", "bars"), ("replay", "report"), ("research", "state"))
+# The writes that run Docker (a replay's stages, a runtime image's probe), and so may outlast a client's wait for one
+# call (§5.7): each runs as a task.
+LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
+        ("replay", "run"), ("replay", "reproduce"), ("line", "history"))
 WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
-          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"))
+          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
 # else. A read-only tool takes none of them, so it changes no file either.
-INPUTS = frozenset({"--summary", "--file", "--body"})
+INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items"})
 PATHS = INPUTS | {"--output"}
 INPUT_BYTES = 64 * 1024 * 1024  # evidence add's own limit for one file, the largest any of them reads
 CALL_BYTES = 4 * INPUT_BYTES  # all the files one call copies, in or out
+TASK_BYTES = 64 * 2**30  # a task's: a replay's --output holds its native reports
 CALL_FILES = 10_000
 CALL_DEPTH = 64  # directory levels of a path below the workspace, and below a directory input or output
 # Options no tool takes: the service reads its own ledger and market profiles, these path options would name a file or
@@ -71,7 +75,12 @@ REQUIRED = {("replay", "report"): frozenset({"trial_id"})}
 ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds the product, whatever the server's cwd
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
-TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); the long commands come as tasks later
+TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a LONG tool runs as a task, without a limit
+TASK_NOTE = ("Runs as a task: the call answers {task_id, state} at once; task_status shows its progress (the "
+             "command's stderr as it runs), task_result its result, the command's own JSON or refusal.")
+
+
+Started = Callable[[subprocess.Popen, Any], None]  # (the command's process, its stderr file)
 
 
 @dataclass(frozen=True)
@@ -84,6 +93,8 @@ class Tool:
     actions: tuple[argparse.Action, ...]  # the command's own options this tool takes, in their parser order
     profiles: frozenset[str]  # the PROFILES options its command takes, which the service fills in
     writes: bool  # one of WRITES
+    long: bool = False  # one of LONG: a task
+    runner: bool = False  # its command takes runner arguments after -- (the `runner` argument)
 
 
 def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[str, Tool]:
@@ -100,10 +111,17 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
                         and not withheld.intersection(action.option_strings))
         profiles = frozenset(option for action in every for option in action.option_strings if option in PROFILES)
         name = f"{command.noun}_{command.verb}".replace("-", "_")
+        long = (command.noun, command.verb) in LONG
+        schema = _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset()))
+        if command.runner:
+            schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
+                                              "description": "the runner arguments, each word one item, as given "
+                                                             f"after the command line's {RUNNER_USAGE}"}
         # The verb's epilog carries the command's contract (writes, returns, refuses) and its notes.
-        tools[name] = Tool(name, command.noun, command.verb, f"{command.help}.\n{verb.epilog}",
-                           _schema(actions, REQUIRED.get((command.noun, command.verb), frozenset())), actions,
-                           profiles, writes)
+        description = f"{command.help}.\n{verb.epilog}" + (
+            f"\n\n{TASK_NOTE}" if long else "")
+        tools[name] = Tool(name, command.noun, command.verb, description, schema, actions, profiles, writes, long,
+                           command.runner)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
@@ -176,6 +194,8 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
             line.extend([action.option_strings[-1], *map(str, value)])
         else:
             line.append(f"{action.option_strings[-1]}={value}")  # one word, so a value starting with - stays a value
+    if tool.runner and arguments.get("runner"):
+        line.extend(["--", *arguments["runner"]])
     return line
 
 
@@ -198,8 +218,9 @@ class Staging:
     following a link and makes nothing over an existing name, so a link the Agent swaps in after _in_workspace
     resolved a path is refused, never followed with the service's access."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, limit: int = CALL_BYTES) -> None:
         self.root = root
+        self.limit = limit
         self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
@@ -232,8 +253,8 @@ class Staging:
     def _count(self, size: int, option: str) -> None:
         self.bytes += size
         self.files += 1
-        if self.bytes > CALL_BYTES or self.files > CALL_FILES:
-            raise refuse("USAGE_ERROR", f"{option}: one call copies at most {CALL_FILES} files and {CALL_BYTES} bytes",
+        if self.bytes > self.limit or self.files > CALL_FILES:
+            raise refuse("USAGE_ERROR", f"{option}: one call copies at most {CALL_FILES} files and {self.limit} bytes",
                          missing=(option,))
 
     def _copy_in(self, parent: int, name: str, target: Path, option: str, shown: str, depth: int = 0) -> None:
@@ -370,18 +391,20 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
         os.close(current)
 
 
-def call(tool: Tool, arguments: dict[str, Any], workspace: Path,
-         service: dict[str, str] | None = None) -> tuple[Any, bool]:
-    """(the JSON the command printed, whether it is an error) for one call of `tool`."""
+def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None = None,
+         started: Started | None = None) -> tuple[Any, bool]:
+    """(the JSON the command printed, whether it is an error) for one call of `tool`; `started` is called with the
+    command's process and its stderr file once it runs (tasks.py)."""
     with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
         try:
-            return _call(tool, arguments, workspace, service, Staging(Path(private)))
+            return _call(tool, arguments, workspace, service,
+                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES), started)
         except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
             return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
 
 
 def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None,
-          staging: Staging) -> tuple[Any, bool]:
+          staging: Staging, started: Started | None) -> tuple[Any, bool]:
     try:
         line = argv(tool, arguments, service, workspace, staging)
     except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
@@ -393,7 +416,10 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
     except Refusal as refusal:
         return refusal.as_dict(), True
     try:
-        done = _run(command(line), staging.root if tool.writes else None)
+        # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
+        # --output is still made in its private directory, which lies in that TMPDIR.
+        done = (_run(command(line), None, None, started) if tool.long
+                else _run(command(line), staging.root if tool.writes else None, TIMEOUT_SECONDS))
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
         return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
                       expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
@@ -401,7 +427,7 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         return refusal.as_dict(), True
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
-            printed = json.loads(stream)
+            printed = _last_json(stream)
         except ValueError:
             continue
         try:
@@ -414,19 +440,41 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                                  f"{done.stderr[-2000:]}").as_dict(), True
 
 
-def _run(argv: list[str], temporary: Path | None = None) -> subprocess.CompletedProcess[str]:
+def _last_json(stream: str) -> Any:
+    """The JSON a command printed last: the whole stream, or what follows its last line that starts a JSON object, as
+    a refusal follows a long command's progress lines on stderr (line history's)."""
+    try:
+        return json.loads(stream)
+    except ValueError:
+        start = stream.rfind("\n{")
+        while start >= 0:
+            with contextlib.suppress(ValueError):
+                return json.loads(stream[start + 1:])
+            start = stream.rfind("\n{", 0, start)
+        raise
+
+
+def _run(argv: list[str], temporary: Path | None, timeout: float | None, started: Started | None = None) -> subprocess.CompletedProcess[str]:
     """Run one command line in its own process group, with `temporary` (a write's private directory) as its TMPDIR, so
-    a timeout or an oversized answer stops it and every process it started. Its output goes to files, read only once it
-    is known to be at most RESULT_BYTES."""
+    a timeout (none with `timeout` None) or an oversized answer stops it and every process it started. Its output goes
+    to files, read only once it is known to be at most RESULT_BYTES."""
     environment = {**os.environ, **({"TMPDIR": str(temporary)} if temporary is not None else {})}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
                                    env=environment)
-        deadline = time.monotonic() + TIMEOUT_SECONDS
+        if started is not None:
+            try:
+                started(process, stderr)
+            except BaseException:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise
+        deadline = None if timeout is None else time.monotonic() + timeout
         stopped = None
         while process.poll() is None:
-            if time.monotonic() > deadline:
-                stopped = refuse("TOOL_TIMEOUT", f"did not finish within {TIMEOUT_SECONDS} s")
+            if deadline is not None and time.monotonic() > deadline:
+                stopped = refuse("TOOL_TIMEOUT", f"did not finish within {timeout} s")
             elif max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
                 stopped = refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
             if stopped:

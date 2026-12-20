@@ -171,9 +171,11 @@ refuses it (`docker compose -p trade-ide stop ledger`).
 ### The research tools over MCP
 
 The `mcp` service ([`mcp_service/`](../mcp_service/__init__.py)) serves research commands as MCP tools over
-Streamable HTTP, each with its command's own options and its JSON result or refusal: the read-only ones and the writes
-that need neither Docker nor a product checkout (line select, targets and close; candidate new, publish and export;
-evidence add and export; judgment add). It is off unless its profile is named, and it has no authentication of its own:
+Streamable HTTP, each with its command's own options and its JSON result or refusal: the read-only ones and the
+research writes. A command that runs Docker (registration add, source review, replay explore, precheck, run and
+reproduce, line history) runs as a task: its call answers a task id at once, and `task_status`, `task_result` and
+`task_cancel` follow it; tasks live in the service's process only, start in order as Docker's memory holds their stages,
+and a stop sends their commands SIGTERM (a replay is then sealed as interrupted). It is off unless its profile is named, and it has no authentication of its own:
 it listens only on the internal `mcp` network, which an Agent's entry container is to join
 (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger on `research`, which ide, paper and
 market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every
