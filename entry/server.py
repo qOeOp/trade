@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+import contextvars
 from dataclasses import dataclass, field
 import http.client
 import json
@@ -46,6 +47,12 @@ RELEASE_SECONDS = 600  # one read of the release list serves the calls of the ne
 # services serve once they come with the long tasks (mcp_service/tools.py WRITES); until then they are unknown tools.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
+JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
+LIST_SECONDS = 15  # a read of the release list, at most; less when the call has less time left
+# When the call in progress must have answered (a time.monotonic() value): the Docker join and the release read cap
+# their socket timeouts at the time left, so a thread a timed-out call leaves behind ends with it (anyio copies this
+# into the worker thread). A DNS lookup takes no timeout and can outlast it.
+DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
 INSTRUCTIONS = ("Research tools of trade-research, forwarded to the local services, and `status`, which reports this "
                 "plugin's version, the services' and the newest release. A refusal (code, message, next_actions) "
@@ -73,6 +80,17 @@ class Unlisted(ValueError):
     """The release list was read and names no release of this version's line."""
 
 
+def _left(cap: float) -> float:
+    """`cap` seconds, or the time the call in progress has left when that is less; TimeoutError when none is."""
+    deadline = DEADLINE.get()
+    if deadline is None:
+        return cap
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the call has no time left")
+    return min(cap, left)
+
+
 class Refused(Exception):
     def __init__(self, answer: dict):
         super().__init__(answer["message"])
@@ -86,7 +104,7 @@ def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: s
     class Connection(http.client.HTTPConnection):
         def connect(self):
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(30)
+            self.sock.settimeout(_left(JOIN_SECONDS))
             self.sock.connect(socket_path)
 
     connection = Connection("docker")
@@ -112,7 +130,7 @@ def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: s
 def releases(url: str = RELEASES) -> list[tuple[int, int, int]]:
     """The published release versions of the release list (drafts, pre-releases and other tags left out)."""
     request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "trade-entry"})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=_left(LIST_SECONDS)) as response:
         listed = json.load(response)
     found = []
     for item in listed:
@@ -188,28 +206,68 @@ async def _release_refusal(entry: Entry) -> dict | None:
     return None
 
 
-async def _status(entry: Entry) -> dict:
-    answer: dict[str, Any] = {"version": entry.version}
+async def _services_version(entry: Entry) -> tuple[str | None, dict | None]:
+    """The services' version, or None and the refusal that says why they gave none."""
     try:
         await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
         async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
             info = client.server_info
-            answer["services"] = info.version if info else None
+            return (info.version if info else None), None
     except Refused as refused:
-        answer["services"], answer["services_refusal"] = None, refused.answer
+        return None, refused.answer
     except Exception as error:  # noqa: BLE001 - status reports what it cannot reach
-        answer["services"] = None
-        answer["services_refusal"] = refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
-                                             "Start or set up the services, then call `status` again.")
+        return None, refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
+                             "Start or set up the services, then call `status` again.")
+
+
+async def _newest(entry: Entry) -> tuple[str | None, str | None, dict | None]:
+    """The newest release of this version's line and of any line, or Nones and the refusal that says why."""
     try:
-        answer["newest_in_line"], answer["newest_release"] = await anyio.to_thread.run_sync(entry.newest, abandon_on_cancel=True)
+        newest, any_line = await anyio.to_thread.run_sync(entry.newest, abandon_on_cancel=True)
+        return newest, any_line, None
+    except Unlisted as error:
+        return None, None, refusal("RELEASE_NOT_LISTED", str(error),
+                                   "Ask the user to update the plugin to a listed release, then restart the Agent.")
     except Exception as error:  # noqa: BLE001
-        answer["newest_in_line"] = answer["newest_release"] = None
-        answer["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}")
+        return None, None, refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
+                                   "Check the network, then call `status` again.")
+
+
+async def _status(entry: Entry) -> dict:
+    """Each part on its own bound, side by side, so one that hangs neither hides nor delays the other's answer."""
+    part = CALL_SECONDS * 0.9  # within the call's own bound, which stays the backstop
+    found: dict[str, Any] = {}
+
+    async def services() -> None:
+        try:
+            with anyio.fail_after(part):
+                found["services"], found["services_refusal"] = await _services_version(entry)
+        except TimeoutError:
+            found["services"], found["services_refusal"] = None, refusal(
+                "SERVICES_NOT_READY", f"the services did not answer within {part:g} s",
+                "Start or set up the services, then call `status` again.")
+
+    async def releases() -> None:
+        try:
+            with anyio.fail_after(part):
+                found["newest_in_line"], found["newest_release"], found["release_refusal"] = await _newest(entry)
+        except TimeoutError:
+            found["newest_in_line"] = found["newest_release"] = None
+            found["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list was not read within "
+                                                                          f"{part:g} s",
+                                               "Check the network, then call `status` again.")
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(services)
+        group.start_soon(releases)
+    answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
+                              "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
     mismatch = _version_refusal(entry.version, answer["services"]) if answer["services"] else None
     answer["research"] = "ready" if answer["services"] and mismatch is None else "waiting"
-    if mismatch:
-        answer["services_refusal"] = mismatch
+    if mismatch or found["services_refusal"]:
+        answer["services_refusal"] = mismatch or found["services_refusal"]
+    if found["release_refusal"]:
+        answer["release_refusal"] = found["release_refusal"]
     return answer
 
 
@@ -262,6 +320,13 @@ def build(entry: Entry) -> Server:
             for tool in research.values())])
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
+        token = DEADLINE.set(time.monotonic() + CALL_SECONDS)
+        try:
+            return await answer(params)
+        finally:
+            DEADLINE.reset(token)
+
+    async def answer(params: types.CallToolRequestParams) -> types.CallToolResult:
         if params.name == STATUS.name:
             try:
                 with anyio.fail_after(CALL_SECONDS):
