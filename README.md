@@ -55,6 +55,9 @@ uv run --frozen python -m cli.main market init --name market --kind active \
 uv run --frozen python -m cli.main market follow --bars-from 2020-01
 ```
 
+A checkout's research writes to this active ledger are refused (`LEDGER_WRITE_OUTSIDE_IMAGE`): research runs
+through the deployment's Atelier tools, and a checkout writes a ledger from `ledger temp`.
+
 `market follow` keeps running, so give it its own terminal; its first round starts after 5 minutes. It imports every
 eligible contract (about 26 GB, 10 to 15 hours the first time); `--bar-symbols` narrows it for a quick look, and
 narrows the monthly universe and the report's basket to that list ([`deploy/README.md`](deploy/README.md#what-the-market-range-costs)).

@@ -76,11 +76,11 @@ step "docker compose up (every service but market-import)"
 "${compose[@]}" logs --no-color ledger
 done_
 
-export TRADE_LEDGER_HOME="$D/ledgers"
-# The command line in mcp's container, on its research and market profiles; paths in mcp's workspace, mounted at its
-# own path.
+# The command line in mcp's container, on its research and market profiles. Its paths lie in mcp's temporary directory,
+# mounted at its own path: --output takes only a temporary directory, and docker-api-mcp mounts a replay's inputs from
+# there alone.
 cli() { "${compose[@]}" exec -T mcp python -m cli.main "$@"; }
-work="$D/workspace/fresh-install"
+work="$D/mcp-tmp/fresh-install"
 mkdir -p "$work"
 
 step "The market profile (after ledger is healthy) and the fixture market"
