@@ -127,10 +127,12 @@ class SetupTests(unittest.TestCase):
                               self.docker)
         return code, json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
 
-    def ups(self) -> list[tuple]:
-        return [call for call in self.docker.calls if call[0] == "compose" and "up" in call]
+    def ups(self, every: bool = False) -> list[tuple]:
+        """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
+        return [call for call in self.docker.calls if call[0] == "compose" and "up" in call
+                and (every or call[-1] != setup.MARKET_IMPORT)]
 
-    def test_a_first_install_starts_all_but_market_import_with_the_ledger_kept_here(self):
+    def test_a_first_install_starts_every_service_with_the_ledger_kept_here(self):
         code, state = self.prepare()
         self.assertEqual((code, state["state"], state["message"]), (0, "done", "first"))
         values = read_env(self.env)
@@ -139,10 +141,12 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(values["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
         for name in setup.DIRECTORIES:
             self.assertTrue((self.data / name).is_dir(), name)
-        self.assertIn("workspace", setup.DIRECTORIES, "mcp's, which dockerd would otherwise make as root")
-        (up,) = self.ups()
+        self.assertLessEqual({"workspace", "market-scope"}, set(setup.DIRECTORIES),
+                             "mcp's, which dockerd would otherwise make as root")
+        up, later = self.ups(every=True)
         self.assertEqual(up[-len(setup.FIRST):], setup.FIRST)
         self.assertNotIn(setup.MARKET_IMPORT, up)
+        self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "it waits for a range: no wait")
         self.assertIn("--profile", up)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
         self.assertEqual(json.loads((self.data / "deploy" / REVISION / setup.RELEASE).read_text()), release())
@@ -203,7 +207,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((code, state["message"]), (0, "first"))
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
-    def test_an_update_within_the_line_moves_every_service_and_market_import_once_it_exists(self):
+    def test_an_update_within_the_line_moves_every_service_and_makes_what_it_mounts(self):
         self.prepare()
         self.docker.containers[setup.MARKET_IMPORT] = {"state": "running", "env": str(self.env.resolve()),
                                                        "hash": "h0"}
@@ -212,10 +216,15 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.assess.return_value = ({}, "same")
             code, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual((code, state["message"]), (0, "update"))
-        waited, later = self.ups()[-2:]
+        (self.data / "market-scope").rmdir()  # an install from before a version that mounts it
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.assertEqual(self.prepare(release("0.8.7", "3" * 40), task="t3")[0], 0)
+        self.assertTrue((self.data / "market-scope").is_dir())
+        waited, later = self.ups(every=True)[-2:]
         self.assertNotIn(setup.MARKET_IMPORT, waited)
         self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "its health may take hours: no wait")
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
 
     def test_nothing_moves_backwards_or_across_a_line(self):
         self.prepare(release("0.8.6", NEWER))

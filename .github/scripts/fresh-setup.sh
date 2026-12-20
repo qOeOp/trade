@@ -8,7 +8,7 @@
 #
 # The release the image will carry once released (deploy/setup.py RELEASE) is mounted over its place instead, since
 # this build's images are not a release. The ledger is the runner's own, new and kept on this computer (no DoltHub);
-# market-import is not started, as on a first install. It removes what it made when it ends.
+# market-import starts too and waits, with no range, for one (market_follow). It removes what it made when it ends.
 set -euo pipefail
 
 entry="$1" ide="$2" service="$3" runtime="$4"
@@ -80,9 +80,9 @@ for service in ide ledger paper docker-api mcp; do
   test "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.environment_file"}}' \
     "$project-$service-1")" = "$D/deploy/.env"
 done
-imports="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
-  --filter label=com.docker.compose.service=market-import)"  # a failing docker ps ends the script here
-test -z "$imports"
+# market-import, with no range yet: running, not restarting, and the scope directory mcp writes is the owner's.
+test "$(docker inspect --format '{{.State.Status}}' "$project-market-import-1")" = running
+test "$(stat -c %u "$D/market-scope")" = "$(id -u)"
 curl --fail --silent --show-error --max-time 30 -o /dev/null "http://127.0.0.1:${TRADE_IDE_PORT:-8765}/"
 # The ledger kept here: no remote.
 docker exec "$project-ledger-1" python -c 'import json; from ledger import db, publish; \
@@ -90,7 +90,7 @@ docker exec "$project-ledger-1" python -c 'import json; from ledger import db, p
 echo "::endgroup::"
 
 echo "::group::the same release again: nothing to move"
-ids() { for service in ide ledger paper docker-api mcp; do docker inspect --format '{{.Id}}' "$project-$service-1"; done; }
+ids() { for service in ide ledger paper docker-api mcp market-import; do docker inspect --format '{{.Id}}' "$project-$service-1"; done; }
 before="$(ids)"
 setup install-2 prepare same
 test "$(ids)" = "$before"
