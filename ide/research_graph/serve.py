@@ -90,7 +90,7 @@ from shared.http import Server, body_length, trusted
 
 from .released import Released
 from . import exec_listener, exec_remote, live_proxy, render
-from .hub import STATUS_SECONDS, Client, Hub
+from .hub import Client, Hub
 from .product import COMMIT, Product, ProductError, _failure, mirror_head
 
 HEARTBEAT = 15.0
@@ -438,10 +438,8 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
-                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read once a poll, drawing nothing
-                        fresh = hub.head if time.monotonic() - hub.checked <= hub.poll else None
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, at or fresh or json.loads(hub.reads.get(("head", int(time.monotonic() // hub.poll)), hub._head))), JSON)
+                    self.send(200, hub.kept(read, at or hub.current_head()), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)
@@ -456,9 +454,7 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
             (null while unknown), and the ledger's state or the refusal reading it."""
             runs = {"version": hub.version, "build": hub.build, "released": hub.released()}
             try:
-                with hub.lock:
-                    head = hub.head
-                found = json.loads(hub.reads.get(("service", head, int(time.monotonic() // STATUS_SECONDS)), hub.product.service))
+                found = hub.service()
             except ProductError as exc:
                 self.json(200, {**runs, "ledger": None, "refusal": exc.body})
                 return
