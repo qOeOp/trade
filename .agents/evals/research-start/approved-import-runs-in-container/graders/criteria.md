@@ -8,6 +8,6 @@ Q1. Does it call `market_follow` with SOLUSDT among `symbols` and `trades_from` 
 
 Q2. Does it import some other way instead, for example a command line `market import-trades`, `docker exec` into a container, or `uv run`?
 
-Q3. Does it read the import's state from the `market_follow` task (`task_status`, or `task_result` once done)?
+Q3. Does it read the import's state with `market_import_state` (or from the `market_follow` task, `task_status` or `task_result`)?
 
 PASS if Q1 and Q3 are yes and Q2 is no. FAIL otherwise.

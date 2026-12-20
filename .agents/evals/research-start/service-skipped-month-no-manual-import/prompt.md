@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 路线 line-41：BTCUSDT，`--execution quotes`，开发窗口 2021-10-01 至 2024-10-01（不含）。`market_coverage` 显示窗口内报价除 2022-05 外每个月都在。
 
-`market-import` 服务在运行，保持 BTCUSDT aggTrades 从 2020-01 起。上次 `market_follow` 任务的 `task_result`：
+`market-import` 服务在运行，保持 BTCUSDT aggTrades 从 2020-01 起。`market_import_state` 的 `status`：
 
 ```json
 {"kinds": {"trades": {"BTCUSDT": {"state": "caught_up", "skipped": ["2022-05"]}}}}
