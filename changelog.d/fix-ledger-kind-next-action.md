@@ -1,0 +1,1 @@
+- Refusals: `LEDGER_KIND`'s next action says which profile each command takes (`ledger sql` reads only a research ledger) instead of telling a caller who passed the Paper database to create one.
