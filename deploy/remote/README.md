@@ -599,7 +599,8 @@ that account's key. To install, as root from `/opt/trade-app`:
 2. On a host installed before the execution interface was its own service, start it once from the routed version's
    definition, on the service image the ledger runs (the env file's is the install's); the release moves it from
    then on. Until it runs, the compose services and a data generation's cutover wait, and the health check after
-   each release fails. Remove `TRADE_EXEC_SOCKET_DIR` from `/etc/trade/remote.env`; until no older Web runs, one may
+   each release fails. Remove the older socket-directory variable from `/etc/trade/remote.env` (the changelog names
+   it); until no older Web runs, one may
    take the socket for a moment while `exec` restarts (its Live is still that release's own).
 
    ```sh
