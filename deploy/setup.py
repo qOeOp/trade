@@ -108,6 +108,10 @@ class Progress:
     def write(self) -> None:
         self.state["updated_at"] = now()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():  # the entry container reads it, maybe as another user: it holds no secret
+            self.path.parent.chmod(0o755)
+            self.path.touch()
+            self.path.chmod(0o644)
         write_file(self.path, json.dumps(self.state) + "\n")
         print(json.dumps(self.steps[-1] if self.steps else self.state), flush=True)
 

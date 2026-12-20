@@ -169,6 +169,22 @@ class EntryTests(unittest.TestCase):
         older = self.call(self.entry("0.8.5"), "status")[1]
         self.assertEqual((older["research"], older["services_refusal"]["code"]), ("waiting", "UPGRADE_REQUIRED"))
 
+    def test_the_setup_tools_answer_through_mcp_and_say_when_they_cannot(self):
+        class Stub:
+            def start(self, action):
+                return {"task": "t1", "action": action, "state": "running", "started": True}
+
+            def status(self, task):
+                raise entry.SetupRefused("TASK_UNKNOWN", f"no setup task {task} here", "Call `prepare`.")
+        built = self.entry()
+        self.assertEqual(self.call(built, "prepare")[1]["code"], "SETUP_UNAVAILABLE")
+        built.setup = Stub()
+        self.assertEqual(self.call(built, "check_environment"),
+                         (False, {"task": "t1", "action": "check", "state": "running", "started": True}))
+        error, answer = self.call(built, "prepare_status", {"task": "t9"})
+        self.assertEqual((error, answer["code"]), (True, "TASK_UNKNOWN"))
+        self.assertEqual(self.calls, [], "the services are not called")
+
     def test_an_unknown_tool_is_refused(self):
         error, answer = self.call(self.entry(), "candidate_delete")
         self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
