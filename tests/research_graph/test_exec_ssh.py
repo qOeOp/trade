@@ -175,6 +175,10 @@ class ListenerTests(Sockets):
         connection.putheader("Content-Length", str(exec_listener.MAX_BODY + 1))
         connection.endheaders()
         self.assertEqual(connection.getresponse().status, 413)
+        # a body the answer refuses is still read: the refusal, not a broken pipe, reaches a client still writing
+        self.assertEqual(self.call("POST", "/api/paper/runs", b"x" * (4 * exec_listener.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"x" * (3 * exec_listener.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"{}")[0], 405)
         self.assertEqual((self.live, self.paper), ([], []))
 
     def test_a_candidate_web_takes_the_socket_only_once_the_routed_one_stopped(self):
