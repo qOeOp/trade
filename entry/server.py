@@ -66,9 +66,9 @@ SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 INTERNAL_ERROR = -32603
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
-# services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaces
-# the checkout's STALE_CHECKOUT one for one (§12.2): `registration.runner.require_current` guards exactly registration
-# add and the sealed `replay.entry.run`, which line history's replays go through. Nothing else is checked.
+# services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaced
+# the checkout's STALE_CHECKOUT one for one (§12.2), which guarded exactly registration add and the sealed
+# `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change

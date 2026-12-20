@@ -146,7 +146,7 @@ COMMANDS = [
          epilog="With --output the run's working directory stays as a cache of its native reports: replay report "
                 "--trial-id N --directory DIR reads its orders, fills, account and order events after checking every "
                 "report file against the run's sealed capture. Without it they come only from replay reproduce, which "
-                "records an explore trial. HEAD must be the fetched origin/main with no uncommitted change to a tracked file. "
+                "records an explore trial. In the service image it runs on the image's paired runtime. "
                 "The runner arguments, image, configuration and inputs must be the registration's; --candidate is one "
                 "of its grid, with a passed precheck, and each grid point runs once; the registration's line is open "
                 "and its closing has not begun (no history trial)."),

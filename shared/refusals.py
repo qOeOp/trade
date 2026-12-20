@@ -260,7 +260,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "
                           "control first. A poor result is no reason to retry.",),
     "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
-    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
+    "SOURCE_UNKNOWN": ("Run the product from a `git clone` of it or from its product image, not from a downloaded archive.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     # The service image (runtime/pairing.py)
     "RUNTIME_UNPAIRED": ("Upgrade to a release whose service image pairs a replay runtime (CI's main build writes it); "

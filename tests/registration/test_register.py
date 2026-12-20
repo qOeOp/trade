@@ -139,16 +139,6 @@ class RegisterTests(unittest.TestCase):
                           "prechecks on two images name no default: the main tag, which the checks then judge")
         self.assertIsNone(precheck.reviewed_image(self.world.conn, []))
 
-    def test_a_registration_needs_the_fetched_main_with_no_uncommitted_tracked_change(self):
-        body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
-        product = self.world.checkout / "product.py"
-        committed = product.read_text()
-        product.write_text("PRODUCT = 2\n")
-        try:
-            self.assertEqual(self.code(body), "STALE_CHECKOUT")
-        finally:
-            product.write_text(committed)
-
     def test_the_change_is_the_published_difference_and_the_body_does_not_write_it(self):
         """A body states no parent or change; the registration reads the grid candidates' difference byte for
         byte (none for a root), so a retyped copy that differs, say by a trailing newline, cannot arise."""

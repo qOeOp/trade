@@ -2,26 +2,15 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from ledger import trials
 from runtime.identity import IDENTITY_FIELDS
 from registration import runner, seams
 from tests.helpers import refused
-from tests.registration.world import clean_checkout
 
 
 class RunnerTests(unittest.TestCase):
-    def test_the_checkout_gate_counts_tracked_changes_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = clean_checkout(Path(tmp) / "checkout")
-            (root / "bun.lock").write_text("built\n")
-            runner.require_current(root)
-            (root / "product.py").write_text("PRODUCT = 2\n")
-            self.assertEqual(refused(runner.require_current, root).code, "STALE_CHECKOUT")
-
     def test_runner_arguments_give_the_window_and_selection(self):
         parsed = runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00+00:00",
                                               "--symbols", "AAAUSDT", "BBBUSDT", "--leverage", "3"])

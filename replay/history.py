@@ -505,8 +505,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     call while another runs on the line is refused (HISTORY_RUNNING: _line_lock). In the product image a line keeps
     the image it is on, but nothing runs from an image whose build paired none (RUNTIME_UNPAIRED)."""
     from runtime import pairing
-    if pairing.in_image():
-        pairing.paired()
+    pairing.require_pair()
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
     with _line_lock(ledger, record["line_id"]):

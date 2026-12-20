@@ -702,17 +702,13 @@ class SealedReplayTests(unittest.TestCase):
                                  history=history)
             self.assertEqual(caught.code, "REGISTRATION_REQUIRED")
 
-    def test_a_research_replay_needs_the_fetched_main_with_no_uncommitted_tracked_change_before_any_export(self):
-        product = self.world.checkout / "product.py"
-        committed = product.read_text()
-        product.write_text("PRODUCT = 2\n")
+    def test_a_research_replay_in_an_image_without_a_pair_is_refused_before_any_export(self):
+        from tests.runtime.test_pairing import in_image
         before, exports = self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports
-        try:
+        with in_image(None):
             caught = refused(self.run_ref, self.refs[4])
-        finally:
-            product.write_text(committed)
         self.assertEqual((caught.code, self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports),
-                         ("STALE_CHECKOUT", before, exports))
+                         ("RUNTIME_UNPAIRED", before, exports))
 
     def test_a_replay_whose_fingerprint_stage_fails_is_stored_invalid(self):
         self.world.fingerprint = None
