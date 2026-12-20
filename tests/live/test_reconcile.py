@@ -95,12 +95,13 @@ class ReconciliationTests(unittest.TestCase):
         return self.reconciliation.answer(self.config, (SOURCE, symbols))
 
     def test_the_newest_matching_run_that_reconciles_is_the_answer(self):
-        self.assertEqual(self.answer(), {"state": "reconciled", "paper_id": 7, "reasons": []})
+        self.assertEqual(self.answer(), {"state": "reconciled", "paper_id": 7, "reasons": [],
+                                         "replay_code": CODE})  # what an execution-only first start holds
         self.assertEqual(self.listed.call_args.args, (self.config.paper_ledger, SOURCE, ["BTCUSDT"]))
         self.assertEqual(self.config.paper_ledger, Path("/unused/profiles/paper.json"), "beside the research reader")
         self.results[7] = {**self.results[7], "reason": "1 order group(s) differ for no known cause"}
         self.reconciliation._compared.clear()
-        self.assertEqual(self.answer(), {"state": "reconciled", "paper_id": 5, "reasons": []})
+        self.assertEqual(self.answer(), {"state": "reconciled", "paper_id": 5, "reasons": [], "replay_code": CODE})
         self.assertEqual(self.compared, [7, 7, 5])
         self.answer()
         self.assertEqual(self.compared, [7, 7, 5], "a run is compared once in the control's life")
