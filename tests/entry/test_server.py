@@ -173,7 +173,9 @@ class EntryTests(unittest.TestCase):
                  "a newer patch": ([R("0.9.1"), R("0.9.0")], "UPGRADE_REQUIRED"),
                  # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
                  "a newer line only": ([R("0.10.0"), R("0.9.0")], None),
-                 "a newer line and patch": ([R("0.10.0"), R("0.9.1"), R("0.9.0")], "UPGRADE_REQUIRED")}
+                 "a newer line and patch": ([R("0.10.0"), R("0.9.1"), R("0.9.0")], "UPGRADE_REQUIRED"),
+                 # Withdrawn with nothing newer in its line: research still stops on it (§15.3).
+                 "withdrawn itself": ([R("0.8.5"), R("0.9.0", withdrawn=True)], "RELEASE_WITHDRAWN")}
         for case, (found, code) in cases.items():
             with self.subTest(case):
                 error, answer = self.call(self.entry(released=lambda found=found: found), "registration_add")
@@ -360,7 +362,8 @@ class JoinTests(unittest.TestCase):
 
 
 class SetupStartTests(unittest.TestCase):
-    def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None):
+    def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
+              held="running", archived=(200, "")):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -370,14 +373,19 @@ class SetupStartTests(unittest.TestCase):
             "com.docker.compose.project.environment_file": env or "/Users/u/trade/deploy/.env"}}}
         own = {"Mounts": [{"Source": "/var/run/docker.sock.raw", "Destination": sock}]}
         seen: list = []
-
+        self.seen = seen
+        creates = [created, (201, '{"Id": "c1"}')]  # a name freed by a removal is created again
         def docker(path, method, url, body=None, seconds=entry.JOIN_SECONDS):
             seen.append((method, url, body))
             route = url.split("?")[0]
+            if method == "DELETE":
+                return 204, ""
+            if route == "/containers/create":
+                return creates.pop(0)
             return {f"/containers/{entry.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
-                    "/containers/create": created, "/containers/c1/archive": (200, ""),
-                    "/containers/c1/start": (204, "")}[route]
+                    f"/containers/{entry.SETUP}/json": (200, json.dumps({"State": {"Status": held}})),
+                    "/containers/c1/archive": archived, "/containers/c1/start": (204, "")}[route]
         with mock.patch.object(entry, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
             entry.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1")
         return seen, os.stat(sock).st_gid
@@ -400,8 +408,18 @@ class SetupStartTests(unittest.TestCase):
             self.assertEqual(json.load(tar.extractfile("release.json")), {**ENTRY, "version": "0.9.1"})
 
     def test_a_taken_name_is_another_sessions_upgrade_and_a_refused_step_is_an_error(self):
-        seen, _ = self.start(created=(409, '{"message": "Conflict. The container name is already in use"}'))
-        self.assertEqual(seen[-1][1].split("?")[0], "/containers/create")
+        taken = (409, '{"message": "Conflict. The container name is already in use"}')
+        seen, _ = self.start(created=taken)
+        self.assertEqual(seen[-1][:2], ("GET", f"/containers/{entry.SETUP}/json"), "its upgrade runs or ran: left")
+        # One that never started (a session that ended between create and start) would hold the name for good.
+        seen, _ = self.start(created=taken, held="created")
+        self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-5:],
+                         [("GET", f"/containers/{entry.SETUP}/json"), ("DELETE", f"/containers/{entry.SETUP}"),
+                          ("POST", "/containers/create"), ("PUT", "/containers/c1/archive"),
+                          ("POST", "/containers/c1/start")])
+        with self.assertRaises(RuntimeError):
+            self.start(archived=(500, "{}"))
+        self.assertEqual(self.seen[-1][:2], ("DELETE", "/containers/c1?force=1"), "nothing left holding the name")
         for name, change in (("pull", {"pulled": '{"error": "manifest unknown"}'}),
                              ("create", {"created": (500, "{}")}),
                              ("not the setup's services", {"env": "/Users/u/checkout/deploy/.env.local"})):

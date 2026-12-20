@@ -105,6 +105,10 @@ class Unlisted(ValueError):
     """The release list was read and names no release of this version's line."""
 
 
+class Withdrawn(ValueError):
+    """The release list was read and withdraws this version: research refuses on it (§15.3)."""
+
+
 def _left(cap: float) -> float:
     """`cap` seconds, or the time the call in progress has left when that is less; TimeoutError when none is."""
     deadline = DEADLINE.get()
@@ -242,12 +246,16 @@ def start_setup(socket_path: str, release: Release, task: str) -> None:
     if '"error"' in pulled:
         raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
     command = ["-m", "deploy.setup", "prepare", "--data", str(data), "--task", task, "--release", "/tmp/release.json"]
-    created = call("POST", f"/containers/create?name={SETUP}", {
-        "Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
-        "HostConfig": {"AutoRemove": True, "GroupAdd": [str(os.stat(socket_path).st_gid)],
-                       "Binds": [f"{host}:/var/run/docker.sock", f"{data}:{data}"]}}, ok=(201, 409))
-    if '"Id"' not in created:  # 409: the name is taken, the lock between sessions
-        return
+    definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
+                  "HostConfig": {"AutoRemove": True, "GroupAdd": [str(os.stat(socket_path).st_gid)],
+                                 "Binds": [f"{host}:/var/run/docker.sock", f"{data}:{data}"]}}
+    created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
+    if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
+        held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
+        if held.get("State", {}).get("Status") != "created":  # running or ended: that session's upgrade
+            return
+        call("DELETE", f"/containers/{SETUP}?force=1", ok=(204, 404))
+        created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w") as tar:
@@ -255,8 +263,13 @@ def start_setup(socket_path: str, release: Release, task: str) -> None:
         info = tarfile.TarInfo("release.json")
         info.size, info.mode = len(text), 0o644
         tar.addfile(info, io.BytesIO(text))
-    call("PUT", f"/containers/{container}/archive?path=/tmp", archive.getvalue())
-    call("POST", f"/containers/{container}/start", ok=(204,))
+    try:
+        call("PUT", f"/containers/{container}/archive?path=/tmp", archive.getvalue())
+        call("POST", f"/containers/{container}/start", ok=(204,))
+    except Exception:
+        with suppress(Exception):  # a container never started would hold the name from every later upgrade
+            call("DELETE", f"/containers/{container}?force=1", ok=(204, 404))
+        raise
 
 
 @dataclass(frozen=True)
@@ -292,8 +305,12 @@ class Entry:
         return self._release[1]
 
     def newest(self, version: str) -> tuple[Release, Release]:
-        """The newest release of `version`'s line, and the newest release of any line."""
-        return newest(self.released(), version)
+        """The newest release of `version`'s line, and the newest release of any line; Withdrawn when the list
+        withdraws `version` itself."""
+        found = self.released()
+        if any(release.withdrawn and release.version == parse(version) for release in found):
+            raise Withdrawn(f"release {version} is withdrawn from the release list")
+        return newest(found, version)
 
     def target(self, services: str) -> Release | None:
         """The release to move the services to, by the list a status or research call read last and not one started
@@ -380,6 +397,9 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
         newest, _ = await anyio.to_thread.run_sync(entry.newest, services, abandon_on_cancel=True)
     except Unlisted as error:
         return refusal("RELEASE_NOT_LISTED", str(error), "Ask the user to set up the services from a listed release.")
+    except Withdrawn as error:
+        return refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
+                       "Tell the user; they move the services to a release that is not withdrawn.")
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                        "Check the network, then call the tool again; research waits for the list.")
@@ -410,6 +430,9 @@ async def _newest(entry: Entry, version: str) -> tuple[str | None, str | None, d
     except Unlisted as error:
         return None, None, refusal("RELEASE_NOT_LISTED", str(error),
                                    "Ask the user to set up the services from a listed release.")
+    except Withdrawn as error:
+        return None, None, refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
+                                   "Tell the user; they move the services to a release that is not withdrawn.")
     except Exception as error:  # noqa: BLE001
         return None, None, refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                                    "Check the network, then call `status` again.")
