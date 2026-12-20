@@ -438,22 +438,8 @@ def _start_of(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, bytes]:
     if trial is None or files is None or problems.COVERAGE not in files:
         raise refuse("EXECUTION_START_MISSING", f"trial {trial_id} has no trial row or no start bundle",
                      missing=(f"trial-{trial_id}-start",))
-    instruments = [symbol for symbol, in conn.rows("SELECT symbol FROM trial_instrument WHERE trial_id = %s "
-                                                   "ORDER BY symbol", (trial_id,))]
-    trial["runner_argv"] = with_symbols(db.json_column(trial["runner_argv"]), instruments)
+    trial["runner_argv"] = db.json_column(trial["runner_argv"])
     return trial, files[problems.COVERAGE]
-
-
-def without_symbols(argv: list[str], instruments: list[str]) -> list[str]:
-    """The runner argv a trial row stores: one that ends in `--symbols` and the trial's instruments (sorted, as
-    trial_instrument holds them) keeps the flag and leaves the instruments to trial_instrument (`with_symbols`)."""
-    tail = ["--symbols", *instruments]
-    return argv[:len(argv) - len(instruments)] if instruments and argv[-len(tail):] == tail else argv
-
-
-def with_symbols(argv: list[str], instruments: list[str]) -> list[str]:
-    """The whole runner argv of a stored one (`without_symbols`)."""
-    return [*argv, *instruments] if argv and argv[-1] == "--symbols" else argv
 
 
 def recorded_coverage(conn: db.LedgerConnection, trial_id: int) -> dict:

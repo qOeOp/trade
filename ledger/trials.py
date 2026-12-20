@@ -173,7 +173,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
         if set(bound) - BOUND_COLUMNS:
             raise ValueError(f"a binder gives only {sorted(BOUND_COLUMNS)}")
         stored = {**{key: value for key, value in row.items() if key != "image_digest"}, **bound,
-                  "runner_argv": db.canonical_json(execution.without_symbols(argv, columns["instruments"])), "op_id": op_id}
+                  "runner_argv": db.canonical_json(argv), "op_id": op_id}
         c.rows(f"INSERT INTO trial ({', '.join(stored)}) VALUES ({', '.join(['%s'] * len(stored))})",
                tuple(stored.values()))
         (trial_id,), = c.rows("SELECT LAST_INSERT_ID()")

@@ -310,7 +310,7 @@ def _judgment_history(conn: db.LedgerConnection, line_id: int, include: bool, be
     result = {"total": int(total), "superseded": int(replaced or 0), "entries": [], "next_before": None}
     if not include:
         return result
-    rows = conn.dicts("SELECT j.judgment_id, j.kind, j.based_on_commit, j.body, j.created_at, j.supersedes, "
+    rows = conn.dicts("SELECT j.judgment_id, j.kind, j.based_on_commit, j.body, j.variants, j.decision, j.created_at, j.supersedes, "
                       "n.judgment_id AS superseded_by FROM judgment j LEFT JOIN judgment n "
                       "ON n.supersedes = j.judgment_id WHERE j.line_id = %s "
                       "AND (%s IS NULL OR j.judgment_id < %s) ORDER BY j.judgment_id DESC LIMIT 21",
@@ -343,7 +343,7 @@ def line_subjects(conn: db.LedgerConnection, line_id: int) -> dict[int, list[dic
 
 def _judgments(conn: db.LedgerConnection, line_id: int) -> dict[str, list[dict]]:
     found: dict[str, list[dict]] = {kind: [] for kind in (*SINGLE_KINDS, *MANY_KINDS)}
-    rows = conn.dicts("SELECT judgment_id, kind, based_on_commit, body, created_at FROM judgment j WHERE "
+    rows = conn.dicts("SELECT judgment_id, kind, based_on_commit, body, variants, decision, created_at FROM judgment j WHERE "
                       "line_id = %s AND NOT EXISTS (SELECT 1 FROM judgment n WHERE n.supersedes = j.judgment_id) "
                       "ORDER BY judgment_id", (line_id,))
     subjects = line_subjects(conn, line_id)

@@ -171,6 +171,14 @@ class TrialCountTests(unittest.TestCase):
         pinned = status.research_state(world.profile, at=first["ledger_commit"], history=True)
         self.assertEqual(pinned["judgment_history"]["total"], 1)
         self.assertIsNone(pinned["judgment_history"]["entries"][0]["superseded_by"])
+        judgments.add_judgment(world.profile, "search_exposure", world.line["line"], db.head_commit(world.conn),
+                               "a stop grid", variants=3)
+        judgments.add_judgment(world.profile, "priority", world.line["line"], db.head_commit(world.conn),
+                               "the bottleneck, chosen by the Agent", decision="approach_change")
+        shown = status.research_state(world.profile, history=True)
+        self.assertEqual(shown["search_exposures"][-1]["variants"], 3, "the state shows a judgment's stored fields")
+        self.assertEqual([entry["decision"] for entry in shown["judgment_history"]["entries"][:2]],
+                         ["approach_change", None])
 
     def test_reproductions_and_trials_stopped_before_the_strategy_are_not_counted(self):
         world = self.world
