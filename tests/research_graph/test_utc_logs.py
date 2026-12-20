@@ -15,7 +15,7 @@ from paper import serve as paper
 from ide.research_graph import serve as graph
 
 with patch.object(graph, "_page", return_value=b"<html></html>"):
-    handlers = [paper.handler(None, frozenset()), graph.handler(None, frozenset())]
+    handlers = [paper.handler(None, frozenset()), graph.handler(None, frozenset(), graph.Options())]
 for epoch, expected in [(1767227400, "2026-01-01T00:30:00Z"), (1782865800, "2026-07-01T00:30:00Z")]:
     utc = time.gmtime(epoch)
     for cls in handlers:
