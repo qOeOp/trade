@@ -23,13 +23,15 @@ def matches(path: str) -> bool:
 
 
 def forward(handler: Any, directory: Path | None, token: str, token_header: str) -> None:
-    """The page's request under PREFIX, with the page's checks of a Live action (live_proxy.admit), sent to the
-    remote as the same request under /api."""
+    """The page's request under PREFIX, with the page's checks of an action (live_proxy.admit, in Live's words), sent
+    to the remote as the same request under /api."""
     def refuse(status: int, code: str, message: str, *, renew: bool = False) -> None:
         handler.refuse(status, {"ok": False, "error": {"code": code, "message": message}}, renew)
 
-    admitted, data = live_proxy.admit(handler, token, token_header, refuse)
-    if not admitted:
+    try:
+        data = live_proxy.admit(handler, token, token_header)
+    except live_proxy.Refused as refused:
+        refuse(refused.status, *refused.words(live_proxy.LIVE), renew=refused.renew)
         return
     body = None
     if handler.command == "POST":

@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.research_graph.test_serve import FakeProduct, ask, serve, started
-from research_graph import exec_listener
+from research_graph import exec_listener, live_proxy
 from shared import exec_ssh
 from shared.http import UnixConnection
 
@@ -160,6 +160,17 @@ class ListenerTests(Sockets):
         self.assertEqual(self.paper[0][:3], ("POST", "/api/paper/runs", b'{"op_id":"x"}'))
         self.assertTrue(self.paper[0][3].startswith("127.0.0.1:"))
 
+    def test_every_answer_is_kept_by_no_cache_and_never_sniffed(self):
+        for method, path in (("GET", "/api/live"), ("GET", "/"), ("PUT", "/api/paper/runs")):
+            with self.subTest(path=path):
+                connection = UnixConnection(self.path, 5)
+                self.addCleanup(connection.close)
+                connection.request(method, path, body=b"{}" if method == "PUT" else None)
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual((response.getheader("Cache-Control"), response.getheader("X-Content-Type-Options")),
+                                 ("no-store", "nosniff"))
+
     def test_a_runs_stream_is_refused_before_paper_is_asked(self):
         status, body = self.call("GET", "/api/paper/runs/3/stream")
         self.assertEqual((status, body["error"]["code"]), (404, "EXEC_NO_STREAM"))
@@ -172,12 +183,12 @@ class ListenerTests(Sockets):
         connection = UnixConnection(self.path, 5)
         self.addCleanup(connection.close)
         connection.putrequest("POST", "/api/paper/runs")
-        connection.putheader("Content-Length", str(exec_listener.MAX_BODY + 1))
+        connection.putheader("Content-Length", str(live_proxy.MAX_BODY + 1))
         connection.endheaders()
         self.assertEqual(connection.getresponse().status, 413)
         # a body the answer refuses is still read: the refusal, not a broken pipe, reaches a client still writing
-        self.assertEqual(self.call("POST", "/api/paper/runs", b"x" * (4 * exec_listener.MAX_BODY))[0], 413)
-        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"x" * (3 * exec_listener.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("POST", "/api/paper/runs", b"x" * (4 * live_proxy.MAX_BODY))[0], 413)
+        self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"x" * (3 * live_proxy.MAX_BODY))[0], 413)
         self.assertEqual(self.call("OPTIONS", "/api/paper/runs", b"{}")[0], 405)
         self.assertEqual((self.live, self.paper), ([], []))
 

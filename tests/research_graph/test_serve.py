@@ -1216,7 +1216,7 @@ class PaperForwardTests(unittest.TestCase):
 
     def test_a_length_that_is_not_plain_digits_is_refused_without_forwarding(self):
         token = self.token()
-        oversized = b'{"x": "' + b"a" * serve.PAPER_BODY + b'"}'  # -1 would read it all, past the limit
+        oversized = b'{"x": "' + b"a" * serve.live_proxy.MAX_BODY + b'"}'  # -1 would read it all, past the limit
         for length, body in (("-1", oversized), ("abc", b"{}"), ("+2", b"{}"), ("9" * 5000, b"{}")):
             with self.subTest(length), socket.create_connection(self.server.server_address, timeout=5) as raw:
                 raw.sendall(f"POST /api/paper/runs HTTP/1.1\r\nHost: here:1\r\nContent-Type: application/json\r\n"
@@ -1234,6 +1234,22 @@ class PaperForwardTests(unittest.TestCase):
                 answered = raw.makefile("rb").read()
             self.assertTrue(answered.startswith(b"HTTP/1.1 400 "))
             self.assertEqual(answered.count(b"HTTP/1.1 "), 1)
+        self.assertEqual(self.seen, [])
+
+    def test_an_action_live_would_refuse_is_refused_without_forwarding(self):
+        """#5727: a Paper or setup action passes the same admission as a Live one."""
+        token = self.token()
+        action = {"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token}
+        for method in ("PUT", "PATCH", "DELETE"):
+            with self.subTest(method):
+                refused = self.call(method, "/api/paper/runs", b"{}", **action)
+                self.assertEqual((refused.status, json.loads(refused.read())["code"]), (405, "METHOD_NOT_ALLOWED"))
+        for head, body, status in ((b"Content-Length: 10\r\n", b"{}", 400), (b"", b"", 411)):
+            with self.subTest(head), socket.create_connection(self.server.server_address, timeout=5) as raw:
+                raw.sendall(b"POST /api/paper/runs HTTP/1.1\r\nHost: here:1\r\nSec-Fetch-Site: same-origin\r\n"
+                            + f"{serve.PAPER_TOKEN}: {token}\r\nConnection: close\r\n".encode() + head + b"\r\n" + body)
+                raw.shutdown(socket.SHUT_WR)
+                self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 %d " % status))
         self.assertEqual(self.seen, [])
 
     def test_a_stale_page_can_renew_only_a_same_origin_pre_forward_nonce_refusal(self):
