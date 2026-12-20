@@ -29,7 +29,7 @@ If the ledger cannot be read, report `skipped: <its error line>` and go on.
     jq -f "$A/identity.jq" probe.raw.json > "$S/identity.json" || true; [ -s "$S/identity.json" ] || rm "$S/identity.json"
     gate=$(jq '(._type == "video") and ((.live_status // "not_live") | IN("not_live", "was_live"))
       and ((.id | test("_p[0-9]+$") | not) or (.webpage_url | test("[?&]p=[0-9]+")))' "$S/identity.json" 2>&1 || true)
-    hosts=$(jq -r -f "$A/host_check.jq" probe.raw.json 2>&1 || true)
+    hosts=$(python3 -I "$A/check_bundle.py" --hosts probe.raw.json 2>&1 || true)
     if [ "$gate" != true ] || [ -n "$hosts" ]; then printf 'gate: %s %s %s\nyt-dlp -J %s\n' "${gate:-no metadata}" "$hosts" \
       "$(grep -m1 ERROR probe.err | sed -E 's/[?#][^ ]*//g')" "${URL%%[?#]*}" | sed "s|$HOME|~|g" > "$S/FAILED"; fi
     mv "$S" "$B/probe"; [ ! -e "$B/probe/FAILED" ] || { rm -rf "$W"; exit 1; }   # a refused gate stops; raw JSON goes
@@ -40,7 +40,7 @@ calls (`412`), even over a fixed list or with pauses: probe one chosen entry per
 
     yt-dlp --ignore-config --no-plugin-dirs --yes-playlist --flat-playlist -I 1:50 -J -- "$URL" | jq -r '.entries[].url'
 
-**Generic pages and direct files** (extractor `Generic` or `HTML5MediaEmbed`): the gate needs `host_check.jq`
+**Generic pages and direct files** (extractor `Generic` or `HTML5MediaEmbed`): the gate needs `check_bundle.py --hosts`
 silent. These extractors know no author, time or duration (HTTP Last-Modified is not publication); the page's
 own record gives them. `PAGE` is the page the user named, or for a direct file the page that links it, never a
 media URL. Without exactly one record, they stay unknown and `not_truncated` reports `undeclared`.

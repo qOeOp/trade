@@ -19,5 +19,4 @@ ignore = [
 # Each lambda in a loop is called within the iteration that defines it (assertRaises-style helpers).
 "tests/**" = ["B023"]
 # Standalone skill scripts keep their imports on one line.
-".agents/skills/video-evidence/assets/check_bundle.py" = ["E401"]
 ".agents/skills/video-evidence/assets/page_record.py" = ["E401"]
