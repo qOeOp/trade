@@ -261,7 +261,7 @@ class ListenerTests(Sockets):
         started or needed."""
         path, state = self.directory / "own.sock", self.directory / "state"
         process = subprocess.Popen([sys.executable, str(GATEWAY.parents[2] / "ide" / "ide.py"), "exec",
-                                    f"--socket={path}", f"--release-state={state}"], stderr=subprocess.PIPE)
+                                    f"--socket={path}", f"--release-state={state}"], stderr=subprocess.DEVNULL)
         self.addCleanup(process.wait, 10)
         self.addCleanup(process.kill)
         deadline = threading.Event()

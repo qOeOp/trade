@@ -260,19 +260,21 @@ path,domain,host=sys.argv[1:]
 class Unix(http.client.HTTPConnection):
  def connect(self):
   self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); self.sock.settimeout(15); self.sock.connect(host)
+c=Unix("exec",timeout=15) if host.startswith("/") else http.client.HTTPConnection(host,8765,timeout=15)
 try:
- c=Unix("exec",timeout=15) if host.startswith("/") else http.client.HTTPConnection(host,8765,timeout=15)
  c.request("GET",path,headers={"Host":domain})
- r=c.getresponse()
+ with c.getresponse() as r:
+  d=json.load(r) if r.status==200 else None
  if r.status!=200: out={"status":r.status}
  else:
-  d=json.load(r)
   if path=="/api/lines": out={"status":r.status,"lines":len(d["lines"]) if isinstance(d.get("lines"),list) else None}
   elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")},"parity":{k:(x.get("parity") or {}).get(k) for k in ("state","boundary","reason","failures")}} for x in d["runs"]]}
   elif path=="/api/about": l=d.get("ledger"); out={"status":r.status,"version":d.get("version"),"ledger":l and {k:l.get(k) for k in ("unpublished","behind_seconds","diverged")}}
   else: out={"status":r.status,"ok":d.get("ok",True)}
 except Exception as e:
  out={"status":None,"error":type(e).__name__}
+finally:
+ c.close()
 print(json.dumps(out))
 """
 ERROR_CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
