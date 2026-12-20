@@ -1184,20 +1184,19 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
         record: list[int] = []
-        refused_once, take = threading.Event(), history._Reservations.take
+        waits, progress = threading.Event(), history._progress
 
-        def watched(self_, need, room):
-            handle = take(self_, need, room)
-            if handle is None:
-                refused_once.set()
-            return handle
+        def watched(line, began):
+            if "waits for room" in line:
+                waits.set()
+            progress(line, began)
         done: list[dict] = []
-        with (patch.object(history, "POLL", 0.05), patch.object(history._Reservations, "take", watched),
+        with (patch.object(history, "POLL", 0.05, create=True), patch.object(history, "_progress", watched),
               replay_seams.use(run=self.at_once(record))):
             test = threading.Thread(target=lambda: done.append(history.run_history(
                 world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))))
             test.start()
-            self.assertTrue(refused_once.wait(60), "the first segment waits for the other process's reservation")
+            self.assertTrue(waits.wait(30), "the first segment waits for the other process's reservation")
             self.assertEqual(record, [], "no stage started while the other process held memory")
             holder.kill()
             holder.wait()

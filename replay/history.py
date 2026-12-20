@@ -25,7 +25,8 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
 line history on the host (_Reservations, #5662), and its own fit in the Docker engine's memory, less what its
-running containers held when the test began and `MARGIN`; it waits otherwise, and starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
+containers held when it was last read with no segment running on the host and `MARGIN`; it waits otherwise, and
+starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
 one segment over the same inputs; their mounts are read-only), and each seals through replay.entry.seal, whose
@@ -414,19 +415,32 @@ class _Reservations:
     """The memory limits of the segments every line history on this host runs (#5662: tests of different lines run
     in separate processes on one Docker engine). Each running segment holds one file, `segment-<token>` in the
     ledger service's lock directory, holding its limit and flocked by its holder, so it goes with the process that
-    held it; one more lock, `segments`, makes each look and each new file one step."""
+    held it; one more lock, `segments`, makes each look and each new file one step. That lock's file keeps what the
+    engine had and its containers held when last read with no reservation held (`memory`): read later, the
+    containers of running segments, already counted by their limits, would count twice."""
 
     def __init__(self, ledger: db.LedgerProfile):
         self.folder = ledger.service_root / "locks"
         self.folder.mkdir(exist_ok=True)
 
-    def take(self, need: int, room: int) -> object | None:
+    def take(self, need: int, memory: Callable[[], tuple[int, int]]) -> object | None:
         """A held reservation of `need` bytes (release it with `release`) while those held on the host and `need`
-        fit in `room`, or while none is held; None otherwise, and nothing is held."""
-        with open(self.folder / "segments", "a") as lock:
+        fit in the engine's memory less what its other containers hold and MARGIN, or while none is held; None
+        otherwise, and nothing is held."""
+        with open(self.folder / "segments", "a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             held = self.held()
-            if held and held + need > room:
+            lock.seek(0)
+            read = lock.read().split()
+            if held and len(read) == 2:
+                total, other = map(int, read)
+            else:
+                total, other = memory()
+                lock.seek(0)
+                lock.truncate()
+                lock.write(f"{total} {other}")
+                lock.flush()
+            if held and held + need > total - other - MARGIN:
                 return None
             handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
@@ -531,8 +545,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
     ran = []
     if chosen:
         _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay", began)
-        total, held = (memory or engine_memory)()
-        room, stages = total - held - MARGIN, _Stages(seams.current.run)
+        stages = _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
         # Segments to start: in order, but those of one export key together from the first of them, so an export
         # is held while its segments run, not from the first participant's segment to the last one's.
@@ -555,7 +568,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             try:
                 while queue or running:
                     while queue and not failed():
-                        handle = reservations.take(needs[queue[0]], room)
+                        handle = reservations.take(needs[queue[0]], memory or engine_memory)
                         if handle is None:
                             if waited is None:
                                 waited = time.monotonic()
@@ -570,8 +583,12 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
                     if not running and (waited is None or failed()):
                         break
-                    ended = wait(running, timeout=HEARTBEAT if waited is None else POLL,
-                                 return_when=FIRST_COMPLETED).done
+                    if running:
+                        ended = wait(running, timeout=HEARTBEAT if waited is None else POLL,
+                                     return_when=FIRST_COMPLETED).done
+                    else:  # wait() returns at once on no futures
+                        time.sleep(POLL)
+                        ended = set()
                     if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
                         if waited is not None:  # the next line while it still waits, HEARTBEAT later
                             waited = time.monotonic()
