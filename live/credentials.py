@@ -111,18 +111,9 @@ UNRESOLVED = "an active or unresolved execution still requires its credentials"
 def _runs(root: Path, environment: str | None = None) -> list[tuple[str, Path, dict, list[dict], str]]:
     """Each retained run of this version with its prepared credential reference (runs.earlier: no other is read); of
     `environment` only when given."""
-    directory = root / "runs"
-    if not os.path.lexists(directory):
-        return []
-    if directory.is_symlink() or not directory.is_dir():
-        raise state.fail("LIVE_CREDENTIAL_BUSY", "retained Live execution ownership is unknown")
     result = []
     try:
-        for item in sorted(directory.iterdir()):
-            if item.is_symlink() or not item.is_dir() or not state.RUN_ID.fullmatch(item.name):
-                raise ValueError
-            if runs.earlier(item):
-                continue
+        for item in runs.retained(root):
             run_dir, manifest = runs.read_manifest(root, item.name)
             events = runs.host_events(run_dir)
             prepared = [row for row in events if row.get("event") == "prepared"]

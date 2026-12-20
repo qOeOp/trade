@@ -97,6 +97,20 @@ def listed(root: Path) -> list[str]:
         and not path.is_symlink() and not earlier(path))
 
 
+def retained(root: Path) -> list[Path]:
+    """The account's run directories of this version (earlier: no other is read), read strictly: ValueError when runs/
+    holds anything but run directories, so a check that must see every run never passes beside an unknown one."""
+    directory = root / "runs"
+    if not os.path.lexists(directory):
+        return []
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("the retained runs directory is unavailable")
+    items = sorted(directory.iterdir())
+    if any(item.is_symlink() or not item.is_dir() or not state.RUN_ID.fullmatch(item.name) for item in items):
+        raise ValueError("the retained runs directory holds an unknown entry")
+    return [item for item in items if not earlier(item)]
+
+
 def latest_launch(directory: Path) -> dict | None:
     return next((row for row in reversed(host_events(directory)) if row["event"] == "launch_requested"), None)
 

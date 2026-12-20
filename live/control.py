@@ -216,14 +216,11 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
     with state.existing(config.root) as root:
         availability()
         result["credentials"] = credentials.listing_locked(root)
-        directory = root / "runs"
-        if directory.is_symlink():
-            raise state.fail("LIVE_RECORD_UNAVAILABLE", "the retained runs directory is unavailable")
-        if directory.exists():
-            ids = sorted(path.name for path in directory.iterdir() if not runs.earlier(path))
-            if any(not state.RUN_ID.fullmatch(run_id) for run_id in ids):
-                raise state.fail("LIVE_RECORD_UNAVAILABLE", "the retained runs directory is incomplete")
-            result["runs"] = [run_view(config, run_id, review=False) for run_id in ids]
+        try:
+            retained = runs.retained(root)
+        except ValueError:
+            raise state.fail("LIVE_RECORD_UNAVAILABLE", "the retained runs directory is unavailable") from None
+        result["runs"] = [run_view(config, path.name, review=False) for path in retained]
     return result
 
 
