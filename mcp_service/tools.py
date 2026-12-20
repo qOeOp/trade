@@ -129,13 +129,13 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
 
 
 def _description(command: Command, long: bool) -> str:
-    """What an Agent reads to choose the tool: the command's help line, what it writes and its notes. The rest of
-    its --help contract stays out (runner notes stay for the `runner` argument), since every Agent reads a listed
-    tool's description: what it returns is the
-    call's own answer, and how it refuses (cli.main.REFUSES) is the same for every tool and arrives as the call's
-    error result, code, message and next_actions included."""
-    writes = command.contract[0]
-    return "\n\n".join(part for part in (f"{command.help}. Writes {writes}.", command.epilog,
+    """What an Agent reads to choose and read the tool: the command's help line, what it writes and returns, and its
+    notes, as one paragraph each, without the --help layout's column indent. How it refuses (cli.main.REFUSES) is
+    left out: it is the same for every tool and arrives as the call's error result, code, message and next_actions
+    included. What it returns stays, since it says how to read some fields (a verdict that decides nothing, a
+    slice that is no fresh replay) and nothing else tells an Agent working through MCP."""
+    writes, returns = command.contract
+    return "\n\n".join(part for part in (f"{command.help}. Writes {writes}. Returns {returns}.", command.epilog,
                                            RUNNER_EPILOG if command.runner else None, TASK_NOTE if long else None)
                          if part)
 
