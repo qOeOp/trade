@@ -40,6 +40,12 @@ def replay_run(args):
     return found, 0 if found.get("status") == "passed" else 1
 
 
+def replay_analyze(args):
+    from replay import analysis
+    return analysis.analyze(Path(args.script), Path(args.inputs) if args.inputs else None, Path(args.output),
+                            args.runtime, list(args.runner_argv))
+
+
 def replay_report(args):
     """replay report: a sealed run's report (with --tables its drill-down tables, native ones from the
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
@@ -71,6 +77,21 @@ COMMANDS = [
          OUTPUT, RUNTIME, runner=True,
          epilog="Records an explore trial in the ledger; the replay counts as prior exposure of that source and is "
                 "never economic evidence."),
+    command(replay_analyze, "replay", "analyze", "run a Python script in an isolated container of the runtime", (
+        "the new --output directory, which is the script's /reports (its own files, analysis.stdout.txt, "
+        "analysis.stderr.txt); nothing in the ledger",
+        "exit_code (null when stopped), output, image_ref, stdout_tail, stderr_tail, stopped; exit 1 unless the "
+        "script exited 0"),
+         option("--script", required=True, help="the Python file to run; it imports the runtime's engine and "
+                                                 "Nautilus and the product's market and shared"),
+         option("--inputs", help="a directory it reads at /work/inputs"),
+         OUTPUT, RUNTIME, runner=True,
+         epilog="The paired runtime image (in a product image), with no network, a read-only root and a stage's "
+                "memory limit, for at most 4 hours. The script reads /work (a copy of itself, --inputs, and the "
+                "product's market and shared packages) and writes /reports only; the arguments after -- are its "
+                "own; write only regular files there (over MCP a link or special file refuses the copy back to the "
+                "workspace). For native probes, the scenarios of research-round's assets, recovery checks and "
+                "analysis of exported report tables."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
         "a precheck trial with its start receipt and execution capture; the new --output directory; the market "
         "exported fresh",

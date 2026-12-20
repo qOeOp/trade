@@ -25,7 +25,8 @@ from pathlib import Path
 CALLS = ("mcp-call-", "ledger-")  # tools.py's private directories; ledger/control.py temp's roots
 # The temporary directories of the commands that run in this TMPDIR (the long tasks and the reads: a write's is its
 # call's private one), each removed by its command when it ends.
-SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "dolt-version-")
+SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "dolt-version-",
+           "analysis-")
 KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis when a container started
 KEPT_DAYS = 7
 CACHE_DAYS = 30

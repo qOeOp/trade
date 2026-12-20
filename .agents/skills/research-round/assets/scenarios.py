@@ -3,6 +3,9 @@ cases/*.json) and report, per case, whether the native replay and audit catch a 
 
     uv run --frozen python .agents/skills/research-round/assets/scenarios.py SOURCE.py --class ENTRY [--out FILE]
 
+or over the MCP service, by replay_analyze with this file as its script, an inputs directory holding the source and
+cases/, and the arguments `/work/inputs/SOURCE.py --class ENTRY --case-dir /work/inputs/cases --out /reports/x.json`.
+
 The markets are random walks written with the product's own writers (market.export, market.instrument); no real
 market data is read. A calm pass runs first; each case then edits the calm market from a minute the calm pass gives
 (a position open with its stop, the first entry fill, the minute with most positions open) and runs again. Every
@@ -32,12 +35,14 @@ from pathlib import Path
 
 import numpy as np
 
-REPO = Path(__file__).resolve().parents[4]
+# The checkout this file lies in; in replay analyze's container (a copy at /work/script.py), the runtime's code root,
+# its working directory.
+REPO = next((path for path in Path(__file__).resolve().parents if (path / "engine").is_dir()), Path.cwd())
 sys.path.insert(0, str(REPO))
 
 from market import export, instrument  # noqa: E402
 
-CASES = Path(__file__).resolve().parent / "cases"
+CASES = Path(__file__).resolve().parent / "cases"  # --case-dir for a copy without them beside it
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
 T = int(dt.datetime(2025, 3, 3, tzinfo=dt.UTC).timestamp() * 1000)  # a synthetic date: nothing real is read
 PRICE_TICK, PRICE_PRECISION, SIZE_PRECISION = 10**4, 4, 3  # 0.0001 at the writers' PRICE_SCALE 8; 0.001 sizes
@@ -397,12 +402,16 @@ def main(argv=None) -> int:
     parser.add_argument("--class", dest="entry", required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cases", nargs="*", help="case ids (default: every case not retired)")
+    parser.add_argument("--case-dir", type=Path, help="the cases directory (default: cases/ beside this file)")
     parser.add_argument("--symbols", nargs="*", default=SYMBOLS)
     parser.add_argument("--days", type=int, default=7, help="trading days")
     parser.add_argument("--history-days", type=int, default=70, help="days of klines before trading starts")
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--timeout", type=int, default=600, help="seconds a replay or audit may take")
     args = parser.parse_args(argv)
+    if args.case_dir is not None:
+        global CASES
+        CASES = args.case_dir
     source = args.source.resolve()
     sha = hashlib.sha256(source.read_bytes()).hexdigest()
     work = Path(tempfile.mkdtemp(prefix=f"scenarios-{sha[:8]}-", dir="/tmp"))
