@@ -1,0 +1,6 @@
+{
+  "name": "atelier",
+  "version": "@VERSION@",
+  "description": "Starts Atelier's entry container, which forwards to its research services in Docker. The entry container holds the Docker connection, which is root on this computer.",
+  "author": "qOeOp"
+}
