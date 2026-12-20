@@ -24,7 +24,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from engine.config import utc_text
-from market import files, klines, metrics as stored_metrics, series, sources, store
+from market import files, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
 from shared import clock
 
@@ -62,7 +62,7 @@ def _last(market: files.Market, table: str, symbol: str, column: str, low: int, 
 
 
 def _sorted(table: str, batches: list[pa.RecordBatch]) -> list[pa.RecordBatch]:
-    definition = files.TABLES[table]
+    definition = schema.TABLES[table]
     rows = pa.Table.from_batches(batches, definition.schema)
     return rows.sort_by([(name, "ascending") for name in definition.key]).combine_chunks().to_batches()
 
@@ -101,8 +101,8 @@ def _klines(market: files.Market, symbols: list[str], intervals: list[str], star
             for interval, at in zip(*klines._latest(batch), strict=True):
                 if interval in intervals:
                     latest[interval] = max(latest.get(interval, at), at)
-        for interval in sorted(latest, key=files.KLINE_INTERVALS.__getitem__):
-            step = files.KLINE_INTERVALS[interval]
+        for interval in sorted(latest, key=schema.KLINE_INTERVALS.__getitem__):
+            step = schema.KLINE_INTERVALS[interval]
             low, high = latest[interval] + step, end // step * step
             rows = sources.rest_klines("LAST", symbol, interval, low, high, patient=False) if low < high else []
             fetched.setdefault(symbol, {}).setdefault("klines", {})[interval] = len(rows)

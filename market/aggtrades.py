@@ -1,4 +1,4 @@
-"""Complete source aggTrades: bounded ZIP/CSV ingestion, exact codec at the trade scale (files.TRADE_SCALE).
+"""Complete source aggTrades: bounded ZIP/CSV ingestion, exact codec at the trade scale (schema.TRADE_SCALE).
 
 A quote-execution export infers best bid/ask from the stored rows (market.quotes.states); bar reads do not read them,
 and a replay exports them as trade ticks only on request (market.export.write_trades). market.tradeimport writes each
@@ -23,14 +23,14 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 
-from market import files, sources, store
+from market import schema, sources, store
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 CODEC = "binance-aggtrades-int64-scale8-v1"
-SCALE = 10 ** files.TRADE_SCALE
+SCALE = 10 ** schema.TRADE_SCALE
 MAX_INT = (1 << 63) - 1
 MIN_VALUE = Decimal("0.00000001")
 MAX_VALUE = Decimal("92233720368.54775807")
@@ -159,7 +159,7 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, acc
                     yield pa.RecordBatch.from_arrays(
                         [pa.repeat(pa.scalar(symbol, pa.string()), batch.num_rows), moment, identity,
                          _decimals(prices), _decimals(quantities), first, last,
-                         pc.is_in(makers, value_set=BUYER_MAKER)], schema=files.AGG_TRADE.schema)
+                         pc.is_in(makers, value_set=BUYER_MAKER)], schema=schema.AGG_TRADE.schema)
     except (pa.ArrowException, ValueError, OSError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
         raise _Irregular from exc
     if not count:
@@ -190,7 +190,7 @@ def _decimals(column: pa.Array) -> pa.Array:
     `scaled` refuses is _Irregular, so `_exact` raises that refusal at its row."""
     parts = pc.extract_regex(column, DECIMAL)
     found = pc.cast(pc.binary_join_element_wise(parts.field("units"), pc.utf8_rpad(parts.field("fraction"),
-                                                                                   files.TRADE_SCALE, "0"), ""),
+                                                                                   schema.TRADE_SCALE, "0"), ""),
                     pa.int64())
     if parts.null_count:
         other = parts.is_null()
@@ -261,7 +261,7 @@ def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int
 def record_batch(rows: list[tuple]) -> pa.RecordBatch:
     """Rows of `batches` as agg_trade's columns."""
     return pa.RecordBatch.from_arrays([pa.array(column, field.type) for column, field in zip(
-        zip(*rows, strict=True), files.AGG_TRADE.schema, strict=True)], schema=files.AGG_TRADE.schema)
+        zip(*rows, strict=True), schema.AGG_TRADE.schema, strict=True)], schema=schema.AGG_TRADE.schema)
 
 
 def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | None:

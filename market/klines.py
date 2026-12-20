@@ -27,13 +27,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, series, store
+from market import files, schema, series, store
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
-INTERVALS = tuple(files.KLINE_INTERVALS)
+INTERVALS = tuple(schema.KLINE_INTERVALS)
 # The intervals a market keeps without being asked (the user's decision 2026-12-08: every Binance interval of 15 minutes
 # and more); 3m and 5m are imported on demand, and kept current once held (market.follow).
 PREPARED = ("15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d")
@@ -45,10 +45,10 @@ PERIODS = {"3m": "3-MINUTE", "5m": "5-MINUTE", "15m": "15-MINUTE", "30m": "30-MI
 
 def check_intervals(intervals) -> list[str]:
     if (not isinstance(intervals, (list, tuple)) or not intervals or len(set(intervals)) != len(intervals)
-            or any(item not in files.KLINE_INTERVALS for item in intervals)):
+            or any(item not in schema.KLINE_INTERVALS for item in intervals)):
         raise refuse("USAGE_ERROR", f"--intervals {intervals!r}: each of {', '.join(INTERVALS)}, once",
                      missing=("--intervals",))
-    return sorted(intervals, key=files.KLINE_INTERVALS.__getitem__)
+    return sorted(intervals, key=schema.KLINE_INTERVALS.__getitem__)
 
 
 def held(market: files.Market, symbols: list[str] | None, month: date) -> dict[str, dict[str, int]]:
@@ -56,7 +56,7 @@ def held(market: files.Market, symbols: list[str] | None, month: date) -> dict[s
     found: dict[str, dict[str, int]] = {}
     low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
     for entry in files.entries(market, "kline", symbols, low, high):
-        for batch in files.file_batches(files.file_bytes(market, entry), files.KLINE,
+        for batch in files.file_batches(files.file_bytes(market, entry), schema.KLINE,
                                         columns=["symbol", "interval", "ts_open"]):
             for interval, latest in zip(*_latest(batch), strict=True):
                 own = found.setdefault(str(entry.symbol), {})
@@ -80,7 +80,7 @@ def bar_contracts(market: files.Market, month: date) -> dict[str, int]:
     low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
     found: dict[str, int] = {}
     for entry in files.entries(market, "bar", None, low, high):
-        for batch in files.file_batches(files.file_source(market, entry), files.BAR,
+        for batch in files.file_batches(files.file_source(market, entry), schema.BAR,
                                         columns=["symbol", "price_type", "ts_open"]):
             last = pa.table(batch.filter(pc.equal(batch.column("price_type"), "LAST"))).group_by("symbol").aggregate(
                 [("ts_open", "max")])
@@ -129,13 +129,13 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         raise refuse("BARS_NOT_HELD", f"{label}: the market holds no LAST minutes of it; import its bars first",
                      missing=(symbol,))
     low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
-    stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), files.KLINE.schema)
+    stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), schema.KLINE.schema)
     kept = [stored.filter(pc.invert(pc.is_in(stored.column("interval"), pa.array(intervals))))]
     report: dict = {"rows": 0, "intervals": {}}
     restated = 0
     after = int(minutes["ts_open"][-1]) + MINUTE  # the end of the last stored minute
     for interval in intervals:
-        step = files.KLINE_INTERVALS[interval]
+        step = schema.KLINE_INTERVALS[interval]
         end = after // step * step
         own = stored.filter(pc.equal(stored.column("interval"), interval))
         # Resumed: the stored minutes show it traded this month, so a window no archive holds yet is REST's (#5121).
@@ -160,7 +160,7 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         report["intervals"][interval] = {"rows": new, **reading, "source_rows": used}
         report["rows"] += new
     if report["rows"] or restated:
-        merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in files.KLINE.key]).combine_chunks()
+        merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in schema.KLINE.key]).combine_chunks()
         files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
     unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
     log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
@@ -255,7 +255,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
 def _rows(symbol: str, interval: str, bars: dict[str, np.ndarray]) -> pa.Table:
     count = len(bars["ts_open"])
     return pa.table([pa.array([symbol] * count, pa.string()), pa.array([interval] * count, pa.string()),
-                     *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=files.KLINE.schema)
+                     *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=schema.KLINE.schema)
 
 
 def stored(market: files.Market, market_day: str, symbol: str, end_ms: int) -> dict[str, dict[str, np.ndarray]]:
@@ -266,10 +266,10 @@ def stored(market: files.Market, market_day: str, symbol: str, end_ms: int) -> d
         for interval in pc.unique(batch.column("interval")).to_pylist():
             found.setdefault(interval, []).append(batch.filter(pc.equal(batch.column("interval"), interval)))
     result = {}
-    for interval in sorted(found, key=files.KLINE_INTERVALS.__getitem__):
+    for interval in sorted(found, key=schema.KLINE_INTERVALS.__getitem__):
         table = pa.Table.from_batches(found[interval]).sort_by("ts_open")
         bars = {name: table.column(name).to_numpy() for name in series.COLUMNS}
-        result[interval] = {name: values[bars["ts_open"] + files.KLINE_INTERVALS[interval] <= end_ms]
+        result[interval] = {name: values[bars["ts_open"] + schema.KLINE_INTERVALS[interval] <= end_ms]
                             for name, values in bars.items()}
     return result
 
@@ -278,7 +278,7 @@ def inside(held: dict[str, dict[str, np.ndarray]], low: int, high: int | None) -
     """Of each interval's klines (stored), those that open at or after `low` and close by `high` (None: no bound)."""
     found = {}
     for interval, bars in held.items():
-        opens, step = bars["ts_open"], files.KLINE_INTERVALS[interval]
+        opens, step = bars["ts_open"], schema.KLINE_INTERVALS[interval]
         keep = (opens >= low) & (True if high is None else opens + step <= high)
         found[interval] = {name: values[keep] for name, values in bars.items()}
     return found

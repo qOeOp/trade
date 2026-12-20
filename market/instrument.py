@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, series, universe
+from market import files, schema, series, universe
 from shared.refusals import refuse
 
 
@@ -40,8 +40,8 @@ def inferred(market: files.Market, symbol: str) -> list[dict]:
     without stored bars."""
     for entry in files.entries(market, "bar", [symbol]):
         found = [batch.filter(pc.equal(batch.column("price_type"), "LAST"))
-                 for batch in files.file_batches(files.file_source(market, entry), files.BAR, [symbol])]
-        last = pa.Table.from_batches(found, files.BAR.schema)
+                 for batch in files.file_batches(files.file_source(market, entry), schema.BAR, [symbol])]
+        last = pa.Table.from_batches(found, schema.BAR.schema)
         if last.num_rows:
             price = max(_decimals(last[name], series.PRICE_SCALE) for name in ("open", "high", "low", "close"))
             return [{"symbol": symbol, "observed_at": int(pc.min(last["ts_open"]).as_py()), "terms_source": "inferred",
@@ -63,7 +63,7 @@ def visible(market: files.Market, market_day: str, symbol: str, barred: bool | N
     """The terms row a replay of the market day trades on: the latest observed by the market day. A directory rebuilt later
     observed its terms after that market day, so a contract with bars at the market day takes its earliest row; a contract
     without bars there, not yet listed, has none. `barred`: whether it has bars there, read from them when not given."""
-    rows, stop = history(market, symbol), files._visible("instrument", market_day, None)
+    rows, stop = history(market, symbol), files.visible("instrument", market_day, None)
     found = [row for row in rows if row["observed_at"] < stop]
     if found:
         return max(found, key=lambda row: row["observed_at"])

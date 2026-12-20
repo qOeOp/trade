@@ -170,9 +170,9 @@ def merge_months(rows: list[tuple[date, str]]) -> dict[str, list[list[int]]]:
 
 def rule_of(market, market_day: str | None) -> str:
     """The universe rule of the newest month's rows at the market day (every market day, None included); RULE with no rows."""
-    from market import files
-    for entry in reversed(files.entries(market, "universe_month", None, None, files._visible("universe_month", market_day, None))):
-        for batch in files.file_batches(files.file_bytes(market, entry), files.UNIVERSE_MONTH):
+    from market import files, schema
+    for entry in reversed(files.entries(market, "universe_month", None, None, files.visible("universe_month", market_day, None))):
+        for batch in files.file_batches(files.file_bytes(market, entry), schema.UNIVERSE_MONTH):
             if batch.num_rows:
                 return batch.column("universe_rule")[0].as_py()
     return RULE

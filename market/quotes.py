@@ -14,7 +14,7 @@ derivation cannot trust (an aggTrade id sequence gap, a time reversal, an increm
 A day whose aggTrade ids break where Binance's aggTrades archive lacks trades reads the raw trades stored for it
 (agg_trade_fill, market.gapfill) in their trade-id place among the aggregates (`merged`): a break is accepted only
 where fill rows lie between its two aggregates, and a fill row only inside a break. Prices are integers at the trade
-scale (files.TRADE_SCALE), as agg_trade stores them.
+scale (schema.TRADE_SCALE), as agg_trade stores them.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from collections.abc import Iterable, Iterator
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, files
+from market import aggtrades, files, schema
 from market.sources import DAY
 from shared import clock
 from shared.refusals import refuse
@@ -48,7 +48,7 @@ def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
     its tenths, the coarsest all but `STRAY` of the day's prices sit on, then the greatest common divisor of the prices
     on it; a few fills off the book's grid (orders resting from before a change) do not make the day finer. `newest`
     itself without trades, or when it is finer than the stored scale (derive refuses that where it pushes)."""
-    units = newest.scaleb(files.TRADE_SCALE)
+    units = newest.scaleb(schema.TRADE_SCALE)
     if units != units.to_integral_value() or units <= 0:
         return newest
     whole = int(units)
@@ -63,7 +63,7 @@ def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
     trades, grid = sum(shared.values()), whole
     while grid > 1 and sum(n for value, n in shared.items() if value % grid) > trades * STRAY:
         grid = grid // 10 if grid % 10 == 0 else 1
-    return Decimal(math.gcd(*(value for value in shared if value % grid == 0))).scaleb(-files.TRADE_SCALE)
+    return Decimal(math.gcd(*(value for value in shared if value % grid == 0))).scaleb(-schema.TRADE_SCALE)
 
 
 @dataclass
@@ -86,7 +86,7 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     market.gapfill compares them) have no aggregate sequence to check, and leave the state's sequence as it was."""
     if not isinstance(tick, Decimal) or tick <= 0:
         raise refuse("SOURCE_SHAPE", f"{label}: price increment {tick} is not positive", missing=(label,))
-    units = tick.scaleb(files.TRADE_SCALE)
+    units = tick.scaleb(schema.TRADE_SCALE)
     step = int(units) if units == units.to_integral_value() else None
     faults: dict[int, Exception] = {}  # by precedence: 0 sequence gap, 1 time reversal, 2 price, 3 scale
     before: tuple[int, int, int, int] | None = None  # the day's previous aggregate: id, time, first, last trade id
@@ -159,7 +159,7 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
                     if step is None:
                         state.bid, state.ask = bid, ask
                         faults[3] = refuse("SCALE_LOSS",
-                                           f"{label}: price increment {tick} has more than {files.TRADE_SCALE} "
+                                           f"{label}: price increment {tick} has more than {schema.TRADE_SCALE} "
                                            "decimals", missing=(label,))
                         break
                     if not maker and ask <= step:
@@ -182,8 +182,8 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
             continue
         kept = np.frombuffer(changed, np.int64)
         yield pa.RecordBatch.from_arrays(
-            [pa.array(ids[kept], files.INT), pa.array(times[kept], files.INT),
-             pa.array(np.frombuffer(bids, np.int64), files.INT), pa.array(np.frombuffer(asks, np.int64), files.INT)],
+            [pa.array(ids[kept], schema.INT), pa.array(times[kept], schema.INT),
+             pa.array(np.frombuffer(bids, np.int64), schema.INT), pa.array(np.frombuffer(asks, np.int64), schema.INT)],
             names=["agg_trade_id", "ts", "bid", "ask"])
     if previous is None:
         raise refuse("SOURCE_SHAPE", f"{label}: no trades", missing=(label,))
@@ -300,7 +300,7 @@ def states(market: files.Market, market_day: str, symbol: str, tick: Decimal, lo
     def trades(low: int, columns: list[str] = TRADE_COLUMNS) -> Iterator[pa.RecordBatch]:
         for entry in held:
             if entry.start_ms < low + DAY and entry.end_ms > low:
-                yield from files.file_batches(str(market.root / entry.relative), files.AGG_TRADE, None, low, low + DAY,
+                yield from files.file_batches(str(market.root / entry.relative), schema.AGG_TRADE, None, low, low + DAY,
                                               columns)
 
     def day(low: int, label: str) -> Iterable[pa.RecordBatch]:

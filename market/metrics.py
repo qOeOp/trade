@@ -23,7 +23,7 @@ import zlib
 
 import pyarrow as pa
 
-from market import files, sources, store
+from market import files, schema, sources, store
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -31,7 +31,7 @@ from shared.refusals import refuse
 
 COLUMNS = ("create_time", "symbol", "sum_open_interest", "sum_open_interest_value", "count_toptrader_long_short_ratio",
            "sum_toptrader_long_short_ratio", "count_long_short_ratio", "sum_taker_long_short_vol_ratio")
-RATIOS = files.METRICS_VALUES[1:]
+RATIOS = schema.METRICS_VALUES[1:]
 STEP = 300_000  # one row every five minutes
 SCALE = 16  # the most decimals an archive has used (2022); the metrics columns are decimal128(38, 16)
 
@@ -104,7 +104,7 @@ def held_days(market: files.Market, symbol: str, month: date | None = None) -> s
     low, high = (clock.day_ms(month), clock.day_ms(clock.next_month(month))) if month else (None, None)
     found: set[date] = set()
     for entry in files.entries(market, "metrics", [symbol], low, high):
-        for batch in files.file_batches(files.file_bytes(market, entry), files.METRICS):
+        for batch in files.file_batches(files.file_bytes(market, entry), schema.METRICS):
             stamps = batch.column("create_time").to_numpy(zero_copy_only=False)
             found.update(date(1970, 1, 1) + timedelta(days=int(day)) for day in set((stamps // store.DAY).tolist()))
     return found
@@ -169,8 +169,8 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
         log(f"{symbol} {day}: {len(kept)} metrics rows")
     stored = list(files.scan(market, None, "metrics", [symbol], clock.day_ms(month),
                              clock.day_ms(clock.next_month(month))))
-    merged = pa.Table.from_batches(stored + new, files.METRICS.schema).sort_by(
-        [(name, "ascending") for name in files.METRICS.key]).combine_chunks()
+    merged = pa.Table.from_batches(stored + new, schema.METRICS.schema).sort_by(
+        [(name, "ascending") for name in schema.METRICS.key]).combine_chunks()
     written = files.write_file(market, "metrics", month, symbol, merged.to_batches())
     files.place(market, [written])
     return {"from": min(found).isoformat(), "through": (max(found) + timedelta(days=1)).isoformat(),
@@ -180,11 +180,11 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
 
 def batch(found: list[tuple]) -> pa.RecordBatch:
     """rows()'s tuples as rows of the metrics table: the decimal texts exactly, empty ratios as nulls."""
-    schema = files.METRICS.schema
+    layout = schema.METRICS.schema
     return pa.RecordBatch.from_arrays(
         [pa.array([row[0] for row in found], pa.string()), pa.array([row[1] for row in found], pa.int64()),
-         *(pa.array([None if row[index] is None else Decimal(row[index]) for row in found], schema.field(index).type)
-           for index in range(2, len(schema)))], schema=schema)
+         *(pa.array([None if row[index] is None else Decimal(row[index]) for row in found], layout.field(index).type)
+           for index in range(2, len(layout)))], schema=layout)
 
 
 # The metrics table's columns and the public endpoint (and its field) each comes from, as engine.metrics reads them.
