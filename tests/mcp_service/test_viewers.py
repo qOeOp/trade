@@ -6,6 +6,7 @@ failed, or a call could read a file the service never meant to show (an env file
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,8 +43,10 @@ class SourceTests(unittest.TestCase):
             viewers.search({"pattern": "("})
 
     def test_a_slow_pattern_is_stopped_and_stalls_nothing_else(self) -> None:
-        with patch.object(tools, "TIMEOUT_SECONDS", 2), self.assertRaises(Refusal) as refused:
-            viewers.search({"pattern": r"(\w|\w)*;", "path": "engine/run.py"})
+        slow = (sys.executable, "-c", "import time; time.sleep(30)")  # a pattern Python matches for minutes
+        with patch.object(tools, "TIMEOUT_SECONDS", 1), patch.object(viewers, "SEARCH", slow), \
+                self.assertRaises(Refusal) as refused:
+            viewers.search({"pattern": "x", "path": "engine/run.py"})
         self.assertEqual(refused.exception.code, "TOOL_TIMEOUT")
 
 

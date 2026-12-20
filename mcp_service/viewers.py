@@ -43,6 +43,7 @@ MATCHES = 100
 LINE_CHARS = 300
 KEPT = re.compile(r"replay-run-[A-Za-z0-9_]+\Z")  # replay/entry.py's mkdtemp prefix
 FILES = 1000  # files run_files lists
+SEARCH = (sys.executable, "-m", "mcp_service.viewers")  # a search's own process
 
 _window = {"offset": {"type": "integer", "minimum": 1, "description": "the first line, from 1 (default 1)"},
            "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LINES,
@@ -127,7 +128,7 @@ def search(arguments: dict[str, Any]) -> dict[str, Any]:
         re.compile(arguments["pattern"])
     except re.error as invalid:
         raise refuse("USAGE_ERROR", f"pattern: {invalid}", missing=("pattern",)) from None
-    done = tools._run([sys.executable, "-m", "mcp_service.viewers", json.dumps(arguments)], None, tools.TIMEOUT_SECONDS)
+    done = tools._run([*SEARCH, json.dumps(arguments)], None, tools.TIMEOUT_SECONDS)
     if done.returncode != 0:
         raise refuse("TOOL_FAILED", f"source_search exited {done.returncode}: {done.stderr[-2000:]}")
     return json.loads(done.stdout)
