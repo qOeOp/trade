@@ -72,16 +72,27 @@ def paper_defaults(args):
 
 def paper_compare(args):
     from paper import compare
+    fetched = None
+    if args.remote is not None:
+        from paper import remote
+        from shared import exec_ssh
+        try:
+            host = exec_ssh.Remote.load(Path(args.remote))
+            fetched = remote.fetch(lambda method, path, body: exec_ssh.send(host, method, path, body), host.host,
+                                   args.paper_id)
+        except exec_ssh.RemoteRefusal as exc:
+            raise refuse("PAPER_REMOTE_UNREAD", f"{exc.code}: {exc.message}") from None
     return compare.compare(_paper(args), profiles.market(args.market), args.market_day, args.paper_id,
                            Path(args.output), args.timeout_seconds, args.preliminary,
-                           None if args.until is None else clock.moment_ns(_utc_time(args.until)))
+                           None if args.until is None else clock.moment_ns(_utc_time(args.until)), fetched)
 
 
 def paper_serve(args):
     from paper import serve
     _paper(args)
     serve.serve(args.ledger, args.market, args.host, args.port, args.hosts, Path(__file__).resolve().parents[1],
-                args.runtime, args.research_ledger, args.release_route, args.release_name)
+                args.runtime, args.research_ledger, args.release_route, args.release_name,
+                Path(args.remote) if args.remote else None)
     return {}
 
 
@@ -184,6 +195,9 @@ COMMANDS = [
          option("--until", help="compare a running run (with --preliminary) on its journal written before this UTC "
                                 "moment, YYYY-MM-DDTHH:MM:SSZ, not later than now; its window ends there (paper serve "
                                 "does this after each UTC day boundary); never for a sealed run"),
+         option("--remote", help="the remote execution host's registration directory (deploy/exec_register.py): "
+                                 "--paper-id is a sealed run there, its records read back over SSH and compared "
+                                 "here (paper.remote); nothing of it is kept"),
          epilog="The replay takes the run's source, runtime image, contracts, leverage and the interval its runner "
                 "received bars for, warmed at the same start; only the market day is chosen here. It is no trial and "
                 "adds no exposure; nothing reaches the ledger (paper.compare, crosscheck.comparison). The run is sealed, or "
@@ -208,6 +222,8 @@ COMMANDS = [
                                           "(default: the active one)"),
          option("--release-route", type=Path, help="internal release router configuration; unselected controllers are read-only"),
          option("--release-name", help="this controller's identity in the internal release router"),
+         option("--remote", help="the remote execution host's registration directory (deploy/exec_register.py): "
+                                 "POST /api/paper/remote/runs/<id>/compare compares a sealed run there"),
          epilog="Listens on loopback only, or inside a container on its own address with TMPDIR a host directory "
                 "mounted at its own path (paper.serve); the IDE service reaches it with --paper. Starts, stops and "
                 "seals run this command line, and runs that end on their own are sealed as they are found; one that "

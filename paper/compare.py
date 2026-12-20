@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ from crosscheck import comparison as shared, rerun
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
+from paper.remote import Fetched
 
 
 # An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
@@ -201,39 +203,56 @@ class Cut:
                 yield line
 
 
+def _host_key(host: str) -> str:
+    """A remote host's part of a lock and container name: its names' characters are the host's own to choose."""
+    return hashlib.sha256(host.encode()).hexdigest()[:12]
+
+
 def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
     """The sealed run's journal, read again from its compressed files on each pass: never held whole (#4783)."""
     return run_journal.JournalFile(records.paper_files(conn, paper_id, "events/"))
 
 
 def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: int, output: Path,
-            timeout: float | None = None, preliminary: bool = False, until: int | None = None) -> dict:
+            timeout: float | None = None, preliminary: bool = False, until: int | None = None,
+            remote: Fetched | None = None) -> dict:
     """paper compare: replay a sealed paper run's interval on the archive and write comparison.json. `preliminary`:
     on the market with the minutes it does not hold yet read from Binance's public REST (crosscheck.preliminary), in
     `output`/market; the result says so (`data_source` rest, `preliminary`). `until`: an unsealed run, compared while
-    it runs on its journal written before `until` (Cut), preliminary only."""
+    it runs on its journal written before `until` (Cut), preliminary only. `remote`: a sealed run of the remote
+    execution host read back (paper.remote.fetch), compared here as a run of `profile` would be; its result names the
+    host (`remote`)."""
     from market import files, instrument
     from paper import runs
     from paper.recovery import operation
     from replay import seams
     # One comparison of a run at a time, whichever process asks (serve, the CLI, Live): its stages have one name.
-    with operation(profile, f"paper-compare-{paper_id}"):
-        name = f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}"
+    if remote is not None and (until is not None or remote.paper_id != paper_id):
+        raise refuse("USAGE_ERROR", "a remote run is compared sealed, to its stop, without --until")
+    part = f"paper-compare-{paper_id}" if remote is None else f"paper-compare-remote-{_host_key(remote.host)}-{paper_id}"
+    with operation(profile, part):
+        name = f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}" if remote is None else \
+            f"trade-paper-compare-remote-{_host_key(remote.host)}-{paper_id}"
         for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
             seams.current.stop(f"{name}-{stage}")
-        with db.connect(profile, "reader") as conn:
-            row = records.read_paper_run(conn, paper_id)
-            sealed = records.seal_of(conn, paper_id)
-            if sealed is None and (until is None or not preliminary):
-                raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed; a running run is compared with "
-                             "--preliminary --until", missing=(str(paper_id),))
-            if sealed is not None and until is not None:
-                raise refuse("USAGE_ERROR", f"paper run {paper_id} is sealed: it is compared to its stop, without --until")
-            candidate = records.read_source(conn, row["source_sha256"])
-            # A run sealed without its native reports (a crash, reports_failed) and a running one have none.
-            native = records.paper_files(conn, paper_id, "reports/order_events.jsonl.gz") if until is None else {}
-            lines = _journal(conn, paper_id) if until is None else Cut(runs.run_dir(profile, paper_id) / "out" /
-                                                                        "events.jsonl", until)
+        if remote is None:
+            with db.connect(profile, "reader") as conn:
+                row = records.read_paper_run(conn, paper_id)
+                sealed = records.seal_of(conn, paper_id)
+                candidate = records.read_source(conn, row["source_sha256"])
+                # A run sealed without its native reports (a crash, reports_failed) and a running one have none.
+                native = records.paper_files(conn, paper_id, "reports/order_events.jsonl.gz") if until is None else {}
+                lines = _journal(conn, paper_id) if until is None else Cut(runs.run_dir(profile, paper_id) / "out" /
+                                                                            "events.jsonl", until)
+        else:
+            row, sealed, candidate = remote.row, remote.seal, remote.source
+            native = remote.wanted("reports/order_events.jsonl.gz")
+            lines = run_journal.JournalFile(remote.wanted("events/"))
+        if sealed is None and (until is None or not preliminary):
+            raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed; a running run is compared with "
+                         "--preliminary --until", missing=(str(paper_id),))
+        if sealed is not None and until is not None:
+            raise refuse("USAGE_ERROR", f"paper run {paper_id} is sealed: it is compared to its stop, without --until")
         if until is not None:
             if until > time.time_ns():
                 raise refuse("USAGE_ERROR", f"--until {utc_text(until)} is later than now")
@@ -287,7 +306,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
                   "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
                   "until": None if until is None else utc_text(until),
-                  "replay": replayed, **compared}
+                  "replay": replayed, **({"remote": remote.host} if remote else {}), **compared}
         atomic_write(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
         return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "until": result["until"],
                 "summary": result["summary"], "replay": result["replay"]}

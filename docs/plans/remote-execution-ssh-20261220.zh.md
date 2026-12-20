@@ -169,7 +169,8 @@ POST /api/live/runs/<run_id>/start
 |---|---|---|
 | A | 本文 | — |
 | B | 第 3 节：网关、执行接口套接字、本地传输、IDE 的 `/api/exec/remote/*`、第 7 节的主机文件与步骤。**Live 在执行接口上只读**：POST 一律 `EXEC_LIVE_READ_ONLY` | 可单独上线：Paper 与 Live 的读走 SSH；Live 的操作仍只在远程 Web（有登录）上 |
-| C | 第 5 节：远程记录读回、本地比较与对账、Paper 启动由本地发源码与成分；先测预热数据 | 可单独上线 |
+| C | 第 5 节的比较：远程已封存 Paper 运行的记录读回（`GET /api/paper/runs/<id>/records` 分页），本地 `paper compare --remote` 在本地市场上回放比较；本地 `paper serve` 的 `POST /api/paper/remote/runs/<id>/compare` | 可单独上线 |
+| C2 | 第 5 节其余：Paper 启动由本地发源码与成分（先测预热数据）、Live 与回放的每日比较挪本地。Live 启动前的对账由 D 接上 C 的比较（它只为 Live 启动而做） | 可单独上线；每日比较要在 D 的只执行模式之后 |
 | D | 第 4、6 节：Live 只执行模式、`admission.dossier`、本地研究类准入、按钱包余额的回放挪本地、口令，并去掉执行接口上的 Live 只读限制；页面改动与 `ide-confirm-pages` 会话在 PR 描述里对齐 | 12.17 的"三样同时"：Live 操作只在 D 里经 SSH 打开，口令和受限账户此时都已在。D 的发版说明按顺序写主机步骤：设口令、切只执行模式、再在本地选远程 |
 | E | 撤掉远程 Web、OAuth、对外入口、研究副本、研究镜像的计划（ceremony audit D1、D2） | 写在 D 合并之后 |
 

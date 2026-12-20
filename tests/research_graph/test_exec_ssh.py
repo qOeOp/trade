@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from tests.research_graph.test_serve import FakeProduct, ask, serve, started
 from research_graph import exec_listener, exec_remote
+from shared import exec_ssh
 from shared.http import UnixConnection
 
 GATEWAY = Path(__file__).resolve().parents[2] / "deploy" / "remote" / "exec-gateway"
@@ -215,7 +216,7 @@ class Done:
 
 class ClientTests(Sockets):
     def test_ssh_uses_only_the_registered_key_and_host_key(self):
-        remote = exec_remote.Remote.load(registered(self.directory))
+        remote = exec_ssh.Remote.load(registered(self.directory))
         command = remote.command()
         self.assertEqual(command[:4], ["ssh", "-F", "/dev/null", "-T"])
         for option in ("StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes",
@@ -227,15 +228,15 @@ class ClientTests(Sockets):
     def test_registration_must_be_whole(self):
         for value in ({"host": "-oProxyCommand=x"}, {"port": 0}, {"port": "22"}, {"user": "root;x"}, {"extra": 1}):
             with self.subTest(value=value), tempfile.TemporaryDirectory(dir="/tmp") as scratch:
-                with self.assertRaises(exec_remote.RemoteRefusal) as refused:
-                    exec_remote.Remote.load(registered(Path(scratch), **value))
+                with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
+                    exec_ssh.Remote.load(registered(Path(scratch), **value))
                 self.assertEqual(refused.exception.code, "EXEC_REMOTE_UNCONFIGURED")
-        with self.assertRaises(exec_remote.RemoteRefusal):
-            exec_remote.Remote.load(self.directory / "absent")
+        with self.assertRaises(exec_ssh.RemoteRefusal):
+            exec_ssh.Remote.load(self.directory / "absent")
 
     def test_host_key_mismatch_and_unconfirmed_answers(self):
         """T1, T4: nothing from ssh's own error output reaches the page."""
-        remote = exec_remote.Remote.load(registered(self.directory))
+        remote = exec_ssh.Remote.load(registered(self.directory))
         cases = [
             (Done(255, b"", b"@@@ WARNING\nHost key verification failed.\n"), "EXEC_REMOTE_HOST_KEY"),
             (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_REMOTE_UNAVAILABLE"),
@@ -248,15 +249,15 @@ class ClientTests(Sockets):
         ]
         for done, code in cases:
             with self.subTest(done=done.stdout + done.stderr):
-                with self.assertRaises(exec_remote.RemoteRefusal) as refused:
-                    exec_remote.send(remote, "GET", "/api/live", None, run=lambda *a, **k: done)
+                with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
+                    exec_ssh.send(remote, "GET", "/api/live", None, run=lambda *a, **k: done)
                 self.assertEqual(refused.exception.code, code)
                 self.assertNotIn("exec.example", json.dumps(refused.exception.body()))
 
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired("ssh", 1)
-        with self.assertRaises(exec_remote.RemoteRefusal) as refused:
-            exec_remote.send(remote, "GET", "/api/live", None, run=timeout)
+        with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
+            exec_ssh.send(remote, "GET", "/api/live", None, run=timeout)
         self.assertEqual(refused.exception.code, "EXEC_RESPONSE_UNKNOWN")
 
 
@@ -297,7 +298,7 @@ class EndToEndTests(Sockets):
                                   input=input, capture_output=True, timeout=30)
             return Done(done.returncode, done.stdout, done.stderr)
 
-        run = patch.object(exec_remote.subprocess, "run", side_effect=forced)
+        run = patch.object(exec_ssh.subprocess, "run", side_effect=forced)
         run.start()
         self.addCleanup(run.stop)
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):

@@ -325,7 +325,7 @@ class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
     def compared_run(self, events_written: bool, preliminary: bool = False,
-                     until: int | None = None, stage=None) -> tuple[list[str], dict]:
+                     until: int | None = None, stage=None, remote: bool = False) -> tuple[list[str], dict]:
         import json
         from unittest import mock
         from market import export, sources
@@ -382,14 +382,22 @@ class InputTests(unittest.TestCase):
             if stage:  # the stages themselves (replay.entry), not the whole unrecorded replay
                 cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
             profile = object()
+            fetched = None
+            if remote:  # a remote run's records come read back (paper.remote), never from this Paper database
+                from paper.remote import Fetched
+                fetched = Fetched("exec.example", 7, row, {}, {"source": b"", "entry_class": "E"},
+                                  {"reports/order_events.jsonl.gz": b"", "events/0.jsonl.gz": b""})
+                cut.enter_context(mock.patch.object(compare.run_journal, "JournalFile", return_value=lines))
+                compare.db.connect.side_effect = AssertionError("a remote run reads no Paper database")
             self.found = found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary,
-                                                 until=until)
+                                                 until=until, remote=fetched)
             self.overlaid = overlay.call_args
             self.sealed_read = [call.args[2:] for call in sealed_files.call_args_list]
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
-            locked.assert_called_once_with(profile, "paper-compare-7")
+            key = "remote-" + compare._host_key("exec.example") if remote else "k"
+            locked.assert_called_once_with(profile, f"paper-compare-{key}-7" if remote else "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
-                             [("trade-paper-compare-k-7-native",), ("trade-paper-compare-k-7-audit",)])
+                             [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 
@@ -399,6 +407,19 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.sealed_read, [("reports/order_events.jsonl.gz",)])
         self.compared_run(events_written=True, preliminary=True, until=START + 3 * MINUTE)
         self.assertEqual(self.sealed_read, [])
+
+    def test_a_remote_run_is_compared_from_its_records_read_back(self):
+        """docs/plans/remote-execution-ssh-20261220.zh.md §5: the same comparison, of records the host sent."""
+        _, result = self.compared_run(events_written=True, remote=True)
+        self.assertEqual(self.sealed_read, [])
+        self.assertEqual((result["remote"], result["paper_id"], result["source_sha256"]), ("exec.example", 7, "s" * 64))
+        from paper.remote import Fetched
+        from shared.errors import Refusal
+        fetched = Fetched("exec.example", 8, {}, {}, {}, {})
+        for paper_id, until in ((7, None), (8, 1)):
+            with self.subTest(paper_id=paper_id, until=until), self.assertRaises(Refusal) as refused:
+                compare.compare(object(), {}, None, paper_id, Path("/nowhere"), until=until, remote=fetched)
+            self.assertEqual(refused.exception.code, "USAGE_ERROR")
 
     def test_a_cut_is_refused_on_a_sealed_run_in_the_future_and_a_running_run_needs_one(self):
         """Gate B's `--until` (docs/plans/paper-parity-gates-20261207.zh.md)."""
