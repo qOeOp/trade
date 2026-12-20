@@ -141,7 +141,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(values["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
         for name in setup.DIRECTORIES:
             self.assertTrue((self.data / name).is_dir(), name)
-        self.assertLessEqual({"workspace", "market-scope"}, set(setup.DIRECTORIES),
+        self.assertLessEqual({"workspace", "market-scope", "mcp-tmp"}, set(setup.DIRECTORIES),
                              "mcp's, which dockerd would otherwise make as root")
         up, later = self.ups(every=True)
         self.assertEqual(up[-len(setup.FIRST):], setup.FIRST)
@@ -216,11 +216,12 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.assess.return_value = ({}, "same")
             code, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual((code, state["message"]), (0, "update"))
-        (self.data / "market-scope").rmdir()  # an install from before a version that mounts it
+        for name in ("market-scope", "mcp-tmp"):  # an install from before a version that mounts them
+            (self.data / name).rmdir()
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             self.assertEqual(self.prepare(release("0.8.7", "3" * 40), task="t3")[0], 0)
-        self.assertTrue((self.data / "market-scope").is_dir())
+        self.assertTrue((self.data / "market-scope").is_dir() and (self.data / "mcp-tmp").is_dir())
         waited, later = self.ups(every=True)[-2:]
         self.assertNotIn(setup.MARKET_IMPORT, waited)
         self.assertEqual(later[-3:], ("-d", "--no-deps", setup.MARKET_IMPORT), "its health may take hours: no wait")

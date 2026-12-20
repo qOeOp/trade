@@ -51,10 +51,10 @@ FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # waited on; market-imp
 MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
-# README.md here; mcp's workspace and the market range it writes too (compose.yaml), which dockerd would otherwise
-# make as root. Made at every move, so an update makes those a later version mounts.
+# README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
+# dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
-               "market-scope")
+               "market-scope", "mcp-tmp")
 WAIT_SECONDS = 1800
 
 
