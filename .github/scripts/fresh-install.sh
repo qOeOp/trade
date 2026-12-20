@@ -76,10 +76,19 @@ step "docker compose up (every service but market-import)"
 "${compose[@]}" logs --no-color ledger
 done_
 
-# The command line in mcp's container, on its research and market profiles. Its paths lie in mcp's temporary directory,
-# mounted at its own path: --output takes only a temporary directory, and docker-api-mcp mounts a replay's inputs from
-# there alone.
-cli() { "${compose[@]}" exec -T mcp python -m cli.main "$@"; }
+# The command line in mcp's container, on its research and market profiles, named as its tools name them (they are kind
+# null, so no command finds them by default). Its paths lie in mcp's temporary directory, mounted at its own path:
+# --output takes only a temporary directory, and docker-api-mcp mounts a replay's inputs from there alone.
+cli() {
+  local noun="$1" verb="$2" profiles=()
+  shift 2
+  case "$noun $verb" in
+    "candidate new") ;;
+    "candidate publish" | "source review") profiles=(--ledger=/run/trade/ledgers/research.json) ;;
+    *) profiles=(--ledger=/run/trade/ledgers/research.json --market=/run/trade/ledgers/market.json) ;;
+  esac
+  "${compose[@]}" exec -T mcp python -m cli.main "$noun" "$verb" "${profiles[@]}" "$@"
+}
 work="$D/mcp-tmp/fresh-install"
 mkdir -p "$work"
 
