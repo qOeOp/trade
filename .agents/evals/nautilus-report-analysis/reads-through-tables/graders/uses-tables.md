@@ -1,4 +1,4 @@
 ---
 type: regex
-pattern: 'tables\('
+pattern: 'replay_report'
 ---

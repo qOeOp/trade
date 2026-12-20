@@ -1,5 +1,5 @@
 ---
-description: Regression — with the skill, stored run data is read through the report package's tables() with its ledger commit, keeping position rows of one instrument that overlap in time, and native detail comes only from the run's kept directory or a reproduction.
+description: Regression — with the skill, stored run data is read through `replay_report`'s drill-down tables with their ledger commit, keeping position rows of one instrument that overlap in time, and native detail comes only from what the tables' `null_reasons` names, never from native files or the ledger directly.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
