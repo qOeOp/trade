@@ -24,8 +24,9 @@ ide="$1" service="$2" runtime="$3"
 env_file="${FRESH_ENV:-deploy/.env}"
 D="${TRADE_DATA:-$HOME/.local/share/trade}"
 compose=(docker compose -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
-# A pull request's or a branch's build pairs no replay runtime (deploy/Dockerfile, TRADE_REPLAY_RUNTIME): mcp then
-# pairs with the runtime this job named, as a main build's image would with its own.
+# Research in the image runs on the runtime it pairs with: a main build's pair is `trade-runtime:main`'s index
+# (.github/scripts/replay-pair.py), whose amd64 image this job named. A pull request's or a branch's build pairs none
+# (deploy/Dockerfile, TRADE_REPLAY_RUNTIME): mcp then pairs with the runtime this job named.
 pair_override="$D/replay-runtime.yaml"
 project="${COMPOSE_PROJECT_NAME:-trade-ide}"
 if [ -e "$env_file" ] || [ -e "$D" ] \
@@ -60,7 +61,9 @@ done
 mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
   "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices"
 uv run --frozen python -m deploy.images --env "$env_file"
-if [ -z "$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)" ]; then
+research_runtime="$(docker run --rm --entrypoint cat "$service" /etc/trade/replay-runtime)"
+if [ -z "$research_runtime" ]; then
+  research_runtime="$runtime"
   printf '%s' "$runtime" > "$D/replay-runtime"
   printf 'services:\n  mcp:\n    volumes:\n      - %s/replay-runtime:/etc/trade/replay-runtime:ro\n' "$D" > "$pair_override"
   compose+=(-f "$pair_override")
@@ -126,19 +129,19 @@ sed 's/<stance> | <reason> | <source label>/default | the empty template has no 
 mv "$work/strategy.py" "$work/candidate/strategy.py"
 cli candidate publish --file "$work/candidate/strategy.py" --strategy-id fresh-install --entry-class Strategy1 \
   --description "the fresh install's candidate template" >/dev/null
-cli replay precheck --market-day "$market_day" --candidate fresh-install@1 --runtime "$runtime" --output "$work/precheck" -- "${window[@]}" \
+cli replay precheck --market-day "$market_day" --candidate fresh-install@1 --runtime "$research_runtime" --output "$work/precheck" -- "${window[@]}" \
   > "$work/precheck.json"
 jq -e '.status == "passed"' "$work/precheck.json" >/dev/null
 jq -n '["api", "causal", "activity", "readiness"] | map({(.): {status: "passed", note: "the fresh install'"'"'s precheck"}})
   | add' > "$work/items.json"
-cli source review --candidate fresh-install@1 --runtime "$runtime" --trial-id "$(jq -r .trial_id "$work/precheck.json")" \
+cli source review --candidate fresh-install@1 --runtime "$research_runtime" --trial-id "$(jq -r .trial_id "$work/precheck.json")" \
   --verdict passed --items "$work/items.json" --reviewer fresh-install >/dev/null
 cli line select --start fresh-install@1 --slug fresh-install --market-day "$market_day" | jq -c '{line, window, market_day}'
 done_
 
-step "One replay: replay explore of the candidate template on $runtime, on that line"
+step "One replay: replay explore of the candidate template on $research_runtime, on that line"
 cli replay explore --strategy-file "$work/candidate/strategy.py" --strategy-class Strategy1 --line fresh-install \
-  --output "$work/run" --runtime "$runtime" -- "${window[@]}" > "$work/explore.json"
+  --output "$work/run" --runtime "$research_runtime" -- "${window[@]}" > "$work/explore.json"
 jq -c '{status, problems, trial_id, image_ref, market}' "$work/explore.json"
 jq -e '.status == "passed" and .problems == [] and (.trial_id | type == "number")' "$work/explore.json" >/dev/null
 done_
