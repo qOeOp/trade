@@ -78,6 +78,7 @@ PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a la
 # add and the sealed `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
+CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
@@ -269,7 +270,8 @@ class Entry:
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
-    _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
+    _tried: tuple[float, str] | None = field(default=None, init=False)
+    _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read  # the list read and the release last started
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
@@ -446,9 +448,15 @@ async def _status(entry: Entry) -> dict:
                                                                           f"{part:g} s",
                                                "Check the network, then call `status` again.")
 
+    async def port() -> None:  # the IDE's, for a link to its page: the default unless read in time
+        found["port"] = IDE_PORT
+        with suppress(TimeoutError), anyio.fail_after(part):
+            found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
+
     async with anyio.create_task_group() as group:
         group.start_soon(services)
         group.start_soon(releases)
+        group.start_soon(port)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
     unknown = _version_refusal(answer["services"]) if answer["services"] is not None else None
@@ -472,7 +480,7 @@ async def _status(entry: Entry) -> dict:
                               "ledger and Paper runs, so only the user starts it (§4.4)",
             "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
             "runs first); the services then move once idle. Research goes on on this line meanwhile: "
-            f"http://127.0.0.1:{await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)}/?confirm=cutover"
+            f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     return answer
 
@@ -533,7 +541,11 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
     found = entry.target(listing.version)
     if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
         return
-    if line(found.version) != line(parse(listing.version)):  # the user's move: confirmed in the IDE for this release
+    if line(found.version) != line(parse(listing.version)):
+        # The user's move, confirmed in the IDE for this very release: read at most once a minute.
+        if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
+            return
+        entry._asked = entry.clock()
         agreed = await anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True) or {}
         if (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) != (
                 found.text, line_name(found.version), line_name(parse(listing.version))):

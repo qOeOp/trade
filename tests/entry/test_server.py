@@ -288,21 +288,39 @@ class EntryTests(unittest.TestCase):
     def test_a_later_line_moves_only_on_the_users_confirmation_of_that_release_and_status_links_its_page(self):
         started: list = []
         confirmed: list = [None]
+        reads: list = []
+        now = [0.0]
         built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.10.1"), R("0.11.0", withdrawn=True)],
                             setup=lambda: False, start=lambda release, task: started.append(release.text),
-                            confirmed=lambda: confirmed[0], port=lambda: "8800")
+                            confirmed=lambda: reads.append(1) or confirmed[0], port=lambda: "8800",
+                            clock=lambda: now[0])
         refused = self.call(built, "status")[1]["upgrade_refusal"]
         self.assertEqual(refused["code"], "CONFIRM_IN_IDE")
         self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.10.1", refused["next_actions"][0])
         for agreed in (None, {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"},
+                       {"version": "0.10.1", "line": "v0.11", "from_line": "v0.9"},
                        {"version": "0.10.1", "line": "v0.10", "from_line": "v0.8"}):
             confirmed[0] = agreed
             anyio.run(entry.watch_once, built)
+            now[0] += entry.CONFIRM_SECONDS + 1
         self.assertEqual(started, [], "no confirmation of this very release from this line: nothing starts")
         confirmed[0] = {"version": "0.10.1", "line": "v0.10", "from_line": "v0.9", "confirmed_at": "2026-12-20T00:00Z"}
         anyio.run(entry.watch_once, built)
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(len(reads), 5, "read at most once a minute")
         self.assertEqual(started, ["0.10.1"])
+
+    def test_a_hung_ide_port_read_delays_no_status_answer(self):
+        built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
+                            listed=lambda: [R("0.9.1"), R("0.10.0")], setup=lambda: False,
+                            port=lambda: time.sleep(5) or "8800")
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            began = time.monotonic()
+            status = self.call(built, "status")[1]
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(status["services"], "0.9.1")
+        self.assertIn(f"http://127.0.0.1:{entry.IDE_PORT}/?confirm=cutover", status["upgrade_refusal"]["next_actions"][0])
 
     def test_a_newer_release_of_the_line_goes_before_a_later_line(self):
         started: list = []
