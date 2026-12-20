@@ -18,6 +18,7 @@ import mcp
 from cli.main import build_parser
 from market import follow, scope as ranges
 from mcp_service import market, server, tasks
+from shared.errors import Refusal
 
 
 def finished(found: tasks.Tasks, task_id: str) -> tuple:
@@ -49,6 +50,19 @@ class MarketFollowTests(unittest.TestCase):
     def round_of(self, record: dict, **status) -> None:
         follow.write_status(self.market.status, {"at": datetime.now(UTC).isoformat(), "kinds": {},
                                                  "next_round": None, "scope": record, **status})
+
+    def test_the_state_is_the_range_and_the_last_status_as_written(self) -> None:
+        self.assertEqual(self.market.state(), {"scope": None, "status": None})
+        answer, error = self.submit({"bars_from": "2025-01"})
+        self.assertFalse(error, answer)
+        record = json.loads(self.market.scope.read_text())
+        self.round_of(record, waiting_for="scope")
+        self.assertEqual(self.market.state()["scope"], record)
+        self.assertEqual(self.market.state()["status"]["waiting_for"], "scope")
+        self.market.status.write_text("{")
+        with self.assertRaises(Refusal) as caught:
+            self.market.state()
+        self.assertEqual(caught.exception.code, "MARKET_IMPORT_UNREADABLE")
 
     def test_its_options_are_market_follows_range_options(self) -> None:
         self.assertEqual(set(self.tool.schema["properties"]),

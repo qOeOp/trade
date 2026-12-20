@@ -33,6 +33,15 @@ NOTE = ("Sets the range the market-import service keeps imported, from now on (i
         "a kind stopped). The first import of a long range takes hours; task_cancel ends only the wait.")
 
 
+STATE = "market_import_state"
+STATE_TOOL = ("`scope`: the range market_follow last wrote (null before any); `status`: market-import's latest round as "
+              "it wrote it (at, running_since, scope (the range that round imported, also one set in the "
+              "deployment's .env), kinds {kind: {scope: {state, ...}}}, next_round, round_refusal, waiting_for, "
+              "scope_refusal; null before its first round): whether a range is caught up, lagging or stopped, read "
+              "before widening the range.", {"type": "object", "properties": {},
+                                                           "additionalProperties": False})
+
+
 def tool(parser: argparse.ArgumentParser) -> tools.Tool:
     """The tool, its schema from `market follow`'s range options in the product `parser` (cli.main.build_parser)."""
     verb = tools._verb_parser(parser, "market", "follow")
@@ -77,6 +86,19 @@ class Market:
             return refuse("TASK_CANCELLED", "stopped waiting for market-import's round; it keeps the new range "
                           "(market_state shows what it holds)").as_dict(), True
         return watch
+
+    def state(self) -> dict:
+        """STATE_TOOL's answer: the scope file's record and the status file, each None while missing."""
+        found = {}
+        for key, path in (("scope", self.scope), ("status", self.status)):
+            try:
+                found[key] = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                found[key] = None
+            except (OSError, ValueError) as exc:  # a write in progress is atomic; this is a damaged file
+                raise refuse("MARKET_IMPORT_UNREADABLE", f"market-import's {key} file is not JSON: {exc}",
+                             missing=(str(path),)) from exc
+        return found
 
     def _holds(self, scope: ranges.Scope) -> bool:
         try:

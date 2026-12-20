@@ -42,8 +42,8 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
                 "call answers a task_id at once, task_status shows its progress and task_result its result. "
                 "The research skills are served too: as MCP skills, and by skill_read. "
-                "market_follow sets the range the market-import service keeps imported. ledger_temp makes a "
-                "temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
+                "market_follow sets the range the market-import service keeps imported; market_import_state reads "
+                "it and its last round. ledger_temp makes a temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
                 "the replayed source and Nautilus's stubs; run_files a failed replay's kept files.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
@@ -77,7 +77,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
                        annotations=annotations(False)),
             types.Tool(name=follower.name, description=follower.description, input_schema=follower.schema,
-                       annotations=annotations(True))])
+                       annotations=annotations(True)),
+            types.Tool(name=market_import.STATE, description=market_import.STATE_TOOL[0],
+                       input_schema=market_import.STATE_TOOL[1], annotations=annotations(False))])
 
     def follow_market(arguments: dict[str, Any]) -> tuple[Any, bool]:
         if market is None:
@@ -139,6 +141,18 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         except served_skills.Unknown as unknown:
             return refuse("USAGE_ERROR", str(unknown), expected=", ".join(skills.skills)).as_dict(), True
 
+    def import_state(arguments: dict[str, Any]) -> tuple[Any, bool]:
+        if market is None:
+            return refuse("MARKET_IMPORT_UNSET", "this service is not given market-import's scope and status "
+                          "files").as_dict(), True
+        try:
+            jsonschema.validate(arguments, market_import.STATE_TOOL[1])
+            return market.state(), False
+        except jsonschema.ValidationError as exc:
+            return refuse("USAGE_ERROR", exc.message).as_dict(), True
+        except Refusal as exc:
+            return exc.as_dict(), True
+
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool, arguments = registry.get(params.name), dict(params.arguments or {})
         if params.name == "skill_read":
@@ -147,6 +161,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = follow(params.name, arguments)
         elif params.name == follower.name:
             answer, error = follow_market(arguments)
+        elif params.name == market_import.STATE:
+            answer, error = import_state(arguments)
         elif params.name in ledgers.TOOLS:
             answer, error = await anyio.to_thread.run_sync(temporary, params.name, arguments, limiter=calls)
         elif params.name in viewers.TOOLS:
@@ -154,7 +170,7 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}",
                             expected=", ".join([*registry, *long_tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS,
-                                                "skill_read", follower.name])).as_dict()
+                                                "skill_read", follower.name, market_import.STATE])).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
