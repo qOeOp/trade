@@ -6,7 +6,6 @@ times out its client, cannot be followed or fetched, or starts more replays than
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
