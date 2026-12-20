@@ -679,9 +679,17 @@ class RunTests(unittest.TestCase):
         origin.mkdir()
         self.addCleanup(shutil.rmtree, origin, True)
         process, _ = self.start(origin=origin.as_uri())
-        answers = []
+        answers, ended, keep = [], threading.Event(), service.keep_backed_up
+
+        def keeping(stop, publishing=True):
+            try:
+                keep(stop, publishing)
+            finally:
+                ended.set()
+
         with patch.object(service, "start", return_value=(process, {})), patch.object(service, "PUBLISH_RETRY", 0.05), \
-                patch.object(service.signal, "signal"):
+                patch.object(service.signal, "signal"), patch.object(service, "keep_backed_up", keeping), \
+                patch.object(server, "CONNECT_PAUSES", (0.05,) * 5):
             running = threading.Thread(target=lambda: answers.append(service.run(
                 self.service_root, self.data, self.backups, self.credentials, None, self.port)))
             running.start()
@@ -693,6 +701,8 @@ class RunTests(unittest.TestCase):
             caught_up = not publish.unpublished(profile)
             server.stop(process)
             running.join(60)
+            # #5789: its daemon round, retrying a stopped server, ends here, not in a later test that patches what it calls
+            self.assertTrue(ended.wait(60), "its backup rounds end after the server")
         self.assertTrue(caught_up, "the service published it")
         self.assertEqual(answers[0][1], 0, "the retry does not hold up the service's exit")
 
