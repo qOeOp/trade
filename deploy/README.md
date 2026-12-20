@@ -47,6 +47,8 @@ Five services on one Docker engine:
   the market directory, mounted read-only.
 - **docker-api**: the only way to Docker, for paper. It allows exactly the calls paper makes, and of containers
   only those `runtime/container.py` builds ([`docker-api/`](docker-api/), image `ghcr.io/qoeop/trade-docker-api`).
+  `docker-api-mcp`, a second instance of the same image in research mode (`--research`), is mcp's: replay stages and
+  image probes only, without a network, mounting from `$TRADE_DATA/mcp-tmp` alone; it runs with mcp's profile.
 
 The design is in [`docs/plans/paper-compose-deployment.zh.md`](../docs/plans/paper-compose-deployment.zh.md)
 and [`docs/plans/ledger-compose-service.zh.md`](../docs/plans/ledger-compose-service.zh.md); the market import's
@@ -185,12 +187,14 @@ start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp 
 `$TRADE_DATA/workspace` is the directory it shares with the Agent: every file a tool reads or path it makes must lie in
 it (a relative path is taken from it). A write reads a copy the service makes of each file, works in a directory of the
 service's own and copies what it made back in, never through a link and never over an existing file. A result over
-64 KiB is written to its `outputs/`. So the directory must exist and belong to `TRADE_UID`:
+64 KiB is written to its `outputs/`. Its replays reach Docker through `docker-api-mcp`, which mounts their inputs from
+`$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). So both
+directories must exist and belong to `TRADE_UID`:
 
 ```bash
-mkdir -p "$TRADE_DATA/workspace"
+mkdir -p "$TRADE_DATA/workspace" "$TRADE_DATA/mcp-tmp"
 docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
-  up -d --no-deps mcp
+  up -d --no-deps docker-api-mcp mcp
 ```
 
 The command works once `current` names a version that has mcp, and its tools reach the ledger once ledger runs a

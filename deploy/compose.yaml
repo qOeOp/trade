@@ -141,7 +141,13 @@ services:
     environment:
       TRADE_DOLT_HOST: ledger
       TRADE_LEDGER_HOME: /run/trade/ledgers
-      HOME: /tmp
+      # Its own temporary directory (replay working directories, the market export cache) at its own path, since
+      # docker-api-mcp mounts a replay stage's inputs from it (§5.4); like the workspace, it must exist (README.md).
+      TMPDIR: ${TRADE_DATA}/mcp-tmp
+      HOME: ${TRADE_DATA}/mcp-tmp
+      DOCKER_HOST: tcp://docker-api-mcp:2375
+    # A stop sends running replays SIGTERM and waits 50 s for them to seal their trials as interrupted (tasks.py).
+    stop_grace_period: 60s
     configs:
       - source: mcp-research
         target: /run/trade/ledgers/research.json
@@ -153,10 +159,13 @@ services:
       - ${TRADE_DATA}/workspace:${TRADE_DATA}/workspace
       - ${TRADE_DATA}/market-scope:${TRADE_DATA}/market-scope
       - trade-market-import:/run/trade/market-import:ro
-    networks: [mcp, research]
+      - ${TRADE_DATA}/mcp-tmp:${TRADE_DATA}/mcp-tmp
+    networks: [mcp, research, docker-api-mcp]
     depends_on:
       ledger:
         condition: service_healthy
+      docker-api-mcp:
+        condition: service_started
 
   # The unattended import of Binance data (market/README.md, "Unattended upkeep"): bars of every eligible contract
   # (or of --bar-symbols) daily,
@@ -239,7 +248,7 @@ services:
   docker-api:
     # The pin moves only by a pull request (README.md here, Updating); the release host's release passes it as
     # TRADE_DOCKER_API_IMAGE when it moves docker-api to a version (remote/README.md), which nothing else sets.
-    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:5ad97e3153c013769381c077182a5d0402907a241bc6394eb25364f43e9b1949}
+    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:b99b175bdbc4c44aaab790e87a1136f51cdb18465be72a50f1f25e8248662587}
     user: "0:0"  # the engine's socket is root's; the image has no user names
     read_only: true
     cap_drop: [ALL]
@@ -262,8 +271,39 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # mcp's replays and image probes (docker-api/check.go, --research): a second instance of the same pinned image and
+  # limits as docker-api, so mcp gets
+  # none of paper's allowance. It creates only replay-* and runtime-* containers without a network, mounting from
+  # mcp's temporary directory alone; it reads the engine's memory (/info) and containers' stats, as replay.history
+  # sizes its width by them. Off unless mcp's profile is named.
+  docker-api-mcp:
+    profiles: [mcp]
+    image: ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:b99b175bdbc4c44aaab790e87a1136f51cdb18465be72a50f1f25e8248662587}
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]  # to resolve paths through mcp's private temporary directories
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 128
+    command:
+      - --research
+      - --image=ghcr.io/qoeop/trade-runtime
+      - --user=${TRADE_UID}:${TRADE_GID}
+      - --mount-root=${TRADE_DATA}/mcp-tmp
+    volumes:
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - ${TRADE_DATA}/mcp-tmp:${TRADE_DATA}/mcp-tmp:ro
+    networks: [docker-api-mcp]
+    restart: unless-stopped
+    logging: *logging
+
 networks:
   docker-api:
+    internal: true
+  # mcp's own way to Docker; nothing else joins it.
+  docker-api-mcp:
     internal: true
   # The Agents' entry containers join this one to reach mcp (§4.2); nothing in this file but mcp does.
   mcp:

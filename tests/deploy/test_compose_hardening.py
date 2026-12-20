@@ -13,7 +13,7 @@ ENV = ("TRADE_SERVICE_IMAGE=s\nTRADE_IDE_IMAGE=i\nTRADE_RUNTIME_IMAGE=r\nTRADE_U
        "TRADE_RESEARCH_ORIGIN=o/r\nTRADE_GITHUB_CLIENT_ID=c\nTRADE_GITHUB_ORG=o\nTRADE_GITHUB_TEAM=t\n"
        "TRADE_GITHUB_CLIENT_SECRET_FILE=/dev/null\nTRADE_OAUTH_COOKIE_SECRET_FILE=/dev/null\nTRADE_DOMAIN=d.test\n")
 # The one capability a service keeps; deploy/compose.yaml says why.
-KEPT = {"ide": ["DAC_READ_SEARCH"], "docker-api": ["DAC_READ_SEARCH"]}
+KEPT = {"ide": ["DAC_READ_SEARCH"], "docker-api": ["DAC_READ_SEARCH"], "docker-api-mcp": ["DAC_READ_SEARCH"]}
 
 
 @unittest.skipUnless(shutil.which("docker"), "needs Docker Compose")
