@@ -34,10 +34,11 @@ NOTE = ("Sets the range the market-import service keeps imported, from now on (i
 
 
 STATE = "market_import_state"
-STATE_TOOL = ("The range market-import keeps (the last market_follow wrote, null before any) and its latest round's "
-              "status as it wrote it (at, running_since, kinds {kind: {scope: {state, ...}}}, next_round, "
-              "waiting_for, scope_refusal; null before its first round): whether a range is caught up, lagging or "
-              "stopped, read before widening the range.", {"type": "object", "properties": {},
+STATE_TOOL = ("`scope`: the range market_follow last wrote (null before any); `status`: market-import's latest round as "
+              "it wrote it (at, running_since, scope (the range that round imported, also one set in the "
+              "deployment's .env), kinds {kind: {scope: {state, ...}}}, next_round, round_refusal, waiting_for, "
+              "scope_refusal; null before its first round): whether a range is caught up, lagging or stopped, read "
+              "before widening the range.", {"type": "object", "properties": {},
                                                            "additionalProperties": False})
 
 
@@ -94,7 +95,7 @@ class Market:
                 found[key] = json.loads(path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 found[key] = None
-            except ValueError as exc:  # a write in progress is atomic; this is a damaged file
+            except (OSError, ValueError) as exc:  # a write in progress is atomic; this is a damaged file
                 raise refuse("MARKET_IMPORT_UNREADABLE", f"market-import's {key} file is not JSON: {exc}",
                              missing=(str(path),)) from exc
         return found
