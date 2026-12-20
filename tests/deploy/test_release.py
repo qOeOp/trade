@@ -1177,6 +1177,8 @@ class FollowHost(WebHost):
 
     def exec_probe(self, path):
         assert path == "/api/paper/runs"
+        if self.exec_absent:
+            raise ReaderFailure("execution interface", path, "not running")
         return json.loads(json.dumps(self.runs))
 
     def exec_health(self, live=True):
@@ -1264,7 +1266,8 @@ class FollowTests(unittest.TestCase):
             self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [])
         self.assertEqual(self.controller.live, paper_route(PAPER + A), "never paused")
-        self.assertIn("compose service exec) is not running", out.getvalue())
+        self.assertIn("unreadable through the execution interface: execution interface /api/paper/runs: not running",
+                      out.getvalue())
 
     def test_a_follow_that_moves_nothing_hands_its_reads_to_the_settled_and_drift_checks(self):
         # #4270: Follow.run, settled and drift each read all seven services and two of them the compose definition.

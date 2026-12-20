@@ -409,7 +409,7 @@ From then on, every compose command names the active control's definition:
 compose() {
   d=/var/lib/trade-release/control/current/deploy
   docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml "$@"
+    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
 }
 ```
 

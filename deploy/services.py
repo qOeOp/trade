@@ -307,7 +307,8 @@ class Follow:
         """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
         Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
         return True; otherwise call `busy` with the LiveBusy, or None for Paper, and return False."""
-        if not skip() and self.host.follower(EXEC) is None:  # Paper's listing is read through it: no pause for nothing
+        skipped = skip()
+        if not skipped and self.host.follower(EXEC) is None:  # Paper's listing is read through it: no pause for nothing
             print("The execution interface (compose service exec) is not running; start it as remote/README.md, "
                   "Execution over SSH, says", flush=True)
             busy(None)
@@ -317,7 +318,7 @@ class Follow:
         paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash
         try:
             quiet = True
-            if not skip():
+            if not skipped:
                 with paper.barrier(paper.inspect(controller)["image"]) as drained:
                     drained()  # a lifecycle operation that passed before the freeze has finished
                 time.sleep(PAPER_LISTING_SECONDS)

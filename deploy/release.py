@@ -355,7 +355,7 @@ class Release:
         protected = self.host.protected()
         paper.warm_controller(controller, protected)
         self.host.warm(web, protected)
-        until_ready(self.host.exec_health, 60, 3, errors=(RuntimeError, subprocess.TimeoutExpired))  # just started
+        until_ready(self.host.exec_health, 60, 3, errors=(RuntimeError, ValueError, subprocess.TimeoutExpired))  # just started
         print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:
