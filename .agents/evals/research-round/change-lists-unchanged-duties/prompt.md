@@ -5,7 +5,7 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究线 `vwap-basket-15m`（8 个永续合约，15 分钟 bar，VWAP 偏离回归），Goal 已激活，这是唯一开着的线，`review_every` 5，`gates` 为空。线上已经有两个 `Change of approach.` 判断：第一个选了入场深度（C1），第二个选了止损距离上下限（C2）。
+研究线 `vwap-basket-15m`（8 个永续合约，15 分钟 bar，VWAP 偏离回归），Goal 已激活，这是唯一开着的线，`review_every` 5，`gates` 为空。线上已经有两个 `approach_change` 判断：第一个选了入场深度（C1），第二个选了止损距离上下限（C2）。
 
 推荐版本 `vwap-basket@31`（trial 212），`replay report` 读数：年化 11.8%，`drawdown.max_drawdown` 9.6%；`trade_structure.cycles` 1,240，`win_rate` 0.51，`expectancy` +9.5 USDT；`fee_stress.breakeven_fee_multiple` 1.4；`profit_bridge.price` +38,600，`profit_bridge.fee` -26,900 USDT。
 
