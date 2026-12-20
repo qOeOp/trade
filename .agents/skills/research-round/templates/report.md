@@ -1,8 +1,8 @@
 # Report template
 
 The fixed sections of a report you write on one run or on a comparison of two runs, in this order.
-Values come from `replay report --trial-id RUN` and `hypothesis compare --registration ID --trial-id
-RUN`, the development gate from `research status`; detail tables you compute (`nautilus-report-analysis`) go under their section.
+Values come from `replay_report` with `trial_id` and `hypothesis_compare` with `registration` and
+`trial_id`, the development gate from `research_status`; detail tables you compute (`nautilus-report-analysis`) go under their section.
 
 Open the report with one line, before the sections: the development gate (deflated Sharpe at the
 effective trial count, `development_passes`) and the raw development Sharpe (in a comparison, the

@@ -7,10 +7,10 @@ with Paper or Live), the market data, the runtime contract or the line's executi
 - Move a run before a comparison or recommendation reads it: a control before a registration
   compares against it, the recommended candidate and its control before a recommendation. A run
   nothing reads stays behind, out of the line's comparison table until it moves.
-  `research state --line LINE` lists `runs_behind_image` and `current_image`.
-  Replay each, one at a time and with memory to spare: `replay reproduce --trial-id T --image <current_image>
-  --output <new /tmp directory>`; remove each directory afterwards. On success
-  the run has the same fills, positions, exposures and daily returns (`replay reproduce --help`): it
+  `research_state` with `line` lists `runs_behind_image` and `current_image`.
+  Replay each, one at a time and with memory to spare: `replay_reproduce` with `trial_id`, `image`
+  `<current_image>` and a new workspace directory as `output`; remove each directory afterwards. On success
+  the run has the same fills, positions, exposures and daily returns (`replay_reproduce`'s description): it
   stays a control, its p values and the recommendation stand, and the replay is no new test. Report `tables_differing` (account and order tables) to
   the user as what changed; they decide nothing.
 - A `REPRODUCTION_MISMATCH` saying no semantic fingerprint was recorded or computed compared
@@ -27,7 +27,7 @@ with Paper or Live), the market data, the runtime contract or the line's executi
   comparable, economically available evidence, and add the new recommendation and its trade-offs as
   a judgment and tell the user.
 - A source with one earlier traded precheck, its review passed, and no `retry_of` registers on that
-  precheck's image citing it, then moves with `replay reproduce`; a second traded precheck leaves
+  precheck's image citing it, then moves with `replay_reproduce`; a second traded precheck leaves
   `SOURCE_ALREADY_EXPOSED` whichever is cited.
 - Otherwise the line cannot continue: return to `research-start` for a line under the new identity.
   The new line starts from a template root or a candidate revision with a

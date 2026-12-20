@@ -30,7 +30,7 @@ first report. Defer a template lacking required data, instrument support or nati
   open, the stop every strategy must have included, is an implementer choice: one line of reason
   each, labelled `implementer` in the header.
 - The header gives the source: DOI, arXiv id or URL with its version or date, and the
-  source bundle name. Then the 27 duty lines in nine groups, by their duty-directory.md ids (the header template `candidate new` supplies), each with stance, reason and
+  source bundle name. Then the 27 duty lines in nine groups, by their duty-directory.md ids (the header template `candidate_new` supplies), each with stance, reason and
   source label; a rule carried to another market, timeframe or instrument is labelled `researcher`, even when the source states it.
 - A source the user gives goes through the same steps. A parameter it does not give is an
   implementer default, listed as such; never label it the source's own words in the header, notes
@@ -43,7 +43,7 @@ first report. Defer a template lacking required data, instrument support or nati
   behavior: a single-instrument defect may need one contract; allocation, membership transitions
   and two-leg exceptions need their relevant scenarios. Never choose a window for its return.
   Existing identity, exposure and independent-review requirements still apply: an order path
-  unobserved in it leaves activity unresolved (SKILL.md), so find its window on a `ledger temp` ledger
+  unobserved in it leaves activity unresolved (SKILL.md), so find its window on a `ledger_temp` ledger
   first. Report other unobserved behavior as unverified; a passed short precheck is not the formal first report or proof of a
   larger scope. Do not introduce a separate pilot-first-report stage.
 - The formal first report covers the selected line's full development window and chosen contract
@@ -55,10 +55,10 @@ first report. Defer a template lacking required data, instrument support or nati
   requires a new registration. Never reuse an old registration or extrapolate the bounded result to the full pool.
   New registration is necessary, not guaranteed: existing prior-exposure and retry checks still
   apply. A passed bounded run is not a retry exemption for expanding the same source.
-- Publish the root without a parent (`candidate publish`), precheck and review it. A repair
-  before its first report is published again without `--parent` (the repair in the description),
+- Publish the root without a parent (`candidate_publish`), precheck and review it. A repair
+  before its first report is published again without `parent` (the repair in the description),
   prechecked and reviewed again; the line starts at the revision whose review passed
-  (`line select`). Register it as a root ([hypothesis.md](hypothesis.md)) on the
-  line's development window and replay that point once (`replay run`, purpose research): this run
+  (`line_select`). Register it as a root ([hypothesis.md](hypothesis.md)) on the
+  line's development window and replay that point once (`replay_run`, purpose research): this run
   is its first report. An exploration never stands in for it. An invalid or interrupted replay
   consumes the point; another try is a new registration naming it in `retry_of`.

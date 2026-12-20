@@ -1,7 +1,7 @@
 # Feedback and next experiment
 
-Interpretation, search_exposure and priority are judgments (`judgment add`, `research state`; their
-`--help` gives binding, correction and history).
+Interpretation, search_exposure and priority are judgments (`judgment_add`, `research_state`; their
+descriptions give binding, correction and history).
 
 ## Interpret evidence
 
@@ -46,7 +46,7 @@ on the same development data are not independent evidence.
 ## Change approach
 
 When a change of approach is due (SKILL.md), first state in one line how many research runs the
-line has made on its development window (`research status`), how many changes of approach it has
+line has made on its development window (`research_status`), how many changes of approach it has
 recorded, whether the recommended version changed since the last one, the changed duties of recent registrations
 (`iteration.recent_changed_duties`), and its gap
 (SKILL.md) before and after the counted runs; it is a reading for
@@ -55,17 +55,17 @@ quality, costs, capital use or tail drawdown) and the report slice and measure t
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
 never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list, by id in your message,
-`research state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
+`research_state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
 (added against removed): at least one approach changes one of those duties or removes an adopted one, or say
 in one line why none can act on the bottleneck. Each
 removes an unseparated rule (above) or changes a part of the strategy the counted runs left alone, aims above their detectable annual
-difference (`hypothesis compare`'s `detectable_annual_return_difference_80pct_normal_approx`;
+difference (`hypothesis_compare`'s `detectable_annual_return_difference_80pct_normal_approx`;
 undistinguished does not mean no better) and keeps the control's contracts and inputs
 (hypothesis.md); say in one line that an approach needing more belongs to another line, never as
 an option. Draw on hypotheses other lines tested (as ideas for this line's source), recombined
 parts of different mechanisms and sources outside the ledger (`research-sources`,
 `video-evidence`), not only mechanism keywords. A fusion merges a closed line's candidate rule,
-chosen where its `research history` development or veto cells hold up in years this line's
+chosen where its `research_history` development or veto cells hold up in years this line's
 candidate fails (never a cell ending after this line's holdout start), into this
 line's source as one change; `rationale.local` names each part and those years, which never count
 toward its gates. Each approach names the bottleneck it targets, its first experiment and control, the outcome that would change the next step,

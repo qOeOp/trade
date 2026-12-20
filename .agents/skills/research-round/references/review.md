@@ -7,7 +7,7 @@ another experiment can add.
 
 ## Readings
 
-Each candidate's readings come from `replay report`, `hypothesis compare` and `research status`: its
+Each candidate's readings come from `replay_report`, `hypothesis_compare` and `research_status`: its
 development deflated Sharpe and `development_passes`; annual return with its `annual_return_interval`
 and maximum drawdown; each development year's return and its sealed MARK drawdown
 (`mark_max_drawdown`, never recomputed), the worst year and the return
@@ -38,7 +38,7 @@ and that their comparisons leave undistinguished, recommend one whose neighbours
 constant also hold up, not the highest reading, and give the neighbours' range of Sharpe and annual
 return beside it in your message, not the body. Among any candidates their comparisons, and for
 constants that neighbour rule, leave undistinguished, prefer the lower cost share and the one fewer revisions from the line's root (its
-`candidate` parent chain in `research graph --line LINE`), stating the trade-off where they disagree:
+`candidate` parent chain in `research_graph` for the line), stating the trade-off where they disagree:
 costlier variants and longer searches lost more out of sample. Your message gives each recommended
 candidate's depth. State trade-offs and retained references; invalid or diagnostic-only runs stay separate and are
 not recommended.

@@ -1,7 +1,9 @@
 # Strategy authoring
 
 What a strategy file must satisfy to run in the native replay. Code is the authority:
-`engine/{config,load,run,report}.py` for execution. `candidate new` writes a scaffold with the
+`engine/{config,load,run,report}.py` for execution. `source_read` reads the product files named here
+(`engine/`, `paper/README.md`, `live/README.md`) as the service's own image holds them (a line on
+an older image may differ). `candidate_new` writes a scaffold with the
 header template, the entry class, the two hooks and a sizing helper.
 
 ## Contents
@@ -27,7 +29,7 @@ header template, the entry class, the two hooks and a sizing helper.
   each finding's line) anything reaching past what the engine delivers.
   `self.cache` is read-only: a write fails the run (`CACHE_WRITE`).
 - The runner allocates and configures the strategy
-  ([Native strategy allocation](../../../../engine/README.md#native-strategy-allocation)): `__init__`
+  (`engine/README.md`, Native strategy allocation): `__init__`
   calls `super().__init__()`; never define `__new__` or `on_stop`, nor name `StrategyConfig`.
 - The replay creates one entry-class instance per instrument; all share one fixed-capital Nautilus
   `MARGIN` account (`ACCOUNT_CONTRACT` in `engine/config.py`).
@@ -69,12 +71,12 @@ header template, the entry class, the two hooks and a sizing helper.
   `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
   `on_load` sets it back whole, replacing shared state rather than merging into it; nothing rebuilds
   it from state after the save, and `on_historical_*` never write shared state (one instance's
-  warm-up may run after another's `on_load`). Before publishing, check in a /tmp script that a new
+  warm-up may run after another's `on_load`). Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,
   StrategyId("CHECK-001"), (), {})`, then call its `__init__` with what the runner passes (`engine/run.py`'s
-  `__new__`: the instrument, the bar type and its keywords). `candidate publish` refuses a source that never names
+  `__new__`: the instrument, the bar type and its keywords). `candidate_publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
@@ -110,7 +112,7 @@ header template, the entry class, the two hooks and a sizing helper.
   completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its
   bar, so read equity at the earlier decision event. `portfolio.equity` read while any position is open
   can differ between replay and Paper (its MARKs, other contracts' same-minute fills), and one other size makes
-  Live refuse the Paper run: size from the `candidate new` scaffold's `equity(bar.ts_event)` instead (no fill
+  Live refuse the Paper run: size from the `candidate_new` scaffold's `equity(bar.ts_event)` instead (no fill
   of that close, positions at the one-minute LAST close before it, so strictly earlier), every instance
   subscribed to its one-minute LAST bars. Paper's account books no funding, so even this differs after a
   settlement with a position open. Trace each input's timestamp; guarding the
@@ -134,14 +136,14 @@ header template, the entry class, the two hooks and a sizing helper.
   every order or every plan on each bar, which makes replay time grow faster than the window: ask
   the cache for the few needed (`cache.orders_open(instrument_id=..., side=...)`) or keep them
   current from order events. Before keeping a source whose replay runs well slower than the line's
-  earlier ones on the same window, time its handlers in a /tmp copy on a `ledger temp` precheck and
+  earlier ones on the same window, time its handlers in a workspace copy on a `ledger_temp` precheck and
   fix the slow one.
 
 ## Trades and metrics
 
 Trade-level inputs (trade imbalance, trade VWAP) need the runner argument `--trade-ticks`, only with
 `--execution quotes`, decided and passed like `--execution`; the pinned market day must hold trades for
-every month of the trading window (`market coverage`, `trades`). The source subscribes with
+every month of the trading window (`market_coverage`, `trades`). The source subscribes with
 `subscribe_data(DataType("TradeTick", metadata={"instrument_id": str(instrument_id)}))` and reads the
 tick as `data.data` in `on_data`. Trades are signal input only: they match no order and move no book.
 A trade subscription the run does not serve (no flag, native `subscribe_trades`, paper trading) is
@@ -149,7 +151,7 @@ A trade subscription the run does not serve (no flag, native `subscribe_trades`,
 
 Open interest and long/short ratios need the runner argument `--metrics`, in either execution
 environment, decided and passed like `--execution`; the pinned market day must hold them for every
-month of the trading window (`market coverage`, `metrics`). The source subscribes with
+month of the trading window (`market_coverage`, `metrics`). The source subscribes with
 `subscribe_data(DataType("Metrics", metadata={"instrument_id": str(instrument_id)}))` and reads
 `data.data` in `on_data`: `sum_open_interest` (base asset) and the three ratios as `Decimal`, a ratio
 the archive left empty as `None`, at the 4 decimals Binance's REST shows. Each row describes `ts_event`
@@ -251,9 +253,11 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
 ## Verify Nautilus behaviour
 
 Verify uncertain order or event behaviour with a small native probe before relying on it: a script
-in a temporary directory, run on the host with `uv run --frozen --project REPO python
-/tmp/RUNDIR/probe.py` (it imports `engine` and `market`), building a
-`BacktestEngine(BacktestEngineConfig())` with one `Strategy()`, an instrument and bars.
+run with `replay_analyze` (`script`, `inputs` a directory it reads at `/work/inputs`, `output` a new
+workspace directory it writes as `/reports`; a task), which imports `engine`, Nautilus and `market`
+in the runtime container, building a `BacktestEngine(BacktestEngineConfig())` with one
+`Strategy()`, an instrument and bars. It answers `exit_code`, `stdout_tail` and `stderr_tail`; the
+full streams stay in `output`.
 
 ## Publish and precheck
 
@@ -268,11 +272,14 @@ liquidity side or price only as the precheck's native reports show it, each rese
 with what it subtracts or bounds in the code, and each input with the event it is read at. A line
 the code does not carry out is fixed in the code or the line before publishing.
 
-A draft can be tried before publishing with `replay explore`.
+A draft can be tried before publishing with `replay_explore`.
 Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
 denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
-past defects: `uv run --frozen python .agents/skills/research-round/assets/scenarios.py FILE --class
-ENTRY` (no real data; minutes). A case it reports `caught` is a defect at the locators its report gives:
+past defects (no real data; minutes): `replay_analyze` with `script` the asset `assets/scenarios.py`,
+`inputs` a workspace directory holding FILE and the asset's `cases/` (the asset and `cases/` read
+with `skill_read` and written there first), and
+`runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
+"/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
@@ -287,9 +294,10 @@ candidate version replayed like any other; Live accepts no other file. What Live
 is in `live/README.md`.
 
 - Before the user starts it, replay the candidate at the account's USDT wallet the user names:
-  `candidate export`, then `replay explore` of that file with `--starting-balance` the wallet and
+  `candidate_export`, then `replay_explore` of that file with the runner argument `--starting-balance` the wallet and
   Live's symbols in `bars`, inside one of its research trials' windows (never a holdout year), on
-  a replay image whose `--describe` replay code matches the execution image. Live refuses without
+  a replay image whose replay code matches the execution image (no tool reads an image's replay
+  code yet: until one does, write the defect report and do not start Live). Live refuses without
   such a replay within 10% of the wallet (`LIVE_EVIDENCE_MISSING`, `LIVE_EVIDENCE_BALANCE`).
 
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
