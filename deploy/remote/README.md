@@ -581,9 +581,9 @@ The workstation reaches this host's Paper and Live over SSH, and the host opens 
 workstation IDE sends `{"method","path","body"}` as one line, the `trade-exec` account's forced command
 (`exec-gateway`) hands it to the execution interface's socket `/var/lib/trade-exec/run/api.sock`, and the answer comes
 back as one line. The socket is served by this host's Web (`--exec-socket`) and forwards only `/api/live` and
-`/api/paper`, to the same Live control and Paper router the Web uses. Until the Live start passphrase ships, Live is
-read-only there: every Live action answers `EXEC_LIVE_READ_ONLY`, and the Live page behind the sign-in stays the only
-place to act. Nothing is retried; an answer that did not arrive whole is checked again by its request ID.
+`/api/paper`, to the same Live control and Paper router the Web uses. Until the workstation sends a run's research
+checks (below), Live is read-only there: every Live action answers `EXEC_LIVE_READ_ONLY`, and the Live page behind
+the sign-in stays the only place to act. Nothing is retried; an answer that did not arrive whole is checked again by its request ID.
 
 The `trade-exec` account has no password, no terminal, no forwarding, no `~/.ssh/rc`, is in neither `docker` nor
 `sudo`, cannot write its home, and its keys are in the root-owned `/etc/trade-exec/authorized_keys`, each line
@@ -603,6 +603,28 @@ that account's key. To install, as root from `/opt/trade-app`:
 Then check, with that key: `ssh -tt`, `ssh ... ls`, `ssh -N -L 1:localhost:1`, `ssh -W localhost:22`, `scp` and `sftp`
 all fail to give a shell, a forward or a file; `echo x | ssh ...` answers 400; and
 `echo '{"method":"GET","path":"/api/live","body":null}' | ssh ...` answers the Live listing.
+
+### Live that only executes
+
+A host whose Live is run from the workstation keeps no research ledger or market directory for it: the workstation
+reads each run's research checks (its source, closing history test, replay evidence and market terms) and Paper
+reconciliation, and sends them; this host checks the account (key permissions, funds, one run at a time). Its API keys
+and the start passphrase are typed here, never on the workstation (the owner, 2026-12-20: 「在远程主机上输入」). In that
+order, as root:
+
+1. `sh deploy/remote/install-exec.sh` again: it adds `/var/lib/trade-exec/passphrase` (root's alone) and the commands
+   below.
+2. `/opt/trade-exec/exec-passphrase`: type the start passphrase (12 characters or more) twice. Only its salted scrypt
+   hash is kept; run it again to change it. A Live run's first start names it, and five wrong ones within 15 minutes
+   pause starts for 15 minutes (stop still works).
+3. `/opt/trade-exec/live-key save --environment live`: type the Binance API key and secret. They go only to the running
+   Live control's own command on `docker exec`'s stdin; `live-key remove --environment live --ref <ref>` removes one.
+   This control refuses key changes sent over SSH (`LIVE_KEY_ON_HOST`).
+4. Set `TRADE_LIVE_EXECUTION_ONLY=1` in `/etc/trade/remote.env` (beside `TRADE_EXEC_SOCKET_DIR`). The next release
+   pairs a new Live control in this mode once Live is idle; a running run keeps its control until then.
+
+Then choose this host on the workstation's Live page. Until the workstation sends a run's monthly membership, a run
+that crosses a month denies new entries on its contracts, as it does when the market directory lacks the month.
 
 ## Live on this host
 

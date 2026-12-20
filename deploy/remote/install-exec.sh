@@ -7,7 +7,8 @@
 # It makes the trade-exec account (no password, no sudo, not in the docker group, a home it cannot write), the
 # trade-exec-api group that may connect to the execution interface's socket, /var/lib/trade-exec/run (root, which the
 # Web runs as with DAC_OVERRIDE; group trade-exec-api, set-group-ID so the socket takes the group), the root-owned
-# /etc/trade-exec/authorized_keys and the forced command /opt/trade-exec/exec-gateway, then checks and reloads sshd.
+# /etc/trade-exec/authorized_keys, the forced command /opt/trade-exec/exec-gateway, root's /var/lib/trade-exec/passphrase
+# and the owner's commands exec-passphrase and live-key under /opt/trade-exec, then checks and reloads sshd.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,9 +33,14 @@ done
 
 install -d -o root -g root -m 0755 /var/empty/trade-exec /opt/trade-exec /etc/trade-exec
 install -o root -g root -m 0755 "$here/exec-gateway" /opt/trade-exec/exec-gateway
+# The owner's own commands, run with sudo: the start passphrase and the Live API keys are typed on this host.
+install -o root -g root -m 0755 "$here/exec-passphrase" /opt/trade-exec/exec-passphrase
+install -o root -g root -m 0755 "$here/live-key" /opt/trade-exec/live-key
 [ -e /etc/trade-exec/authorized_keys ] || install -o root -g root -m 0644 /dev/null /etc/trade-exec/authorized_keys
 install -d -o root -g root -m 0755 /var/lib/trade-exec
 install -d -o root -g trade-exec-api -m 2750 /var/lib/trade-exec/run
+# The passphrase hash: root's alone; the Live control (root) mounts it read-only, trade-exec cannot read it.
+install -d -o root -g root -m 0700 /var/lib/trade-exec/passphrase
 install -o root -g root -m 0644 "$here/trade-exec.sshd.conf" /etc/ssh/sshd_config.d/trade-exec.conf
 
 sshd -t

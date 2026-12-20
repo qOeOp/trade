@@ -233,6 +233,9 @@ class Config:
     # TRADE_EXEC_SOCKET_DIR: where the Web binds the execution interface's socket for the trade-exec SSH account
     # (install-exec.sh makes it); None: no execution over SSH (deploy/remote/README.md, Execution over SSH)
     exec_socket_dir: Path | None = None
+    # TRADE_LIVE_EXECUTION_ONLY=1: its Live controls read no research ledger or market directory; the workstation
+    # sends each run's material over SSH, and a first start names the host's passphrase (live/configuration.py)
+    live_execution_only: bool = False
 
     @classmethod
     def installed(cls, path: Path = ENV_FILE, run=subprocess.run) -> "Config":
@@ -248,8 +251,12 @@ class Config:
         exec_dir = values.get("TRADE_EXEC_SOCKET_DIR", "")
         if exec_dir not in ("", str(EXEC_SOCKET_DIR)):  # mounted writable: only the directory install-exec.sh made
             raise RuntimeError(f"{path} must leave TRADE_EXEC_SOCKET_DIR empty or set it to {EXEC_SOCKET_DIR}")
+        execution_only = values.get("TRADE_LIVE_EXECUTION_ONLY", "")
+        if execution_only not in ("", "1") or execution_only and not exec_dir:
+            raise RuntimeError(f"{path} must leave TRADE_LIVE_EXECUTION_ONLY empty or set it to 1 beside "
+                               "TRADE_EXEC_SOCKET_DIR")
         return cls(data=data, domain=domain, paper_memory=memory, research_origin=values.get("TRADE_RESEARCH_ORIGIN", ""),
-                   exec_socket_dir=Path(exec_dir) if exec_dir else None)
+                   exec_socket_dir=Path(exec_dir) if exec_dir else None, live_execution_only=execution_only == "1")
 
 
 # Only selected public response facts cross the probe boundary. Never print a nonce, cookie or key. A reader that

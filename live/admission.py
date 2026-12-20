@@ -45,15 +45,15 @@ def leverage(capture: object) -> object | None:
         return None
 
 
-def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> None:
+def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> dict:
     """Live runs only a candidate its line's closing history test decided passes the closing rule, read at
     research_at with the test planned on the market directory `market_root` (report.history.require_unfalsified;
     20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged failing, LIVE_HISTORY_UNDECIDED for one
-    it has not decided."""
+    it has not decided. Returns {line, judged_on} of the line that judged it passing."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:
-            closing.require_unfalsified(reader, source_sha256, market(market_root))
+            return closing.require_unfalsified(reader, source_sha256, market(market_root))
         except Refusal as exc:
             if exc.code in ("CANDIDATE_FALSIFIED", "HISTORY_UNDECIDED"):
                 raise state.fail(f"LIVE_{exc.code}", exc.message) from None

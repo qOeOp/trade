@@ -27,6 +27,12 @@ from live import wallet_replay
 
 
 MAX_BODY = 64 * 1024
+# An execution-only control's preparation carries the run's material (live.dossier), its source of up to 8 MiB
+# (ledger.strategies.MAX_SOURCE_BYTES) included.
+MATERIAL_BODY = 16 * 1024 * 1024
+# What an execution-only control's socket refuses: the host's owner types the API keys there (deploy/remote/live-key;
+# the owner, 2026-12-20: 「在远程主机上输入」), never over the execution interface.
+ON_HOST = frozenset({"credential_save", "credential_remove"})
 # Capture groups of the module patterns: only these reach the fixed CLI's --target.
 RUN, REF = ("(" + pattern.pattern.removesuffix(r"\Z") + ")" for pattern in (state.RUN_ID, credentials.REF))
 ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
@@ -48,7 +54,7 @@ NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "
           "/api/live/notify/remove": "notify_remove"}
 
 
-def decode(data: bytes) -> dict:
+def decode(data: bytes, limit: int = MAX_BODY) -> dict:
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -61,7 +67,7 @@ def decode(data: bytes) -> dict:
         raise ValueError
 
     try:
-        if len(data) > MAX_BODY:
+        if len(data) > limit:
             raise ValueError
         result = json.loads(data, object_pairs_hook=unique, parse_constant=constant)
         if not isinstance(result, dict):
@@ -128,6 +134,8 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
                          + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
     if match and bool(match[8]) != start:
         raise configuration.fail()
+    if match and config.execution_only:  # the workstation reads a candidate's research for this control
+        raise state.fail("LIVE_EXECUTION_ONLY", "this Live control reads no research ledger")
     if match:
         ref = f"{match[1]}@{match[2]}"
         if match[3]:
@@ -193,18 +201,22 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
             try:
                 path = self.route()
                 action, target = ("wallet", None) if "/wallet/" in path else write_route(path)
+                limit = MATERIAL_BODY if config.execution_only and action == "prepare" else MAX_BODY
                 lengths = self.headers.get_all("Content-Length", [])
                 if (self.headers.get("Transfer-Encoding") or len(lengths) != 1
                         or not lengths[0].isascii() or not lengths[0].isdigit()
-                        or int(lengths[0]) > MAX_BODY):
+                        or int(lengths[0]) > limit):
                     raise configuration.fail()
                 length = int(lengths[0])
                 data = self.rfile.read(length)
                 if len(data) != length:
                     raise configuration.fail()
-                body = decode(data)
+                body = decode(data, limit)
             except Exception:
                 self.answer(400, control.error("LIVE_CONFIG"))
+                return
+            if config.execution_only and action in ON_HOST:
+                self.answer(403, control.error("LIVE_KEY_ON_HOST", body.get("request_id")))
                 return
             if action == "wallet":  # the serving control starts it in the background; no command process
                 try:
@@ -307,7 +319,8 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
             due = False
             with scope.mutation(maintenance=True) as root:
                 observed = runs.observe_locked(root, run_id)
-                if observed["state"] in ("running", "interrupted") and observed.get("mode") == "run":
+                if (observed["state"] in ("running", "interrupted") and observed.get("mode") == "run"
+                        and not config.execution_only):  # no market here: the workstation sends them (design §8.5)
                     # the next month's membership, before a start reads it (engine.membership); until it is written
                     # the runner denies entries on the contract, and the next pass retries
                     try:
@@ -408,9 +421,10 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             previous = {sig: signal.signal(sig, shutdown) for sig in (signal.SIGTERM, signal.SIGINT)}
             worker.start()
             sender.start()
-            checker.start()
             pricing.start()
-            comparing.start()
+            if not config.execution_only:  # the workstation reads replays and compares for an execution-only one
+                checker.start()
+                comparing.start()
             try:
                 server.serve_forever()
             finally:

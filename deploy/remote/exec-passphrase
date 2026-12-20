@@ -1,0 +1,70 @@
+#!/usr/bin/python3 -IS
+"""Set the start passphrase of the host's execution-only Live control (deploy/remote/README.md, "Execution over SSH").
+
+Run by the owner on the host, as root: sudo /opt/trade-exec/exec-passphrase. It asks twice and writes only a salted
+scrypt hash, root's alone, to /var/lib/trade-exec/passphrase/passphrase.json, which the Live control mounts read-only
+(live/passphrase.py reads this format). A Live run's first start sent over SSH names the passphrase; nothing keeps it
+on the workstation. Running it again replaces the passphrase. Standard library only: the host's own python3 runs it.
+"""
+
+import getpass
+import hashlib
+import json
+import os
+import secrets
+import stat
+import sys
+
+DIRECTORY = "/var/lib/trade-exec/passphrase"  # install-exec.sh makes it, root's, 0700
+FILE = "passphrase.json"
+SHORTEST = 12
+LONGEST = 1024  # what a start request may name (live/passphrase.py LONGEST)
+SCRYPT = {"n": 2**15, "r": 8, "p": 1}
+MAXMEM = 64 * 1024 * 1024
+
+
+def record(passphrase: str) -> dict:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(passphrase.encode(), salt=salt, maxmem=MAXMEM, dklen=32, **SCRYPT)
+    return {"format": 1, "kdf": "scrypt", **SCRYPT, "salt": salt.hex(), "hash": digest.hex()}
+
+
+def write(directory: str, value: dict) -> None:
+    """`value` as the directory's FILE, whole: a new file, synced, renamed over the old one."""
+    found = os.lstat(directory)
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.geteuid() or found.st_mode & 0o077:
+        raise SystemExit(f"exec-passphrase: {directory} must be a directory of its own user's alone; run install-exec.sh")
+    staged = os.path.join(directory, f".{FILE}.{secrets.token_hex(8)}")
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(value, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.rename(staged, os.path.join(directory, FILE))
+    except BaseException:
+        if os.path.lexists(staged):
+            os.unlink(staged)
+        raise
+    handle = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def main(ask=getpass.getpass, directory: str = DIRECTORY) -> int:
+    first = ask("New Live start passphrase: ")
+    if not SHORTEST <= len(first) <= LONGEST:
+        print(f"exec-passphrase: use {SHORTEST} to {LONGEST} characters; nothing changed", file=sys.stderr)
+        return 1
+    if ask("The same passphrase again: ") != first:
+        print("exec-passphrase: the two differ; nothing changed", file=sys.stderr)
+        return 1
+    write(directory, record(first))
+    print("exec-passphrase: set; the next first start of a Live run sent over SSH names it")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

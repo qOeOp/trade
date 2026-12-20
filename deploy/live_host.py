@@ -15,7 +15,8 @@ import time
 from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
                            durable_json, revision, sync_directory, until_ready)
 from .refusals import ReleaseRefusal
-from .live_configuration import CONTROL, HOST_FIELDS, SOCKET_CLIENT, READER, ROOT, absolute, read_object, snapshot
+from .live_configuration import (CONTROL, EXECUTION, HOST_FIELDS, PASSPHRASE_DIR, PASSPHRASE_MOUNT, SOCKET_CLIENT, READER, ROOT,
+                                 absolute, read_object, snapshot)
 
 
 LIVE = "trade-release-live-"
@@ -74,17 +75,18 @@ class LiveHost:
 
     def facts(self) -> dict:
         """What this host gives every control (HOST_FIELDS): the reader profile each tick writes and the market
-        directory."""
-        return {"root": str(self.root), "research_ledger": str(self.state / READER),
-                "market_root": str(self.web.config.data / "market")}
+        directory, in its controls' snapshot format: execution only on a host that set TRADE_LIVE_EXECUTION_ONLY."""
+        return {"format": EXECUTION if self.web.config.live_execution_only else CONTROL, "root": str(self.root),
+                "research_ledger": str(self.state / READER), "market_root": str(self.web.config.data / "market")}
 
     def snapshot(self, name: str) -> dict:
         return snapshot(self.configuration(name), self.socket(name) / "control.sock")
 
     def current(self, owner: str) -> bool:
-        """Whether the owner's control reads this host's inputs; a changed market directory needs a new control."""
+        """Whether the owner's control reads this host's inputs in this host's mode; a changed market directory, or
+        a switch to or from execution only, needs a new control."""
         existing, host = self.snapshot(WEB + owner), self.facts()
-        return all(existing[key] == host[key] for key in HOST_FIELDS)
+        return all(existing[key] == host[key] for key in ("format", *HOST_FIELDS))
 
     def owner(self) -> tuple[int, int]:
         """Root owns the custody root, and every control runs as it (common()): a control reads the release state,
@@ -151,7 +153,7 @@ class LiveHost:
             raise RuntimeError("admitted runtime was not built from main")
         self.source.ensure(target)
         name = WEB + sha
-        value = {"format": CONTROL, **host, "runtime": target["runtime"],
+        value = {**host, "runtime": target["runtime"],
                  "socket": str(self.socket(name) / "control.sock")}
         path = self.configuration(name)
         if os.path.lexists(path) and read_object(path) != value:
@@ -194,6 +196,10 @@ class LiveHost:
             raise RuntimeError("Live's market directory must be a directory")
         # Read-only: preparation reads the contract terms Live compares with exchangeInfo (TERMS_CHANGED).
         args += ["--mount", f"type=bind,src={market},dst={market},readonly"]
+        if value["format"] == EXECUTION:
+            if PASSPHRASE_DIR.is_symlink() or not PASSPHRASE_DIR.is_dir():
+                raise RuntimeError(f"an execution-only Live control needs {PASSPHRASE_DIR}: run install-exec.sh")
+            args += ["--mount", f"type=bind,src={PASSPHRASE_DIR},dst={PASSPHRASE_MOUNT},readonly"]
         if not helper:
             # Separate from the metadata mount: only this revision's empty socket directory is writable.
             args += ["--mount", f"type=bind,src={self.socket(name)},dst={self.socket(name)}"]
@@ -221,6 +227,8 @@ class LiveHost:
         for path, writable in ((value["root"], True), (str(self.state), False), (str(self.socket(name)), True)):
             if bindings.get(path) != (path, writable):
                 raise RuntimeError("Live controller mounts differ from its retained release inputs")
+        if value["format"] == EXECUTION and bindings.get(PASSPHRASE_MOUNT) != (str(PASSPHRASE_DIR), False):
+            raise RuntimeError("an execution-only Live controller must mount its passphrase read-only")
         return found
 
     def start(self, name: str) -> None:

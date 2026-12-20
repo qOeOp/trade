@@ -15,7 +15,14 @@ SOCKET_CLIENT = ("import http.client,json,socket,sys;s=socket.socket(socket.AF_U
 # What every release host gives its controls: the custody root and research reader, both fixed under the release
 # state, and the market directory the Web reads. A snapshot adds the release's runtime digest and the control's socket.
 HOST_FIELDS = frozenset({"root", "research_ledger", "market_root"})
+# An execution-only control's start passphrase hash (deploy/remote/exec-passphrase), mounted read-only at
+# live.passphrase.FILE's directory.
+PASSPHRASE_DIR = Path("/var/lib/trade-exec/passphrase")
+PASSPHRASE_MOUNT = "/run/trade/passphrase"
 CONTROL = "live-control-v2"
+# A release host's control that only executes (TRADE_LIVE_EXECUTION_ONLY, live.configuration.Configuration): the same
+# fields, of which it reads neither the research reader nor the market directory.
+EXECUTION = "live-execution-v1"
 # A workstation's Demo-only control (deploy/live_demo.py): its snapshot is its own directory's, never a release's.
 LOCAL = "live-demo-v1"
 RELEASE_STATE = Path("/var/lib/trade-release")
@@ -58,10 +65,11 @@ def _matches(value: dict, kind: str, socket: Path, root: Path, reader: Path) -> 
 
 
 def snapshot(path: Path, socket: Path) -> dict:
-    """The snapshot at `<state>/live/<revision>/configuration.json`; its root and reader are that state's own."""
+    """The snapshot at `<state>/live/<revision>/configuration.json` of a full or an execution-only control; its root
+    and reader are that state's own."""
     value = read_object(path)
     state = path.parents[2]
-    if not _matches(value, CONTROL, socket, state / ROOT, state / READER):
+    if not any(_matches(value, kind, socket, state / ROOT, state / READER) for kind in (CONTROL, EXECUTION)):
         raise RuntimeError("Live configuration cache does not match its release")
     absolute(value["market_root"])
     return value

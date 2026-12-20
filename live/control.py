@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 import hashlib
 from pathlib import Path
@@ -13,8 +15,8 @@ from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE
 from ledger import db, paper as paper_records
 from shared.errors import Refusal
-from live import admission, authority, configuration, credentials, key, notify, reconcile, release, runs, state, views
-from live import wallet_replay
+from live import admission, authority, configuration, credentials, dossier, key, notify, passphrase, reconcile, release
+from live import runs, state, views, wallet_replay
 
 
 REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
@@ -53,6 +55,12 @@ MESSAGES = {
     "LIVE_NOTIFY_BUSY": "Another Live control is sending notifications. Try again in a moment.",
     "LIVE_REPLAY_BUSY": "Live is replaying another candidate or balance. Ask again once it ends.",
     "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate on these contracts at this leverage to replay at the wallet.",
+    "LIVE_EXECUTION_ONLY": "This Live control only executes: the workstation reads the research ledger and market for it.",
+    "LIVE_KEY_ON_HOST": "Save or remove this host's API keys on the host itself: sudo /opt/trade-exec/live-key.",
+    "LIVE_PASSPHRASE_UNSET": "Set the start passphrase on the host first: sudo /opt/trade-exec/exec-passphrase.",
+    "LIVE_PASSPHRASE_WRONG": "The start passphrase is wrong. Nothing was started or changed.",
+    "LIVE_PASSPHRASE_LOCKED": "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
+    "LIVE_PASSPHRASE_UNAVAILABLE": "The start passphrase cannot be checked now. Nothing was started or changed.",
 }
 
 
@@ -77,11 +85,16 @@ def read_status(code: str) -> int:
 
 
 def _profile(config: configuration.Configuration) -> db.LedgerProfile:
+    """The research reader; an execution-only control has none, so every research read it is asked for is refused."""
+    if config.execution_only:
+        raise state.fail("LIVE_EXECUTION_ONLY", "this Live control reads no research ledger")
     return db.LedgerProfile.from_json(state.read(config.research_ledger))
 
 
 def _review(config: configuration.Configuration, root: Path, run_id: str) -> dict:
-    _, manifest = runs.read_manifest(root, run_id)
+    directory, manifest = runs.read_manifest(root, run_id)
+    if config.execution_only:
+        return dossier.review(directory, manifest)
     return runs.review(_profile(config), manifest)
 
 
@@ -202,6 +215,7 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
     """What the page shows before a run: availability, keys, retained runs, notifications and the run settings'
     defaults. The candidate and its contracts are the page's choice (candidate, evidence_view)."""
     result = {"availability": "ready", "write_enabled": True, "write_reason": None,
+              "execution_only": config.execution_only, "runtime": config.runtime,
               "defaults": dict(configuration.DEFAULTS),
               "credentials": {environment: [] for environment in configuration.ENVIRONMENTS}, "runs": [], "notify": notify.view(config.root)}
     def availability() -> None:
@@ -251,6 +265,11 @@ def _stage(config: configuration.Configuration, body: dict, request_id: str) -> 
         if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
             return None
         path = credentials.prepare_path_locked(root, settings["environment"], ref)
+    if config.execution_only:  # the workstation read the material (live.dossier.build); this control checks it
+        found = dossier.check(body["dossier"], candidate, symbols, settings["leverage"], config.runtime,
+                              datetime.now(UTC))
+        return runs.staged(root, run_id, state.encode(found["universe"]), symbols, path, config.runtime,
+                           lambda *_: found, **settings, credential_ref=ref, request_id=request_id)
     research = _profile(config)
     with db.read_as_of(research) as reader:
         research_at = reader.resolved_commit
@@ -288,16 +307,48 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
     else:
         run_id, mode = target["run_id"], LAUNCHES[action]
         if runs.sent_locked(root, run_id, request_id):
-            return  # sent again: no key read, no second runner
-        # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view).
-        reconciled = partial(reconcile.run_reconciled, config) if action == "start" else None
+            return  # sent again: no key read, no passphrase, no second runner
+        # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view); an
+        # execution-only control checks the reconciliation the workstation sent (_paper_reconciled).
+        reconciled: Callable[[dict], dict | None] | None = None
+        if action == "start" and config.execution_only:
+            reconciled = partial(_paper_reconciled, config, body["paper"])
+        elif action == "start":
+            reconciled = partial(reconcile.run_reconciled, config)
         path = credentials.run_path_locked(root, run_id, mode)
         if action == "preflight":
-            # The original preparation, read at its own research commit.
-            runs.review(_profile(config), runs.read_manifest(root, run_id)[1])
+            # The original preparation, read at its own research commit (or, execution only, its own inputs).
+            _review(config, root, run_id)
         if action == "start":
             runs.require_confirmed_locked(root, run_id, body["confirm_real_orders"])
+            directory, _ = runs.read_manifest(root, run_id)
+            if config.execution_only and not any(row.get("mode") == "run" for row in runs.host_events(directory)):
+                passphrase.require_locked(root, run_id, body["passphrase"])  # a first start only (design §6, A14)
         runs.launch_locked(root, run_id, path, mode, request_id=request_id, reconciled=reconciled)
+
+
+PAPER = frozenset({"paper_id", "state", "source_sha256", "symbols", "replay_code"})
+
+
+def _paper_reconciled(config: configuration.Configuration, paper, manifest: dict) -> dict:
+    """An execution-only control's Paper check at a first start (runs.launch_locked): the workstation compared a sealed
+    Paper run with its replay (live.reconcile on its own Paper records), and names it with its source, contracts and
+    replay code, which must be this run's and this control's execution image's. Recorded on the launch row."""
+    def unreconciled(reason: str) -> Exception:
+        return state.fail("LIVE_PAPER_UNRECONCILED", reason)
+
+    if (not isinstance(paper, dict) or set(paper) != PAPER or type(paper["paper_id"]) is not int
+            or paper["state"] != "reconciled" or not isinstance(paper["symbols"], list)
+            or not all(isinstance(symbol, str) for symbol in paper["symbols"])):
+        raise unreconciled("a first start names the Paper run the workstation reconciled")
+    if paper["source_sha256"] != manifest["source"]["source_sha256"]:
+        raise unreconciled("the reconciled Paper run runs another source")
+    if len(paper["symbols"]) != len(manifest["symbols"]) or set(paper["symbols"]) != set(manifest["symbols"]):
+        raise unreconciled("the reconciled Paper run trades other contracts")
+    live = admission.replay_code(config.runtime, runs._describe(list(manifest["symbols"])))
+    if live is None or paper["replay_code"] != live:
+        raise unreconciled("the reconciled Paper run's replay code is not this execution image's")
+    return paper
 
 
 def _require_demo(root: Path, action: str, target: dict, body: dict) -> None:
@@ -400,6 +451,13 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         # write; the account lock is never held across a Telegram call.
         try:
             scope = authority.retained(config, binding)
+            if config.execution_only and action != "notify_test":  # a change sent over SSH names it (design §8.5)
+                if not isinstance(body, dict) or "passphrase" not in body:
+                    raise configuration.fail()
+                given = body["passphrase"]
+                body = {name: value for name, value in body.items() if name != "passphrase"}
+                with scope.serialized(config.root) as root:
+                    passphrase.require_locked(root, action, given)
             with scope.mutation(maintenance=True):
                 pass
             admitted = partial(scope.mutation, maintenance=True)
@@ -419,7 +477,8 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
             raise state.fail("LIVE_REQUEST_ID", "provide one valid request identifier")
         if action == "prepare":
-            configuration.fields(body, {"request_id", "run_id", "candidate", "symbols", "credential_ref", "config"})
+            configuration.fields(body, {"request_id", "run_id", "candidate", "symbols", "credential_ref", "config",
+                                        *(("dossier",) if config.execution_only else ())})
             configuration.text(body["run_id"], state.RUN_ID)
             configuration.text(body["candidate"], configuration.CANDIDATE)
             configuration.symbols(body["symbols"])
@@ -435,9 +494,14 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             subject = {"credential_ref": configuration.text(target, credentials.REF),
                        "environment": configuration.environment(body["environment"])}
         elif action in RUN_ACTIONS:
-            configuration.fields(body, {"request_id", "confirm_real_orders"} if action == "start" else {"request_id"})
+            configuration.fields(body, {"request_id"} if action != "start" else {
+                "request_id", "confirm_real_orders", *(("passphrase", "paper") if config.execution_only else ())})
             if action == "start":
                 configuration.text(body["confirm_real_orders"], configuration.DIGEST)
+                if config.execution_only and not (
+                        body["passphrase"] is None or isinstance(body["passphrase"], str)
+                        and len(body["passphrase"]) <= passphrase.LONGEST):
+                    raise configuration.fail()
             subject = {"run_id": configuration.text(target, state.RUN_ID)}
         else:
             raise configuration.fail()
