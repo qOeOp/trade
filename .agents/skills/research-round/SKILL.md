@@ -9,8 +9,9 @@ Work within the line selected through `research-start`: its starting candidate, 
 and market day. Choose hypotheses, parents, controls and priorities within that scope. Stop and
 explain before what only the user does or authorizes: anything on the real exchange account (a Live
 run, an order, a credential), creating, switching or resetting the active ledger or market, deleting
-or rewriting stored records, reading any credential, weakening a refusal or audit check, adding a
-stored field, changing the closing rule's gates, and Docker or host configuration.
+or rewriting stored records, reading any credential other than the research data keys
+`research-sources` names, weakening a refusal or audit check, adding a stored field, changing the
+user's two targets (`line_targets`) or the closing rule's gates, and Docker or host configuration.
 Position size, per-plan risk and notional limits are your design variables, set in strategy source;
 changing them needs no authority. A sizing value you proposed stays your design variable when the
 user picks or repeats it, never a user constraint.
@@ -77,8 +78,8 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   grows with the history. Nautilus is compiled: `__doc__` and `inspect.getsource` give nothing; its
   signatures are in the `.pyi` stubs of the `nautilus_trader` package, which `source_search`
   searches and `source_read` reads as the service's own image holds them, the image new
-  registrations pair with; a line registered on an older image keeps it, and its stubs may differ:
-  say so in the review.
+  registrations pair with; a line registered on an older image keeps it: while the served image is not the line's,
+  Api is `unresolved` and the review `failed`; write the defect report.
 - **Causal:** inputs precede submission.
 - **Activity:** the precheck filled orders on every order path the change adds or alters; while one
   never ran, activity is `unresolved` and the review `failed`.

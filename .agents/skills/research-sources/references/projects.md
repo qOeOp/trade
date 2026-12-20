@@ -30,8 +30,8 @@ forum).
      recommendations it compares) that exist now (count them), the ledger's history (run
      `research_runs`; an empty list or a schema-version refusal means not yet), or cases still to
      accumulate (how many exist and how many it needs).
-   - **C, trading method** (a signal, feature, model, sizing or risk rule). Add it to the open
-     research-direction issue, merged with what is there; never open one issue per project. Each
+   - **C, trading method** (a signal, feature, model, sizing or risk rule). Write it as an entry for the user to add to the open
+     research-direction issue, merged with what is there; never one issue per project. Each
      entry gives the source and its location, the mechanism, the kind of line it fits, its control,
      and:
      - evidence: the mechanism's papers searched, not only those the project cites, recorded as in
@@ -49,7 +49,7 @@ forum).
 4. Rank the C entries to try first, by evidence, then a gate shown to bind, then data held, and
    the B experiments to run first, by how soon their cases exist, then the source's evidence; lead
    the report with those short lists. Report every idea with its bin and verdict, and say for
-   each bin where its ideas go: A not done (a defect to its own issue), B to a preregistered
-   experiment, C to the research-direction issue. The verdict at intake is only "worth trying" or
+   each bin where its ideas go: A not done (a defect report for the user), B to a preregistered
+   experiment, C to the user as an entry for the research-direction issue. The verdict at intake is only "worth trying" or
    "does not fit here", with the reason; never "does not work", which only variants tried on a line
    can show.

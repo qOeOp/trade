@@ -56,7 +56,7 @@ first report. Defer a template lacking required data, instrument support or nati
   New registration is necessary, not guaranteed: existing prior-exposure and retry checks still
   apply. A passed bounded run is not a retry exemption for expanding the same source.
 - Publish the root without a parent (`candidate_publish`), precheck and review it. A repair
-  before its first report is published again without `--parent` (the repair in the description),
+  before its first report is published again without `parent` (the repair in the description),
   prechecked and reviewed again; the line starts at the revision whose review passed
   (`line_select`). Register it as a root ([hypothesis.md](hypothesis.md)) on the
   line's development window and replay that point once (`replay_run`, purpose research): this run

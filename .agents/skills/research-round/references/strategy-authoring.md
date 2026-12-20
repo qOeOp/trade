@@ -256,9 +256,11 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
 
 Verify uncertain order or event behaviour with a small native probe before relying on it. Over MCP
 the host has no engine: write the probe as a draft strategy that exercises the behaviour and run it
-with `replay_explore` on a `ledger_temp` ledger with a line selected there (`line_select` with that
-`ledger`), reading its native reports in the `output` directory. It runs only on the market's
-stored data, so a behaviour those bars never produce stays unverified: say so.
+with `replay_explore` on a `ledger_temp` ledger: `candidate_publish` a start candidate there,
+`replay_precheck` it, `line_select` its line, then `replay_explore` inside that line's development
+window (each with that `ledger`), reading its native reports in the `output` directory. It runs only on the market's
+stored data, so a behaviour those bars never produce stays unverified: do not rely on it; write the defect
+report.
 
 ## Publish and precheck
 
@@ -294,9 +296,10 @@ candidate version replayed like any other; Live accepts no other file. What Live
 is in `live/README.md`.
 
 - Before the user starts it, replay the candidate at the account's USDT wallet the user names:
-  `candidate_export`, then `replay_explore` of that file with `--starting-balance` the wallet and
+  `candidate_export`, then `replay_explore` of that file with the runner argument `--starting-balance` the wallet and
   Live's symbols in `bars`, inside one of its research trials' windows (never a holdout year), on
-  a replay image whose `--describe` replay code matches the execution image. Live refuses without
+  a replay image whose replay code matches the execution image (no tool reads an image's replay
+  code yet: until one does, write the defect report and do not start Live). Live refuses without
   such a replay within 10% of the wallet (`LIVE_EVIDENCE_MISSING`, `LIVE_EVIDENCE_BALANCE`).
 
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
