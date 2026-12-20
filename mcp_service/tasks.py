@@ -258,8 +258,9 @@ class Tasks:
 
     @staticmethod
     def _terminate(task: Task) -> None:
-        task.signalled = True
-        task.process.send_signal(signal.SIGTERM)
+        if task.process is not None:  # every caller holds the lock and has seen it running
+            task.signalled = True
+            task.process.send_signal(signal.SIGTERM)
 
     @staticmethod
     def _unknown(task_id: str) -> dict[str, Any]:
