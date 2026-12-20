@@ -274,7 +274,7 @@ the breach's code; Live refuses at once and takes the STOP path.
   and unstreamed custom data keep `TRADES_NOT_SERVED` and `METRICS_NOT_SERVED`. Paper and Live stream no trades and
   read metrics from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,
-  stamped 1 ms before the minute ends (`market.export.write_marks`); Paper's and Live's is the first live update
+  stamped 1 ms before the minute ends (`market.writers.write_marks`); Paper's and Live's is the first live update
   of the new minute. A source following a contract's status gets PRE_CLOSE in Paper and Live once Binance has scheduled
   the contract's delisting, which rc7's adapter never sends (`engine.delisting`): at the first exchangeInfo read that
   shows it, not at the notice's publication a replay stamps it with.

@@ -81,7 +81,7 @@ def environment(value) -> str:
 
 def symbols(value) -> list[str]:
     """A run's contracts, one strategy instance each: distinct Binance USDT-M symbols, named as replay names them
-    (market.export.native_symbol), a non-ASCII coin included."""
+    (market.lifecycle.native_symbol), a non-ASCII coin included."""
     if (not isinstance(value, list) or not value or len(set(map(str, value))) != len(value)
             or any(not isinstance(item, str) or not SYMBOL.fullmatch(item) or not item.endswith("USDT")
                    or item == "USDT" for item in value)):

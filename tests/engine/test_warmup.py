@@ -22,7 +22,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 from decimal import Decimal
 
 from engine import history, klines, run, warmup, warmup_log, warmup_read, warmup_venue
-from market import export
+from market import writers
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
 from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract
@@ -155,7 +155,7 @@ class FundingTests(unittest.TestCase):
 
     def test_the_history_is_the_updates_the_replay_streams(self):
         with tempfile.TemporaryDirectory() as root:
-            export.write_funding(Path(root), IID, [(at, Decimal(rate)) for at, rate in self.ROWS])
+            writers.write_funding(Path(root), IID, [(at, Decimal(rate)) for at, rate in self.ROWS])
             streamed = ParquetDataCatalog(root).query(NautilusDataType.FundingRateUpdate, identifiers=[IID])
         built = [warmup.funding_update(IID, at * NS, rate) for at, rate in self.ROWS]
         self.assertEqual([update.to_dict() for update in built], [update.to_dict() for update in streamed])

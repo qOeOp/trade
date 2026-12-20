@@ -195,7 +195,7 @@ class RuleTests(unittest.TestCase):
         file: the catalog refuses files whose closed time intervals touch."""
         from nautilus_trader.model import InstrumentId
         from nautilus_trader.persistence import ParquetDataCatalog
-        from market import export
+        from market import writers
         iid = InstrumentId.from_str("BTCUSDT-PERP.BINANCE")
         unit = 10 ** schema.TRADE_SCALE
         rows = [(ts, bid * unit, ask * unit) for ts, bid, ask in (
@@ -203,8 +203,8 @@ class RuleTests(unittest.TestCase):
             (1_002, 98, 104), (1_002, 97, 104))]
         with tempfile.TemporaryDirectory() as temp:
             catalog = ParquetDataCatalog(temp)
-            with patch.object(export, "CHUNK", 2):
-                written = export.write_quotes(catalog, iid, [rows[:2], rows[2:]], 2, "1000", 3)
+            with patch.object(writers, "CHUNK", 2):
+                written = writers.write_quotes(catalog, iid, [rows[:2], rows[2:]], 2, "1000", 3)
             back = catalog.query_quote_ticks([str(iid)])
         self.assertEqual((written, [(q.ts_event // 10**6, str(q.bid_price), str(q.ask_price)) for q in back]),
                          (7, [(ts, f"{bid // unit}.00", f"{ask // unit}.00") for ts, bid, ask in rows]))

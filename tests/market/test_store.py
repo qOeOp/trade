@@ -19,7 +19,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from market import (coverage, export, files, follow, history, importers, instrument, klines, lifecycle, quotes, read, schema,
-                    series, sources, store, universe)
+                    series, sources, store, universe, writers)
 from shared.errors import Refusal
 from registration import inputs
 from shared import clock
@@ -325,18 +325,18 @@ class ImportTests(unittest.TestCase):
         target = Path(job["path"])
         first = export.export_episode(job)
         held = {path.relative_to(target): path.read_bytes() for path in target.rglob("*") if path.is_file()}
-        failing = patch.object(export, "write_funding", side_effect=RuntimeError("disk full"))
+        failing = patch.object(writers, "write_funding", side_effect=RuntimeError("disk full"))
         with failing, self.assertRaises(RuntimeError):
             export.export_episode(job)
         self.assertEqual({path.relative_to(target): path.read_bytes() for path in target.rglob("*") if path.is_file()},
                          held, "a failed export leaves the directory it would have replaced")
-        write_funding = export.write_funding
+        write_funding = writers.write_funding
 
         def meanwhile(*args):  # a second process of the same key, which found no receipt a moment before
             self.assertEqual(export.complete(target), first, "the first writer's export stays readable")
             return write_funding(*args)
 
-        with patch.object(export, "write_funding", side_effect=meanwhile):
+        with patch.object(writers, "write_funding", side_effect=meanwhile):
             self.assertEqual(export.export_episode(job), first)
         self.assertEqual(sorted(path.name for path in (root / "market_day").iterdir()), ["key"], "no work directory is left")
         self.assertEqual([path.name for path in (root / "market_day" / "key").iterdir()], ["BTCUSDT"])
@@ -634,7 +634,7 @@ class HaltTests(unittest.TestCase):
         rows = read_market(Path(done["root"]), ["CCCUSDT"], self.day, start, end)
         self.assertEqual([str(row["instrument_id"]) for row in rows], [first, second])
         listed_twice = {"CCCUSDT": [*episodes["CCCUSDT"], {**episodes["CCCUSDT"][0], "instrument_id": "CCCUSDT-E3-PERP.BINANCE"}]}
-        assert_refused(self, "EPISODE_SHAPE", export.listed_spans, "CCCUSDT", listed_twice["CCCUSDT"],
+        assert_refused(self, "EPISODE_SHAPE", lifecycle.listed_spans, "CCCUSDT", listed_twice["CCCUSDT"],
                        [(self.stop, self.start)])
 
     def test_a_window_that_meets_one_span_keeps_the_contracts_name(self):
@@ -669,7 +669,7 @@ class HaltTests(unittest.TestCase):
     def test_a_resumption_at_a_month_start_waits_whatever_the_window_start(self):
         feb, halt = day_ms(FEB), [(day_ms(FEB) + 5 * DAY, day_ms(MAR))]
         for start in (feb, day_ms(MAR), day_ms(MAR) + 5 * DAY):
-            episodes, _ = export.trading_spans("CCCUSDT", halt, None, start * 1_000_000, ns(APR))
+            episodes, _ = lifecycle.trading_spans("CCCUSDT", halt, None, start * 1_000_000, ns(APR))
             self.assertEqual(episodes[-1]["start_ns"], ns(MAR))
 
     def test_membership_waits_for_the_month_after_a_resumption(self):

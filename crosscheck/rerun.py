@@ -21,19 +21,19 @@ def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int) ->
     (market.export.metrics_rows, the ratios as shown_ratio gives them): [[ts_event, *METRICS_VALUES, ties], ...], the
     values as text or None; `ties` holds {field: text} for a position ratio stored exactly at the midpoint of the 4th
     decimal, rounded half-down, the other value REST may show (compare_metrics)."""
-    from market import export, schema
+    from market import export, schema, writers
     rows = export.metrics_rows(opened, market_day, symbol, low // MILLISECOND_NS, None, end // MILLISECOND_NS)
     found = []
     for row in rows:
         stored = dict(zip(schema.METRICS_VALUES, row[1:], strict=True))
         ties: dict[str, str | None] = {}
         for name in METRICS_VALUES[1:]:
-            if name not in export.ACCOUNT_RATIOS and stored[name] is not None:
-                down = stored[name].quantize(export.RATIO_PLACES, ROUND_HALF_DOWN)
-                if down != export.shown_ratio(name, stored[name]):  # half-up and half-down part only at the midpoint
+            if name not in writers.ACCOUNT_RATIOS and stored[name] is not None:
+                down = stored[name].quantize(writers.RATIO_PLACES, ROUND_HALF_DOWN)
+                if down != writers.shown_ratio(name, stored[name]):  # half-up and half-down part only at the midpoint
                     ties[name] = text(down)
-        found.append([(row[0] + export.METRICS_DESCRIBES_MS) * MILLISECOND_NS, text(stored[METRICS_VALUES[0]]),
-                      *(text(export.shown_ratio(name, stored[name])) for name in METRICS_VALUES[1:]), ties])
+        found.append([(row[0] + writers.METRICS_DESCRIBES_MS) * MILLISECOND_NS, text(stored[METRICS_VALUES[0]]),
+                      *(text(writers.shown_ratio(name, stored[name])) for name in METRICS_VALUES[1:]), ties])
     return found
 
 

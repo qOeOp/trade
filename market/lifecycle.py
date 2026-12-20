@@ -19,7 +19,9 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
 
-
+from engine.config import SYMBOL
+from market.sources import MINUTE
+from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -173,3 +175,117 @@ def write_lifecycle_events(catalog, episode: Mapping, start: int, end: int) -> d
     if closes:
         catalog.write_instrument_closes(closes)
     return {"instrument_close": len(closes), "instrument_status": len(status)}
+
+
+# Native contracts (market.native_symbol, market.split_episodes)
+
+VENUE = "BINANCE"
+
+
+def native_symbol(symbol: str, episode: int | None = None) -> str:
+    """market.native_symbol: the engine instrument id of a public contract name and an optional episode number; a
+    non-ASCII coin is spelled by its UTF-8 bytes."""
+    if not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol) or not symbol.endswith("USDT") or symbol == "USDT":
+        raise refuse("SYMBOL_SHAPE", f"{symbol!r} is no USDT perpetual name the engine can identify",
+                     missing=(str(symbol),))
+    if episode is not None and (type(episode) is not int or episode < 1):
+        raise refuse("EPISODE_INDEX", f"episode {episode!r} is not a positive integer", missing=(str(episode),))
+    coin = symbol.removesuffix("USDT")
+    ascii_coin = coin if coin.isascii() else "X" + coin.encode().hex().upper()
+    suffix = f"-E{episode}" if episode is not None else ""
+    return f"{ascii_coin}USDT{suffix}-PERP.{VENUE}"
+
+
+def _inside(bars: dict, low: int, high: int | None) -> dict:
+    """The bars whose whole minute lies in [low, high) (milliseconds; no upper bound without `high`)."""
+    opens = bars["ts_open"]
+    keep = opens >= low
+    if high is not None:
+        keep &= opens + MINUTE - 1 < high
+    return _keep(bars, keep)
+
+
+def _keep(bars: dict, keep) -> dict:
+    """The rows of each column of `bars` (NumPy arrays) that `keep` (a boolean array) selects."""
+    return {name: values[keep] for name, values in bars.items()}
+
+
+def split_episodes(symbol: str, episodes: list[dict] | None, series_: dict, start_ns: int, end_ns: int) -> list[dict]:
+    """market.split_episodes: the pieces of one contract; with lifecycle episodes (market.validate_lifecycle's, in
+    time order), one native contract per episode holding only its complete minutes and the funding settled inside it;
+    with one derived episode (market.derived_episode), the contract itself from its resumption and up to its stop."""
+    if not episodes:
+        return [{"index": None, "instrument_id": native_symbol(symbol), "episode": None, "low_ns": start_ns, "high_ns": end_ns, "catalog_dir": "", **series_}]
+    if len(episodes) == 1 and episodes[0].get("sources") == []:  # derived (market.derived_episode): the contract itself
+        episode, stop = episodes[0], termination(episodes[0])
+        low = episode["start_ns"] // 1_000_000
+        if (stop is None and not low) or episode["instrument_id"] != native_symbol(symbol):
+            raise refuse("EPISODE_SHAPE", f"the derived episode of {symbol} is {episode['instrument_id']} without a stop "
+                                          "or a resumption", missing=(symbol,))
+        cut = None if stop is None else stop // 1_000_000
+        return [{"index": None, "instrument_id": episode["instrument_id"], "episode": episode,
+                 "low_ns": max(start_ns, episode["start_ns"]), "high_ns": end_ns if stop is None else stop,
+                 "catalog_dir": "", "last": _inside(series_["last"], low, cut),
+                 "mark": _inside(series_["mark"], low, cut),
+                 "funding": [(at, rate) for at, rate in series_["funding"] if at >= low and (cut is None or at < cut)]}]
+    pieces: list[dict] = []
+    for index, episode in enumerate(episodes, start=1):
+        native = native_symbol(symbol, index)
+        if episode.get("instrument_id") != native:
+            raise refuse("EPISODE_SHAPE",
+                         f"episode {index} of {symbol} is {episode.get('instrument_id')}, not {native}",
+                         missing=(symbol,))
+        low = episode["start_ns"] // 1_000_000
+        ended = termination(episode)
+        high = ended // 1_000_000 if ended is not None else None
+        pieces.append({"index": index, "instrument_id": native, "episode": episode, "low_ns": episode["start_ns"], "high_ns": ended,
+                       "catalog_dir": f"episode-{index}", "last": _inside(series_["last"], low, high),
+                       "mark": _inside(series_["mark"], low, high),
+                       "funding": [(at, rate) for at, rate in series_["funding"]
+                                   if at >= low and (high is None or at < high)]})
+    return pieces
+
+
+def trading_spans(symbol: str, halts: list[tuple[int, int]], stop: int | None, start_ns: int, end_ns: int
+                  ) -> tuple[list[dict], list[tuple[int, int | None]]]:
+    """market.trading_spans: (derived episodes, the kline cut of each piece) of a contract no bundle lists, from
+    where its stored trades halted and resumed before the window's end and where they are halted at it
+    (market.trade_halts). Only the spans of trading that meet the window [start_ns, end_ns) become pieces: one
+    stays the contract itself, several are numbered in time order. A span's klines start with the span."""
+    edges = [0, *(resumed for _, resumed in halts)]
+    # A resumption in the window's last minute ends the span `stop` names: the newest span has traded since.
+    ends: list[int | None] = [*(stopped for stopped, _ in halts), stop if stop is not None and stop > edges[-1] else None]
+    start, end = start_ns // 1_000_000, end_ns // 1_000_000
+    spans = list(zip(edges, ends, strict=True))
+    inside = [(low, high) for low, high in spans if low < end and (high is None or high > start)] or spans[-1:]
+    # A resumption in the window's first month is stated too: that month's members were fixed before it.
+    month = clock.day_ms(clock.ms_day(start).replace(day=1))
+    if len(inside) == 1 and inside[0][0] < month and inside[0][1] is None:
+        return [], inside
+    return [derived_episode(symbol, native_symbol(symbol, index if len(inside) > 1 else None),
+                                      None if high is None else high * 1_000_000,
+                                      low * 1_000_000 if low >= month else 0)
+            for index, (low, high) in enumerate(inside, start=1)], inside
+
+
+def listed_spans(symbol: str, listed: list[dict], halts: list[tuple[int, int | None]]) -> list[dict]:
+    """The episodes of a contract a lifecycle bundle lists (`listed`, market.validate_lifecycle's) over every span of
+    trading of its stored trades (market.trade_halts at the bundle's market day, which numbered them): a span the
+    bundle leaves out (its notices did not give its start or end, market.notice_episodes) gets a derived episode
+    (market.derived_episode) from its first traded minute up to its stop, under the number it has."""
+    given = {episode["instrument_id"]: episode for episode in listed}
+    spans = len(halts) + (not halts or halts[-1][1] is not None)
+    found = []
+    for number in range(1, spans + 1):
+        instrument_id = native_symbol(symbol, number)
+        if instrument_id in given:
+            found.append(given.pop(instrument_id))
+            continue
+        stop = halts[number - 1][0] if number <= len(halts) else None
+        resumed = 0 if number == 1 else halts[number - 2][1] or 0
+        found.append(derived_episode(symbol, instrument_id, None if stop is None else stop * 1_000_000,
+                                               resumed * 1_000_000))
+    if given:
+        raise refuse("EPISODE_SHAPE", f"{symbol}: the lifecycle bundle lists {', '.join(sorted(given))}, which the "
+                                      "stored trades of its market day do not number", missing=(symbol,))
+    return found
