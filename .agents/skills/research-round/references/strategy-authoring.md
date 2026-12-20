@@ -296,8 +296,9 @@ is in `live/README.md`.
 - Before the user starts it, replay the candidate at the account's USDT wallet the user names:
   `candidate_export`, then `replay_explore` of that file with the runner argument `--starting-balance` the wallet and
   Live's symbols in `bars`, inside one of its research trials' windows (never a holdout year), on
-  a replay image whose replay code matches the execution image (no tool reads an image's replay
-  code yet: until one does, write the defect report and do not start Live). Live refuses without
+  the paired replay runtime (the only one `replay_explore` runs). Live compares that image's replay
+  code with the execution image's, and its launch page lists the replays that back the run; if none
+  does, write the defect report and do not start Live. Live refuses without
   such a replay within 10% of the wallet (`LIVE_EVIDENCE_MISSING`, `LIVE_EVIDENCE_BALANCE`).
 
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
