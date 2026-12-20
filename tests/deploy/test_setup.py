@@ -111,6 +111,9 @@ class SetupTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.data = Path(temporary.name)
+        images = tempfile.TemporaryDirectory()  # the image's files, apart from the data directory; unique per run
+        self.addCleanup(images.cleanup)
+        self.images = Path(images.name)
         self.env = self.data / "deploy" / ".env"
         self.docker = Engine(self.env)
         for target, value in (("paper_busy", []), ("in_progress", None)):
@@ -119,9 +122,8 @@ class SetupTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def prepare(self, value: dict | None = None, check: bool = False, task: str = "t1") -> tuple[int, dict]:
-        image = self.data.parent / f"image-{self.id().rsplit('.', 1)[1]}-{task}"
+        image = self.images / task
         image.mkdir(exist_ok=True)
-        self.addCleanup(lambda: [path.unlink() for path in image.iterdir()] and image.rmdir())
         (image / setup.RELEASE).write_text(json.dumps(value or release()))
         (image / "compose.yaml").write_text("services: {}\n")
         with redirect_stdout(io.StringIO()):
@@ -413,9 +415,8 @@ class SetupTests(unittest.TestCase):
         self.assertFalse((self.data / "deploy" / "current").exists())
 
     def test_an_unreadable_release_still_says_why_in_its_task_file(self):
-        image = self.data.parent / f"broken-{self.id().rsplit('.', 1)[1]}"
+        image = self.images / "broken"
         image.mkdir()
-        self.addCleanup(lambda: [path.unlink() for path in image.iterdir()] and image.rmdir())
         (image / setup.RELEASE).write_text("{}")
         (image / "compose.yaml").write_text("services: {}\n")
         with redirect_stdout(io.StringIO()):
