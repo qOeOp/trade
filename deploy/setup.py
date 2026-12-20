@@ -266,7 +266,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             newer = unfinished(data, env, before)
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session"
                                                f"{f' (version {newer['version']})' if newer else ''} did not finish; "
-                                               "nothing moves back: that version or a later release moves it on")
+                                               "nothing moves back: a later release moves it on")
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))
@@ -278,18 +278,22 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("UPDATE_UNFINISHED", f"an update to version {stopped['version']}, newer than this session's "
                                            f"{release['version']}, did not finish; nothing moves back: the next "
                                            f"release after {stopped['version']} moves it on")
-    # An update of this very release that stopped after it wrote the env file (its checks had passed then), say on a
-    # ledger that did not start on its definition: it goes on from there rather than check a ledger it stopped. A
+    # An update of this very release that stopped after it wrote the env file, say on a ledger that did not start on
+    # its definition, goes on from there: it starts nothing first, and checks the ledger only if it runs healthy. A
     # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
     # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
     if how == "update" or (how == "first" and running):  # a first install resumed may meet services already moved
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
-    if how == "update" and not resumed_update:
+    if how == "update":
         assert before is not None  # an update has an installed release
         named = stopped or before
-        if not check and not ready(docker, running):
+        if resumed_update or (LEDGER_SERVICE not in running and not (data / "dolt" / "service.json").exists()):
+            # Nothing to start in order to read: the resumed update's own ledger as it is, or no ledger at all (its
+            # first start is this release's own, below).
+            unread = resumed_update and not ready(docker, running)
+        elif not check and not ready(docker, running):
             progress.step("start", services=[LEDGER_SERVICE], definition=named["version"])
             docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml"), *PROFILE,
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)

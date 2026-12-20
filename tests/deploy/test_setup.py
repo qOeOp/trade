@@ -381,9 +381,20 @@ class SetupTests(unittest.TestCase):
         cutover.return_value.assess.assert_not_called()
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
 
+    def test_no_ledger_is_made_only_to_be_read(self):
+        """Without a ledger container or its data there is nothing to read: its first start is this release's own."""
+        self.prepare()
+        del self.docker.containers["ledger"]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "first")
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t2")[0], 0)
+        self.assertNotEqual(self.ups()[1][-1], "ledger")
+
     def test_a_missing_ledger_container_is_started_as_the_env_file_names_it(self):
         self.prepare()
         del self.docker.containers["ledger"]
+        (self.data / "dolt").mkdir(exist_ok=True)
+        (self.data / "dolt" / "service.json").write_text("{}")  # its data is kept
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             code, state = self.prepare(release("0.8.6", NEWER), task="t2")
@@ -404,6 +415,21 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((code, state["message"]), (0, "update"))
         cutover.return_value.assess.assert_called_once()
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+
+    def test_a_resumed_update_still_checks_a_ledger_that_runs_healthy(self):
+        """Its first try may have moved on from a ledger it could not read: a healthy one is read before the move."""
+        self.prepare()
+        newer = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"
+            self.assertEqual(self.prepare(newer, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.health = "healthy"
+            cutover.reset_mock()
+            cutover.return_value.assess.side_effect = RuntimeError("a schema change within the line")
+            _, state = self.prepare(newer, task="t3")
+        self.assertTrue(any(step.get("resumed") for step in state["steps"]) or state["code"] == "LEDGER_UNCHECKED")
+        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
 
     def test_an_older_release_of_the_line_takes_on_a_first_install_that_did_not_finish(self):
         """The release whose first install failed may be withdrawn: nothing was installed, so the release the entry
