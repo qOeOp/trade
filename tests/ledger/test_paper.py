@@ -406,7 +406,6 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(list(journals), ["events/native.jsonl.gz"])
             self.assertEqual(compress.call_count, 1, "CF-24: no per-day journal is encoded only to be dropped")
             self.assertEqual(journals["events/native.jsonl.gz"], gzip.compress(raw, mtime=0))
-            self.assertEqual(files["recovery/cache.rdb"], b'native original')
             self.assertEqual(json.loads(files["seal.json"])["unreadable_journal_lines"], 1)
 
     def test_the_capture_keeps_the_journal_by_utc_day_with_the_same_bytes_each_time(self):
@@ -417,13 +416,17 @@ class ReadingTests(unittest.TestCase):
             (out / "events.jsonl").write_text("".join(json.dumps(item) + "\n" for item in lines) + '{"kind": "bar", "wa',
                                               encoding="utf-8")
             (out / "summary.json").write_text(json.dumps(summary()), encoding="utf-8")
+            (out / "reports").mkdir()
+            (out / "reports/order_events.jsonl.gz").write_bytes(b"the order events paper compare reads")
+            (out / "reports/fills.csv").write_text("client_order_id\n", encoding="utf-8")
             with mock.patch.object(run_journal, "journal_blocks", wraps=run_journal.journal_blocks) as read:
                 first = run_journal.capture(ROW, out, egress, b"log", 0)
             again = run_journal.capture(ROW, out, egress, b"log", 0)
         self.assertEqual(first, again)
         self.assertEqual(read.call_count, 1, "#4734: one pass over the journal takes every reading of the seal")
-        self.assertEqual(sorted(first), ["events/2026-10-25.jsonl.gz", "events/2026-10-26.jsonl.gz", "runner.log",
-                                         "seal.json", "summary.json"])
+        # #5806: what a reader asks for, and nothing that only serves the run on disk (summary.json, the csv reports)
+        self.assertEqual(sorted(first), ["events/2026-10-25.jsonl.gz", "events/2026-10-26.jsonl.gz",
+                                         "reports/order_events.jsonl.gz", "runner.log", "seal.json"])
         kept = [json.loads(raw) for name in sorted(first) if name.startswith("events/")
                 for raw in gzip.decompress(first[name]).splitlines()]
         self.assertEqual(kept, lines)

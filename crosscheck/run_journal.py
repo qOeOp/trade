@@ -767,8 +767,6 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         files["events/native.jsonl.gz"] = whole.finish()
     for day, compressed in sorted(days.items()):
         files[f"events/{day}.jsonl.gz"] = compressed.finish()
-    if summary_bytes:
-        files["summary.json"] = summary_bytes
     failures = _read(output / "runtime_failures.jsonl")
     if failures:
         files["runtime_failures.jsonl"] = _tail(failures)  # type: ignore[assignment]
@@ -779,19 +777,12 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
     launches = _read(output / "launches.jsonl")
     if launches:
         files["launches.jsonl"] = launches
-    recovery = output / "recovery"
-    if recovery.is_dir() and not recovery.is_symlink():
-        originals = [*recovery.glob("*.rdb"), recovery / "current.json", recovery / "dirty",
-                     *recovery.glob("used/*/cache.rdb"), *recovery.glob("used/*/manifest.json"),
-                     *recovery.glob("attempts/*.json"), *recovery.glob("attempts/*.jsonl")]
-        for path in originals:
-            if path.is_file() and not path.is_symlink():
-                files[f"recovery/{path.relative_to(recovery).as_posix()}"] = path.read_bytes()
-    reports = output / "reports"
-    if reports.is_dir() and not reports.is_symlink():
-        for path in sorted(reports.iterdir()):
-            if path.is_file() and not path.is_symlink():
-                files[f"reports/{path.name}"] = path.read_bytes()
+    # Of the native reports only the order events are read back (paper compare); the cache originals under
+    # recovery/, summary.json and the csv reports serve only an unsealed run on disk (#5806).
+    name = f"{native_reports.REPORTS_DIR}/{native_reports.REPORT_FILES['order_events']}"
+    order_events = output / name
+    if order_events.is_file() and not order_events.is_symlink() and not order_events.parent.is_symlink():
+        files[name] = order_events.read_bytes()
     stopped = (summary or {}).get("stopped_ns") or (read.last["wall_ns"] if read.last else None)
     path_and_funding = equity_path(read, settlements(read, published_settlements(read, stopped, asked)))
     seal = readings(row, read, unreadable, summary, exit_code, egress, start_failed, oom_killed,

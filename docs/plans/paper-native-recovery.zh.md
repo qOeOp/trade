@@ -153,7 +153,7 @@ Native Redis读接口在LiveNode的Tokio callback线程内会触发nested runtim
 
 Native聚合按minute.ts_init推进历史clock与builder，不按ts_event分桶。daily发布后晚到的前一日最后一分钟（ts_event在昨日、ts_init在今日）属于新bucket；检查按ts_init，不因市场事件日期拒绝。未经验证的乱序/相等ts_init、跨daily bucket、跨未观察funding settlement仍拒绝。首个被跳过的日线边界未被实际daily观察承接时也拒绝。无partial但已有daily观察时，恢复不能再次skip首桶；waiting point尚无聚合器，可以跨午夜继续等待原input start。
 
-新协议封存用events/native.jsonl.gz替代按日parse/dump编码，保留完整原始字节（含半行），gzip mtime=0；不双存journal。manifest字节切点只能对解压原始prefix核hash，不能拿UI已解析事件重编码验证。current及实际used的RDB/manifest原样保留；临时Redis工作文件和历史Catalog均在/tmp。此编码决定经独立存储评审通过。
+新协议封存用events/native.jsonl.gz替代按日parse/dump编码，保留完整原始字节（含半行），gzip mtime=0；不双存journal。manifest字节切点只能对解压原始prefix核hash，不能拿UI已解析事件重编码验证。current及实际used的RDB/manifest原样留在运行目录供续跑，不进封存（封存后的运行不能续跑，#5806）；临时Redis工作文件和历史Catalog均在/tmp。此编码决定经独立存储评审通过。
 
 当前EMA新源码仍仅在/tmp。额外独立评审将on_save缩到plan/halted/risk_not_ready；stopping只断言false，sequence由同strategy/iid native orders tags最大plan序号派生（save核等，on_start派生；on_load不可重入读取NativeStrategy属性）。Native EMA与风险向量由原始external warmup和原顺序native_daily确定性重建，不保存派生读数副本，也不为hashlib放宽source import拒绝。固定参考方差在原external边界计算。ema_hooks_probe.py通过旧/新观察状态、恢复后下一次原生EMA更新与参考方差核对；仍待CI镜像下orders/fees/funding/account与实际Paper整体验收。
 
