@@ -105,7 +105,13 @@ class MarketFollowTests(unittest.TestCase):
             async with mcp.Client(server.build(self.home, tasks=self.tasks, market=given)) as client:
                 return (await client.call_tool("market_follow", {"bars_from": "2025-01"}),
                         await client.call_tool("market_follow", {"bars_from": "2025-13"}))
+        async def twice():
+            async with mcp.Client(server.build(self.home, tasks=self.tasks, market=self.market)) as client:
+                return [json.loads((await client.call_tool("market_follow", {"bars_from": "2025-02"})).content[0].text)
+                        ["task_id"] for _ in range(2)]
         (done, bad), (unset, _) = anyio.run(session, self.market), anyio.run(session, None)
+        first, again = anyio.run(twice)
+        self.assertEqual(first, again)  # the same range joins the running watch
         self.assertFalse(done.is_error)
         self.assertIn("task_id", json.loads(done.content[0].text))
         self.assertEqual(json.loads(bad.content[0].text)["code"], "USAGE_ERROR")

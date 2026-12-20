@@ -965,3 +965,29 @@ class ScopeFileTests(unittest.TestCase):
         self.assertLess(given[1][1] - at(FEB, 3), timedelta(seconds=ranges.SCOPE_POLL + 1))  # not a day later
         self.assertEqual(last["scope_refusal"]["code"], "USAGE_ERROR")
         self.assertEqual(unhealthy, ["the scope file is unreadable (USAGE_ERROR)"])
+
+
+class LongRoundScopeTests(unittest.TestCase):
+    def test_a_range_written_during_a_round_longer_than_its_next_round_starts_the_next(self):
+        clock = [at(FEB)]
+        wider = ranges.scope_of(JAN, ["BTCUSDT", "ETHUSDT"], JAN, JAN)
+        with tempfile.TemporaryDirectory() as temp:
+            status, scope_path = Path(temp) / "status.json", Path(temp) / "scope.json"
+            scope_path.write_text(json.dumps(ranges.scope_record(scope())))
+            given = []
+
+            def round_(profile, scoped, cache, memory, now):
+                given.append(scoped)
+                if len(given) == 1:  # a first import: hours, past its hourly next_round
+                    scope_path.write_text(json.dumps(ranges.scope_record(wider)))
+                    clock[0] = now + timedelta(hours=5)
+                return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
+
+            def sleep(seconds):
+                clock[0] += timedelta(seconds=seconds)
+
+            with patch.object(follow, "round_apart", side_effect=lambda *a: (round_(*a[:5]), a[3])):
+                last = follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
+                                     clock=lambda: clock[0], sleep=sleep, rounds=2)
+        self.assertEqual(given, [scope(), wider])
+        self.assertGreaterEqual(datetime.fromisoformat(last["at"]), at(FEB) + timedelta(hours=5))

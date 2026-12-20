@@ -46,6 +46,7 @@ class Market:
 
     def __init__(self, scope: Path, status: Path, parser: argparse.ArgumentParser) -> None:
         self.scope, self.status = scope, status
+        self.watching: dict[str, str] = {}  # the range record (JSON) of the latest call -> its task (server.py)
         self.verb = tools._verb_parser(parser, "market", "follow")
 
     def range_of(self, tool: tools.Tool, arguments: dict[str, Any]) -> ranges.Scope:

@@ -753,9 +753,9 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
             if file.scope is None and (waited is None or now - waited >= timedelta(seconds=NAP)):
                 waited, status = now, {"at": now.isoformat(), "kinds": {}, "waiting_for": "scope", **file.noted()}
                 write_status(status_path, status)
-            elif file.scope is not None and now >= until:
-                break
             sleep(nap if file.scope is None else min(nap, (until - now).total_seconds()))
+        if file.changed():  # written during the last round: this round takes it, its `at` read after the file
+            memory, now = Memory(), clock()
         write_status(status_path, {**{key: value for key, value in status.items() if key != "waiting_for"},
                                    "at": status.get("at", now.isoformat()),
                                    "running_since": status.get("running_since", now.isoformat())})

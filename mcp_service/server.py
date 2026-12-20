@@ -21,6 +21,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from cli.main import COMMANDS, build_parser
+from market import scope as ranges
 from mcp_service import market as market_import, skills as served_skills, tasks as long_tasks, tools
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -77,7 +78,14 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
                           expected=", ".join(follower.schema["properties"])).as_dict(), True
         except Refusal as refusal:
             return refusal.as_dict(), True
-        return tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped))
+        # A call of the range a running watch waits for joins that watch, so repeated calls take no more tasks.
+        same = market.watching.get(json.dumps(ranges.scope_record(scope)))
+        if same is not None and (found := tasks.status(same)[0]).get("state") == "running":
+            return found, False
+        answer, error = tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped))
+        if not error:  # a later range ends every earlier watch
+            market.watching = {json.dumps(ranges.scope_record(scope)): answer["task_id"]}
+        return answer, error
 
     def follow(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
