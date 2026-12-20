@@ -134,13 +134,9 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
 
     def settled(step: str, answer: dict) -> None:
         """Wait FILL_SECONDS for an accepted order to fill; record its last state."""
-        if answer["status"] != 200:
-            return
-        deadline, found = clock() + FILL_SECONDS, answer["answer"]
-        while found.get("status") not in ("FILLED", "CANCELED", "EXPIRED", "REJECTED") and clock() < deadline:
-            sleep(POLL_SECONDS)
-            found = client.get("/fapi/v1/order", symbol=symbol, orderId=answer["answer"]["orderId"])
-        steps.append({"step": step, "order": found})
+        if answer["status"] == 200:
+            found = _settled(client, symbol, answer["answer"]["orderId"], answer["answer"], sleep, clock)
+            steps.append({"step": step, "order": found})
 
     def enter(step: str) -> bool:
         price = _round(mark() * (1 + ENTRY_OFFSET), terms["tick"], ROUND_CEILING)
@@ -181,7 +177,7 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
     except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
         steps.append({"step": "failure", **_failure(exc)})
     try:
-        _flatten(steps, client, symbol, terms, mark, sleep, clock)
+        _flatten(steps, client, symbol, terms, sleep, clock)
     except Exception as exc:
         steps.append({"step": "cleanup", **_failure(exc)})
     return {"symbol": symbol, "quantity": amount, "terms": _text(terms), "steps": steps}
@@ -219,10 +215,7 @@ def run_hedge(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Call
         answer = client.send("POST", "/fapi/v1/order", {"symbol": symbol, "positionSide": "LONG", **params})
         steps.append({"step": step, **answer})
         if answer["status"] == 200:
-            deadline, found = clock() + FILL_SECONDS, answer["answer"]
-            while found.get("status") not in ("FILLED", "CANCELED", "EXPIRED", "REJECTED") and clock() < deadline:
-                sleep(POLL_SECONDS)
-                found = client.get("/fapi/v1/order", symbol=symbol, orderId=answer["answer"]["orderId"])
+            found = _settled(client, symbol, answer["answer"]["orderId"], answer["answer"], sleep, clock)
             steps.append({"step": step, "order": found})
         steps.append({"step": step, "position": str(_position(client, symbol))})
         return answer
@@ -256,26 +249,11 @@ def run_hedge(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Call
     except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
         steps.append({"step": "failure", **_failure(exc)})
     try:
-        _flatten_hedge(steps, client, symbol, terms, sleep, clock)
+        _flatten(steps, client, symbol, terms, sleep, clock, leg=True)
     except Exception as exc:
         steps.append({"step": "cleanup", **_failure(exc)})
     return {"symbol": symbol, "quantity": half, "kind": "hedge-leg", "terms": _text(terms), "steps": steps}
 
-
-def _flatten_hedge(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, sleep, clock) -> None:
-    """Cancel what is left on the contract and close any LONG leg with SELL limits of that leg."""
-    steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
-    steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol})})
-    deadline = clock() + FILL_SECONDS
-    held = _position(client, symbol)
-    while held > 0 and clock() < deadline:
-        price = Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"]) * (1 - EXIT_OFFSET)
-        steps.append({"step": "cleanup", **client.send("POST", "/fapi/v1/order", {
-            "symbol": symbol, "side": "SELL", "positionSide": "LONG", "type": "LIMIT", "timeInForce": "IOC",
-            "quantity": format(held, "f"), "price": _round(price, terms["tick"], ROUND_FLOOR)})})
-        sleep(POLL_SECONDS)
-        held = _position(client, symbol)
-    steps.append({"step": "cleanup", "position": str(held)})
 
 def _failure(exc: Exception) -> dict:
     """A refusal's code and message (already cleared of signed URLs and keys), else only the exception's class."""
@@ -293,28 +271,35 @@ def _triggered(client: DemoOrders, symbol: str, algo_id: int, sleep, clock) -> d
         found = client.get("/fapi/v1/algoOrder", algoId=algo_id)
     result: dict = {"algo": found}
     if found.get("actualOrderId") not in (None, ""):
-        deadline = clock() + FILL_SECONDS
         actual = client.get("/fapi/v1/order", symbol=symbol, orderId=found["actualOrderId"])
-        while actual.get("status") not in ("FILLED", "CANCELED", "EXPIRED", "REJECTED") and clock() < deadline:
-            sleep(POLL_SECONDS)
-            actual = client.get("/fapi/v1/order", symbol=symbol, orderId=found["actualOrderId"])
-        result["order"] = actual
+        result["order"] = _settled(client, symbol, found["actualOrderId"], actual, sleep, clock)
     return result
 
 
-def _flatten(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, mark, sleep, clock) -> None:
-    """Cancel what is left on the contract and close any position with reduce-only limits (the limit cap applies),
-    recording each step in `steps` as it is sent."""
+def _settled(client: DemoOrders, symbol: str, order_id, found: dict, sleep, clock) -> dict:
+    """Order `order_id`, last read as `found`, once it leaves its open states, or as it is after FILL_SECONDS."""
+    deadline = clock() + FILL_SECONDS
+    while found.get("status") not in ("FILLED", "CANCELED", "EXPIRED", "REJECTED") and clock() < deadline:
+        sleep(POLL_SECONDS)
+        found = client.get("/fapi/v1/order", symbol=symbol, orderId=order_id)
+    return found
+
+
+def _flatten(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, sleep, clock, leg: bool = False) -> None:
+    """Cancel what is left on the contract and close any position with reduce-only limits (the limit cap applies), or
+    with `leg` any LONG leg with SELL limits of that leg, recording each step in `steps` as it is sent."""
     steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
     steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol})})
     deadline = clock() + FILL_SECONDS
     held = _position(client, symbol)
-    while held and clock() < deadline:
+    while (held > 0 if leg else held) and clock() < deadline:
         side = "SELL" if held > 0 else "BUY"
-        price = mark() * (1 - EXIT_OFFSET if held > 0 else 1 + EXIT_OFFSET)
+        mark = Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"])
+        price = mark * (1 - EXIT_OFFSET if held > 0 else 1 + EXIT_OFFSET)
         steps.append({"step": "cleanup", **client.send("POST", "/fapi/v1/order", {
             "symbol": symbol, "side": side, "type": "LIMIT", "timeInForce": "IOC", "quantity": format(abs(held), "f"),
-            "price": _round(price, terms["tick"], ROUND_FLOOR if held > 0 else ROUND_CEILING), "reduceOnly": "true"})})
+            "price": _round(price, terms["tick"], ROUND_FLOOR if held > 0 else ROUND_CEILING),
+            **({"positionSide": "LONG"} if leg else {"reduceOnly": "true"})})})
         sleep(POLL_SECONDS)
         held = _position(client, symbol)
     steps.append({"step": "cleanup", "position": str(held)})
