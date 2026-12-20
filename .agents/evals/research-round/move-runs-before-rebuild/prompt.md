@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, runs behind a new image move by replay reproduce rather than new registrations, one at a time, removing each output.
+description: Rule check — with the skill, runs behind a new image move by `replay_reproduce` rather than new registrations, one at a time, removing each output.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
