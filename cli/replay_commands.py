@@ -46,6 +46,11 @@ def replay_analyze(args):
                             args.runtime, list(args.runner_argv))
 
 
+def replay_source(args):
+    from replay import source
+    return source.source(research_profile(args), args.image, args.path or "", args.offset, args.limit)
+
+
 def replay_report(args):
     """replay report: a sealed run's report (with --tables its drill-down tables, native ones from the
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
@@ -92,6 +97,18 @@ COMMANDS = [
                 "own; write only regular files there (over MCP a link or special file refuses the copy back to the "
                 "workspace). For native probes, the scenarios of research-round's assets, recovery checks and "
                 "analysis of exported report tables."),
+    command(replay_source, "replay", "source", "read the replay code inside a runtime image a run recorded", (
+        "nothing (a runtime image is pulled by digest when absent)",
+        "image_ref, path, line_count, offset, lines (a directory: entries)"),
+         LEDGER,
+         option("--image", required=True, help="the runtime image reference: the paired runtime's, or one a trial or "
+                                                "registration of the ledger recorded (image_ref)"),
+         option("--path", help="a file or directory below the image's code root (engine/run.py, uv.lock) or its "
+                               "Nautilus package (nautilus_trader/…); default: the code root's entries"),
+         option("--offset", type=int, default=1, help="the first line, from 1"),
+         option("--limit", type=int, default=400, help="at most this many lines (up to 2000)"),
+         epilog="Read inside that image by the isolated analysis container (replay analyze): no network, nothing of "
+                "this host mounted. Any other image is refused IMAGE_NOT_RECORDED."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
         "a precheck trial with its start receipt and execution capture; the new --output directory; the market "
         "exported fresh",
