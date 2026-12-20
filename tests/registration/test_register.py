@@ -241,9 +241,13 @@ class RegisterTests(unittest.TestCase):
         unchanged = {"slice": None, "measure": None, "direction": "unchanged", "duty": "G3", "reason": "no fill moves"}
         body = self.derived()
         body["prediction"]["mechanism"] = [unchanged]
-        duties.check_prediction(body, False)
-        duties.check_slices(body)  # a slice measures G3, yet unchanged names none
+        for item in (unchanged, {**unchanged, "duty": None}):  # an unchanged item may name no duty (#5668)
+            body["prediction"]["mechanism"] = [item]
+            duties.check_prediction(body, False)
+            duties.check_slices(body)  # a slice measures G3, yet unchanged names none
         refused_shapes = [
+            [{**unchanged, "duty": "none"}],
+            [{"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": None, "reason": "r"}],
             [unchanged, {"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "G3",
                          "reason": "r"}],
             [{**unchanged, "slice": "capital_scaled", "measure": "unit_return"}],
@@ -776,6 +780,12 @@ class LineRecordTests(unittest.TestCase):
         registered = world.register(self.derived(control_trial_id=trial_id))
         self.assertFalse(registered["replayed"])
         self.assertEqual(world.plan(registered["registration_id"])["control_trial_id"], trial_id)
+        kept = world.publish("recovery retrofit", changed=())  # behavior-preserving: no duty line (#5668)
+        body = world.body([kept["candidate"]], {kept["candidate"]: world.prechecked(kept["source"])},
+                          control_trial_id=trial_id)
+        body["prediction"]["mechanism"] = [{"slice": None, "measure": None, "direction": "unchanged", "duty": None,
+                                            "reason": "a recovery protocol only, no fill moves"}]
+        self.assertEqual(world.plan(world.register(body)["registration_id"])["body"]["changed_duties"], [])
 
     def test_a_control_that_failed_or_is_no_run_is_refused(self):
         world = self.world
