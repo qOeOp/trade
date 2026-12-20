@@ -580,6 +580,9 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     if not data:
         raise RuntimeError(f"{args.env} names no TRADE_DATA (README.md here)")
     root = Path(data) / "deploy"
+    if (root / "current" / "release.json").exists():  # deploy/setup.py RELEASE: the setup container adopted it
+        raise RuntimeError(f"{root / 'current'} was installed by the setup container, which updates it from now on "
+                           "(the plugin's `prepare`); deploy/update.sh no longer moves it")
     busy = paper_busy(docker)
     # A new data generation ends the old one's Paper runs itself (Cutover.seal_paper); a comparison still waits.
     comparing = [item for item in busy if not item.startswith("Paper runner")]

@@ -70,6 +70,18 @@ class PaperTests(unittest.TestCase):
         comparing = Fake({("ps", "-q"): "paper1\n", ("top",): "1 2 python -m cli.main paper compare 7\n"})
         self.assertEqual(paper_busy(comparing), ["a Paper comparison"])
 
+    def test_a_deployment_the_setup_container_installed_is_never_moved_here(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(f'TRADE_DATA="{directory}"\n')
+            (Path(directory) / "deploy" / "r").mkdir(parents=True)
+            (Path(directory) / "deploy" / "r" / "release.json").write_text("{}")
+            (Path(directory) / "deploy" / "current").symlink_to("r")
+            docker = Fake({})
+            with self.assertRaisesRegex(RuntimeError, "installed by the setup container"):
+                main(["--env", str(env), "--arch", "arm64"], docker)
+            self.assertEqual(docker.calls, [])
+
     def test_update_refuses_while_paper_runs_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             env = Path(directory) / ".env"
