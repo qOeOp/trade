@@ -29,6 +29,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LEDGER_UNKNOWN": ("The profiles are the .json files in the profile directory (`~/.local/share/trade/ledgers`, or "
                        "`TRADE_LEDGER_HOME`). Make a ledger with `ledger init`, or start the compose service "
                        "(`deploy/README.md`); make a market with `market init`.",),
+    "LEDGER_WRITE_OUTSIDE_IMAGE": ("Research writes the active ledger through the Atelier research tools, which run in "
+                                   "the service image. To try a change from a checkout, make a ledger with `ledger temp`.",),
     "LEDGER_KIND": ("Pass a profile of the kind the message names. A Paper database is made with `ledger init "
                     "--name paper --kind isolated --holds paper --service-root DIR`.",),
     "LEDGER_UNAVAILABLE": ("When the message says the service did not answer, it is running and starting it again "

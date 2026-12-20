@@ -449,9 +449,15 @@ def pinned_read[**P, R](read: Callable[Concatenate[LedgerConnection, P], R]) -> 
 
 
 def connect(profile: LedgerProfile, role: Literal["writer", "reader"]) -> LedgerConnection:
-    """Open a writer or reader connection on `BRANCH`."""
+    """Open a writer or reader connection on `BRANCH`. The active research ledger takes writes only from the service
+    image (docs/plans/product-distribution-20261208.zh.md §7, §15.1): a checkout writes a temporary or isolated one."""
     if role not in ROLES:
         raise ValueError(f"role must be writer or reader, got {role!r}")
+    from runtime import pairing
+    if role == "writer" and profile.holds == "research" and profile.kind == "active" and not pairing.in_image():
+        raise refuse("LEDGER_WRITE_OUTSIDE_IMAGE", f"{profile.name} is the active research ledger, which takes writes "
+                                                   "only from the service image; this command runs from a checkout",
+                     expected="the Atelier research tools, or a ledger from `ledger temp`")
     config = server.service_config(profile.service_root) or {}
     accounts = config.get("databases", {}).get(profile.database)
     if accounts is None or role not in accounts:

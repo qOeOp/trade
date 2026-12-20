@@ -68,7 +68,8 @@ Trading methods inside a strategy are research content, not covered here.
 - Paper and Live execution records never reach the ledger, DoltHub or Git; nor do strategy bodies
   or experiment receipts.
 - Tests, demos and trials write only to `ledger temp`; the active ledger is append-only and written
-  only through `python -m cli.main`.
+  only through `python -m cli.main` in the service image (the Atelier research tools): a checkout's
+  writes to it are refused.
 - Findings: English `agent-finding` issues. Designs and plans: `docs/plans/`. Skills:
   `.agents/skills/` (runtime content only; how to change one: `.agents/README.md`).
 

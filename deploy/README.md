@@ -219,9 +219,6 @@ version that writes mcp's service file (the update to that version recreates it)
 `deploy/update.sh` moves it with the other services at every update, and a new data generation stops it with them; an
 update never creates it on a workstation that has not.
 
-To try it from a host Agent before the entry container exists, run it on the host instead, with the host's profiles
-(`uv run --frozen python -m mcp_service --workspace DIR`, then point the Agent at `http://127.0.0.1:13340/mcp`).
-
 A workstation running Paper must stay awake. In system sleep Docker's VM sleeps too, so every running run misses those
 minutes: each journals a `data_gap` per contract, its stops are not watched meanwhile, and nothing backfills the
 minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's bars over one evening, #5291). On
