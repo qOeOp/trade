@@ -596,16 +596,17 @@ that account's key. To install, as root from `/opt/trade-app`:
 1. `sh deploy/remote/install-exec.sh`. It makes the account, the `trade-exec-api` group, the socket directory, the
    forced command and `/etc/ssh/sshd_config.d/trade-exec.conf`, checks with `sshd -T` that sshd really applies them to
    `trade-exec`, and reloads sshd. Running it again reinstalls the gateway and the sshd file only.
-2. On a host installed before the execution interface was its own service, start it once from the routed version's
-   definition, on the service image the ledger runs (the env file's is the install's); the release moves it from
-   then on. Until it runs, the compose services and a data generation's cutover wait, and the health check after
-   each release fails. Remove the older socket-directory variable from `/etc/trade/remote.env` (the changelog names
-   it); until no older Web runs, one may
-   take the socket for a moment while `exec` restarts (its Live is still that release's own).
+2. On a host installed before the execution interface was its own service, start it once, after the tick has handed
+   release control to the version that has it (`Handed release control from … to …` in
+   `journalctl -u trade-release.service`), from that control's definition and on the service image `deploy-ready`
+   admits: the ledger may still run an earlier version's image, which has no `ide.py exec`. The release moves it
+   from then on. Until it runs, the compose services and a data generation's cutover wait, and the health check
+   after each release fails. Remove the older socket-directory variable from `/etc/trade/remote.env` (the changelog
+   names it), if it is there.
 
    ```sh
    d=/var/lib/trade-release/control/current/deploy
-   TRADE_SERVICE_IMAGE=$(docker inspect --format '{{.Config.Image}}' trade-ide-ledger-1) \
+   TRADE_SERVICE_IMAGE=$(python3 -c 'import json, urllib.request; print(json.load(urllib.request.urlopen("https://raw.githubusercontent.com/qOeOp/trade/deploy-ready/release.json"))["service"])') \
      docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
      -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec up -d --no-deps exec
    ```
