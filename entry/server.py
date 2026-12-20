@@ -24,7 +24,8 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
 - the services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`,
   `minEntryVersion`): an older entry still forwards, and `status` asks for the plugin's update.
 
-Its own tool, `status`, reports the three versions.
+Its own tools: `status` reports the three versions; `prepare`, the owner's (§12.15), installs, adopts or updates the
+services by the setup container in the background (entry/docker_api.py) and answers how it ended.
 """
 
 from __future__ import annotations
@@ -34,17 +35,13 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 import http.client
-import io
 import json
 import os
 from pathlib import Path
-import re
 import socket
-import tarfile
+import threading
 import time
 from typing import Any
-import urllib.parse
-import urllib.request
 
 import anyio
 import mcp
@@ -56,33 +53,26 @@ from mcp.shared.exceptions import MCPError
 import mcp_types as types
 from pydantic import TypeAdapter
 
-from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, _left, line, line_name, newest,
+from entry import docker_api
+from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, line, line_name, newest,
                             parse, releases)
 
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
-SOCKET = "/var/run/docker.sock"
 # A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 INTERNAL_ERROR = -32603
-SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
-LEDGER_CONTAINER = "trade-ide-ledger-1"  # mounts the service directory, where the IDE's page writes CONFIRMED
-CONFIRMED = "dolt/cutover-confirmed.json"  # under the data directory: the user's move to a later line (deploy/setup.py)
-IDE_CONTAINER, IDE_PORT = "trade-ide-ide-1", "8765"  # the IDE's container and the port it publishes unless set
-PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
 # services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaces
 # the checkout's STALE_CHECKOUT one for one (§12.2): `registration.runner.require_current` guards exactly registration
 # add and the sealed `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
-SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
-JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and `status`, which "
                 "reports this plugin's version, the services' and the newest release. While the services start or "
                 "upgrade only `status` is listed and research calls answer UPGRADING or SERVICES_NOT_READY: call "
@@ -99,35 +89,12 @@ class Refused(Exception):
         self.answer = answer
 
 
-def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None = None,
-            seconds: float = JOIN_SECONDS, raw: bool = False) -> tuple[int, Any]:
-    """One Docker API request over its Unix socket: the status and the body (bytes with `raw`, else text). A bytes
-    body is a tar archive."""
-    class Connection(http.client.HTTPConnection):
-        def connect(self):
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(_left(seconds))
-            self.sock.connect(socket_path)
-
-    connection = Connection("docker")
-    try:
-        if isinstance(body, bytes):
-            connection.request(method, path, body, {"Content-Type": "application/x-tar"})
-        else:
-            connection.request(method, path, None if body is None else json.dumps(body),
-                               {"Content-Type": "application/json"} if body is not None else {})
-        response = connection.getresponse()
-        answered = response.read()
-        return response.status, answered if raw else answered.decode(errors="replace")
-    finally:
-        connection.close()
-
-
-def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: str | None = None) -> None:
+def join_network(socket_path: str | None = None, network: str = NETWORK, container: str | None = None) -> None:
     """Connect this container to the services' `mcp` network through the Docker API; already connected is fine."""
     container = container or socket.gethostname()  # Docker names a container's host after its id
+    socket_path = socket_path or docker_api.SOCKET
     try:
-        status, body = _docker(socket_path, "POST", f"/networks/{network}/connect", {"Container": container})
+        status, body = docker_api._docker(socket_path, "POST", f"/networks/{network}/connect", {"Container": container})
     except (OSError, http.client.HTTPException) as error:
         raise Refused(refusal("SERVICES_UNREACHABLE", f"the Docker connection {socket_path} cannot be used: {error}",
                               "Check the plugin's Docker connection setting, then call `status`.")) from error
@@ -138,110 +105,6 @@ def join_network(socket_path: str = SOCKET, network: str = NETWORK, container: s
                               "Start or set up the services, then call `status`."))
     raise Refused(refusal("SERVICES_UNREACHABLE", f"Docker refused to join {network}: {status} {body[:300]}",
                           "Call `status` again; if it persists, check Docker."))
-
-
-def setup_running(socket_path: str = SOCKET) -> bool:
-    """Whether the setup container runs now (§4.2), moving the services; False when Docker cannot say."""
-    try:
-        status, body = _docker(socket_path, "GET", f"/containers/{SETUP}/json")
-        return status == 200 and bool(json.loads(body).get("State", {}).get("Running"))
-    except (OSError, http.client.HTTPException, ValueError):
-        return False
-
-
-def _caller(socket_path: str) -> Callable[..., str]:
-    """A Docker API step that raises RuntimeError on any answer but those it accepts."""
-    def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
-             seconds: float = JOIN_SECONDS) -> str:
-        status, text = _docker(socket_path, method, path, body, seconds)
-        if status not in ok:
-            raise RuntimeError(f"Docker answered {method} {path.split('?')[0]} with {status}: {text[:300]}")
-        return text
-    return call
-
-
-def services_home(call: Callable[..., str]) -> tuple[Path, str]:
-    """The data directory and its owner, from the running services: the env file compose names, mcp's user."""
-    services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
-    env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
-    data, user = Path(env).parent.parent, services["Config"]["User"]
-    if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
-        raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
-                           f"{user!r})")
-    return data, user
-
-
-def confirmation(socket_path: str) -> dict | None:
-    """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
-    through the ledger's container, which mounts it; None when there is none or it cannot be read."""
-    with suppress(Exception):
-        data, _ = services_home(_caller(socket_path))
-        query = urllib.parse.urlencode({"path": str(data / CONFIRMED)})
-        status, archive = _docker(socket_path, "GET", f"/containers/{LEDGER_CONTAINER}/archive?{query}", raw=True)
-        if status == 200:
-            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-                member = tar.next()
-                file = tar.extractfile(member) if member is not None and member.isfile() else None
-                value = json.loads(file.read(1 << 16)) if file is not None else None
-            return value if isinstance(value, dict) else None
-    return None
-
-
-def ide_port(socket_path: str) -> str:
-    """The host port the IDE publishes (TRADE_IDE_PORT, deploy/compose.yaml), the default where it cannot be read."""
-    with suppress(Exception):
-        status, text = _docker(socket_path, "GET", f"/containers/{IDE_CONTAINER}/json")
-        if status == 200:
-            bound = json.loads(text)["HostConfig"]["PortBindings"][f"{IDE_PORT}/tcp"][0]["HostPort"]
-            if re.fullmatch(r"[0-9]{1,5}", bound):
-                return bound
-    return IDE_PORT
-
-
-def start_setup(socket_path: str, release: Release, task: str) -> None:
-    """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
-    fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
-    connection's group, the data directory at its own path, the release passed as a file. Both read from the
-    running services: the data directory from the env file compose names, the owner from mcp's user. A name already
-    taken (another session's start) is that session's upgrade. RuntimeError when Docker refuses a step."""
-    call = _caller(socket_path)
-
-    data, user = services_home(call)
-    own = json.loads(call("GET", f"/containers/{socket.gethostname()}/json"))
-    host = next((mount["Source"] for mount in own.get("Mounts", []) if mount.get("Destination") == socket_path), None)
-    if host is None:
-        raise RuntimeError(f"this container's Docker connection {socket_path} is not a mount Docker names")
-    image = release.release["TRADE_SERVICE_IMAGE"]
-    name, digest = image.split("@")
-    pulled = call("POST", "/images/create?" + urllib.parse.urlencode({"fromImage": name, "tag": digest}),
-                  seconds=PULL_SECONDS)
-    if '"error"' in pulled:
-        raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
-    command = ["-m", "deploy.setup", "prepare", "--data", str(data), "--task", task, "--release", "/tmp/release.json"]
-    definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
-                  "HostConfig": {"AutoRemove": True, "GroupAdd": [str(os.stat(socket_path).st_gid)],
-                                 "Binds": [f"{host}:/var/run/docker.sock", f"{data}:{data}"]}}
-    created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
-    if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
-        held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-        if held.get("State", {}).get("Status") != "created":  # running or ended: that session's upgrade
-            return
-        call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
-        created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
-    container = json.loads(created)["Id"]
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w") as tar:
-        text = json.dumps(release.release).encode()
-        info = tarfile.TarInfo("release.json")
-        info.size, info.mode = len(text), 0o644
-        tar.addfile(info, io.BytesIO(text))
-    try:
-        call("PUT", f"/containers/{container}/archive?path=/tmp", archive.getvalue())
-        call("POST", f"/containers/{container}/start", ok=(204,))
-    except Exception:
-        with suppress(Exception):  # a container never started would hold the name from every later upgrade
-            call("DELETE", f"/containers/{container}?force=1", ok=(204, 404))
-        raise
 
 
 @dataclass(frozen=True)
@@ -262,16 +125,20 @@ class Entry:
     service: Callable[[], Any] = lambda: SERVICE  # what `mcp.Client` connects to
     join: Callable[[], None] = join_network
     listed: Callable[[], list[Release]] = releases
-    setup: Callable[[], bool] = setup_running
-    start: Callable[[Release, str], None] = lambda release, task: start_setup(SOCKET, release, task)
-    confirmed: Callable[[], dict | None] = lambda: confirmation(SOCKET)
-    port: Callable[[], str] = lambda: ide_port(SOCKET)
+    setup: Callable[[], bool] = lambda: docker_api.setup_running(docker_api.SOCKET)
+    start: Callable[..., None] = lambda release, task, home=None, kept=False: docker_api.start_setup(
+        docker_api.SOCKET, release, task, home, kept)
+    finished: Callable[[], dict | None] = lambda: docker_api.finished_setup(docker_api.SOCKET)
+    confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
+    port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
     _tried: tuple[float, str] | None = field(default=None, init=False)
-    _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read  # the list read and the release last started
+    _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
+    _starting: threading.Thread | None = field(default=None, init=False)  # `prepare`'s start: its pull takes minutes
+    _start_error: str | None = field(default=None, init=False)  # the list read and the release last started
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
@@ -353,7 +220,7 @@ async def _listing(entry: Entry) -> Listing:
 async def _unready(entry: Entry, error: BaseException) -> dict:
     """Why research waits: the setup container moving the services (retry soon), or services that do not answer."""
     if await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
-        return refusal("UPGRADING", f"the services are being set up or upgraded ({SETUP} runs)",
+        return refusal("UPGRADING", f"the services are being set up or upgraded ({docker_api.SETUP} runs)",
                        "Call the tool again in a minute; `status` says when research is ready.")
     if isinstance(error, Refused) and error.answer["code"] != "SERVICES_NOT_READY":
         return error.answer
@@ -449,7 +316,7 @@ async def _status(entry: Entry) -> dict:
                                                "Check the network, then call `status` again.")
 
     async def port() -> None:  # the IDE's, for a link to its page: the default unless read in time
-        found["port"] = IDE_PORT
+        found["port"] = docker_api.IDE_PORT
         with suppress(TimeoutError), anyio.fail_after(part):
             found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
 
@@ -626,7 +493,75 @@ STATUS = types.Tool(name="status", description=(
     "services speak to a newer plugin; research still runs."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
-OWN = (STATUS,)
+PREPARE = types.Tool(name="prepare", description=(
+    "Install, adopt or update the local services by the setup container (deploy/setup.py). The owner's own step "
+    "(§12.15): ask the owner in chat before calling it. It starts in the background and answers `starting`; call it "
+    "again for `running`, then the outcome once (`state` done, refused or failed, with `code` and `message`: a "
+    "refusal says what to do). With the services running, the newest release of their line, its data directory and "
+    "owner read from them; otherwise (a first install, or a deploy/update.sh deployment without mcp) the newest "
+    "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
+    "`uid` and `gid` (`id -u`, `id -g`). It adopts a deploy/update.sh deployment only of that very release, and moves "
+    "to a later line only once the user confirmed it in the IDE (`status`)."),
+    input_schema={"type": "object", "properties": {
+        "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
+        "additionalProperties": False},
+    annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                                      open_world_hint=True))
+OWN = (STATUS, PREPARE)
+
+
+async def _prepare(entry: Entry, arguments: dict) -> tuple[dict, bool]:
+    """`prepare`: what the setup container this session started or `prepare` left says, else a new start."""
+    def run(call: Callable[[], Any]) -> Awaitable[Any]:
+        return anyio.to_thread.run_sync(call, abandon_on_cancel=True)
+
+    if entry._starting is not None:
+        if entry._starting.is_alive():
+            return {"state": "starting"}, False
+        failed, entry._starting, entry._start_error = entry._start_error, None, None
+        if failed:
+            return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
+                           "Call `prepare` again; if it persists, check Docker and the network."), True
+    try:
+        found = await run(entry.finished)
+        if found is None and await run(entry.setup):
+            found = {"state": "running", "message": "the services' own upgrade runs"}
+    except Exception as error:  # noqa: BLE001 - Docker that cannot be asked
+        return refusal("SERVICES_UNREACHABLE", f"Docker could not be asked: {error}",
+                       "Check the plugin's Docker connection setting, then call `prepare` again."), True
+    if found is not None:
+        return found, found.get("state") in ("refused", "failed")
+    home = None
+    if arguments:
+        data, uid, gid = arguments.get("data"), arguments.get("uid"), arguments.get("gid")
+        if not isinstance(data, str) or not Path(data).is_absolute() or ".." in Path(data).parts \
+                or not isinstance(uid, int) or not isinstance(gid, int):
+            return refusal("USAGE_ERROR", "`data` is the data directory's absolute host path, with `uid` and `gid` "
+                                          "its owner's", "Give all three, or none while the services run."), True
+        home = (Path(data), f"{uid}:{gid}")
+    elif entry.known is None:
+        return refusal("USAGE_ERROR", "the services do not answer, so their data directory cannot be read from them",
+                       "Give `data` (the data directory's absolute host path) with `uid` and `gid` (`id -u`, "
+                       "`id -g`), the owner's."), True
+    try:
+        listed = await run(entry.released)
+        services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
+        release = newest(listed, services)[0] if services else max(
+            (release for release in listed if not release.withdrawn), key=lambda release: release.version)
+    except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
+        return refusal("RELEASE_LIST_UNREADABLE", f"no release to prepare: {error}",
+                       "Check the network, then call `prepare` again."), True
+    task = f"prepare-{release.text}-{int(time.time())}"
+
+    def start() -> None:
+        try:
+            entry.start(release, task, home, True)
+        except Exception as error:  # noqa: BLE001 - said at the next call
+            entry._start_error = str(error)[:500]
+
+    entry._starting = threading.Thread(target=start, daemon=True)
+    entry._starting.start()
+    return {"state": "starting", "version": release.text, "task": task}, False
 
 
 def build(entry: Entry) -> Server:
@@ -668,6 +603,13 @@ def build(entry: Entry) -> Server:
             DEADLINE.reset(token)
 
     async def answer(params: types.CallToolRequestParams) -> types.CallToolResult:
+        if params.name == PREPARE.name:
+            try:
+                with anyio.fail_after(CALL_SECONDS):
+                    return _answer(*await _prepare(entry, params.arguments or {}))
+            except TimeoutError:
+                return _answer(refusal("SERVICES_FAILED", f"prepare did not answer within {CALL_SECONDS} s",
+                                       "Call `prepare` again; Docker or the network may be slow."), True)
         if params.name == STATUS.name:
             try:
                 with anyio.fail_after(CALL_SECONDS):
@@ -718,16 +660,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", dest="version", default=os.environ.get("TRADE_VERSION", ""),
                         help="this plugin's version (default: TRADE_VERSION, else the VERSION file the image build "
                              "writes beside the server)")
-    parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", SOCKET),
-                        help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {SOCKET})")
+    parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", docker_api.SOCKET),
+                        help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {docker_api.SOCKET})")
     args = parser.parse_args(argv)
     try:
         args.version = version_of(args.version)
     except ValueError as exc:
         parser.error(f"{exc}: give --version or TRADE_VERSION, or the VERSION file beside the server")
-    entry = Entry(args.version, join=lambda: join_network(args.docker_socket),
-                  setup=lambda: setup_running(args.docker_socket),
-                  start=lambda release, task: start_setup(args.docker_socket, release, task))
+    socket_path = args.docker_socket
+    entry = Entry(args.version, join=lambda: join_network(socket_path),
+                  setup=lambda: docker_api.setup_running(socket_path),
+                  start=lambda release, task, home=None, kept=False: docker_api.start_setup(
+                      socket_path, release, task, home, kept),
+                  finished=lambda: docker_api.finished_setup(socket_path),
+                  confirmed=lambda: docker_api.confirmation(socket_path), port=lambda: docker_api.ide_port(socket_path))
     server = build(entry)
 
     async def serve() -> None:

@@ -120,11 +120,11 @@ class Progress:
         self.state: dict = {"task": task, "action": action, "version": version, "state": "running", "steps": self.steps,
                       "code": None, "message": None, "started_at": now(), "updated_at": now()}
 
-    def write(self) -> None:
+    def write(self, line: dict | None = None) -> None:
         self.state["updated_at"] = now()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_file(self.path, json.dumps(self.state) + "\n")
-        print(json.dumps(self.steps[-1] if self.steps else self.state), flush=True)
+        print(json.dumps(line or (self.steps[-1] if self.steps else self.state)), flush=True)
 
     def step(self, name: str, **facts) -> None:
         self.steps.append({"step": name, **facts})
@@ -132,7 +132,7 @@ class Progress:
 
     def end(self, state: str, code: str | None = None, message: str | None = None) -> None:
         self.state.update(state=state, code=code, message=message)
-        self.write()
+        self.write(self.state)  # its last line, whole: the entry container's `prepare` reads it from the log
 
 
 def now() -> str:
