@@ -8,10 +8,15 @@ replays read. Nothing of an earlier run is in use once this one starts, before i
 - a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER)
   and a command's scratch directory (SCRATCH) are removed;
 - a kept replay directory goes once older than KEPT_DAYS, so one kept just before a restart can still be read;
-- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py, so
-  no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
+- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py
+  export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
 
 Only names these produce are touched: HOME is the same directory, and what else lives there (Docker's config) stays.
+
+Its containers go too (containers): a stage or analysis container is kept until its replay removes it, so one the
+service was stopped in stays, running or stopped, and holds memory and its mounts. Each carries the temporary directory
+it was run from (runtime/container.py OWNER); only those under this root are removed, so a host checkout's replays
+on the same engine, whose temporary root differs, are never touched.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -32,6 +38,21 @@ KEPT_DAYS = 7
 CACHE_DAYS = 30
 DAY = 86400
 EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
+
+
+def containers(root: Path, run=subprocess.run) -> int:
+    """Remove the containers an earlier run of the service under `root` left; how many."""
+    from runtime import container  # only here: the service runs containers through its commands
+
+    root = Path(os.path.realpath(root))
+    listed = run(["docker", "ps", "--all", "--filter", f"label={container.OWNER}",
+                  "--format", "{{.Names}}\t{{.Label \"" + container.OWNER + "\"}}"],
+                 capture_output=True, text=True, timeout=60, check=True).stdout
+    names = [name for name, _, made in (line.partition("\t") for line in listed.splitlines())
+             if name and (Path(made) == root or root in Path(made).parents)]
+    if names:
+        run(["docker", "rm", "--force", *names], capture_output=True, text=True, timeout=120, check=True)
+    return len(names)
 
 
 def sweep(root: Path, now: float | None = None) -> dict[str, int]:

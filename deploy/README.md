@@ -203,7 +203,8 @@ service's own and copies what it made back in, never through a link and never ov
 `$TRADE_DATA/mcp-tmp`, mcp's temporary directory (replay working directories and the market export cache). At each
 start mcp removes what an earlier run left there (`--sweep-temporary`, `mcp_service/sweep.py`): call directories,
 temporary ledgers, kept replay directories older than 7 days and export cache entries another exporter made or made
-over 30 days ago. mcp has no internet: its `market_lifecycle` asks market-import for Binance's announcements in
+over 30 days ago, and the stage and analysis containers an earlier run of its own left (by their `trade.temporary`
+label). mcp has no internet: its `market_lifecycle` asks market-import for Binance's announcements in
 `$TRADE_DATA/notice-requests`, and market-import fetches them from the CMS API into `$TRADE_DATA/notices`, which mcp
 only reads. So these directories must exist and belong to `TRADE_UID` (setup makes them):
 

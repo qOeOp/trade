@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import tempfile
 
 from runtime.identity import LAYOUT, validate_identity
 from shared import paths
@@ -130,11 +131,17 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     return [*head, "-m", module, *argv]
 
 
+# A named container's label: the temporary directory of the process that ran it, so the service whose temporary root
+# holds it removes what an earlier run of its own left (mcp_service/sweep.py containers), never another's.
+OWNER = "trade.temporary"
+
+
 def _named(name: object) -> list[str]:
-    """`--name name`, for a name Docker accepts; a program error for any other (one starting with "-" among them)."""
+    """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
+    and the OWNER label."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
-    return ["--name", name]
+    return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}"]
 
 
 def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_reports: bool,

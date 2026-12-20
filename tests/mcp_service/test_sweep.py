@@ -6,10 +6,12 @@ grows without bound on host disk, or a restart removes what a replay is about to
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from market import export
 from mcp_service import sweep
@@ -57,6 +59,33 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(list((self.root / "trade-market-catalog").iterdir()), [])
         with tempfile.TemporaryDirectory() as empty:
             self.assertEqual(sweep.sweep(Path(empty), NOW), {"calls": 0, "scratch": 0, "kept": 0, "cache": 0})
+
+
+
+class ContainerTests(unittest.TestCase):
+    """Only the containers run from under this service's temporary root go: a host checkout's on the same engine
+    stay. If this fails, a restart leaves stages running with their memory, or removes another's replay."""
+
+    def test_only_containers_run_from_under_its_own_root_are_removed(self):
+        own = tempfile.TemporaryDirectory()
+        self.addCleanup(own.cleanup)
+        root = Path(os.path.realpath(own.name))
+        calls = []
+
+        def run(command, **_):
+            calls.append(command)
+            listed = (f"replay-a-trial-1-run\t{root}\nreplay-analysis-1\t{root}/mcp-call-x\n"
+                      f"replay-b-trial-2-run\t/var/other\nreplay-c\t{root}-other\n")
+            return subprocess.CompletedProcess(command, 0, listed if command[1] == "ps" else "", "")
+        self.assertEqual(sweep.containers(root, run), 2)
+        self.assertEqual(calls[-1], ["docker", "rm", "--force", "replay-a-trial-1-run", "replay-analysis-1"])
+
+    def test_a_named_container_carries_the_temporary_root_it_was_run_from(self):
+        from runtime import container
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"TMPDIR": root}), \
+                patch.object(tempfile, "tempdir", None):
+            self.assertEqual(container._named("replay-x")[2:],
+                             ["--label", f"{container.OWNER}={os.path.realpath(root)}"])
 
 
 if __name__ == "__main__":
