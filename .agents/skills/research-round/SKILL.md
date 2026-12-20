@@ -39,7 +39,7 @@ and `path`); never search for it.
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
 defect, attribution may remain unresolved. Write a confirmed one as a report the user can paste into
-an issue of `qOeOp/trade`, and leave filing it to them: the tool and arguments called, what it
+an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), and leave filing it to them: the tool and arguments called, what it
 answered, the product contract it conflicts with (a tool's description or a refusal), the version
 `status` gives and what it blocks, without a credential, strategy source or ledger content the user
 has not made public. Keep researching on what still works.
