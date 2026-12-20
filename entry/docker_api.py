@@ -139,12 +139,17 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
                   "Labels": {KIND: PREPARE if kept else "upgrade"},
                   "HostConfig": {"AutoRemove": not kept, "GroupAdd": [str(os.stat(socket_path).st_gid)],
-                                 "Binds": [f"{host}:/var/run/docker.sock", f"{data}:{data}"]}}
+                                 "Binds": [f"{host}:/var/run/docker.sock"],
+                                 # a mount, not a bind: a data directory that does not exist is refused, not made by
+                                 # dockerd as root
+                                 "Mounts": [{"Type": "bind", "Source": str(data), "Target": str(data)}]}}
     created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201, 409))
     if '"Id"' not in created:  # 409: the name is taken, the lock between sessions, unless what holds it never started
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-        if held.get("State", {}).get("Status") not in ("created", "exited", "dead"):  # running: that session's
-            return
+        ended = held.get("State", {}).get("Status")
+        if ended not in ("created", "exited", "dead") or (  # running: that session's
+                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) == PREPARE):
+            return  # `prepare`'s outcome, unread: it stays until `prepare` reads it (finished_setup)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
@@ -175,8 +180,8 @@ def finished_setup(socket_path: str) -> dict | None:
         return {"state": "running"}
     status, log = _docker(socket_path, "GET", f"/containers/{held['Id']}/logs?stdout=1", raw=True)
     lines = stdout_lines(log) if status == 200 else []
-    found = next((value for value in map(_json, reversed(lines)) if isinstance(value, dict) and "state" in value),
-                 None)
+    found = next((value for value in map(_json, reversed(lines))  # the task's state, never a step's (Progress.end)
+                  if isinstance(value, dict) and {"task", "state", "steps"} <= value.keys()), None)
     call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))
     return found or {"state": "failed", "code": "SETUP_FAILED",
                      "message": f"{SETUP} exited with {held['State'].get('ExitCode')} and printed no task state"}

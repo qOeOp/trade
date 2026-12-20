@@ -135,10 +135,10 @@ class Entry:
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
-    _tried: tuple[float, str] | None = field(default=None, init=False)
+    _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
     _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
     _starting: threading.Thread | None = field(default=None, init=False)  # `prepare`'s start: its pull takes minutes
-    _start_error: str | None = field(default=None, init=False)  # the list read and the release last started
+    _start_error: str | None = field(default=None, init=False)  # why that start failed, said at the next call
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
@@ -535,7 +535,7 @@ async def _prepare(entry: Entry, arguments: dict) -> tuple[dict, bool]:
     if arguments:
         data, uid, gid = arguments.get("data"), arguments.get("uid"), arguments.get("gid")
         if not isinstance(data, str) or not Path(data).is_absolute() or ".." in Path(data).parts \
-                or not isinstance(uid, int) or not isinstance(gid, int):
+                or not all(type(number) is int and number >= 0 for number in (uid, gid)):
             return refusal("USAGE_ERROR", "`data` is the data directory's absolute host path, with `uid` and `gid` "
                                           "its owner's", "Give all three, or none while the services run."), True
         home = (Path(data), f"{uid}:{gid}")
