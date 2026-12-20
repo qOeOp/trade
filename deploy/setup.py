@@ -56,6 +56,11 @@ LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
                "market-scope", "mcp-tmp")
 WAIT_SECONDS = 1800
+# The ledger's second backup location (compose.yaml TRADE_BACKUP_MEDIA, the IDE's "Add a backup location"): where a
+# Mac mounts its disks, which Docker Desktop shares by default. This container cannot see the host's system: Docker
+# Desktop with the data directory under /Users is a Mac. Elsewhere it stays unset (Linux after 0.9.0, plan §15.4), and
+# the IDE says that no disk directory is shared.
+MAC_MEDIA = "/Volumes"
 
 
 class Refused(RuntimeError):
@@ -134,7 +139,8 @@ def engine(docker: Docker) -> dict:
     if info.get("OSType") != "linux" or architecture is None:
         raise Refused("ENGINE_UNSUPPORTED", f"the Docker engine is {info.get('OSType')}/{info.get('Architecture')}; "
                                             "the images are built for linux/arm64 and linux/amd64")
-    return {"architecture": architecture, "memory_bytes": info.get("MemTotal"), "cpus": info.get("NCPU")}
+    return {"architecture": architecture, "memory_bytes": info.get("MemTotal"), "cpus": info.get("NCPU"),
+            "desktop": info.get("OperatingSystem") == "Docker Desktop"}
 
 
 def installed(data: Path) -> dict | None:
@@ -222,18 +228,22 @@ def idle(docker: Docker, running: dict[str, dict]) -> None:
         raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
 
 
-def first_env(env: Path, data: Path) -> None:
-    """The env file of a first install: the data directory, its owner as the services' user, the ledger kept here."""
+def first_env(env: Path, data: Path, desktop: bool) -> None:
+    """The env file of a first install: the data directory, its owner as the services' user, the ledger kept here,
+    and on a Mac its disks as the backup location's choices; a value already named is kept."""
     owner = data.stat()
     named = read_env(env) if env.exists() else {}
+    mac = desktop and data.is_relative_to("/Users")
     write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
-                    **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL})})
+                    **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL}),
+                    **({"TRADE_BACKUP_MEDIA": MAC_MEDIA} if mac and "TRADE_BACKUP_MEDIA" not in named else {})})
 
 
 def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
     """Install or update to `release`; what it did ("first", "update", "same"), or with `check` what it would do."""
     env = data / "deploy" / ".env"
-    progress.step("engine", **engine(docker))
+    machine = engine(docker)
+    progress.step("engine", **machine)
     usage = shutil.disk_usage(data)
     progress.step("disk", free_bytes=usage.free)
     running = manager(docker, env)
@@ -327,7 +337,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if check:
         return how
     if how == "first":
-        first_env(env, data)
+        first_env(env, data, machine["desktop"])
     for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
         (data / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     target.mkdir(parents=True, exist_ok=True)
