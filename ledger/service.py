@@ -22,7 +22,7 @@ profile directory without profiles (anything else is BOOTSTRAP_REFUSED and nothi
 
 With --research-origin=local (LOCAL) a writable service makes a new ledger with no remote and no DoltHub key: research
 stays on this computer, which the owner allows (docs/plans/product-distribution-20261208.zh.md §4.5, §12 row 12).
-Nothing is read or published, and every later round backs the ledger up locally instead (keep_backed_up).
+Nothing is read or published; every later round backs the ledger up locally, as for any ledger (keep_backed_up).
 A ledger with a DoltHub origin also fetches, at its rounds until done, the earlier lines' archive branches as read-only
 refs (publish.fetch_archives), which `ledger sql --line` reads.
 
@@ -53,9 +53,9 @@ While it serves, `run` publishes the ledger every PUBLISH_RETRY seconds when ori
 change the ledger only commit locally, so these rounds (and `ledger publish`) are what publishes, and the public copy
 lags the ledger by up to one round and a push. What is still behind shows on the IDE's page. In the same rounds it syncs
 the Paper database's backup when Paper's head moved (`ledger mirror` too): Paper's containers hold no administrator,
-and dolt_backup needs one. A ledger with no remote has no public copy, so the same rounds sync its own backup
-(`<backup-root>/research/backup`, the one `ledger export` writes) when its head moved, and the second location the
-user named on the IDE's page whenever it is reachable (ledger.second_backup).
+and dolt_backup needs one. The same rounds sync the research ledger's own backup (`<backup-root>/research/backup`,
+the one `ledger export` writes and `ledger review` reads) when its head moved, published or not; a ledger with no
+remote also syncs the second location the user named on the IDE's page whenever it is reachable (ledger.second_backup).
 """
 
 from __future__ import annotations
@@ -487,19 +487,14 @@ def _fetch_archives() -> bool:
 
 def _back_up(name: str, synced: dict, holds: str) -> None:
     """Sync the backup of the database `name` when its head moved since the last sync, so a stop or a seal has a copy
-    within PUBLISH_RETRY. `synced` keeps the head synced last. A research ledger is backed up only while it has no
-    remote: one with a remote has its public copy. It never raises, as _publish_if_behind."""
+    within PUBLISH_RETRY. `synced` keeps the head synced last. A research ledger is backed up whether or not it has a
+    remote: its public copy does not replace the local backup `ledger review` reads. It never raises, as
+    _publish_if_behind."""
     try:
         profile = db.profiles().get(name)
         target = None if profile is None or profile.holds != holds else admin.backup_path(profile)
-        if profile is None or target is None:
+        if profile is None or target is None or (holds == "research" and profile.kind is None):
             return
-        if holds == "research":
-            if profile.kind is None:
-                return
-            with db.connect(profile, "reader") as branch:  # a commit's database lists no remotes (publish.state)
-                if publish.state(branch)["remote"] is not None:
-                    return
         with db.read_as_of(profile) as conn:
             head = db.head_commit(conn)
         if synced.get(name) == head:
@@ -535,8 +530,8 @@ def _back_up_second() -> None:
 
 
 def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
-    """Every PUBLISH_RETRY seconds until `stop`: publish the ledger when origin is behind (`publishing`), or back it up
-    when it has no remote, to its second location too, then the Paper backup."""
+    """Every PUBLISH_RETRY seconds until `stop` (`publishing`): publish the ledger when origin is behind it, back it up,
+    and back it up to its second location too when it has no remote; then, always, the Paper backup."""
     synced: dict = {}
     archived = False
     while not stop.wait(PUBLISH_RETRY):

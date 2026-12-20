@@ -29,6 +29,7 @@ from unittest.mock import patch
 import pymysql
 
 from ledger import admin, db, publish, server, service, strategies
+from report import review
 from shared import profiles
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
@@ -657,16 +658,20 @@ class RunTests(unittest.TestCase):
         service._back_up(service.LEDGER, synced, "research")
         self.assertEqual(admin.backup_head(target), head(), "the moved head is copied")
 
-    def test_a_ledger_with_a_remote_is_not_backed_up_in_the_rounds(self):
+    def test_a_published_ledger_is_backed_up_in_the_rounds_so_its_review_reads_the_backup_current(self):
         self.start()
         profile = db.load_profile("research")
-        with patch.object(admin, "sync_backup") as syncing, patch.object(service.first_run, "log") as logged:
-            service._back_up(service.LEDGER, {}, "research")
-        syncing.assert_not_called()
-        self.assertEqual(logged.call_args_list, [], "it returned before syncing, not on a failure")
+        self.assertIsNotNone(publish.where(profile)["remote"])
         target = admin.backup_path(profile)
         assert target is not None
-        self.assertFalse(target.exists(), "its public copy is its backup")
+        with db.read_as_of(profile) as conn:
+            admin.sync_backup(profile, target, db.head_commit(conn))  # as a line close or `ledger export` does
+        strategies.publish_candidate(profile, source("published"), "published", "Fixture", "a commit after the sync")
+        service._back_up(service.LEDGER, {}, "research")
+        with db.connect(profile, "reader") as conn:
+            reviewed = review.review_all(conn)
+        self.assertEqual(reviewed["history"]["status"], "current", "#5805: a published ledger's backup follows its head")
+        self.assertNotIn("BACKUP_BEHIND", [finding["code"] for finding in reviewed["findings"]])
 
     def test_a_mirror_cannot_start_local(self):
         caught = refused(service.start, self.service_root, self.data, self.backups, None, service.LOCAL, self.port,
