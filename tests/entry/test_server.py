@@ -4,10 +4,12 @@ before registration, replay and the history test, and joins the services' networ
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
 import socket
+import tarfile
 import tempfile
 import threading
 import time
@@ -28,12 +30,28 @@ TOOLS = [{"name": "research_status", "description": "Research status.", "writes"
           "input_schema": {"type": "object", "properties": {}}}]
 
 
-def services(version: str, calls: list, delay: float = 0, tools: list | None = None) -> Server:
-    """Stand-in services: answer every tool with its name and arguments, after `delay` seconds."""
+def R(version: str, withdrawn: bool = False) -> entry.Release:  # noqa: N802 - reads as the entry it stands for
+    """A release list entry of `version`."""
+    return entry.Release(entry.parse(version), {**ENTRY, "version": version,
+                                                "line": entry.line_name(entry.parse(version))}, withdrawn)
+
+
+ENTRY = {"version": "0.9.0", "revision": "a" * 40, "line": "v0.9",
+         "TRADE_IDE_IMAGE": "ghcr.io/qoeop/trade-ide@sha256:" + "1" * 64,
+         "TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "2" * 64,
+         "TRADE_RUNTIME_IMAGE": "ghcr.io/qoeop/trade-runtime@sha256:" + "3" * 64}
+
+
+def services(version: str, calls: list, delay: float = 0, tools: list | None = None,
+             tasks: list | None = None) -> Server:
+    """Stand-in services: answer every tool with its name and arguments, after `delay` seconds; task_status with
+    `tasks`."""
     async def call_tool(context, params):
         calls.append((params.name, dict(params.arguments or {})))
         await anyio.sleep(delay)
         value = {"tool": params.name, "arguments": dict(params.arguments or {})}
+        if params.name == "task_status":
+            value = {"tasks": tasks or []}
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(value))],
                                     structured_content=value)
 
@@ -50,7 +68,7 @@ def down():
 
 
 class EntryTests(unittest.TestCase):
-    def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [(0, 9, 0)], join=lambda: None,
+    def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [R("0.9.0")], join=lambda: None,
               setup=lambda: False):
         self.calls: list = []
         target = services(services_version, self.calls)
@@ -94,7 +112,7 @@ class EntryTests(unittest.TestCase):
         """Both ways: on the connection (handshake era) and on a subscriptions/listen stream (2026-07-28)."""
         current = {"server": None}
         calls: list = []
-        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [(0, 9, 0)],
+        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [R("0.9.0")],
                             join=lambda: None if current["server"] else down(), setup=lambda: False)
         heard: list = []
 
@@ -151,18 +169,20 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(self.calls, [])
 
     def test_registration_runs_on_the_newest_release_of_the_services_line_only(self):
-        cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_NOT_LISTED"),
-                 "a newer patch": ([(0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED"),
+        cases = {"the newest": ([R("0.9.0"), R("0.8.5")], None), "nothing of its line": ([R("0.8.9")], "RELEASE_NOT_LISTED"),
+                 "a newer patch": ([R("0.9.1"), R("0.9.0")], "UPGRADE_REQUIRED"),
                  # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
-                 "a newer line only": ([(0, 10, 0), (0, 9, 0)], None),
-                 "a newer line and patch": ([(0, 10, 0), (0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED")}
+                 "a newer line only": ([R("0.10.0"), R("0.9.0")], None),
+                 "a newer line and patch": ([R("0.10.0"), R("0.9.1"), R("0.9.0")], "UPGRADE_REQUIRED"),
+                 # Withdrawn with nothing newer in its line: research still stops on it (§15.3).
+                 "withdrawn itself": ([R("0.8.5"), R("0.9.0", withdrawn=True)], "RELEASE_WITHDRAWN")}
         for case, (found, code) in cases.items():
             with self.subTest(case):
                 error, answer = self.call(self.entry(released=lambda found=found: found), "registration_add")
                 self.assertEqual(answer.get("code"), code)
                 self.assertEqual(error, code is not None)
         # The services' version decides, not this entry's.
-        self.assertFalse(self.call(self.entry("0.9.1", own="0.9.0", released=lambda: [(0, 9, 1)]),
+        self.assertFalse(self.call(self.entry("0.9.1", own="0.9.0", released=lambda: [R("0.9.1")]),
                                    "registration_add")[0])
 
         def offline():
@@ -174,14 +194,14 @@ class EntryTests(unittest.TestCase):
         self.assertFalse(self.call(self.entry(released=offline), "research_status")[0])
 
     def test_a_version_ahead_of_the_listed_patches_of_its_line_passes(self):
-        error, answer = self.call(self.entry("0.9.2", own="0.9.2", released=lambda: [(0, 9, 1), (0, 10, 0)]),
+        error, answer = self.call(self.entry("0.9.2", own="0.9.2", released=lambda: [R("0.9.1"), R("0.10.0")]),
                                   "registration_add")
         self.assertFalse(error, answer)
 
     def test_a_call_the_services_do_not_answer_in_time_is_refused(self):
         self.calls = []
         slow = services("0.9.0", self.calls, delay=5)
-        built = entry.Entry("0.9.0", service=lambda: slow, join=lambda: None, listed=lambda: [(0, 9, 0)],
+        built = entry.Entry("0.9.0", service=lambda: slow, join=lambda: None, listed=lambda: [R("0.9.0")],
                             setup=lambda: False)
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             error, answer = self.call(built, "research_status")
@@ -200,7 +220,7 @@ class EntryTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.5)
 
     def test_a_hung_release_read_hides_neither_the_services_version_nor_blames_them(self):
-        built = self.entry(released=lambda: time.sleep(3) or [(0, 9, 0)])
+        built = self.entry(released=lambda: time.sleep(3) or [R("0.9.0")])
         started = time.monotonic()
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             error, status = self.call(built, "status")
@@ -211,12 +231,12 @@ class EntryTests(unittest.TestCase):
         self.assertNotIn("services_refusal", status)
 
     def test_status_says_when_the_list_names_nothing_of_this_line(self):
-        status = self.call(self.entry(released=lambda: [(0, 8, 9)]), "status")[1]
+        status = self.call(self.entry(released=lambda: [R("0.8.9")]), "status")[1]
         self.assertEqual(status["release_refusal"]["code"], "RELEASE_NOT_LISTED")
 
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
-        built = self.entry(released=lambda: reads.append(1) or [(0, 9, 0)])
+        built = self.entry(released=lambda: reads.append(1) or [R("0.9.0")])
         built.clock = lambda: now[0]
         for at in (0, 300, 600, 601):
             now[0] = at
@@ -224,18 +244,52 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(len(reads), 2)
 
     def test_status_reports_the_three_versions_and_the_services_line(self):
-        self.assertEqual(self.call(self.entry(released=lambda: [(0, 10, 0), (0, 9, 0)]), "status")[1],
+        self.assertEqual(self.call(self.entry(released=lambda: [R("0.10.0"), R("0.9.0")]), "status")[1],
                          {"version": "0.9.0", "services": "0.9.0", "newest_in_line": "0.9.0",
-                          "newest_release": "0.10.0", "research": "ready"})
-        built = self.entry("0.10.1", released=lambda: [(0, 10, 2), (0, 9, 0)])
+                          "newest_release": "0.10.0", "research": "ready", "upgrade_refusal": mock.ANY})
+        built = self.entry("0.10.1", released=lambda: [R("0.10.2"), R("0.9.0")])
         self.call(built, "status")  # the first reads the services' version
         newer = self.call(built, "status")[1]
         self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "ready"))
 
+    def test_the_services_move_to_their_lines_newest_release_once_no_task_runs(self):
+        tasks: list = [{"task_id": "t-1", "state": "running"}]
+        started: list = []
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", [], tasks=tasks), join=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.2", withdrawn=True), R("0.9.1"), R("0.10.0")],
+                            setup=lambda: False, start=lambda release, task: started.append((release, task)))
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, [], "nothing read the release list yet: the watch reads none itself")
+        status = self.call(built, "status")[1]
+        self.assertEqual((status["newest_in_line"], status["upgrade_refusal"]["code"]), ("0.9.1", "CONFIRM_IN_IDE"))
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, [], "a running task is waited for")
+        tasks[0]["state"] = "finished"
+        anyio.run(entry.watch_once, built)
+        anyio.run(entry.watch_once, built)
+        (release, task), = started  # once per read of the list: a refused start is tried on the next read
+        self.assertEqual((release.text, release.release["version"]), ("0.9.1", "0.9.1"))
+        self.assertNotIn("withdrawn", release.release)
+        self.assertRegex(task, r"^upgrade-0\.9\.1-\d+$")
+        built.clock = lambda: time.monotonic() + entry.RELEASE_SECONDS + 1
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(len(started), 1, "a list older than ten minutes moves nothing until a call reads it again")
+
+    def test_nothing_moves_while_setup_runs_on_the_newest_or_an_unreadable_list(self):
+        for name, listed, setup in (("setup runs", lambda: [R("0.9.1")], True), ("newest", lambda: [R("0.9.0")], False),
+                                    ("unreadable", lambda: (_ for _ in ()).throw(OSError("offline")), False)):
+            with self.subTest(name):
+                started: list = []
+                built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, listed=listed,
+                                    setup=lambda setup=setup: setup, start=lambda *args: started.append(args))
+                self.call(built, "status")
+                anyio.run(entry.watch_once, built)
+                self.assertEqual(started, [])
+
     def test_a_tool_the_services_no_longer_have_is_refused_as_gone_and_one_never_listed_as_unknown(self):
         calls: list = []
         current = {"server": services("0.9.0", calls)}
-        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [(0, 9, 0)],
+        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [R("0.9.0")],
                             join=lambda: None, setup=lambda: False)
         self.run_client(built, lambda client: client.list_tools())
         current["server"] = services("0.9.1", calls, tools=TOOLS[:1])
@@ -307,20 +361,94 @@ class JoinTests(unittest.TestCase):
         self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
 
 
+class SetupStartTests(unittest.TestCase):
+    def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
+              held="running", archived=(200, "")):
+        """start_setup against a stand-in Docker API: the requests it made, in order."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        sock = os.path.join(directory.name, "docker.sock")
+        Path(sock).write_text("")
+        services = {"Config": {"User": "501:20", "Labels": {
+            "com.docker.compose.project.environment_file": env or "/Users/u/trade/deploy/.env"}}}
+        own = {"Mounts": [{"Source": "/var/run/docker.sock.raw", "Destination": sock}]}
+        seen: list = []
+        self.seen = seen
+        creates = [created, (201, '{"Id": "c1"}')]  # a name freed by a removal is created again
+        def docker(path, method, url, body=None, seconds=entry.JOIN_SECONDS):
+            seen.append((method, url, body))
+            route = url.split("?")[0]
+            if method == "DELETE":
+                return 204, ""
+            if route == "/containers/create":
+                return creates.pop(0)
+            return {f"/containers/{entry.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
+                    "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
+                    f"/containers/{entry.SETUP}/json": (200, json.dumps({"Id": "old", "State": {"Status": held}})),
+                    "/containers/c1/archive": archived, "/containers/c1/start": (204, "")}[route]
+        with mock.patch.object(entry, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
+            entry.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1")
+        return seen, os.stat(sock).st_gid
+
+    def test_it_starts_the_releases_service_image_as_setup_as_the_data_owner(self):
+        seen, gid = self.start()
+        self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][2:],
+                         [("POST", "/images/create"), ("POST", "/containers/create"),
+                          ("PUT", "/containers/c1/archive"), ("POST", "/containers/c1/start")])
+        self.assertIn("fromImage=ghcr.io%2Fqoeop%2Ftrade-service&tag=sha256%3A" + "2" * 64, seen[2][1])
+        self.assertTrue(seen[3][1].endswith("?name=trade-setup"))
+        body = seen[3][2]
+        self.assertEqual((body["Image"], body["User"], body["Entrypoint"]), (ENTRY["TRADE_SERVICE_IMAGE"], "501:20",
+                                                                            ["python"]))
+        self.assertEqual(body["Cmd"], ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade", "--task",
+                                       "upgrade-0.9.1-1", "--release", "/tmp/release.json"])
+        self.assertEqual(body["HostConfig"], {"AutoRemove": True, "GroupAdd": [str(gid)], "Binds": [
+            "/var/run/docker.sock.raw:/var/run/docker.sock", "/Users/u/trade:/Users/u/trade"]})
+        with tarfile.open(fileobj=io.BytesIO(seen[4][2])) as tar:
+            self.assertEqual(json.load(tar.extractfile("release.json")), {**ENTRY, "version": "0.9.1"})
+
+    def test_a_taken_name_is_another_sessions_upgrade_and_a_refused_step_is_an_error(self):
+        taken = (409, '{"message": "Conflict. The container name is already in use"}')
+        seen, _ = self.start(created=taken)
+        self.assertEqual(seen[-1][:2], ("GET", f"/containers/{entry.SETUP}/json"), "its upgrade runs or ran: left")
+        # One that never started (a session that ended between create and start) would hold the name for good.
+        seen, _ = self.start(created=taken, held="created")
+        self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-5:],
+                         [("GET", f"/containers/{entry.SETUP}/json"), ("DELETE", "/containers/old"),
+                          ("POST", "/containers/create"), ("PUT", "/containers/c1/archive"),
+                          ("POST", "/containers/c1/start")])
+        with self.assertRaises(RuntimeError):
+            self.start(archived=(500, "{}"))
+        self.assertEqual(self.seen[-1][:2], ("DELETE", "/containers/c1?force=1"), "nothing left holding the name")
+        for name, change in (("pull", {"pulled": '{"error": "manifest unknown"}'}),
+                             ("create", {"created": (500, "{}")}),
+                             ("not the setup's services", {"env": "/Users/u/checkout/deploy/.env.local"})):
+            with self.subTest(name), self.assertRaises(RuntimeError):
+                self.start(**change)
+
+
 class ReleaseTests(unittest.TestCase):
-    def test_the_release_list_is_its_published_version_tags(self):
+    def test_the_release_list_is_read_whole_in_its_format(self):
         response = mock.MagicMock()
         response.__enter__.return_value = response
-        response.read.return_value = json.dumps([
-            {"tag_name": "v0.9.1", "draft": True}, {"tag_name": "v0.9.0", "prerelease": False},
-            {"tag_name": "v0.10.0-rc1", "prerelease": True}, {"tag_name": "archive/metrics"},
-            {"tag_name": "v0.8.5"}]).encode()
+        listed = [{**ENTRY, "withdrawn": False}, {**ENTRY, "version": "0.9.1", "withdrawn": True}]
+        response.read.return_value = json.dumps({"releases": listed}).encode()
         with mock.patch("urllib.request.urlopen", return_value=response) as opened:
-            self.assertEqual(entry.releases(), [(0, 9, 0), (0, 8, 5)])
+            self.assertEqual(entry.releases(), [R("0.9.0"), R("0.9.1", withdrawn=True)])
         self.assertEqual(opened.call_args.args[0].full_url, entry.RELEASES)
-        response.read.return_value = b'[{"tag_name": "archive/metrics"}]'
-        with mock.patch("urllib.request.urlopen", return_value=response), self.assertRaises(ValueError):
-            entry.releases()
+        for case in ({"releases": []}, {"releases": listed, "schema": 1}, [listed],
+                     {"releases": [{**ENTRY, "withdrawn": "no"}]}, {"releases": [ENTRY]},
+                     {"releases": [{**ENTRY, "line": "v0.8", "withdrawn": False}]}):
+            with self.subTest(case=case):
+                response.read.return_value = json.dumps(case).encode()
+                with mock.patch("urllib.request.urlopen", return_value=response), self.assertRaises(ValueError):
+                    entry.releases()
+
+    def test_a_withdrawn_release_is_never_the_newest(self):
+        found = [R("0.9.0"), R("0.9.1"), R("0.9.2", withdrawn=True), R("0.10.0", withdrawn=True)]
+        self.assertEqual([release.text for release in entry.newest(found, "0.9.0")], ["0.9.1", "0.9.1"])
+        with self.assertRaises(entry.Unlisted):
+            entry.newest([R("0.9.0", withdrawn=True)], "0.9.0")
 
     def test_a_line_is_the_minor_version_before_1_0(self):
         self.assertEqual(entry.line((0, 9, 3)), (0, 9))

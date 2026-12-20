@@ -2,9 +2,10 @@
 (docs/plans/product-distribution-20261208.zh.md §4.2, §4.3, §4.7, §4.8).
 
 The entry container starts it in the background (`docker run -d --name trade-setup`, the fixed name being the lock
-between Agent sessions) on its own image, which carries this version's release (RELEASE: the images by digest, the
-revision, the version and its line) and its compose.yaml. So an update reads nothing from GitHub: the release and
-the definition are the ones the image was built with, and `deploy.update`'s rules do the rest, imported unchanged:
+between Agent sessions) on the service image of the release it installs (§15.2, entry/server.py start_setup), with
+that release's entry of the release list as a file (RELEASE: the images by digest, the revision, the version and its
+line). So this code and its compose.yaml are the release's own and an update reads nothing from GitHub, and
+`deploy.update`'s rules do the rest, imported unchanged:
 
 - One definition owns the deployment, as `deploy.update` keeps it: `$TRADE_DATA/deploy/<revision>/compose.yaml` with
   `images.env` and RELEASE beside it, and `current` naming the last one; every compose call names it, the env file
@@ -42,7 +43,7 @@ from . import generation
 from .images import ARCHITECTURES, write_env, write_file
 from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
 
-RELEASE = "release.json"  # beside the definition, in the image and in each `$TRADE_DATA/deploy/<revision>/`
+RELEASE = "release.json"  # passed to the container (--release), and kept in each `$TRADE_DATA/deploy/<revision>/`
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -50,7 +51,6 @@ TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
 FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # waited on; market-import starts with them, unwaited
 MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
-PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
 # README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
 # dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
@@ -67,7 +67,7 @@ class Refused(RuntimeError):
 
 
 def release_of(path: Path) -> dict:
-    """The release the image carries, checked: anything else would name what this code cannot vouch for."""
+    """The release passed in, checked: anything else would name what this code cannot vouch for."""
     try:
         value = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
@@ -257,7 +257,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         # env file before it moves anything): moving them back here would be the backward move refused above.
         named = read_env(env) if env.exists() else {}
         images = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
-        current = hashes(docker, [*compose(env, data / "deploy" / before["revision"] / "compose.yaml"), *PROFILE])
+        current = hashes(docker, compose(env, data / "deploy" / before["revision"] / "compose.yaml", mcp=True))
         moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
         if images or moved:
             found = [*([f"the env file names other {', '.join(images)} than version {release['version']}"]
@@ -296,7 +296,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             unread = resumed_update and not ready(docker, running)
         elif not check and not ready(docker, running):
             progress.step("start", services=[LEDGER_SERVICE], definition=named["version"])
-            docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml"), *PROFILE,
+            docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml", mcp=True),
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
             if not ready(docker, running):
@@ -335,7 +335,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, values)
-    base = [*compose(env, target / "compose.yaml"), *PROFILE]
+    base = compose(env, target / "compose.yaml", mcp=True)  # mcp serves the entry container's research tools
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
     later = [MARKET_IMPORT]
@@ -367,7 +367,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
     parser.add_argument("--task", required=True, type=task_id, help="the task id its progress file is named by")
     here = Path(__file__).resolve().parent
-    parser.add_argument("--release", type=Path, default=here / RELEASE, help="the release this image carries")
+    parser.add_argument("--release", type=Path, required=True, help="the release to install: a release list entry "
+                        "without `withdrawn` (deploy/release-list.md)")
     parser.add_argument("--definition", type=Path, default=here / "compose.yaml", help="its compose.yaml")
     args = parser.parse_args(argv)
     data = args.data.resolve()

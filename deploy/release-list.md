@@ -2,10 +2,11 @@
 
 The trust root of the distributed product
 ([distribution plan](../docs/plans/product-distribution-20261208.zh.md) §7, §15.2, §15.3): which versions were
-released, and the images each one runs. Its reader is to be the entry container (the services reach no network): it
-will upgrade the services by it and check by it that they run the newest release of their line before research
-writes, and the IDE will show a newer version by it. Until the entry reads it, the entry reads `qOeOp/trade`'s GitHub
-releases (`entry/server.py`), and a withdrawn flag here changes nothing yet.
+released, and the images each one runs. The entry container reads it (`entry/server.py`; the services reach no
+network): it checks by it that the services run the newest release of their line before research writes, and
+upgrades them to that release by starting its `TRADE_SERVICE_IMAGE` as the setup container with the entry, without
+`withdrawn`, as the release to install. It reads the list whole and refuses one not of this format. The IDE is to
+show a newer version by it.
 
 ## Where
 

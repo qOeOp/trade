@@ -510,7 +510,6 @@ jobs:
               | jq -er '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
           fi
           {
-            echo "entry=$registry/trade-entry@$(digest "$registry/trade-entry:sha-$revision-amd64")"
             echo "ide=$registry/trade-ide@$(digest "$registry/trade-ide:sha-$revision-amd64")"
             echo "service=$registry/trade-service@$(digest "$registry/trade-service:sha-$revision-amd64")"
             echo "runtime=$runtime"
@@ -526,15 +525,14 @@ jobs:
           SERVICE: ${{ steps.images.outputs.service }}
           RUNTIME: ${{ steps.images.outputs.runtime }}
         run: bash .github/scripts/fresh-install.sh "$IDE" "$SERVICE" "$RUNTIME"
-      # The same images installed the distribution's way: the entry image as the setup container (deploy/setup.py).
+      # The same images installed the distribution's way: the service image as the setup container (deploy/setup.py).
       - name: From an empty data directory to healthy services through the setup container
         if: steps.images.outcome == 'success'
         env:
-          ENTRY: ${{ steps.images.outputs.entry }}
           IDE: ${{ steps.images.outputs.ide }}
           SERVICE: ${{ steps.images.outputs.service }}
           RUNTIME: ${{ steps.images.outputs.runtime }}
-        run: bash .github/scripts/fresh-setup.sh "$ENTRY" "$IDE" "$SERVICE" "$RUNTIME"
+        run: bash .github/scripts/fresh-setup.sh "$IDE" "$SERVICE" "$RUNTIME"
 
   gate:
     name: ide-image-gate

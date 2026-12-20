@@ -1,1 +1,0 @@
-- The entry image carries the setup engine (`deploy/*.py`, `compose.yaml`), the Docker CLI and its compose plugin, so it can run as the setup container; CI installs each build from an empty data directory that way (`.github/scripts/fresh-setup.sh`) and checks that a second run changes nothing.
