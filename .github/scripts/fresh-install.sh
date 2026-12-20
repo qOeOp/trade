@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A fresh install, from an empty host state to one replay, the way deploy/README.md installs the deployment:
-# .env, the host directories, deploy/images.py, `docker compose up`, then the host's command line. Run by the
-# fresh-install job of .github/workflows/ide-image.yml with this build's images.
+# .env, the host directories, deploy/images.py, `docker compose up` with mcp's profile, then the command line in
+# mcp's container, the service image: the active ledger takes research writes from no checkout
+# (LEDGER_WRITE_OUTSIDE_IMAGE). Run by the fresh-install job of .github/workflows/ide-image.yml with this build's images.
 #
 #   fresh-install.sh IDE_IMAGE SERVICE_IMAGE RUNTIME_IMAGE   (each name@sha256:digest)
 #
@@ -22,7 +23,7 @@ set -euo pipefail
 ide="$1" service="$2" runtime="$3"
 env_file="${FRESH_ENV:-deploy/.env}"
 D="${TRADE_DATA:-$HOME/.local/share/trade}"
-compose=(docker compose -f deploy/compose.yaml --env-file "$env_file")
+compose=(docker compose -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
 project="${COMPOSE_PROJECT_NAME:-trade-ide}"
 if [ -e "$env_file" ] || [ -e "$D" ] \
     || [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ] \
@@ -53,7 +54,8 @@ printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(
 for name in TRADE_IDE_PORT TRADE_LEDGER_PORT; do
   if [ -n "${!name:-}" ]; then echo "$name=${!name}" >> "$env_file"; fi
 done
-mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp"
+mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp" \
+  "$D/workspace" "$D/mcp-tmp" "$D/market-scope" "$D/notice-requests" "$D/notices"
 uv run --frozen python -m deploy.images --env "$env_file"
 # This build in place of the last admitted one, which deploy/images.py named.
 sed -i.bak -e "s#^TRADE_IDE_IMAGE=.*#TRADE_IDE_IMAGE=$ide#" -e "s#^TRADE_SERVICE_IMAGE=.*#TRADE_SERVICE_IMAGE=$service#" \
@@ -69,14 +71,17 @@ done_
 
 step "docker compose up (every service but market-import)"
 "${compose[@]}" config --quiet
-"${compose[@]}" pull --quiet ide ledger paper docker-api
-"${compose[@]}" up -d --wait --wait-timeout 900 ide ledger paper docker-api
+"${compose[@]}" pull --quiet ide ledger paper docker-api mcp docker-api-mcp
+"${compose[@]}" up -d --wait --wait-timeout 900 ide ledger paper docker-api mcp docker-api-mcp
 "${compose[@]}" logs --no-color ledger
 done_
 
 export TRADE_LEDGER_HOME="$D/ledgers"
-cli() { uv run --frozen python -m cli.main "$@"; }
-work="$(mktemp -d)"
+# The command line in mcp's container, on its research and market profiles; paths in mcp's workspace, mounted at its
+# own path.
+cli() { "${compose[@]}" exec -T mcp python -m cli.main "$@"; }
+work="$D/workspace/fresh-install"
+mkdir -p "$work"
 
 step "The market profile (after ledger is healthy) and the fixture market"
 printf '{"name": "market", "holds": "market", "kind": "active", "root": "%s/market"}\n' "$D" > "$D/ledgers/market.json"
