@@ -1,9 +1,8 @@
-"""Command line: check and serve research graphs (the check uses jsonschema)."""
+"""Command line: serve research graphs."""
 from __future__ import annotations
 
 import argparse
 import ipaddress
-import json
 import subprocess
 import sys
 import tomllib
@@ -24,8 +23,6 @@ def loopback(host: str | None) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ide.py", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    command = sub.add_parser("check", help="check a graph against research-graph@4")
-    command.add_argument("graph")
     command = sub.add_parser("serve", help="serve a ledger's research graph as a page that follows the ledger")
     command.add_argument("--ledger", required=True, help="ledger profile the product reads (a reader-only profile)")
     command.add_argument("--market", help="market profile the IDE reads: the Runs page's daily bars, the Market page's held contracts and "
@@ -58,11 +55,6 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--dev-assets", help="URL of a Vite dev server of ide/web on loopback (npm run dev): the page and "
                                              "its modules come from it, with hot updates; serve must be on loopback too")
     args = parser.parse_args(argv)
-    if args.command == "check":
-        from . import contract
-        found = contract.check_graph(json.loads(Path(args.graph).read_text()))
-        print("\n".join(found) if found else f"{args.graph}: {contract.GRAPH_FORMAT} ok")
-        return 1 if found else 0
     from . import serve
     if args.dev_assets and not (loopback(args.host) and urlsplit(args.dev_assets).scheme == "http"
                                 and loopback(urlsplit(args.dev_assets).hostname)):

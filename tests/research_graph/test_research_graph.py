@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from research_graph import contract, layout
+from research_graph import layout
+from tests.research_graph import graph_contract as contract
 from research_graph import render as render_web
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -240,6 +241,11 @@ class WebRenderTests(unittest.TestCase):
         self.web = web
 
     def test_a_page_built_from_its_current_sources_is_served(self):
+        self.assertEqual(render_web.built_page(), "<html></html>")
+
+    def test_a_changed_web_test_leaves_the_page_as_built(self):
+        (self.web / "scripts").mkdir()
+        (self.web / "scripts/model.test.mjs").write_text("// changed")
         self.assertEqual(render_web.built_page(), "<html></html>")
 
     def test_a_page_older_than_its_sources_is_never_served(self):

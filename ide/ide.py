@@ -1,5 +1,5 @@
-"""Entry point: python3 ide/ide.py {check,serve} ... (serve uses the standard library and the product's standard-library
-`shared.http` module only; check needs jsonschema)."""
+"""Entry point: python3 ide/ide.py serve ... (the standard library and the product's standard-library `shared.http`
+module only)."""
 import sys
 from pathlib import Path
 
