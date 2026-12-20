@@ -32,7 +32,7 @@ export function AddBackup({ close }: { close: () => void }) {
           {media === null ? (
             <p className="text-fg-muted">This deployment shares no disk directory with the ledger service. Name the directory disks are mounted under (/Volumes on macOS) as TRADE_BACKUP_MEDIA in the deployment's .env, restart it, then come back here.</p>
           ) : (
-            <form className="contents" onSubmit={(e) => { e.preventDefault(); if (path.trim()) void add(); }}>
+            <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (path.trim()) void add(); }}>
               <TextField label="Directory" hint={`An existing directory on a disk under ${media}.`} value={path} onValue={setPath}
                 placeholder={`${media}/Disk/trade-backup`} spellCheck={false} autoFocus />
               {refusal && <Failure refusal={refusal} />}
