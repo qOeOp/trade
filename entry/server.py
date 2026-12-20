@@ -531,14 +531,19 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
 
     def busy(other: str) -> tuple[dict, bool]:
         tool = TOOL[other]
+        step = (f"Call `{tool}` until it gives its outcome, then call `{TOOL[action]}` again." if other == "check" else
+                f"Call `{TOOL[action]}` again later. If `{tool}`'s outcome stays unread, only `{tool}` reads it: ask "
+                f"the owner before calling it, since an outcome already read lets it start again.")
         return refusal("SETUP_BUSY", f"the setup container runs `{tool}`'s {other}, or holds its unread outcome",
-                       f"Call `{tool}` until it gives its outcome, then call `{TOOL[action]}` again."), True
+                       step), True
 
     if entry._starting is not None:
         if entry._starting[0].is_alive():
             return ({"state": "starting", "action": action}, False) if entry._starting[1] == action else \
                 busy(entry._starting[1])
-        failed, entry._starting, entry._start_error = entry._start_error, None, None
+        failed = None
+        if entry._starting[1] == action:  # another tool's failed start is that tool's to say
+            failed, entry._starting, entry._start_error = entry._start_error, None, None
         if failed:
             return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
                            "Call it again; if it persists, check Docker and the network."), True
@@ -581,7 +586,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         except Exception as error:  # noqa: BLE001 - said at the next call
             entry._start_error = str(error)[:500]
 
-    entry._starting = (threading.Thread(target=start, daemon=True), action)
+    entry._starting, entry._start_error = (threading.Thread(target=start, daemon=True), action), None
     entry._starting[0].start()
     return {"state": "starting", "action": action, "version": release.text, "task": task}, False
 

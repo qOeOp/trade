@@ -374,6 +374,28 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(self.call(built, "prepare", home)[1]["code"], "SETUP_BUSY")
         go.set()
         built._starting[0].join(5)
+        # The other way round, `prepare` is the owner's: check's caller is never sent to it unasked.
+        go.clear()
+        built._starting = None
+        self.assertEqual(self.call(built, "prepare", home)[1]["state"], "starting")
+        refused = self.call(built, "check_environment", home)[1]
+        self.assertEqual(refused["code"], "SETUP_BUSY")
+        self.assertTrue(refused["next_actions"][0].startswith("Call `check_environment` again later"))
+        self.assertIn("ask the owner", refused["next_actions"][0])
+        go.set()
+        built._starting[0].join(5)
+
+    def test_a_failed_start_is_said_only_to_the_tool_that_made_it(self):
+        def start(*args):
+            raise RuntimeError("Docker answered POST /images/create with 500")
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
+                            listed=lambda: [R("0.9.1")], start=start, finished=lambda action: None)
+        home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
+        self.call(built, "check_environment", home)
+        built._starting[0].join(5)
+        self.assertEqual(self.call(built, "prepare", home)[1]["state"], "starting", "check's failure is not its own")
+        built._starting[0].join(5)
+        self.assertEqual(self.call(built, "prepare")[1]["code"], "SETUP_FAILED", "its own failure")
 
     def test_prepare_with_the_services_running_takes_their_line_and_home_and_says_a_failed_start(self):
         started: list = []
