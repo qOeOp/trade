@@ -25,6 +25,7 @@ from live import compare
 from crosscheck import comparison as shared, equity, rerun
 from replay import history
 from tests.helpers import refused
+from tests.live import durable
 
 
 MINUTE = shared.MINUTE_NS
@@ -325,6 +326,10 @@ class Compare(unittest.TestCase):
         self.assertEqual(result["equity"]["run"][0], [START, "57.5"])
         self.assertEqual(Decimal(summary["equity_max_difference"]), 0)
         self.assertEqual((result["environment"], result["note"]), ("live", None))
+
+    def test_a_comparison_puts_comparison_json_in_place_durably(self):
+        pack = Pack(self.root)
+        durable.assert_durable_replace(self, self.root / "out" / "comparison.json", lambda: self.compared(pack))
 
     def test_a_demo_runs_comparison_says_it_is_no_evidence_of_consistency(self):
         _, result = self.compared(Pack(self.root, environment="demo"))

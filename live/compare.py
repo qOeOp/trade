@@ -396,7 +396,7 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
               "measures": {"from": utc_text(since) if since is not None else None,
                            "to": utc_text(until) if until is not None else None,
                            **measures(compared, pack["events"], since, until)}}
-    (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    state.replace(output / "comparison.json", json.dumps(result, indent=2, sort_keys=True, default=str).encode())
     unexplained = [{"at": group.get("at"), "at_ns": group["at_ns"], "class": group["class"]}
                    for group in compared["groups"] or []
                    if group.get("cause") == "unexplained" and group.get("stage") == "decision"]
