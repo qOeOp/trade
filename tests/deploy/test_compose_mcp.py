@@ -33,11 +33,13 @@ class McpServiceTests(unittest.TestCase):
         config = self.config("mcp")
         members = {name: sorted(service.get("networks") or {"default": None})
                    for name, service in config["services"].items()}
-        self.assertEqual(members["mcp"], ["mcp", "research"])
+        self.assertEqual(members["mcp"], ["docker-api-mcp", "mcp", "research"])
         self.assertEqual(sorted(name for name, networks in members.items() if "mcp" in networks), ["mcp"])
         self.assertEqual(sorted(name for name, networks in members.items() if "research" in networks),
                          ["ledger", "mcp"])
-        for network in ("mcp", "research"):
+        self.assertEqual(sorted(name for name, networks in members.items() if "docker-api-mcp" in networks),
+                         ["docker-api-mcp", "mcp"])
+        for network in ("mcp", "research", "docker-api-mcp"):
             self.assertTrue(config["networks"][network].get("internal"), network)
         self.assertEqual(config["services"]["mcp"].get("ports", []), [])
 
@@ -74,6 +76,22 @@ class McpServiceTests(unittest.TestCase):
         self.assertIn("--scope-file /data/market-scope/scope.json", services["market-import"]["command"][-1])
         status = {volume["target"]: volume for volume in services["mcp"]["volumes"]}["/run/trade/market-import"]
         self.assertEqual((status["source"], status.get("read_only")), ("trade-market-import", True))
+
+    def test_its_replays_reach_docker_through_its_own_narrow_instance(self) -> None:
+        services = self.config("mcp")["services"]
+        mcp, own, paper = services["mcp"], services["docker-api-mcp"], services["docker-api"]
+        self.assertEqual(mcp["environment"]["DOCKER_HOST"], "tcp://docker-api-mcp:2375")
+        self.assertEqual(mcp["environment"]["TMPDIR"], "/data/mcp-tmp")
+        self.assertEqual(own["image"], paper["image"])  # one pin moves both
+        self.assertIn("--research", own["command"])
+        self.assertEqual([item for item in own["command"] if item.startswith("--mount-root")],
+                         ["--mount-root=/data/mcp-tmp"])
+        self.assertEqual(sorted(volume["target"] for volume in own["volumes"]), ["/data/mcp-tmp", "/var/run/docker.sock"])
+        self.assertTrue(all(volume.get("read_only") for volume in own["volumes"] if volume["target"] == "/data/mcp-tmp"))
+        for key in ("read_only", "cap_drop", "mem_limit", "pids_limit", "security_opt", "user"):
+            self.assertEqual(own.get(key), paper.get(key), key)
+        self.assertNotIn("--research", paper["command"])
+        self.assertNotIn("docker-api-mcp", self.config()["services"])  # off with mcp
 
     def test_ledger_can_fill_every_service_file_volume(self) -> None:
         """A named volume takes its first owner and mode from the image's directory: ledger runs as the host user,
