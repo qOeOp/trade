@@ -1,6 +1,6 @@
 ---
 name: research-sources
-description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
+description: Searches and reads sources outside the product - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
 ---
 
 # Research sources
@@ -12,15 +12,14 @@ for taking ideas from outside work (a repository, a post or a video).
 
 ## Keys
 
-AGENTS.md says who reads keys and how. This skill uses `OPENALEX_API_KEY`,
+Keys are the user's, set in the environment the Agent runs in: read one value by name inside the
+command that uses it, never print, store or copy it. This skill uses `OPENALEX_API_KEY`,
 `SEMANTIC_SCHOLAR_API_KEY`, `FRED_API_KEY`, `COINALYZE_API_KEY`, `CRYPTOHFTDATA_API_KEY` and the
-contact address `RESEARCH_CONTACT_EMAIL` (sent only to Crossref; it stays out of Git, as the
-repository is public) from the main checkout's `.env`. Send a key in a header wherever the API accepts one. Run from inside the repository
-checkout; a helper file may define `key`, never hold a value.
+contact address `RESEARCH_CONTACT_EMAIL` (sent only to Crossref). Send a key in a header wherever the API accepts one; a helper file may
+define `key`, never hold a value.
 
 ```bash
-ENV="$(git rev-parse --path-format=absolute --git-common-dir)/../.env"
-key() { for n; do sed -n "s/^${n}=//p" "$ENV" | tr -d '"'; done; }
+key() { for n; do printenv "$n" || true; done; }
 curl -sS -H "Authorization: Bearer $(key OPENALEX_API_KEY)" \
   "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year&per-page=20" \
   | jq -c '.meta.count, (.results[] | [.publication_year, .display_name, .doi])'

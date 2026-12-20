@@ -12,22 +12,23 @@ forum).
    already tried does not shape the list.
 2. Check each idea against what was already tried: the ledger's closed lines, read only as
    research-start's [earlier-generations.md](../../research-start/references/earlier-generations.md)
-   bounds them (No look-ahead, No repeat), the open `agent-finding` issue that collects research
+   bounds them (No look-ahead, No repeat), the open `qOeOp/trade` issue that collects research
    directions from outside projects, and the open issue tracking inconclusive research-process
    experiments. For an idea one of them already holds, say so and where, instead of proposing it again.
    A record you could not open (a refused command, a missing login) is a search limitation (SKILL.md
    step 2): name it in the report and mark the ideas it left unchecked, never "not tried".
 3. Put each idea in one bin, with a one-line reason:
-   - **A, product or infrastructure.** Judge it by AGENTS.md "Code or Agent" (Nautilus owns orders,
-     fills, risk and account state). Most do not fit and are not done; a real defect it exposes in
-     this product becomes its own `agent-finding` issue.
-   - **B, research process** (how research selects, accepts, climbs or stops). AGENTS.md "Changing
-     the research process" decides it. Each entry gives the source and its location, the source's
+   - **A, product or infrastructure.** Judge it by the product's "Code or Agent" rule (`AGENTS.md`,
+     read with `source_read`; Nautilus owns orders, fills, risk and account state). Most do not fit
+     and are not done; a real defect it exposes in this product becomes a defect report for the
+     user (research-round).
+   - **B, research process** (how research selects, accepts, climbs or stops). `AGENTS.md`
+     "Changing the research process" decides it. Each entry gives the source and its location, the source's
      own evidence that the change helped, the result and sample of any earlier try here (step 2's
      issue, `docs/plans/`, closed issues) instead of proposing it afresh, the experiment that
      section requires, drafted in full, and what it runs on: cases (the runs, rounds or
      recommendations it compares) that exist now (count them), the ledger's history (run
-     `research runs`; an empty list or a schema-version refusal means not yet), or cases still to
+     `research_runs`; an empty list or a schema-version refusal means not yet), or cases still to
      accumulate (how many exist and how many it needs).
    - **C, trading method** (a signal, feature, model, sizing or risk rule). Add it to the open
      research-direction issue, merged with what is there; never open one issue per project. Each
@@ -42,7 +43,7 @@ forum).
      - the effect it must detect on that line (from the source or research-round's gap) and a
        variant budget the line's sample can resolve at that effect, never a default count; an
        underpowered family is inconclusive;
-     - the data, from the `market coverage` output for the line's contracts and window (run it;
+     - the data, from the `market_coverage` output for the line's contracts and window (run it;
        never cite another issue's reading), naming the contracts a kind covers when it is not all of
        them, or outside data (data.md).
 4. Rank the C entries to try first, by evidence, then a gate shown to bind, then data held, and

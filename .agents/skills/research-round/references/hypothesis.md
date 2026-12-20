@@ -5,7 +5,7 @@
 Read retained source evidence and corrections first; reuse what still matches this line's market,
 window and frequency, and search only what it leaves uncovered (`research-sources`), naming each
 gap in the query log. A change the line's `Earlier generations.` judgment marks decided is
-registered again only as research-start's earlier-generations.md allows. Retain originals, excerpts and query logs through `evidence add` before
+registered again only as research-start's earlier-generations.md allows. Retain originals, excerpts and query logs through `evidence_add` before
 citing them in a registration; of a third-party video retain only its identity, hashes and quoted
 excerpts, never the complete transcript, since the ledger is or may become public. Distinguish external evidence, local diagnosis and conjecture in
 rationale.external/local/conjecture. rationale.external holds citations (DOI, arXiv id or URL)
@@ -23,7 +23,7 @@ For each event the rationale relies on, state whether it was knowable before the
 
 Describe the economic mechanism, who bears its cost and why it could persist under this line's
 conditions. Say what the mechanism must observe, which inputs that takes and which contracts, with a
-reason for each from the mechanism or the data held, not habit or the parent; `market coverage` lists
+reason for each from the mechanism or the data held, not habit or the parent; `market_coverage` lists
 what each contract holds at the market day. Before coverage is read, still name the contracts and their reasons; coverage then confirms or rules one out. A derivation shares its control's contracts and inputs
 (`COMPARABILITY_MISMATCH`), so a need beyond them starts another line: no run of this line replays
 again with other contracts or runner arguments (`REPRODUCTION_CONFIG_DIFFERS`). Name a proxy and its limits
@@ -63,7 +63,7 @@ interpretation belongs in judgments.
 
 ## Body and execution identity
 
-Use the root or derived JSON template linked by SKILL.md (`registration add --help` for what the
+Use the root or derived JSON template linked by SKILL.md (`registration_add`'s description for what the
 lock binds). A root has no parent or control and changes no header line; a derivation names its
 parent, control and at least one prediction. Comparison design is declared before
 results and applies only to the registered control; a root has no paired comparison.

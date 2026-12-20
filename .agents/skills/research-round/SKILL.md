@@ -6,56 +6,67 @@ description: Advances strategy research on a user-selected research line through
 # Research round
 
 Work within the line selected through `research-start`: its starting candidate, development window
-and market day. Choose hypotheses, parents, controls and priorities within that scope. Follow
-AGENTS.md's authority boundaries; stop and explain before a listed action. Position size, per-plan
-risk and notional limits are your design variables, set in strategy source; changing them needs no
-authority. A sizing value you proposed stays your design variable when the user picks or repeats it,
-never a user constraint.
+and market day. Choose hypotheses, parents, controls and priorities within that scope. Stop and
+explain before what only the user does or authorizes: anything on the real exchange account (a Live
+run, an order, a credential), creating, switching or resetting the active ledger or market, deleting
+or rewriting stored records, reading any credential, weakening a refusal or audit check, adding a
+stored field, changing the user's two targets, and Docker or host configuration.
+Position size, per-plan risk and notional limits are your design variables, set in strategy source;
+changing them needs no authority. A sizing value you proposed stays your design variable when the
+user picks or repeats it, never a user constraint.
 
 ## Research loop
 
-Commands run as `uv run --frozen python -m cli.main <noun> <verb> ...`. Each command's `--help`
-states its arguments, what it writes and what it returns.
-Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once,
-as a new revision; the same refusal on that experiment again drops it with a priority judgment
-naming the code (its registration and trials stay counted). A `CONCURRENT_WRITE` wrote
-nothing: keep no evidence bundle for it. Name the line with `--line LINE`
-on every command that takes it, even while it is the only open line: another session may open one
-at any time.
+Commands are the research tools of the MCP server: the product command `<noun> <verb>` is the tool
+`<noun>_<verb>` (- as _), its options are arguments (- as _), and the runner arguments that follow
+`--` on a command line go in `runner`, one word per item. Each tool's description states its
+arguments, what it writes and what it returns. A file a tool reads or a path it makes lies in the
+workspace the tools share with you (`$TRADE_DATA/workspace`; a relative path starts there), and a
+large answer is a workspace file (`output_file`). A tool whose description says it runs as a task
+(registration, source review, replays and their reports, `line_history`, `market_follow`) answers a
+`task_id`: `task_status` shows its progress, `task_result` its answer and `task_cancel` stops it.
+Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
+a new revision; the same refusal on that experiment again drops it with a priority judgment naming
+the code (its registration and trials stay counted). A `CONCURRENT_WRITE` wrote nothing: keep no
+evidence bundle for it. Give the line as `line` to every tool that takes it, even while it is the
+only open line: another session may open one at any time.
 
-A `references/` link resolves against this skill's base directory: Read that path directly, never
-search for it.
+A `references/` link resolves against this skill's base directory: Read that path directly, or,
+for a skill served over MCP, its resource `skill://research-round/<path>` (`skill_read` with `skill`
+and `path`); never search for it.
 
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
-defect, pass the observed behavior and conflicting product contract to `product-doctor` for focused
-diagnosis; attribution may remain unresolved. File a confirmed one as an `agent-finding` issue
-(product-doctor's record.md, Issues) and keep researching on what still works; fix it in the session
-only when it blocks the line's next step.
+defect, attribution may remain unresolved. Write a confirmed one as a report the user can paste into
+an issue of `qOeOp/trade`, and leave filing it to them: the tool and arguments called, what it
+answered, the product contract it conflicts with (a tool's description or a refusal), the version
+`status` gives and what it blocks, without a credential, strategy source or ledger content the user
+has not made public. Keep researching on what still works.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
-liquidation use not yet validated, read `research-start`'s entry and readiness reference from the
-research worktree and return its readiness disposition (its input checks inside an existing line).
+liquidation use not yet validated, read `research-start`'s entry and readiness reference and return
+its readiness disposition (its input checks inside an existing line).
 
 | Stage | Commands | Read for this stage |
 |---|---|---|
-| Sources, parent, control and hypothesis | `evidence export`, `evidence add` | [hypothesis.md](references/hypothesis.md), `research-sources` |
-| Candidate | `candidate new`, `candidate export`, `candidate publish` | [strategy-authoring.md](references/strategy-authoring.md) |
-| Technical evidence | `replay precheck`, independent `source review` | Review requirements below |
-| Preregistration | `registration add` | [hypothesis.md](references/hypothesis.md), [root body](templates/registration-root.json), [derived body](templates/registration-derived.json) |
-| Execution | `replay run --candidate ID@N --registration ID` | Registered grid and execution identity |
-| Interpretation | `replay report`, `hypothesis compare` | [diagnosis.md](references/diagnosis.md), [attribution.md](references/attribution.md), [feedback.md](references/feedback.md) |
-| Next decision | `judgment add`, `research state`, `research status` | [feedback.md](references/feedback.md); [review.md](references/review.md) before writing a recommendation |
+| Sources, parent, control and hypothesis | `evidence_export`, `evidence_add` | [hypothesis.md](references/hypothesis.md), `research-sources` |
+| Candidate | `candidate_new`, `candidate_export`, `candidate_publish` | [strategy-authoring.md](references/strategy-authoring.md) |
+| Technical evidence | `replay_precheck`, independent `source_review` | Review requirements below |
+| Preregistration | `registration_add` | [hypothesis.md](references/hypothesis.md), [root body](templates/registration-root.json), [derived body](templates/registration-derived.json) |
+| Execution | `replay_run` with `candidate` ID@N and `registration` | Registered grid and execution identity |
+| Interpretation | `replay_report`, `hypothesis_compare` | [diagnosis.md](references/diagnosis.md), [attribution.md](references/attribution.md), [feedback.md](references/feedback.md) |
+| Next decision | `judgment_add`, `research_state`, `research_status` | [feedback.md](references/feedback.md); [review.md](references/review.md) before writing a recommendation |
 
 ### Review requirements
 
 1. Precheck the published source on the shortest window and fewest contracts the change needs.
-2. Give a fresh reviewer with no authoring context only the directory `replay report --trial-id P --directory D --review R` writes (R new
-   under the temporary root: source, diff against the parent, technical report and input coverage,
-   no returns, fees or PnL), and tell it to read its `brief.md`; nothing else, no explanation of an
-   item, earlier verdict or the author's view.
+2. Give a fresh reviewer with no authoring context only the directory `replay_report` writes with
+   `trial_id` P, `directory` D (the precheck's `output`) and `review` R (a new workspace path):
+   source, diff against the parent, technical report and input coverage, no returns, fees or PnL.
+   Tell it to read its `brief.md`; nothing else, no explanation of an item, earlier verdict or the
+   author's view.
 3. It keeps the review bound to the precheck trial, checks only the four items below and records
-   `source review`. Use a new reviewer after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in
+   `source_review`. Use a new reviewer after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in
    numeric constants may share one reviewer, which records one four-item review per candidate on
    its own precheck.
 
@@ -64,16 +75,18 @@ Api, causal and readiness are source properties, activity this precheck's; each 
 - **Api:** every native call in the source, not only the diff's, against the pinned image, whether
   or not the precheck ran it; it fails a container that grows without bound or work per input that
   grows with the history. Nautilus is compiled: `__doc__` and `inspect.getsource` give nothing; its
-  signatures are in the `.pyi` stubs of the installed `nautilus_trader` package, which `rg`
-  searches only with `-uu`.
+  signatures are in the `.pyi` stubs of the `nautilus_trader` package, which `source_search`
+  searches and `source_read` reads as the service's own image holds them, the image new
+  registrations pair with; a line registered on an older image keeps it, and its stubs may differ:
+  say so in the review.
 - **Causal:** inputs precede submission.
 - **Activity:** the precheck filled orders on every order path the change adds or alters; while one
   never ran, activity is `unresolved` and the review `failed`.
   1. Once an active-ledger precheck of a source sealed a fill or a position on a contract the
      registration trades, its first registration can cite no other. Before that single precheck,
      find the window where every such path runs by publishing and prechecking the source on a
-     `ledger temp` ledger, reading which paths ran, never returns. Stop its service
-     (`ledger service stop --ledger <profile>`) once the probe is done.
+     `ledger_temp` ledger, reading which paths ran, never returns. Stop it (`ledger_temp_stop`) once
+     the probe is done.
   2. A precheck that traded and left activity `unresolved` ends the revision: drop it with a
      priority judgment (a root before its line: tell the user). Neither precheck it again nor
      change a rule or constant to get a new source past the refusal.
@@ -83,15 +96,15 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   research-start's input-coverage check. Native `initialized` is not convergence for a recursive
   indicator (strategy-authoring.md).
 
-`replay explore` records an explore trial in the active ledger, which counts as exposure to its
+`replay_explore` records an explore trial in the active ledger, which counts as exposure to its
 data, and is never economic evidence.
 
 ### Environment
 
 Choose the execution environment, the runner argument `--execution` (never the source), before a
 line's first precheck. Pass the same runner arguments except the window to every precheck,
-registration and replay; `registration add` takes the cited prechecks' image, and `replay run
---registration` inherits it. The environment is part of the effective
+registration and replay; `registration_add` takes the cited prechecks' image, and `replay_run` with
+`registration` inherits it. The environment is part of the effective
 configuration: a control and its candidate share it.
 
 `bars` models no liquidation, so decide from the source's designed distance to liquidation: the
@@ -115,9 +128,9 @@ notional N on equity E at maintenance rate m needs (E/N - m)/(1 + m), about +99%
    including quantity inputs and minimum-notional prices, to its observation timestamp, and confirm
    each precedes submission as strategy-authoring.md's Causal clock states; a passed run audit does
    not cover them.
-2. Read the prices with `market bars` at the precheck's market day: the stored bars and funding
+2. Read the prices with `market_bars` at the precheck's market day: the stored bars and funding
    the Catalog holds, each with the time it reaches the strategy (`ts_event_ms`, a bar's close).
-   Read size step and minimum notional from `market coverage`'s `terms` over the window at that
+   Read size step and minimum notional from `market_coverage`'s `terms` over the window at that
    market day, and the tick the replay used from the review directory's `input-coverage.json` (an
    export piece with `price_precision_widened` traded on 10^-`price_precision`, finer than the
    terms' tick: no mismatch).
@@ -132,7 +145,7 @@ batch. Do not add points or tune source within a batch.
 
 A candidate passes the development gate only on a plateau: every point of one registered grid
 holding it and its neighbours, each constant it tuned (sizing included) moved one step you state
-either way, one at a time, has `development_passes` true (`research status`'s table). A peak whose
+either way, one at a time, has `development_passes` true (`research_status`'s table). A peak whose
 neighbours miss is a miss.
 
 A retune is a registration whose candidates change only constants of their core, or code whose run
@@ -140,7 +153,7 @@ trades its parent's cycles (a sizing change, or a rule that never fires), a neig
 included; the core is the nearest ancestor whose change added, removed or altered another rule. Its
 runs count as research runs and trials. After two retunes of one core, the next
 registration descending from it changes a rule: before each registration, read the count of the
-core it descends from in `research state --line LINE`'s `iteration.retunes` and give the count in
+core it descends from in `research_state`'s `iteration.retunes` for the line and give the count in
 its priority judgment.
 
 - Keep iterating within the turn after interpreting results and recording priority. Reports,
@@ -149,10 +162,10 @@ its priority judgment.
   development gate is no stop: keep working.
 - When the recommended candidate passes the development gate on its plateau and every whole
   development year (`dev_years`) returns at least 0, tell the user once,
-  asking nothing, that the line's closing history test (`line history`, research-start) can now
+  asking nothing, that the line's closing history test (`line_history`, research-start) can now
   judge it; closing is the user's choice.
-- Before each change of approach, registration batch or recommendation, read `research state
-  --line LINE --history` again: build on a newer judgment another session wrote, never a competing
+- Before each change of approach, registration batch or recommendation, read `research_state` with
+  `line` and `history` again: build on a newer judgment another session wrote, never a competing
   one.
 - Choose no other line, closing this one, new starts or template roots: other open lines may be
   another session's, and the user changes lines through `research-start`, or leaves a line that
@@ -170,7 +183,7 @@ its priority judgment.
 3. A change of approach is due when none of the last `review_every` research runs narrowed the gap.
    Count only runs after the line's latest change of approach, yours or the user's: a priority
    judgment whose body begins `Change of approach.` answers every trial up to the newest it names.
-   Read the count, never make it: `research state`'s `iteration.gap.runs_without_narrowing`.
+   Read the count, never make it: `research_state`'s `iteration.gap.runs_without_narrowing`.
 4. Record a choice of approach the user states, continuing as before included, the same way.
 5. When due, choose an approach inside this line yourself, record it and keep working
    ([feedback.md](references/feedback.md), Change approach); the user may redirect at any time.
@@ -181,13 +194,13 @@ its priority judgment.
   economic outcomes from signals or price touches, compute returns, PnL or drawdown of a rule that
   never ran, rescaled stored returns included (to choose what to register either: explore or
   register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
-- Your message with a recommendation or report gives the trials behind it from `research status` (`multiple_testing`:
+- Your message with a recommendation or report gives the trials behind it from `research_status` (`multiple_testing`:
   `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline variants on the
   contract over an overlapping window), and names the other lines (open or closed) whose windows overlap. It gives
   the recommended run's deflated Sharpe range beside them, both ends, and its development gate, read on the
   effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
   [ratios](../nautilus-report-analysis/references/ratios.md)).
-- Before recommending a candidate, replay a buy-and-hold reference with `replay explore`: a /tmp
+- Before recommending a candidate, replay a buy-and-hold reference with `replay_explore`: a workspace
   draft that buys the candidate's contracts at trade start in equal parts of the starting equity
   and holds them to the end, under the candidate's runner arguments, so the runner charges its fees
   and funding. A changed image alone does not repeat it: cite the earlier trial. Give its annual
@@ -205,14 +218,14 @@ its priority judgment.
   language the conversation uses. Structure anything longer than two sentences for a reader who
   has not seen the conversation: a lead sentence, then short paragraphs or a `- ` list, one point
   each, separated by blank lines.
-- Correct evidence append-only with `evidence add`: identify the original object and commit,
+- Correct evidence append-only with `evidence_add`: identify the original object and commit,
   correction and reason. Present the original with its correction; working copies and session
   memory do not replace either. When a run whose measures the user has seen loses economic
-  evidence (`research status` lists it under `without_economic_evidence`), the next message to the
+  evidence (`research_status` lists it under `without_economic_evidence`), the next message to the
   user names that run, the measures shown and the reason they no longer count.
-- Export candidate source into /tmp before editing and publish the change as a new candidate.
+- Export candidate source into the workspace before editing and publish the change as a new candidate.
   Read its duty header, edit only the lines of duties whose own rule changes and preserve the others
-  byte for byte: `registration add` stores the duty lines the grid headers change as the
+  byte for byte: `registration_add` stores the duty lines the grid headers change as the
   registration's `changed_duties` (the body does not write it), the same lines in every candidate.
 
 ## Conditional workflows
@@ -226,6 +239,6 @@ Development data, including previously unused subsets, support conditional obser
 independent validation or claims of generalization or absence of overfitting. A Paper run is
 execution evidence (live fills and timing), never out-of-sample evidence.
 
-The product fixes the closing rule's gates (`research history --help`); annual return, MARK drawdown
+The product fixes the closing rule's gates (`research_history`'s description); annual return, MARK drawdown
 and the worst day are readings, never gates. A recommendation stays your judgment: cite the ledger
 commit its readings were read at, since a candidate that passed can fail as trials grow.
