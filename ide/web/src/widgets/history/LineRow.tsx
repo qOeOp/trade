@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { plural } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
 import { priorTrials, type Metric } from "../../model/history";
-import { closest, hiddenWords, lineAnswer, needWords, partReading, partValues, pctTarget, pctTo, points, segmentReturns, shortName, unjudged, type Column, type Group, type Reading } from "../../model/historyLine";
+import { closest, hiddenWords, invalidElsewhere, lineAnswer, needWords, partReading, partValues, pctTarget, pctTo, points, segmentReturns, shortName, unjudged, type Column, type Group, type Reading } from "../../model/historyLine";
 import { causeWord, verdictCounts, type Part } from "../../model/historyReading";
 import { Icon } from "../../icons/Icon";
 import { InsideFocusable, Tip } from "../../ui/Tip";
@@ -66,14 +66,6 @@ function ReadingCell({ r, part, kind, first, why }: { r: Reading | null; part: P
   );
 }
 
-/** The other participants whose run of this part is invalid, with its causes: the closest one's row says so when it has none to show. */
-function invalidElsewhere(line: HistoryLine, near: HistoryRow, part: Part): { row: HistoryRow; causes: string[] }[] {
-  return line.rows.filter((r) => r !== near).flatMap((r) => {
-    const bad = r.cells.filter((c) => c.kind === part && c.status === "invalid" && !c.untradable);
-    return bad.length ? [{ row: r, causes: bad.flatMap((c) => c.causes ?? []) }] : [];
-  });
-}
-
 /** A part of the closest participant: its return and drawdown cells, or one note across both when it has neither. */
 function PartCells({ row, line, part, prefix }: { row: HistoryRow; line: HistoryLine; part: Part; prefix: string }) {
   const { ret, dd } = partValues(row, line.targets, part);
@@ -81,7 +73,7 @@ function PartCells({ row, line, part, prefix }: { row: HistoryRow; line: History
     const u = unjudged(row, part);
     const bad = u.word === "invalid" ? [] : invalidElsewhere(line, row, part);
     return <div className={`${CELL} col-span-2 ${RULE} gap-1.5`}>{u.word === "invalid" ? <Badge fail>{PART[part]} invalid · {causeWord(u.causes)}</Badge>
-      : <><span className="text-fg-faint">{PART[part]} {u.word}</span>{bad.length > 0 && <Tip content={`Invalid ${part} runs of other participants: ${bad.map((r) => shortName(r.row, prefix)).join(", ")} · ${causeWord(bad.flatMap((r) => r.causes))}`}>
+      : <><span className="text-fg-faint">{PART[part]} {u.word}</span>{bad.length > 0 && <Tip content={`Invalid ${part} runs of other participants: ${bad.map((r) => shortName(r.row, prefix)).join(", ")} · ${[...new Set(bad.flatMap((r) => r.causes))].join(" + ")}`}>
         <span data-part={`${part}-invalid-elsewhere`} className="text-fail-fg">· {bad.length} invalid</span></Tip>}</>}</div>;
   }
   const why = partReading(row, line.targets, part).unread[0]?.why ?? null;  // it ran: only a short year says why one reading is missing

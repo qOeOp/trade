@@ -289,6 +289,9 @@ test("a column's invalid runs and their causes, and why a part of a row is not j
   assert.deepEqual(hl.unjudged(l.rows[1], "holdout"), { word: "invalid", causes: ["No stop", "Fill > volume"] });
   assert.equal(hl.unjudged(row(5, [cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })]), "holdout").word, "not run yet");
   assert.equal(hl.unjudged(row(6, []), "holdout").word, "not replayed yet");
+  assert.deepEqual(hl.invalidElsewhere(l, l.rows[2], "holdout").map((x) => [x.row.run, x.causes]), [[1, ["No stop"]], [2, ["No stop", "Fill > volume"]]],
+    "the others with an invalid holdout, not one with nothing to trade");
+  assert.deepEqual(hl.invalidElsewhere(l, l.rows[0], "holdout").map((x) => x.row.run), [2], "the closest one itself is not counted");
   const targets = { max_drawdown: 0.15, annual_return: 0.2 };
   const r = row(7, [], { median_annual_return: 0.25, worst_mark_max_drawdown: 0.186 }, { annual_return: null, mark_max_drawdown: null, meets_targets: null });
   assert.deepEqual(hl.partReading(r, targets, "veto").short.map((f) => [f.measure, +f.gap.toFixed(3)]), [["DD", 0.036]]);

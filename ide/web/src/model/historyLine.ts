@@ -192,6 +192,15 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
   return { word: runs.length ? "not run yet" : "not replayed yet", causes: [] };
 }
 
+/** The other participants whose part is not judged because a run of it is invalid, with the causes in words, by the
+ *  closest one's own rule (unjudged): its line row says so when it has no reading of that part to show. */
+export function invalidElsewhere(line: HistoryLine, near: HistoryRow, part: Part): { row: HistoryRow; causes: string[] }[] {
+  return line.rows.filter((r) => r !== near).flatMap((r) => {
+    const u = unjudged(r, part);
+    return u.word === "invalid" ? [{ row: r, causes: u.causes }] : [];
+  });
+}
+
 /** What one part of a row reads against the targets, for the line's header: its shortfalls, that it holds, or why it is
  *  not judged. A part read on one reading alone names the other in `unread`, with why when the page can tell:
  *  the veto years' return is not read when every whole year is under the short-segment days (its drawdown alone counts). */
