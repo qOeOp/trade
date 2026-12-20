@@ -190,6 +190,8 @@ class Entry:
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[tuple[int, int, int]]] | None = field(default=None, init=False)
+    _reads: int = field(default=0, init=False)  # reads of the services started
+    _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
     def released(self) -> list[tuple[int, int, int]]:
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
@@ -206,12 +208,24 @@ class Entry:
         text = lambda listed: ".".join(map(str, listed))  # noqa: E731
         return text(max(same)), text(max(found))
 
-    async def saw(self, listing: Listing | None) -> None:
-        """Record the services' listing; tell the client when it differs from the last (§15.2)."""
+    def begin(self) -> int:
+        """Number a read of the services as it starts."""
+        self._reads += 1
+        return self._reads
+
+    def record(self, listing: Listing | None, read: int) -> bool:
+        """Keep what read `read` found unless a later read was kept already; whether the listing changed."""
+        if read < self._recorded:
+            return False
+        self._recorded = read
         if listing == self.known:
-            return
+            return False
         self.known = listing
-        if self.changed is not None:
+        return True
+
+    async def saw(self, listing: Listing | None, read: int) -> None:
+        """Record the services' listing; tell the client when it differs from the last (§15.2)."""
+        if self.record(listing, read) and self.changed is not None:
             await self.changed()
 
 
@@ -274,12 +288,13 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
 
 async def _services_version(entry: Entry) -> tuple[str | None, dict | None]:
     """The services' version, or None and the refusal that says why they gave none."""
+    read = entry.begin()
     try:
         listing = await _listing(entry)
     except Exception as error:  # noqa: BLE001 - status reports what it cannot reach
-        await entry.saw(None)
+        await entry.saw(None, read)
         return None, await _unready(entry, error)
-    await entry.saw(listing)
+    await entry.saw(listing, read)
     return listing.version, None
 
 
@@ -339,20 +354,24 @@ async def _status(entry: Entry) -> dict:
 
 
 async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolResult:
+    before, read = entry.known, entry.begin()
     try:
         await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
         client = mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS)
         await client.__aenter__()
     except Exception as error:  # noqa: BLE001
-        await entry.saw(None)
+        await entry.saw(None, read)
         raise Refused(await _unready(entry, error)) from error
     try:
         try:
             listing = await _read(client)
         except Exception as error:  # noqa: BLE001
+            await entry.saw(None, read)
             raise Refused(await _unready(entry, error)) from error
-        await entry.saw(listing)
+        await entry.saw(listing, read)
         if name not in listing.names():
+            if before is None or name not in before.names():  # never listed: a wrong name, not a change
+                raise Refused(refusal("USAGE_ERROR", f"no tool {name}", "Call one of the listed tools."))
             raise Refused(refusal("TOOL_GONE", f"the services (version {listing.version}) have no tool {name}",
                                   "List the tools again and call one of them; the services' tools changed."))
         mismatch = _version_refusal(listing.version)
@@ -372,12 +391,13 @@ async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolRe
 
 async def watch_once(entry: Entry) -> None:
     """One read of the services, recorded: the client hears when they came up, changed version or tools, or went."""
+    read = entry.begin()
     try:
         with anyio.fail_after(CALL_SECONDS):
             listing = await _listing(entry)
     except Exception:  # noqa: BLE001 - not answering is a state, not a failure
         listing = None
-    await entry.saw(listing)
+    await entry.saw(listing, read)
 
 
 async def watch(entry: Entry, seconds: float = WATCH_SECONDS) -> None:
@@ -426,8 +446,9 @@ def build(entry: Entry) -> Server:
     async def list_tools(context, params) -> types.ListToolsResult:
         seen(context)
         if entry.known is None:  # a first listing: wait a little for the services, then list what answers
+            read = entry.begin()  # recorded without a notice: this listing is the answer
             with anyio.move_on_after(LIST_SECONDS_FIRST), suppress(Exception):  # unanswered: the entry's own tools
-                entry.known = await _listing(entry)
+                entry.record(await _listing(entry), read)
         return types.ListToolsResult(tools=[*OWN, *(entry.known.tools if entry.known else ())])
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:

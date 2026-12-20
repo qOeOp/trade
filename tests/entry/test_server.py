@@ -232,10 +232,26 @@ class EntryTests(unittest.TestCase):
         newer = self.call(built, "status")[1]
         self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "ready"))
 
-    def test_a_tool_the_services_do_not_have_is_refused(self):
-        error, answer = self.call(self.entry(), "candidate_delete")
+    def test_a_tool_the_services_no_longer_have_is_refused_as_gone_and_one_never_listed_as_unknown(self):
+        calls: list = []
+        current = {"server": services("0.9.0", calls)}
+        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [(0, 9, 0)],
+                            join=lambda: None, setup=lambda: False)
+        self.run_client(built, lambda client: client.list_tools())
+        current["server"] = services("0.9.1", calls, tools=TOOLS[:1])
+        error, answer = self.call(built, "registration_add")  # the call that finds the change
         self.assertEqual((error, answer["code"]), (True, "TOOL_GONE"))
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.call(built, "candidate_delete")[1]["code"], "USAGE_ERROR")
+        self.assertEqual(calls, [])
+
+    def test_a_read_that_finishes_after_a_later_one_is_dropped(self):
+        built, heard = self.entry(), []
+        built.changed = lambda: heard.append(1) or anyio.sleep(0)
+        older, newer = built.begin(), built.begin()
+        now = entry.Listing("0.9.1", ())
+        anyio.run(built.saw, now, newer)
+        anyio.run(built.saw, entry.Listing("0.9.0", ()), older)
+        self.assertEqual((built.known, heard), (now, [1]))
 
 
 class JoinTests(unittest.TestCase):
