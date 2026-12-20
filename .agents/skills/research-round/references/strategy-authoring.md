@@ -71,14 +71,12 @@ header template, the entry class, the two hooks and a sizing helper.
   `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
   `on_load` sets it back whole, replacing shared state rather than merging into it; nothing rebuilds
   it from state after the save, and `on_historical_*` never write shared state (one instance's
-  warm-up may run after another's `on_load`). Before publishing, check in a script that a new
+  warm-up may run after another's `on_load`). Before publishing, check in a script run with `replay_analyze` (below) that a new
   instance, from the file executed again in a fresh module (shared state reset), given `on_load` of
   the old one's `on_save` holds the same state. A source class is a native `Strategy`, which
   `Cls(instrument_id, bar_type)` cannot allocate: take `engine.strategy.allocate_strategy(Cls,
   StrategyId("CHECK-001"), (), {})`, then call its `__init__` with what the runner passes (`engine/run.py`'s
-  `__new__`: the instrument, the bar type and its keywords). The script imports the engine, which the
-  host lacks over MCP: until a tool runs it, no source is published; write the defect report and
-  tell the user what it blocks. `candidate_publish` refuses a source that never names
+  `__new__`: the instrument, the bar type and its keywords). `candidate_publish` refuses a source that never names
   all three (`PAPER_RECOVERY_UNDECLARED`); `paper start` refuses it too, and one whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
@@ -254,13 +252,12 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
 
 ## Verify Nautilus behaviour
 
-Verify uncertain order or event behaviour with a small native probe before relying on it. Over MCP
-the host has no engine: write the probe as a draft strategy that exercises the behaviour and run it
-with `replay_explore` on a `ledger_temp` ledger: `candidate_publish` a start candidate there,
-`replay_precheck` it, `line_select` its line, then `replay_explore` inside that line's development
-window (each with that `ledger`), reading its native reports in the `output` directory. It runs only on the market's
-stored data, so a behaviour those bars never produce stays unverified: do not rely on it; write the defect
-report.
+Verify uncertain order or event behaviour with a small native probe before relying on it: a script
+run with `replay_analyze` (`script`, `inputs` a directory it reads at `/work/inputs`, `output` a new
+workspace directory it writes as `/reports`; a task), which imports `engine`, Nautilus and `market`
+in the runtime container, building a `BacktestEngine(BacktestEngineConfig())` with one
+`Strategy()`, an instrument and bars. It answers `exit_code`, `stdout_tail` and `stderr_tail`; the
+full streams stay in `output`.
 
 ## Publish and precheck
 
@@ -278,10 +275,10 @@ the code does not carry out is fixed in the code or the line before publishing.
 A draft can be tried before publishing with `replay_explore`.
 Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
 denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
-past defects: `assets/scenarios.py FILE --class ENTRY` (no real data; minutes). It imports the
-product's `market` package and Nautilus, which the host lacks over MCP: until a tool runs it, such a
-source is not published; write the defect report and tell the
-user what it blocks. A case it reports `caught` is a defect at the locators its report gives:
+past defects (no real data; minutes): `replay_analyze` with `script` the asset `assets/scenarios.py`,
+`inputs` a directory holding FILE and the asset's `cases/` (both read with `skill_read`), and
+`runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
+"/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
