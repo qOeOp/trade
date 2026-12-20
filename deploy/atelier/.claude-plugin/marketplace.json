@@ -1,0 +1,13 @@
+{
+  "name": "atelier",
+  "owner": {"name": "qOeOp"},
+  "description": "Atelier: strategy research on Binance futures data, run in Docker on your computer.",
+  "plugins": [
+    {
+      "name": "atelier",
+      "source": "./plugins/atelier",
+      "description": "Starts Atelier's entry container, which forwards to its research services in Docker.",
+      "version": "@VERSION@"
+    }
+  ]
+}

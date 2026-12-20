@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "atelier": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--volume", "${user_config.docker_socket}:/var/run/docker.sock", "@ENTRY@"]
+    }
+  }
+}

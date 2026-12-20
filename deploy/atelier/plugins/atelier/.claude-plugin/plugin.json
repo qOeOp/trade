@@ -1,0 +1,19 @@
+{
+  "name": "atelier",
+  "version": "@VERSION@",
+  "description": "Starts Atelier's entry container, which forwards to its research services in Docker. The entry container holds the Docker connection, which is root on this computer.",
+  "author": {
+    "name": "qOeOp"
+  },
+  "homepage": "https://github.com/qOeOp/atelier",
+  "repository": "https://github.com/qOeOp/atelier",
+  "license": "MIT",
+  "userConfig": {
+    "docker_socket": {
+      "type": "file",
+      "title": "Docker connection",
+      "description": "The Docker engine's socket on this computer. Rootless Docker and Docker Desktop on Linux use another path.",
+      "default": "/var/run/docker.sock"
+    }
+  }
+}

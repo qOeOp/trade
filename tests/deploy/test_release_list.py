@@ -1,5 +1,6 @@
-"""The release list (deploy/release_list.py, deploy/release-list.md): what the release workflow appends and what it
-refuses. Runs with the system Python, as the release workflow's job atelier does."""
+"""The release list and the plugin (deploy/release_list.py, deploy/release-list.md, deploy/atelier/): what the release
+workflow writes to qOeOp/atelier and what it refuses. Runs with the system Python, as
+the release workflow's job atelier does."""
 
 import json
 from pathlib import Path
@@ -60,6 +61,33 @@ class ReleaseList(unittest.TestCase):
         for listed in (text, None):
             with self.assertRaisesRegex(ValueError, "not listed"):
                 release_list.withdraw(listed, "0.9.2")
+
+    def test_the_plugin_starts_the_released_entry_image_by_digest(self):
+        entry = "ghcr.io/qoeop/trade-entry@sha256:" + "e" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release_list.plugin(root, "0.9.0", entry)
+            plugin = root / "plugins" / "atelier"
+            server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["atelier"]
+            self.assertEqual((server["command"], server["args"][:3], server["args"][-1]),
+                             ("docker", ["run", "-i", "--rm"], entry))
+            versions = (json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())["version"],
+                        json.loads((root / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"])
+            self.assertEqual(versions, ("0.9.0", "0.9.0"))
+            self.assertIn(f"docker pull {entry}", (plugin / "skills" / "atelier" / "SKILL.md").read_text())
+            for bad in (("0.9", entry), ("0.9.0", "ghcr.io/qoeop/trade-entry:main")):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "by index digest"):
+                    release_list.plugin(root, *bad)
+
+    def test_the_plugin_follows_the_newest_release_not_withdrawn(self):
+        entries = [entry("0.9.0"), entry("0.9.1", S, withdrawn=True)]
+        self.assertEqual(release_list.newest(entries), "0.9.0")
+        self.assertIsNone(release_list.newest(entries[1:]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "releases.json"
+            path.write_text(release_list.render(entries))
+            shown = subprocess.run([sys.executable, str(SCRIPT), "newest", str(path)], capture_output=True, text=True)
+            self.assertEqual((shown.returncode, shown.stdout), (0, "0.9.0\n"))
 
     def test_parse_refuses_what_the_format_does_not_allow(self):
         cases = {"not JSON": "{", "releases": json.dumps([]),
