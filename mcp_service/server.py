@@ -106,9 +106,10 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     async def list_resources(context, params) -> types.ListResourcesResult:
         return types.ListResourcesResult(resources=[])  # a skill's files are listed by skills/list, read here
 
-    async def read_resource(context, params: types.ReadResourceRequestParams) -> dict[str, Any]:
-        return {"resultType": "complete", "contents": [known(lambda: skills.read(str(params.uri)))],
-                "ttlMs": served_skills.TTL_MS, "cacheScope": served_skills.CACHE_SCOPE}
+    async def read_resource(context, params: types.ReadResourceRequestParams) -> types.ReadResourceResult:
+        return types.ReadResourceResult.model_validate(
+            {"resultType": "complete", "contents": [known(lambda: skills.read(str(params.uri)))],
+             "ttlMs": served_skills.TTL_MS, "cacheScope": served_skills.CACHE_SCOPE})
 
     async def list_skills(context, params) -> dict[str, Any]:
         return skills.list()  # every skill in one page: 6 skills, far under the extension's 100
