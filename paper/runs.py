@@ -114,7 +114,7 @@ def _ps(*args: str) -> list[tuple[dict, dict[str, str]]]:
             for item in found]
 
 
-_used: dict = {}
+_used: dict = {}  # containers -> (monotonic time, reading): one entry, read whole beside another listing
 
 
 def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
@@ -123,8 +123,8 @@ def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
     key = tuple(sorted(names_))
     if not key:
         return {}
-    if not fresh and _used.get("key") == key and time.monotonic() - _used["at"] < USAGE_SECONDS:
-        return _used["value"]
+    if not fresh and (hit := _used.get(key)) and time.monotonic() - hit[0] < USAGE_SECONDS:
+        return hit[1]
     found = _checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *key)
     value = {}
     for line in found.splitlines():
@@ -134,7 +134,8 @@ def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
                 value[name] = container.size_bytes(usage.split("/")[0]) // (1024 * 1024)
             except ValueError as exc:
                 raise refuse("RUNTIME_UNAVAILABLE", f"docker stats printed {line!r}", missing=("docker",)) from exc
-    _used.update(key=key, at=time.monotonic(), value=value)
+    _used.clear()
+    _used[key] = time.monotonic(), value
     return value
 
 

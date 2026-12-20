@@ -349,6 +349,21 @@ class AdmissionTests(unittest.TestCase):
             runs._usage(names, True)
             self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 2, "a start does not")
             self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 2304, "trade-live-r-runner": 2048})
+        # a listing never takes a reading another listing made of other containers meanwhile
+        stats = {"value": "trade-paper-x-1-runner 1MiB / 2GiB\n"}
+        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: stats["value"]):
+            mine = runs._usage(["trade-paper-x-1-runner"], True)
+            clock, beside = runs.time.monotonic, []
+
+            def monotonic():  # another thread's fresh reading of other containers lands mid-read
+                if not beside:
+                    beside.append(True)
+                    stats["value"] = "trade-paper-y-2-runner 9MiB / 2GiB\n"
+                    runs._usage(["trade-paper-y-2-runner"], True)
+                return clock()
+
+            with mock.patch.object(runs.time, "monotonic", side_effect=monotonic):
+                self.assertEqual(runs._usage(["trade-paper-x-1-runner"], False), mine)
 
     def test_a_runner_gets_its_share_of_the_hosts_cores_never_less_than_two(self):
         cores = {"_meminfo": {"MemTotal": 1, "MemAvailable": 1}}
