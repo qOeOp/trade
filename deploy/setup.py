@@ -51,7 +51,6 @@ TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
 FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # waited on; market-import starts with them, unwaited
 MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
-PROFILE = ("--profile", "mcp")  # mcp serves the entry container's research tools (compose.yaml)
 # README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
 # dockerd would otherwise make as root. Made at every move, so an update makes those a later version mounts.
 DIRECTORIES = ("dolt/paper", "ledgers", "dolt-backups", "dolthub", "market", "paper-tmp", "workspace", "remote",
@@ -258,7 +257,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         # env file before it moves anything): moving them back here would be the backward move refused above.
         named = read_env(env) if env.exists() else {}
         images = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
-        current = hashes(docker, [*compose(env, data / "deploy" / before["revision"] / "compose.yaml"), *PROFILE])
+        current = hashes(docker, compose(env, data / "deploy" / before["revision"] / "compose.yaml", mcp=True))
         moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
         if images or moved:
             found = [*([f"the env file names other {', '.join(images)} than version {release['version']}"]
@@ -297,7 +296,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             unread = resumed_update and not ready(docker, running)
         elif not check and not ready(docker, running):
             progress.step("start", services=[LEDGER_SERVICE], definition=named["version"])
-            docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml"), *PROFILE,
+            docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml", mcp=True),
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
             if not ready(docker, running):
@@ -336,7 +335,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, values)
-    base = [*compose(env, target / "compose.yaml"), *PROFILE]
+    base = compose(env, target / "compose.yaml", mcp=True)  # mcp serves the entry container's research tools
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
     later = [MARKET_IMPORT]
