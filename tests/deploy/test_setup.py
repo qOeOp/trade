@@ -349,7 +349,8 @@ class SetupTests(unittest.TestCase):
         _, state = self.prepare()
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
         self.assertIn(f"`mv deploy/.env {self.data.resolve()}/deploy/.env`", state["message"])
-        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh`", state["message"])
+        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
+                      state["message"], "the release's own commit: the one adopted")
         # The owner moved it and updated once: deploy/update.py's definition, its containers made from ENV.
         for revision in ("a", REVISION):
             (self.data / "deploy" / revision).mkdir(parents=True, exist_ok=True)
@@ -391,14 +392,15 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(self.prepare(task="t-stale")[1]["code"], "SERVICES_FAILED")
         self.assertFalse((self.data / "deploy" / REVISION / setup.RELEASE).exists(), "not installed until it moved")
         self.docker = working
-        with patch.object(setup, "Cutover") as cutover:
+        self.docker.system = "Docker Desktop"  # a Mac's data under /Users: its disks become the backup choices
+        with patch.object(setup, "Cutover") as cutover, patch.object(setup.Path, "is_relative_to", return_value=True):
             cutover.return_value.pending.return_value = None
             cutover.return_value.assess.return_value = ({}, "same")
             _, state = self.prepare(task="t-adopt")
         self.assertEqual(state["message"], "adopt", state)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "local", "the owner's values are kept")
-        self.assertNotIn("TRADE_BACKUP_MEDIA", read_env(self.env), "not a Mac")
+        self.assertEqual(read_env(self.env)["TRADE_BACKUP_MEDIA"], setup.MAC_MEDIA)
         self.assertEqual(self.prepare(task="t-again")[1]["message"], "same")
 
     def test_an_adopted_env_file_must_name_this_data_directory(self):

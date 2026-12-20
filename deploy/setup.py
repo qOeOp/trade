@@ -167,8 +167,9 @@ def installed(data: Path) -> dict | None:
     return release_of(path) if path.exists() else None
 
 
-def manager(docker: Docker, env: Path) -> dict[str, dict]:
-    """The project's containers, refused when another env file made them: that deployment has its own manager."""
+def manager(docker: Docker, env: Path, revision: str) -> dict[str, dict]:
+    """The project's containers, refused when another env file made them: that deployment has its own manager, handed
+    over at `revision`."""
     ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
     others = sorted({labels.get("com.docker.compose.project.environment_file", "")
                      for labels in ((item["Config"]["Labels"] or {}) for item in docker.inspect("container", ids))}
@@ -176,7 +177,7 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
     if others:
         raise Refused("NOT_MANAGED_HERE", f"the {PROJECT} services here were started from {', '.join(others) or 'no env file'}, "
                                           f"not {env}; that deployment is updated where it was installed; "
-                                          f"{handover(env.parent.parent)}")
+                                          f"{handover(env.parent.parent, revision)}")
     return services(docker)
 
 
@@ -289,7 +290,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     progress.step("engine", **machine)
     usage = shutil.disk_usage(data)
     progress.step("disk", free_bytes=usage.free)
-    running = manager(docker, env)
+    running = manager(docker, env, release["revision"])
     # The release things are moved from: `current`'s, else that of a first install that did not finish (it wrote its
     # release, then failed), which this session resumes when it is this release and moves on from like an installed
     # one otherwise: forward only, within its line, after this release's own ledger checks.
@@ -321,7 +322,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if how == "same" and not (data / "deploy" / "current").exists():
         how = "first"  # this very release's first install, resumed
     if adopting and (read_env(env).get("TRADE_DATA") if env.exists() else None) != str(data):
-        raise Refused("NOT_MANAGED_HERE", f"{env} does not name {data} as TRADE_DATA; {handover(data)}")
+        raise Refused("NOT_MANAGED_HERE", f"{env} does not name {data} as TRADE_DATA; "
+                                          f"{handover(data, release['revision'])}")
     if adopting:
         # Only deploy/update.sh's own install of this very release: nothing an adoption moves to can be older than
         # what runs (this code cannot order two commits), and its own line is checked below.
@@ -332,7 +334,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     elif before is None and (running or (data / "dolt" / "service.json").exists()):
         # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
         raise Refused("NOT_MANAGED_HERE", f"{data} holds {PROJECT} containers or a ledger, but "
-                                          f"{data / 'deploy' / 'current'} names no release; {handover(data)}")
+                                          f"{data / 'deploy' / 'current'} names no release; "
+                                          f"{handover(data, release['revision'])}")
     values = {key: release[key] for key in KEYS[3:]}
     if how == "same":
         assert before is not None  # direction() names "same" only from a release
