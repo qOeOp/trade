@@ -25,7 +25,8 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `minEntryVersion`): an older entry still forwards, and `status` asks for the plugin's update.
 
 Its own tools: `status` reports the three versions; `prepare`, the owner's (§12.15), installs, adopts or updates the
-services by the setup container in the background (entry/docker_api.py) and answers how it ended.
+services by the setup container in the background (entry/docker_api.py) and answers how it ended;
+`check_environment` says what `prepare` would do.
 """
 
 from __future__ import annotations
@@ -126,9 +127,8 @@ class Entry:
     join: Callable[[], None] = join_network
     listed: Callable[[], list[Release]] = releases
     setup: Callable[[], bool] = lambda: docker_api.setup_running(docker_api.SOCKET)
-    start: Callable[..., None] = lambda release, task, home=None, kept=False: docker_api.start_setup(
-        docker_api.SOCKET, release, task, home, kept)
-    finished: Callable[[], dict | None] = lambda: docker_api.finished_setup(docker_api.SOCKET)
+    start: Callable[..., None] = lambda *args: docker_api.start_setup(docker_api.SOCKET, *args)
+    finished: Callable[[str], dict | None] = lambda action: docker_api.finished_setup(docker_api.SOCKET, action)
     confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
     port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
@@ -137,7 +137,8 @@ class Entry:
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
     _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
     _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
-    _starting: threading.Thread | None = field(default=None, init=False)  # `prepare`'s start: its pull takes minutes
+    _starting: tuple[threading.Thread, str] | None = field(default=None, init=False)  # an entry tool's start, its
+    # action: the pull takes minutes
     _start_error: str | None = field(default=None, init=False)  # why that start failed, said at the next call
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
@@ -501,34 +502,60 @@ PREPARE = types.Tool(name="prepare", description=(
     "owner read from them; otherwise (a first install, or a deploy/update.sh deployment without mcp) the newest "
     "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
     "`uid` and `gid` (`id -u`, `id -g`). It adopts a deploy/update.sh deployment only of that very release, and moves "
-    "to a later line only once the user confirmed it in the IDE (`status`)."),
+    "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
+    "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
         "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
         "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
-OWN = (STATUS, PREPARE)
+CHECK = types.Tool(name="check_environment", description=(
+    "What `prepare` would do here: the setup container's check (deploy/setup.py), with `prepare`'s arguments and "
+    "release. It installs and moves nothing; it pulls the release's service image and writes its progress file in the "
+    "data directory. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
+    "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
+    "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
+    "refuses SETUP_BUSY."),
+    input_schema=PREPARE.input_schema,
+    annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                                      open_world_hint=True))
+OWN = (STATUS, CHECK, PREPARE)
+TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 
-async def _prepare(entry: Entry, arguments: dict) -> tuple[dict, bool]:
-    """`prepare`: what the setup container this session started or `prepare` left says, else a new start."""
+async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bool]:
+    """`prepare` or `check_environment` (`action`): what the setup container this session started or either tool left
+    says, else a new start."""
     def run(call: Callable[[], Any]) -> Awaitable[Any]:
         return anyio.to_thread.run_sync(call, abandon_on_cancel=True)
 
+    def busy(other: str) -> tuple[dict, bool]:
+        tool = TOOL[other]
+        step = (f"Call `{tool}` until it gives its outcome, then call `{TOOL[action]}` again." if other == "check" else
+                f"Call `{TOOL[action]}` again later. If `{tool}`'s outcome stays unread, only `{tool}` reads it: ask "
+                f"the owner before calling it, since an outcome already read lets it start again.")
+        return refusal("SETUP_BUSY", f"the setup container runs `{tool}`'s {other}, or holds its unread outcome",
+                       step), True
+
     if entry._starting is not None:
-        if entry._starting.is_alive():
-            return {"state": "starting"}, False
-        failed, entry._starting, entry._start_error = entry._start_error, None, None
+        if entry._starting[0].is_alive():
+            return ({"state": "starting", "action": action}, False) if entry._starting[1] == action else \
+                busy(entry._starting[1])
+        failed = None
+        if entry._starting[1] == action:  # another tool's failed start is that tool's to say
+            failed, entry._starting, entry._start_error = entry._start_error, None, None
         if failed:
             return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
-                           "Call `prepare` again; if it persists, check Docker and the network."), True
+                           "Call it again; if it persists, check Docker and the network."), True
     try:
-        found = await run(entry.finished)
+        found = await run(lambda: entry.finished(action))
         if found is None and await run(entry.setup):
             found = {"state": "running", "message": "the services' own upgrade runs"}
     except Exception as error:  # noqa: BLE001 - Docker that cannot be asked
         return refusal("SERVICES_UNREACHABLE", f"Docker could not be asked: {error}",
-                       "Check the plugin's Docker connection setting, then call `prepare` again."), True
+                       "Check the plugin's Docker connection setting, then call it again."), True
+    if found is not None and found.get("action", action) != action:
+        return busy(found["action"])
     if found is not None:
         return found, found.get("state") in ("refused", "failed")
     home = None
@@ -550,18 +577,18 @@ async def _prepare(entry: Entry, arguments: dict) -> tuple[dict, bool]:
             (release for release in listed if not release.withdrawn), key=lambda release: release.version)
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return refusal("RELEASE_LIST_UNREADABLE", f"no release to prepare: {error}",
-                       "Check the network, then call `prepare` again."), True
-    task = f"prepare-{release.text}-{int(time.time())}"
+                       "Check the network, then call it again."), True
+    task = f"{action}-{release.text}-{int(time.time())}"
 
     def start() -> None:
         try:
-            entry.start(release, task, home, True)
+            entry.start(release, task, home, True, action)
         except Exception as error:  # noqa: BLE001 - said at the next call
             entry._start_error = str(error)[:500]
 
-    entry._starting = threading.Thread(target=start, daemon=True)
-    entry._starting.start()
-    return {"state": "starting", "version": release.text, "task": task}, False
+    entry._starting, entry._start_error = (threading.Thread(target=start, daemon=True), action), None
+    entry._starting[0].start()
+    return {"state": "starting", "action": action, "version": release.text, "task": task}, False
 
 
 def build(entry: Entry) -> Server:
@@ -603,13 +630,14 @@ def build(entry: Entry) -> Server:
             DEADLINE.reset(token)
 
     async def answer(params: types.CallToolRequestParams) -> types.CallToolResult:
-        if params.name == PREPARE.name:
+        if params.name in (PREPARE.name, CHECK.name):
+            action = "prepare" if params.name == PREPARE.name else "check"
             try:
                 with anyio.fail_after(CALL_SECONDS):
-                    return _answer(*await _prepare(entry, params.arguments or {}))
+                    return _answer(*await _prepare(entry, params.arguments or {}, action))
             except TimeoutError:
-                return _answer(refusal("SERVICES_FAILED", f"prepare did not answer within {CALL_SECONDS} s",
-                                       "Call `prepare` again; Docker or the network may be slow."), True)
+                return _answer(refusal("SERVICES_FAILED", f"{params.name} did not answer within {CALL_SECONDS} s",
+                                       f"Call `{params.name}` again; Docker or the network may be slow."), True)
         if params.name == STATUS.name:
             try:
                 with anyio.fail_after(CALL_SECONDS):
@@ -670,9 +698,8 @@ def main(argv: list[str] | None = None) -> int:
     socket_path = args.docker_socket
     entry = Entry(args.version, join=lambda: join_network(socket_path),
                   setup=lambda: docker_api.setup_running(socket_path),
-                  start=lambda release, task, home=None, kept=False: docker_api.start_setup(
-                      socket_path, release, task, home, kept),
-                  finished=lambda: docker_api.finished_setup(socket_path),
+                  start=lambda *args: docker_api.start_setup(socket_path, *args),
+                  finished=lambda action: docker_api.finished_setup(socket_path, action),
                   confirmed=lambda: docker_api.confirmation(socket_path), port=lambda: docker_api.ide_port(socket_path))
     server = build(entry)
 

@@ -203,7 +203,7 @@ services:
       # mcp's requests for Binance announcements, and the copies fetched for it (market/notices.py serve)
       - ${TRADE_DATA}/notice-requests:${TRADE_DATA}/notice-requests:ro
       - ${TRADE_DATA}/notices:${TRADE_DATA}/notices
-      # The archive cache (the archives a later import still reads; market.follow.evict drops the rest) and the status file, on a volume: a host
+      # The archive cache (the archives a later import still reads; market.archives.evict drops the rest) and the status file, on a volume: a host
       # directory refuses the chmod of multiprocessing's forkserver socket (macOS bind mounts), and a new
       # volume mounted elsewhere belongs to root, which TRADE_UID cannot write.
       - trade-market-import:/tmp

@@ -124,11 +124,10 @@ class SetupTests(unittest.TestCase):
     def prepare(self, value: dict | None = None, check: bool = False, task: str = "t1") -> tuple[int, dict]:
         image = self.images / task
         image.mkdir(exist_ok=True)
-        (image / setup.RELEASE).write_text(json.dumps(value or release()))
         (image / "compose.yaml").write_text("services: {}\n")
         with redirect_stdout(io.StringIO()) as printed:
             code = setup.main(["check" if check else "prepare", "--data", str(self.data), "--task", task,
-                               "--release", str(image / setup.RELEASE), "--definition", str(image / "compose.yaml")],
+                               "--release", json.dumps(value or release()), "--definition", str(image / "compose.yaml")],
                               self.docker)
         state = json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
         self.assertEqual(json.loads(printed.getvalue().splitlines()[-1]), state, "its last line: what `prepare` reads")
@@ -441,11 +440,10 @@ class SetupTests(unittest.TestCase):
     def test_an_unreadable_release_still_says_why_in_its_task_file(self):
         image = self.images / "broken"
         image.mkdir()
-        (image / setup.RELEASE).write_text("{}")
         (image / "compose.yaml").write_text("services: {}\n")
         with redirect_stdout(io.StringIO()):
-            code = setup.main(["prepare", "--data", str(self.data), "--task", "t1", "--release",
-                               str(image / setup.RELEASE), "--definition", str(image / "compose.yaml")], self.docker)
+            code = setup.main(["prepare", "--data", str(self.data), "--task", "t1", "--release", "{}",
+                               "--definition", str(image / "compose.yaml")], self.docker)
         state = json.loads((self.data / "deploy" / "setup" / "t1.json").read_text())
         self.assertEqual((code, state["state"], state["code"]), (2, "refused", "RELEASE_UNREADABLE"))
 

@@ -332,7 +332,7 @@ class EntryTests(unittest.TestCase):
         ended: list = [None]
         built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.11.0", withdrawn=True)],
-                            start=lambda *args: started.append(args), finished=lambda: ended[0])
+                            start=lambda *args: started.append(args), finished=lambda action: ended[0])
         refused = self.call(built, "prepare")
         self.assertEqual((refused[0], refused[1]["code"]), (True, "USAGE_ERROR"), "no services to read the data from")
         for wrong in ({"data": "relative/path", "uid": 1, "gid": 1}, {"data": "/Users/o/data"},
@@ -341,15 +341,61 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(self.call(built, "prepare", wrong)[1]["code"], "USAGE_ERROR", wrong)
         answer = self.call(built, "prepare", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
         self.assertEqual((answer["state"], answer["version"]), ("starting", "0.10.0"), "the newest, never withdrawn")
-        built._starting.join(5)
-        (release, task, home, kept), = started
-        self.assertEqual((release.text, task, home, kept),
-                         ("0.10.0", answer["task"], (Path("/Users/o/data"), "502:20"), True))
+        built._starting[0].join(5)
+        (release, task, home, kept, action), = started
+        self.assertEqual((release.text, task, home, kept, action),
+                         ("0.10.0", answer["task"], (Path("/Users/o/data"), "502:20"), True, "prepare"))
         ended[0] = {"state": "running"}
         self.assertEqual(self.call(built, "prepare")[1]["state"], "running")
         ended[0] = {"state": "refused", "code": "NOT_MANAGED_HERE", "message": "m"}
         self.assertEqual(self.call(built, "prepare"), (True, ended[0]))
         self.assertEqual(len(started), 1, "a call that finds a setup container starts none")
+        # check_environment: the same, as setup's check; its outcome a plan, not an error.
+        ended[0] = None
+        answer = self.call(built, "check_environment", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
+        built._starting[0].join(5)
+        self.assertEqual((answer["action"], answer["task"].split("-")[0], started[-1][4]), ("check", "check", "check"))
+        ended[0] = {"state": "done", "action": "check", "message": "adopt"}
+        self.assertEqual(self.call(built, "check_environment"), (False, ended[0]))
+        # Each tool's outcome is its own: `prepare` never answers check's plan as having adopted anything.
+        for state in ("running", "ended"):
+            ended[0] = {"state": state, "action": "check"}
+            refused = self.call(built, "prepare")
+            self.assertEqual((refused[0], refused[1]["code"]), (True, "SETUP_BUSY"), state)
+            self.assertIn("`check_environment`", refused[1]["next_actions"][0])
+
+    def test_a_tool_starting_its_setup_holds_the_other_tool_off(self):
+        go = threading.Event()
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
+                            listed=lambda: [R("0.9.1")], start=lambda *args: go.wait(5), finished=lambda action: None)
+        home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
+        self.assertEqual(self.call(built, "check_environment", home)[1]["state"], "starting")
+        self.assertEqual(self.call(built, "check_environment")[1], {"state": "starting", "action": "check"})
+        self.assertEqual(self.call(built, "prepare", home)[1]["code"], "SETUP_BUSY")
+        go.set()
+        built._starting[0].join(5)
+        # The other way round, `prepare` is the owner's: check's caller is never sent to it unasked.
+        go.clear()
+        built._starting = None
+        self.assertEqual(self.call(built, "prepare", home)[1]["state"], "starting")
+        refused = self.call(built, "check_environment", home)[1]
+        self.assertEqual(refused["code"], "SETUP_BUSY")
+        self.assertTrue(refused["next_actions"][0].startswith("Call `check_environment` again later"))
+        self.assertIn("ask the owner", refused["next_actions"][0])
+        go.set()
+        built._starting[0].join(5)
+
+    def test_a_failed_start_is_said_only_to_the_tool_that_made_it(self):
+        def start(*args):
+            raise RuntimeError("Docker answered POST /images/create with 500")
+        built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
+                            listed=lambda: [R("0.9.1")], start=start, finished=lambda action: None)
+        home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
+        self.call(built, "check_environment", home)
+        built._starting[0].join(5)
+        self.assertEqual(self.call(built, "prepare", home)[1]["state"], "starting", "check's failure is not its own")
+        built._starting[0].join(5)
+        self.assertEqual(self.call(built, "prepare")[1]["code"], "SETUP_FAILED", "its own failure")
 
     def test_prepare_with_the_services_running_takes_their_line_and_home_and_says_a_failed_start(self):
         started: list = []
@@ -357,11 +403,11 @@ class EntryTests(unittest.TestCase):
             started.append(args)
             raise RuntimeError("Docker answered POST /images/create with 500")
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: False,
-                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], start=start, finished=lambda: None)
+                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], start=start, finished=lambda action: None)
         self.call(built, "status")
         self.assertEqual(self.call(built, "prepare")[1]["version"], "0.9.1")
-        built._starting.join(5)
-        self.assertEqual(started[0][2:], (None, True))
+        built._starting[0].join(5)
+        self.assertEqual(started[0][2:], (None, True, "prepare"))
         failed = self.call(built, "prepare")
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
@@ -537,7 +583,7 @@ class SkillsTests(unittest.TestCase):
 
 class SetupStartTests(unittest.TestCase):
     def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
-              held="running", archived=(200, ""), home=None, kept=False, label="upgrade"):
+              held="running", started=(204, ""), home=None, kept=False, label="upgrade", action="prepare"):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -560,37 +606,36 @@ class SetupStartTests(unittest.TestCase):
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
                     f"/containers/{docker_api.SETUP}/json": (200, json.dumps(
                         {"Id": "old", "State": {"Status": held}, "Config": {"Labels": {docker_api.KIND: label}}})),
-                    "/containers/c1/archive": archived, "/containers/c1/start": (204, "")}[route]
+                    "/containers/c1/start": started}[route]
         with mock.patch.object(docker_api, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
-            docker_api.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1", home, kept)
+            docker_api.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1", home, kept, action)
         return seen, os.stat(sock).st_gid
 
     def test_it_starts_the_releases_service_image_as_setup_as_the_data_owner(self):
         seen, gid = self.start()
         self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][2:],
-                         [("POST", "/images/create"), ("POST", "/containers/create"),
-                          ("PUT", "/containers/c1/archive"), ("POST", "/containers/c1/start")])
+                         [("POST", "/images/create"), ("POST", "/containers/create"), ("POST", "/containers/c1/start")])
         self.assertIn("fromImage=ghcr.io%2Fqoeop%2Ftrade-service&tag=sha256%3A" + "2" * 64, seen[2][1])
         self.assertTrue(seen[3][1].endswith("?name=trade-setup"))
         body = seen[3][2]
         self.assertEqual((body["Image"], body["User"], body["Entrypoint"]), (ENTRY["TRADE_SERVICE_IMAGE"], "501:20",
                                                                             ["python"]))
-        self.assertEqual(body["Cmd"], ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade", "--task",
-                                       "upgrade-0.9.1-1", "--release", "/tmp/release.json"])
+        self.assertEqual(body["Cmd"][:8], ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade", "--task",
+                                           "upgrade-0.9.1-1", "--release"])
+        self.assertEqual(json.loads(body["Cmd"][8]), {**ENTRY, "version": "0.9.1"}, "an argument: the root is read-only")
         self.assertEqual(body["HostConfig"], {
-            "AutoRemove": True, "GroupAdd": [str(gid)], "Binds": ["/var/run/docker.sock.raw:/var/run/docker.sock"],
+            "AutoRemove": True, "GroupAdd": [str(gid)], "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"],
+            "ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""}, "Binds": ["/var/run/docker.sock.raw:/var/run/docker.sock"],
             "Mounts": [{"Type": "bind", "Source": "/Users/u/trade", "Target": "/Users/u/trade"}]})
         self.assertEqual(body["Labels"], {docker_api.KIND: "upgrade"})
-        with tarfile.open(fileobj=io.BytesIO(seen[4][2])) as tar:
-            self.assertEqual(json.load(tar.extractfile("release.json")), {**ENTRY, "version": "0.9.1"})
 
     def test_prepare_s_start_takes_the_home_it_is_given_and_stays_to_be_read(self):
-        seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), kept=True)
+        seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), kept=True, action="check")
         self.assertNotIn(("GET", f"/containers/{docker_api.SERVICES_CONTAINER}/json"),
                          [(method, url) for method, url, _ in seen], "no services to read it from")
         body = next(body for method, url, body in seen if url.startswith("/containers/create"))
-        self.assertEqual((body["User"], body["Cmd"][4], body["HostConfig"]["AutoRemove"], body["Labels"]),
-                         ("502:20", "/Users/o/data", False, {docker_api.KIND: docker_api.PREPARE}))
+        self.assertEqual((body["User"], body["Cmd"][2], body["Cmd"][4], body["HostConfig"]["AutoRemove"],
+                          body["Labels"]), ("502:20", "check", "/Users/o/data", False, {docker_api.KIND: "check"}))
         self.assertEqual(body["HostConfig"]["Mounts"][0]["Source"], "/Users/o/data")
 
     def test_a_taken_name_is_another_sessions_upgrade_and_a_refused_step_is_an_error(self):
@@ -601,15 +646,15 @@ class SetupStartTests(unittest.TestCase):
         # would hold the name for good.
         for held in ("created", "exited"):
             seen, _ = self.start(created=taken, held=held)
-            self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-5:],
+            self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-4:],
                              [("GET", f"/containers/{docker_api.SETUP}/json"), ("DELETE", "/containers/old"),
-                              ("POST", "/containers/create"), ("PUT", "/containers/c1/archive"),
-                              ("POST", "/containers/c1/start")], held)
-        # `prepare`'s ended setup is its outcome, unread: an upgrade waits until `prepare` has read it.
-        seen, _ = self.start(created=taken, held="exited", label=docker_api.PREPARE)
-        self.assertEqual(seen[-1][:2], ("GET", f"/containers/{docker_api.SETUP}/json"))
+                              ("POST", "/containers/create"), ("POST", "/containers/c1/start")], held)
+        # An entry tool's ended setup is its outcome, unread: an upgrade waits until that tool has read it.
+        for label in ("prepare", "check"):
+            seen, _ = self.start(created=taken, held="exited", label=label)
+            self.assertEqual(seen[-1][:2], ("GET", f"/containers/{docker_api.SETUP}/json"), label)
         with self.assertRaises(RuntimeError):
-            self.start(archived=(500, "{}"))
+            self.start(started=(500, "{}"))
         self.assertEqual(self.seen[-1][:2], ("DELETE", "/containers/c1?force=1"), "nothing left holding the name")
         for name, change in (("pull", {"pulled": '{"error": "manifest unknown"}'}),
                              ("create", {"created": (500, "{}")}),
@@ -656,7 +701,7 @@ class MainTests(unittest.TestCase):
             entry.main(["--version", "0.9.0", "--docker-socket", "/given.sock"])
         given = built[0]
         for name, call in (("join_network", given.join), ("setup_running", given.setup),
-                           ("finished_setup", given.finished), ("confirmation", given.confirmed),
+                           ("finished_setup", lambda: given.finished("check")), ("confirmation", given.confirmed),
                            ("ide_port", given.port), ("start_setup", lambda: given.start(R("0.9.1"), "t"))):
             target = entry if name == "join_network" else docker_api
             with self.subTest(name), mock.patch.object(target, name) as read:
@@ -665,7 +710,7 @@ class MainTests(unittest.TestCase):
 
 
 class FinishedSetupTests(unittest.TestCase):
-    def finished(self, held: dict | None, log: bytes = b""):
+    def finished(self, held: dict | None, log: bytes = b"", action: str = "prepare"):
         def docker(path, method, url, body=None, seconds=docker_api.JOIN_SECONDS, raw=False):
             self.seen.append((method, url.split("?")[0]))
             if url.startswith(f"/containers/{docker_api.SETUP}/json"):
@@ -673,7 +718,7 @@ class FinishedSetupTests(unittest.TestCase):
             return (200, log) if "/logs" in url else (204, "")
         self.seen: list = []
         with mock.patch.object(docker_api, "_docker", docker):
-            return docker_api.finished_setup("/s")
+            return docker_api.finished_setup("/s", action)
 
     @staticmethod
     def frame(stream: int, text: str) -> bytes:
@@ -681,9 +726,9 @@ class FinishedSetupTests(unittest.TestCase):
         return bytes([stream, 0, 0, 0]) + len(payload).to_bytes(4, "big") + payload
 
     def test_prepare_s_container_says_it_runs_then_how_it_ended_once_and_is_removed(self):
-        labels = {"Labels": {docker_api.KIND: docker_api.PREPARE}}
+        labels = {"Labels": {docker_api.KIND: "prepare"}}
         self.assertEqual(self.finished({"Id": "p1", "Config": labels, "State": {"Running": True}}),
-                         {"state": "running"})
+                         {"state": "running", "action": "prepare"})
         ended = {"task": "prepare-0.9.1-1", "state": "refused", "code": "ADOPT_OTHER_REVISION", "message": "m"}
         ended["steps"] = [{"step": "ledger", "state": "running"}]
         log = self.frame(1, '{"step": "engine"}\n') + self.frame(2, "Cutover: a line\n") + \
@@ -695,6 +740,14 @@ class FinishedSetupTests(unittest.TestCase):
         for log in (b"", killed):
             found = self.finished({"Id": "p1", "Config": labels, "State": {"Running": False, "ExitCode": 137}}, log)
             self.assertEqual((found["state"], found["code"]), ("failed", "SETUP_FAILED"))
+
+    def test_each_tool_reads_only_its_own_outcome(self):
+        check = {"Id": "c1", "Config": {"Labels": {docker_api.KIND: "check"}}, "State": {"Running": False}}
+        self.assertEqual(self.finished(check), {"state": "ended", "action": "check"})
+        self.assertNotIn("DELETE", [method for method, _ in self.seen], "left for check_environment to read")
+        ended = {"task": "check-0.9.1-1", "action": "check", "state": "done", "message": "adopt", "steps": []}
+        self.assertEqual(self.finished(check, self.frame(1, json.dumps(ended) + "\n"), "check"), ended)
+        self.assertEqual(self.seen[-1], ("DELETE", "/containers/c1"))
 
     def test_none_but_prepare_s_is_read(self):
         self.assertIsNone(self.finished(None))
