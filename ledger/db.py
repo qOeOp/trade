@@ -485,12 +485,14 @@ def check_ref(ref) -> str:
 
 
 def resolve_commit(conn: LedgerConnection, ref: str) -> str:
-    """The commit hash a branch or commit hash names on this database."""
+    """The commit hash a branch or commit hash names on this database: a commit of the connection's branch's history
+    (dolt_log), never one only a fetched ref reaches, such as an earlier line's archive (ledger.publish.fetch_archives),
+    which dolt_commits also lists."""
     check_ref(ref)
     found = conn.rows("SELECT hash FROM dolt_branches WHERE name = %s", (ref,))
     if found:
         return found[0][0]
-    if COMMIT_HASH.fullmatch(ref) and conn.rows("SELECT 1 FROM dolt_commits WHERE commit_hash = %s", (ref,)):
+    if COMMIT_HASH.fullmatch(ref) and conn.rows("SELECT 1 FROM dolt_log WHERE commit_hash = %s", (ref,)):
         return ref
     raise refuse("UNKNOWN_REF", f"{ref!r} is no commit or branch of this ledger", missing=(ref,))
 

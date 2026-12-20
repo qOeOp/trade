@@ -97,12 +97,16 @@ def _tracked(cursor) -> list[str]:
 ARCHIVES = "lines"
 
 
+FIRST_ARCHIVED = 5  # v0.5, the first line archived as a branch (when v0.6 started, #3489)
+
+
 def earlier_lines() -> list[str]:
-    """The lines before this code's: v0.1 to the minor before, before 1.0; from 1.0, v1 to the major before."""
+    """The archived lines before this code's: v0.5 to the minor before, before 1.0; from 1.0, v1 to the major before
+    (the last v0 line's archive is then read by its name)."""
     found = re.fullmatch(r"v0\.([0-9]+)|v([1-9][0-9]*)", LINE)
     assert found is not None
-    return [f"v0.{minor}" for minor in range(1, int(found[1]))] if found[1] else [f"v{major}" for major in
-                                                                                  range(1, int(found[2]))]
+    return [f"v0.{minor}" for minor in range(FIRST_ARCHIVED, int(found[1]))] if found[1] else [
+        f"v{major}" for major in range(1, int(found[2]))]
 
 
 def archive_ref(line: str) -> str:

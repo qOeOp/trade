@@ -67,9 +67,9 @@ def read_line(profile: db.LedgerProfile, line: str, query: str) -> dict:
     service fetched (ledger.publish.fetch_archives): LINE_NOT_FETCHED without one. Its schema is that line's own, so
     no schema version is checked: the rows inform a hypothesis, and nothing reads them as this line's records."""
     from ledger import publish
-    check(query)
+    word = check(query)
     if line not in publish.earlier_lines():
-        raise refuse("LINE_NOT_FETCHED", f"{line!r} is not a line before {publish.LINE}",
+        raise refuse("USAGE_ERROR", f"{line!r} is no archived line before {publish.LINE}",
                      expected=", ".join(publish.earlier_lines()) or "none")
     with db.connect(profile, "reader") as conn:
         found = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (publish.archive_ref(line),))
@@ -80,32 +80,26 @@ def read_line(profile: db.LedgerProfile, line: str, query: str) -> dict:
         if not publish.COMMIT.fullmatch(commit):
             raise ValueError(f"{commit!r} is not a Dolt commit")
         conn.rows(f"USE `{profile.database}/{commit}`")
-        with conn.raw.cursor() as cursor:
-            try:
-                cursor.execute(query.strip().rstrip(";"))
-            except pymysql.MySQLError as exc:
-                raise db.sql_error(exc, statement=True) from exc
-            columns = [column[0] for column in cursor.description or ()]
-            rows = [list(row) for row in cursor.fetchall()]
-    return {"line": line, "ledger_commit": commit, "columns": columns, "rows": rows}
+        return {"line": line, "ledger_commit": commit, **_rows(conn.raw, query, word)}
 
 
 def read(profile: db.LedgerProfile, query: str, at: str | None = None) -> dict:
     """The rows of one checked read statement at `at` (default: the research branch head)."""
     word = check(query)
     with db.read_as_of(profile, at) as conn:
-        if word == "EXPLAIN":
-            # Dolt sends unavailable plan estimates as literal NULL in numeric fields (2.4.2; 2.7.2 too, 2026-11-11).
-            # Scope the compatibility decoding to this read connection's EXPLAIN result.
-            conn.raw.decoders = {
-                kind: (lambda value, convert=convert: None if value == "NULL" else convert(value))
-                if convert in (int, float, Decimal) else convert
-                for kind, convert in conn.raw.decoders.items()}
-        with conn.raw.cursor() as cursor:
-            try:
-                cursor.execute(query.strip().rstrip(";"))
-            except pymysql.MySQLError as exc:
-                raise db.sql_error(exc, statement=True) from exc
-            columns = [column[0] for column in cursor.description or ()]
-            found = [list(row) for row in cursor.fetchall()]
-        return {"at": at, "ledger_commit": conn.resolved_commit, "columns": columns, "rows": found}
+        return {"at": at, "ledger_commit": conn.resolved_commit, **_rows(conn.raw, query, word)}
+
+
+def _rows(raw, query: str, word: str) -> dict:
+    if word == "EXPLAIN":
+        # Dolt sends unavailable plan estimates as literal NULL in numeric fields (2.4.2; 2.7.2 too, 2026-11-11).
+        # Scope the compatibility decoding to this read connection's EXPLAIN result.
+        raw.decoders = {kind: (lambda value, convert=convert: None if value == "NULL" else convert(value))
+                        if convert in (int, float, Decimal) else convert for kind, convert in raw.decoders.items()}
+    with raw.cursor() as cursor:
+        try:
+            cursor.execute(query.strip().rstrip(";"))
+        except pymysql.MySQLError as exc:
+            raise db.sql_error(exc, statement=True) from exc
+        return {"columns": [column[0] for column in cursor.description or ()],
+                "rows": [list(row) for row in cursor.fetchall()]}

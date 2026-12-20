@@ -363,14 +363,16 @@ class PublishTests(unittest.TestCase):
         publish.set_remote(self.profile, self.url)
         publish.publish(self.profile)
         copy, environment = self.clone()  # the earlier line's service archived its ledger, not this one
+        publish.dolt_cli(BINARY, copy, environment, "commit", "--allow-empty", "-m", "the earlier line's last write")
         publish.dolt_cli(BINARY, copy, environment, "push", "origin", "main:v0.3")
-        archived = self.head()
+        archived = subprocess.run([BINARY, "sql", "-r", "csv", "-q", "SELECT HASHOF('HEAD')"], cwd=copy, env=environment,
+                                  check=True, capture_output=True, text=True).stdout.split()[-1]
         strategies.publish_candidate(self.profile, source("after-archive"), "after", "Fixture", "a write")
-        with patch.object(publish, "LINE", "v0.3"):
-            self.assertEqual(publish.earlier_lines(), ["v0.1", "v0.2"])
+        with patch.object(publish, "LINE", "v0.8"):
+            self.assertEqual(publish.earlier_lines(), ["v0.5", "v0.6", "v0.7"])
         with patch.object(publish, "LINE", "v2"):
             self.assertEqual(publish.earlier_lines(), ["v1"])
-        earlier = ["v0.1", "v0.2", "v0.3", "v0.4"]
+        earlier = ["v0.1", "v0.2", "v0.3", "v0.4"]  # the fixture archives v0.3 only
         with patch.object(publish, "DOLTHUB", re.compile(re.escape(self.url))), \
                 patch.object(publish, "earlier_lines", lambda: earlier):
             self.assertEqual(publish.fetch_archives(self.profile),
@@ -380,7 +382,9 @@ class PublishTests(unittest.TestCase):
             found = sql.read_line(self.profile, "v0.3", "SELECT COUNT(*) FROM dolt_log")
             self.assertEqual(found["ledger_commit"], archived)
             self.assertEqual(refused(sql.read_line, self.profile, "v0.4", "SELECT 1").code, "LINE_NOT_FETCHED")
-            self.assertEqual(refused(sql.read_line, self.profile, publish.LINE, "SELECT 1").code, "LINE_NOT_FETCHED")
+            self.assertEqual(refused(sql.read_line, self.profile, publish.LINE, "SELECT 1").code, "USAGE_ERROR")
+            # this ledger's own commits only: --at never reads an archive as this line's ledger
+            self.assertEqual(refused(db.read_as_of, self.profile, archived).code, "UNKNOWN_REF")
             self.assertEqual(refused(sql.read_line, self.profile, "v0.3", "SELECT GET_LOCK('x', 0)").code,
                              "WRITE_VIA_SQL")
         publish.publish(self.profile)  # the archives are not origin's tracked branches
