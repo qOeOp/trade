@@ -125,7 +125,7 @@ class ReplayEvidenceTests(LiveFixture):
         self.explore()  # replay evidence that would back the run
         with patch.object(runs.admission, "unfalsified", UNFALSIFIED):
             self.assertEqual(self.refused("untested"), "LIVE_HISTORY_UNDECIDED", "the line has no history trial")
-            falsified = refuse("CANDIDATE_FALSIFIED", "short of the targets", missing=("rsi-root",))
+            falsified = refuse("CANDIDATE_FALSIFIED", "fails the closing rule", missing=("rsi-root",))
             with patch.object(history, "require_unfalsified", side_effect=falsified):
                 self.assertEqual(self.refused("falsified"), "LIVE_CANDIDATE_FALSIFIED")
             with patch.object(history, "require_unfalsified", return_value={"line": "rsi-root", "judged_on": "holdout"}):

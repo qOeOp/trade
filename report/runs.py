@@ -24,7 +24,6 @@ import os
 from pathlib import Path
 
 from ledger import db, execution, metrics, native_reports, problems, strategies
-from ledger import targets as line_targets
 from shared import clock, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -137,11 +136,10 @@ def report_of(conn: db.LedgerConnection, trial_id: int) -> dict:
     if run["status"] == "passed" and value["economic_evidence_available"]:
         market = measures.market_for(facts)
         derived = measures.derive_measures(facts, catalogue, market)
-        targets = line_targets.targets_for(conn, trial.get("line_id"))
         output.update(headline={name: derived[name] for name in measures.HEADLINE},
                       slices=slices_of(derived, catalogue), closed_by_year=splits.closed_by_year(facts["cycles"]),
                       closed_by_instrument=splits.closed_by_instrument(facts["cycles"]),
-                      dev_years=splits.dev_years(facts, targets["annual_return"] if targets else None),
+                      dev_years=splits.dev_years(facts),
                       dev_quarters=splits.dev_quarters(facts), basket=measures.basket_path(facts["returns"], market),
                       drawdown=(sealed or {}).get("drawdown"), capital=(sealed or {}).get("capital"),
                       cost_basis=cost_basis(facts))

@@ -244,12 +244,13 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
     "PRECHECK_CAPTURE_MISSING": ("Run `replay precheck` for the source and review that trial.",),
     # The closing history test's verdict (report/history.py), required by Live
-    "CANDIDATE_FALSIFIED": ("Pick another candidate whose line's closing history test meets the targets "
+    "CANDIDATE_FALSIFIED": ("Pick another candidate that its line's closing history test passed "
                             "(`research history --holdout`); a falsified candidate takes no Live run.",),
     "HISTORY_UNDECIDED": ("Supply what the message names: `line history` for the candidate's open line (it resumes "
-                          "where it stopped), the line's targets, or the economic evidence of its research run; then "
+                          "where it stopped) or the economic evidence of its research run; then "
                           "read `research history --holdout` and pick a candidate it decided. A candidate without a passed "
-                          "research run before its line's first history trial is no participant: no test decides it.",),
+                          "research run before its line's first history trial is no participant: no test decides it, nor does a line "
+                          "opened before the closing rule of 2026-12-20 (its verdicts are re-read for display only).",),
     "RETRY_NOT_ALLOWED": ("Retry only attempts whose replay was captured without a run, invalid or without "
                           "economic evidence. For a research runtime rebuild, keep the declarations, source grid, "
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "

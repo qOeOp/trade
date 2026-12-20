@@ -10,7 +10,6 @@ targets, else the default, else none. Only an open line takes new targets.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 import math
 
@@ -71,9 +70,3 @@ def targets_for(conn: db.LedgerConnection, line_id: int | None) -> dict | None:
     """{max_drawdown, annual_return, source (line or default), target_id, created_at} in force for
     line `line_id` at the version this connection reads, or None when neither the line nor the ledger has any."""
     return _in_force(_tips(conn, (line_id or 0, 0)), line_id)
-
-
-def targets_by_line(conn: db.LedgerConnection) -> Callable[[int | None], dict | None]:
-    """targets_for for any line, from one read of every scope's targets in force."""
-    tips = _tips(conn)
-    return lambda line_id: _in_force(tips, line_id)

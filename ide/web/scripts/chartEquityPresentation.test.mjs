@@ -80,11 +80,11 @@ test("Paper Equity stays selectable with its reading while the run's equity has 
   }
 });
 
-test("a flat equity line draws no behind-pace fill and its axis takes in the pace; one that moved keeps both rules", async () => {
+test("a flat equity line draws no gap fill; one that moved keeps it", async () => {
   const { unmoved } = await loader().namespace("widgets/charts/equityLayers.ts");
-  const point = (time, value, pace) => ({ time, value, peak: value, low: value, pace });
-  assert.equal(unmoved([point(0, 10_000, 10_000), point(60, 10_000, 10_000.2)]), true);
-  assert.equal(unmoved([point(0, 10_000, 10_000), point(60, 10_003.5, 10_000.2)]), false);
+  const point = (time, value) => ({ time, value, peak: value, low: value });
+  assert.equal(unmoved([point(0, 10_000), point(60, 10_000)]), true);
+  assert.equal(unmoved([point(0, 10_000), point(60, 10_003.5)]), false);
   assert.equal(unmoved([]), false);
 });
 

@@ -386,9 +386,10 @@ class ComparisonTableTests(unittest.TestCase):
                                msg="the report's Sharpe ratios, per day")
         for item, days in zip(table["runs"], series, strict=True):
             returns = [days[day] for day in sorted(days)]
-            self.assertEqual(item["deflated_sharpe"], {
-                name: measures.deflated_sharpe(returns, found[name], found["daily_sharpe_variance"])
-                for name in ("effective_trials", "trials_with_sweeps")}, "each end at one count, over the trade window")
+            ends = {name: measures.deflated_sharpe(returns, found[name], found["daily_sharpe_variance"])
+                    for name in ("effective_trials", "trials_with_sweeps")}
+            self.assertEqual(item["deflated_sharpe"], {**ends, "development_passes": ends["effective_trials"] >= 0.5},
+                             "each end at one count, over the trade window; the development gate on the effective one")
             self.assertIsNotNone(item["deflated_sharpe"]["effective_trials"])
 
     def test_the_line_reading_alone_gives_the_status_reading_and_each_run_of_the_line_its_range(self):
@@ -471,32 +472,27 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual((default["recommendation"], default["gates"], default["unreviewed_trials"]),
                          (full["recommendation"], full["gates"], full["unreviewed_trials"]))
 
-    def test_y_the_state_counts_the_runs_since_the_recommended_gap_last_narrowed(self):
+    def test_y_the_state_counts_the_runs_since_the_recommended_sharpe_last_rose(self):
+        """The change-of-approach gap is the recommended run's raw development Sharpe (sharpe-closing-rule-20261220
+        2): a later run with a higher one becomes the reference, and the runs after it are counted."""
         first, second = self.refs
         ids = [self.runs[ref]["trial_id"] for ref in self.refs]
         self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": first}])
-        self.assertEqual(status.research_state(self.world.profile)["iteration"]["gap"]["null_reason"],
-                         "no targets in force")
-        lines.set_targets(self.world.conn, None, 0.15, 0.0005)  # both runs meet both: the later one narrows nothing
+        with db.read_as_of(self.world.profile) as conn:
+            sharpes = [iteration.development_sharpe(measures.run_facts(conn, trial_id)) for trial_id in ids]
+        self.assertNotIn(None, sharpes)
+        rose = sharpes[1] > sharpes[0]
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["recommended"], found["retunes"]), (first, []), "a grid of roots is no retune")
-        self.assertEqual(found["gap"], {"reference_trial": ids[0], "worst_year_shortfall": 0.0, "drawdown_shortfall": 0.0,
-                                        "runs_without_narrowing": 1, "null_reason": None})
+        self.assertEqual(found["gap"], {"reference_trial": ids[1] if rose else ids[0],
+                                        "development_sharpe": max(sharpes) if rose else sharpes[0],
+                                        "runs_without_narrowing": 0 if rose else 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
                                "Change of approach. The fixture's bottleneck, chosen by the Agent.",
                                subjects=[{"trial_id": ids[1]}])
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["approach_changed_through"], found["gap"]["runs_without_narrowing"]), (ids[1], 0),
                          "a change of approach answers the runs it names")
-        lines.set_targets(self.world.conn, None, 0.15, 0.2)
-        with db.read_as_of(self.world.profile) as conn:
-            gaps = [iteration.shortfalls(measures.run_facts(conn, trial_id), {"annual_return": 0.2, "max_drawdown": 0.15})
-                    for trial_id in ids]
-        self.assertTrue(iteration.narrows(gaps[1], gaps[0]), "the second run returns more: its shortfall shrinks")
-        found = status.research_state(self.world.profile)["iteration"]
-        self.assertEqual(found["gap"], {"reference_trial": ids[1], "worst_year_shortfall": gaps[1][0],
-                                        "drawdown_shortfall": gaps[1][1], "runs_without_narrowing": 0,
-                                        "null_reason": None}, "the narrowing run becomes the reference")
         self.assertEqual((found["untouched_duties"], len(found["recommended_default_duties"])),
                          (sorted(strategies.DUTIES), len(strategies.DUTIES)), "a root registration changes no duty")
         self.assertEqual((found["recent_changed_duties"][-1]["changed_duties"], found["adopted_duties"]),
@@ -758,7 +754,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         kept = status.research_runs(self.world.profile, by="sharpe_365", limit=1)
         self.assertEqual((kept["runs_listed"], len(kept["runs"]), [group["group"] for group in kept["groups"]]),
                          (3, 1, [kept["runs"][0]["group"]]), "groups and lines cover the runs kept")
-        self.assertEqual([line["line"] for line in kept["lines"]], [self.world.line["line"]])
+        self.assertEqual(kept["lines"], [self.world.line["line"]])
 
     def test_d_a_recommendation_of_the_new_identity_need_not_name_the_old_one(self):
         self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": self.third}])
@@ -809,18 +805,6 @@ class RulesTests(unittest.TestCase):
         self.assertNotEqual(iteration.rules_of(self.code("", "    KEY = '0.07'\n")),
                             iteration.rules_of(self.code("", "    KEY = '0.06'\n")),
                             "a number string outside a call is a string")
-
-    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_no_other_widens(self):
-        reference = (0.12, 0.0, 0.03)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
-        self.assertTrue(iteration.narrows((0.09, 0.0, 0.03), reference))
-        self.assertFalse(iteration.narrows((0.07, 0.03, 0.0), reference), "the drawdown shortfall widened")
-        self.assertFalse(iteration.narrows(reference, reference))
-        self.assertFalse(iteration.narrows((0.12, 0.0, 0.0), reference), "only the annual return's shortfall shrank")
-        self.assertFalse(iteration.narrows(None, reference), "a run without every measure")
-        # #4264: a de-leveraged run shrinks a losing worst year (-5.96% to -4.26%) while its annual return falls from
-        # 25.41% to 7.80% against 20%
-        self.assertFalse(iteration.narrows((0.2426, 0.0, 0.122), (0.2596, 0.0, 0.0)),
-                         "the annual return's shortfall widened")
 
     def test_the_stances_are_the_header_lines_as_written(self):
         data = b'"""Fixture.\n\n' + b"".join(duty_line(duty, "rule" if duty == "G3" else None)

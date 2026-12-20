@@ -2,7 +2,8 @@
 
 Counts are read from the ledger at an exact version, never from what an Agent remembers; the state
 puts the current judgments beside read-time facts and the trials no review has covered yet. Nothing
-carries a stop flag, target, score, ranking or eligibility mark; nothing is written. A run whose
+carries a stop flag, score, ranking or eligibility mark but the closing rule's development gate (deflated_range);
+nothing is written. A run whose
 stored records do not verify counts as diagnostic only, with its reason; it does not stop a count.
 """
 
@@ -17,11 +18,10 @@ import math
 import statistics
 
 from ledger import db, evidence, judgments, lines, problems
-from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
-from report import candidates as report_candidates, correlation, iteration as report_iteration, measures, seams, splits
+from report import candidates as report_candidates, closing_rule, correlation, iteration as report_iteration, measures, seams, splits
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -390,13 +390,16 @@ def _dominates(better: Mapping, worse: Mapping) -> bool:
 def deflated_range(facts: Mapping, testing: Mapping | None) -> dict | None:
     """One run's deflated Sharpe (measures.deflated_sharpe) over its trading-window daily returns, at each
     end of the line's multiple-testing reading: `effective_trials` and `trials_with_sweeps`, both with its
-    `daily_sharpe_variance`; an end is None when it cannot be computed. None without a reading. The
-    variants assessed without a replay have no return series, so they enter the upper end only."""
+    `daily_sharpe_variance`; an end is None when it cannot be computed. `development_passes` is the closing rule's
+    development gate on the `effective_trials` end (closing_rule.development; None, undecided, when that end is
+    None). None without a reading. The variants assessed without a replay have no return series, so they enter the
+    upper end only."""
     if testing is None:
         return None
     returns = [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
-    return {name: measures.deflated_sharpe(returns, testing[name], testing["daily_sharpe_variance"])
-            for name in ("effective_trials", "trials_with_sweeps")}
+    found = {name: measures.deflated_sharpe(returns, testing[name], testing["daily_sharpe_variance"])
+             for name in ("effective_trials", "trials_with_sweeps")}
+    return {**found, "development_passes": closing_rule.development(found["effective_trials"])}
 
 
 # What a table run keeps of each measure: the definitions, populations and lags are `replay report`'s.
@@ -496,8 +499,7 @@ def research_runs(ledger, at: str | None = None, line: str | None = None, by: st
     ties by trial ID. A listing by one measure, not the comparison table, a recommendation or a score: runs of
     different groups differ in window, instruments, configuration or image, and the first value is the best of
     `runs_listed` runs, which no ledger-wide multiple-testing reading adjusts. `limit` keeps the first runs;
-    `groups` and `lines` cover the runs kept, each line with its targets in force as stated, never compared
-    with the runs. Nothing is stored."""
+    `groups` and `lines` (the names of the lines the runs kept belong to) cover the runs kept. Nothing is stored."""
     checker = availability.check_identity()
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
@@ -510,7 +512,6 @@ def research_runs(ledger, at: str | None = None, line: str | None = None, by: st
             found, without = report_candidates.passed_research_runs(conn, checker, records, line_ids=opened)
         identities = _identities(conn, {row["trial_id"] for row in found})
         groups = _identity_groups(found, identities)
-        line_ids = {item["name"]: item["line_id"] for item in lines.lines(conn)}
         owners: dict[int, list[str]] = {}  # the line a research run was bound on (ledger.line_trials)
         for trial_id, name in conn.rows("SELECT t.trial_id, l.name FROM trial t JOIN research_line l ON l.line_id = "
                                         "t.line_id WHERE t.purpose = 'research'"):
@@ -545,14 +546,9 @@ def research_runs(ledger, at: str | None = None, line: str | None = None, by: st
                     "window_start": _day(row["trade_start"]), "window_end": _day(row["trade_end"]),
                     "universe_rule": row["universe_rule"]}
         named = sorted({name for item, _ in kept for name in item["lines"]} | ({line} if line is not None else set()))
-        stated = []
-        for name in named:
-            found_targets = line_targets.targets_for(conn, line_ids[name])
-            stated.append({"line": name, "targets": None if found_targets is None else
-                           {key: found_targets[key] for key in ("max_drawdown", "annual_return", "source")}})
     return {"ledger_commit": commit, "line": line, "by": by, "runs_listed": len(listed),
             "without_economic_evidence": len(without), "groups": [described[number] for number in sorted(described)],
-            "lines": stated, "runs": [item for item, _ in kept]}
+            "lines": named, "runs": [item for item, _ in kept]}
 
 
 # The research state
@@ -687,12 +683,11 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                    history: bool = False, history_before: int | None = None, full: bool = False,
                    current_image: str | None = None) -> dict:
     """The research line's whole record (`line`: ledger.read_line's line_id, name, start, development window,
-    market day, universe rule and closing), its execution identity (`execution_identity`, line_identity), the user's targets in force for it (`targets`: the line's own, else the ledger default, else
-    null), the open lines (`open_lines`: name, start, development window and market day of each), its current judgments, the fixed review cadence (`review_every`),
+    market day, universe rule and closing), its execution identity (`execution_identity`, line_identity), the open lines (`open_lines`: name, start, development window and market day of each), its current judgments, the fixed review cadence (`review_every`),
     the trials of the line's execution identity since the last recommendation (`unreviewed_trials`), the trial count of
     the line (every identity: the search on the same data), what its search has repeated or left alone (`iteration`: the
-    retunes of each core, runs without narrowing the recommended gap and the duties no version changed; null without a
-    line) and the gates the next registration would meet
+    retunes of each core, runs without raising the recommended development Sharpe and the duties no version changed;
+    null without a line) and the gates the next registration would meet
     (with MARKET_DAY_UNRESOLVED when the active market does not hold the line's market day). The
     line is the one named `line`, else the only open line; with no open line `line` is null with
     `line select` as the next step (gate RESEARCH_LINE_REQUIRED), with several the gate is LINE_AMBIGUOUS
@@ -720,7 +715,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                 needed = [{"code": "RESEARCH_LINE_REQUIRED", "message": "the ledger has no open research line",
                            "missing": ["research-line"]}]
                 step = "Select the user's research line with `line select`."
-            return {"ledger_commit": commit, "gates": needed, "line": None, "execution_identity": None, "targets": line_targets.targets_for(pinned, None),
+            return {"ledger_commit": commit, "gates": needed, "line": None, "execution_identity": None,
                     "open_lines": open_lines, **{kind: None for kind in SINGLE_KINDS},
                     "review_every": register.REVIEW_EVERY,
                     "interpretations": [], "search_exposures": [], "unreviewed_trials": [], "trials_on_line": 0,
@@ -735,14 +730,13 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
             record["summary"] = None
         line_id = record["line_id"]
         on_line = lines.line_trials(pinned, line_id)
-        in_force = line_targets.targets_for(pinned, line_id)
         judged = _judgments(pinned, line_id)
         original = _judgment_history(pinned, line_id, history or history_before is not None, history_before)
         recommendation = judged["recommendation"][-1] if judged["recommendation"] else None
         recommended = next((f"{subject['strategy_id']}@{subject['revision']}" for subject in
                             (recommendation or {}).get("subjects", ())
                             if subject["role"] == "recommended" and subject["strategy_id"] is not None), None)
-        searched = report_iteration.iteration(pinned, record, recommended, in_force)
+        searched = report_iteration.iteration(pinned, record, recommended)
         identities = _identities(pinned, on_line["trials"])
         current = line_identity(pinned, line_id, identities)
         unreviewed = [trial_id for trial_id in (
@@ -775,7 +769,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         steps += [MARKET_STEP] if market else []
         behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
-    return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "targets": in_force, "open_lines": open_lines,
+    return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "open_lines": open_lines,
             **{kind: (judged[kind][-1] if judged[kind] else None) for kind in SINGLE_KINDS},
             "review_every": register.REVIEW_EVERY, "interpretations": judged["interpretation"], "search_exposures": judged["search_exposure"],
             "unreviewed_trials": unreviewed, "trials_on_line": on_line["count"], "iteration": searched, "current_image": current_image, "runs_behind_image": behind,

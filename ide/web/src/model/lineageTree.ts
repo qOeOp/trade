@@ -1,5 +1,5 @@
 // The lineage as a tree: parents, children in row order, ancestors, inline collapsible fold bars
-// that group contiguous unpassed versions into one row, and the failed attempts a later revision retires. Pure;
+// that group contiguous unrecommended versions into one row, and the failed attempts a later revision retires. Pure;
 // built once per view.
 import type { LineageNode, LineageWidget } from "./types";
 
@@ -84,22 +84,22 @@ function summarizeFold(nodes: readonly LineageNode[], attempts: number): { range
   const first = nodes[0]!, last = nodes[nodes.length - 1]!;
   const lastRev = last.id.includes("@") ? `@${last.id.split("@")[1]}` : last.id;
   const rangeLabel = nodes.length === 1 ? first.id : `${first.id} … ${lastRev}`;
-  let failed = 0, unrun = 0, masked = 0, interrupted = 0, below = 0;
+  let failed = 0, unrun = 0, masked = 0, interrupted = 0, ran = 0;
   for (const n of nodes) {
     if (n.role === "precheck_failed") failed++;
     else if (n.role === "interrupted") interrupted++;
     else if (n.role === "unrun") unrun++;
     else if (n.role === "masked") masked++;
-    else below++;
+    else ran++;
   }
-  const parts = [below && `${below} below target`, failed && `${failed} failed`, masked && `${masked} ineligible`,
+  const parts = [ran && `${ran} not recommended`, failed && `${failed} failed`, masked && `${masked} ineligible`,
     interrupted && `${interrupted} interrupted`, unrun && `${unrun} not run`, attempts && `+${attempts} failed`].filter(Boolean);
   return { rangeLabel, summary: parts.join(" · "), attempts };
 }
 
-/** The lineage without its failed attempts (retiredVersions), with contiguous unpassed versions folded into bars
+/** The lineage without its failed attempts (retiredVersions), with contiguous unrecommended versions folded into bars
  *  ("core"), or whole otherwise ("all"). A version passes when
- *  the view model's status says it meets the targets or is recommended, or it is on the recommendation trail; the
+ *  it is recommended or on the recommendation trail (the view carries no verdict: the development gate is read apart); the
  *  first valid version always shows. Shown versions keep their trial on the axis the other views share, and link to
  *  their nearest shown ancestor, or are roots when they have none. */
 export function compactLineage(
@@ -116,7 +116,7 @@ export function compactLineage(
   const valid = new Set(sorted.filter((n) => !isInvalid(n)).map((n) => n.id));
   const firstValid = sorted.find((n) => !isInvalid(n))?.id;
   const passed = new Set<string>(firstValid ? [firstValid] : []);
-  for (const n of sorted) if (n.status === "meets_targets" || n.status === "recommended" || n.role === "recommended" || trail.has(n.id)) passed.add(n.id);
+  for (const n of sorted) if (n.status === "recommended" || n.role === "recommended" || trail.has(n.id)) passed.add(n.id);
   const core = passed.size >= 2 ? passed : valid.size > 0 ? valid : new Set(sorted.map((n) => n.id));
 
   type Segment = { kind: "node"; node: LineageNode } | { kind: "fold"; id: string; nodes: LineageNode[]; isOpen: boolean };

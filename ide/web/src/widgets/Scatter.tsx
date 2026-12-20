@@ -5,7 +5,7 @@ import { scaleLinear } from "@visx/scale";
 import type { ScatterWidget } from "../model/types";
 import { pct, plural } from "../lib/format";
 import { valueDomain } from "../lib/valueDomain";
-import { tint, v } from "../theme/roles";
+import { v } from "../theme/roles";
 import { hovered as hoveredAtom, hoverProps, requestFocus, useHovered } from "../state/linking";
 import { select, useSelection } from "../state/selection";
 import { useGlide } from "../ui/hooks/useGlide";
@@ -33,7 +33,7 @@ const percent = (n: unknown) => pct(Number(n));
 // rest an opaque grey (so overlaps do not darken) with a 1px ring; the selected one filled bright yellow.
 const R = 4, RING = 2;
 
-// Research runs by annual return against max drawdown: the corner meeting both targets, the
+// Research runs by annual return against max drawdown, readings only (no zone judges them): the
 // non-dominated runs as a frontier (less drawdown and more return cannot both improve) named at its
 // ends and at the recommendation, and on hover or keyboard focus a crosshair read off both axes. Where
 // runs crowd, the wheel zooms in around the pointer and a drag pans; a double-click shows them all again. Runs of
@@ -45,7 +45,6 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
   const hovered = useHovered();
   const [kbd, setKbd] = useState<Point | null>(null);
   const glide = useGlide(widget);
-  const t = widget.targets ?? {};
   const all = widget.points, folded = useFolded();
   const m = width < 480 ? { ...M, top: 52 } : M;  // the legend takes two rows when narrow
   const w = Math.max(0, width - m.left - m.right), h = Math.max(0, height - m.top - m.bottom);
@@ -53,10 +52,10 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
   const count = tickCount(h);
   // Two-decimal labels are about 40px wide: about 6 along the bottom, every other one dropped while they are under 56px apart.
   const xCount = Math.max(2, Math.min(6, Math.floor(w / 72)));
-  const ys = [...all.map((p) => p.annual_return), t.annual_return ?? 0, 0];
+  const ys = [...all.map((p) => p.annual_return), 0];
   const whole = {
     // Nice to the same tick counts the axes draw, so the frame ends on a tick.
-    x: scaleLinear<number>({ domain: [0, Math.max(...all.map((p) => p.max_drawdown), t.max_drawdown ?? 0) * 1.08], nice: xCount }).domain() as [number, number],
+    x: scaleLinear<number>({ domain: [0, Math.max(...all.map((p) => p.max_drawdown), 0) * 1.08], nice: xCount }).domain() as [number, number],
     y: valueDomain(Math.min(...ys), Math.max(...ys), count, 1.08),
   };
   const zoom = useZoom(ref, whole, { left: m.left, top: m.top, w, h });
@@ -81,8 +80,6 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
   const byDrawdown = [...points].sort((a, b) => a.max_drawdown - b.max_drawdown);
   const byReturn = [...points].sort((a, b) => a.annual_return - b.annual_return);
   const pinned = focus && shows(focus) ? focus : null;
-  // The targets in the legend, out of the plot.
-  const zone = t.annual_return != null && t.max_drawdown != null ? `Target: return ≥ ${pct(t.annual_return)}, drawdown ≤ ${pct(t.max_drawdown)}` : null;
   // Runs within 1.5px of one another are one marker (the one drawn last in `order`), counting the rest.
   const groups = new Map<string, Point[]>();
   for (const p of order) {
@@ -93,7 +90,6 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
   const rank = new Map(order.map((p, i) => [p, i]));
   const marks = [...groups.values()].map((g) => ({ p: g[g.length - 1]!, more: g.length - 1 }))
     .sort((a, b) => rank.get(a.p)! - rank.get(b.p)!);
-  const inZone = (p: Point) => t.max_drawdown != null && t.annual_return != null && p.max_drawdown <= t.max_drawdown && p.annual_return >= t.annual_return;
   const dot = ({ p, more }: { p: Point; more: number }) => {
     const cx = x(p.max_drawdown), cy = y(p.annual_return), front = onFrontier.has(p);
     return (
@@ -120,11 +116,10 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
   });
   // Named directly: the frontier rises to the right, so above-left of a point is clear. The first point is named
   // below-right where that fits (else beside it, under the rising line), the rest above-left; the last has nothing to its
-  // right, so it is named there when the name stays on one side of the target zone's edge (11px monospace: 6.6px a letter).
+  // right, so it is named there when it fits (11px monospace: 6.6px a letter).
   const labels = named.filter(shows).map((p) => {
     const cx = x(p.max_drawdown), cy = y(p.annual_return), first = p === frontier[0] && p !== recommendedRun, width = p.id.length * 6.6;
-    const end = cx + 9 + width, edge = t.max_drawdown != null ? x(t.max_drawdown) : Infinity;
-    const last = p === frontier.at(-1) && end < w && (!inZone(p) || end < edge), left = first || last || cx < 140;
+    const last = p === frontier.at(-1) && cx + 9 + width < w, left = first || last || cx < 140;
     const below = first && cy + 18 < h - 14, dy = below ? 18 : first || last ? 4 : -10;
     const tx = cx + (first && !below ? 12 : last || first ? 9 : left ? 4 : -4);
     return { p, tx, ty: cy + dy, width, anchor: left ? "start" as const : "end" as const };
@@ -142,17 +137,7 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
           <defs><clipPath id={clip}><rect x={-pad} y={-pad} width={w + 2 * pad} height={h + 2 * pad} /></clipPath></defs>
           <Group left={m.left} top={m.top}>
             <g clipPath={`url(#${clip})`}>
-            {t.max_drawdown != null && t.annual_return != null && (() => {
-              const left = Math.max(0, x(whole.x[0])), top = Math.max(0, y(whole.y[1])), right = Math.min(w, x(t.max_drawdown)), foot = Math.min(h, y(t.annual_return));
-              return right > left && foot > top && <rect className={glide} x={left} y={top} width={right - left} height={foot - top} fill={tint("meets", 12)} />;
-            })()}
-            {/* The grid over the zone's fill, as Highcharts draws plot bands under it. */}
             <g className="chart-grid" stroke={v("grid")}>{y.ticks(count).filter((n) => n !== 0).map((n) => <line key={n} className={glide} style={{ transform: `translateY(${Math.round(y(n)) + 0.5}px)` }} x1={0} x2={w} />)}</g>
-            {/* With both targets the corner's edges show them, as a plot band; with one, it is a line across. */}
-            <g className="chart-plot-lines" stroke={v("meets")} strokeOpacity={0.55}>
-              {t.max_drawdown != null && t.annual_return == null && <line x1={x(t.max_drawdown)} x2={x(t.max_drawdown)} y1={0} y2={h} />}
-              {t.annual_return != null && t.max_drawdown == null && <line x1={0} x2={w} y1={y(t.annual_return)} y2={y(t.annual_return)} />}
-            </g>
             {zoom.y[0] < 0 && <line className="chart-zero" x1={0} x2={w} y1={Math.round(y(0)) + 0.5} y2={Math.round(y(0)) + 0.5} stroke={v("axis")} />}
             {focus && <g className="chart-crosshair" pointerEvents="none" stroke={v("crosshair")} strokeDasharray="1 2">
               <line x1={x(focus.max_drawdown)} x2={x(focus.max_drawdown)} y1={y(focus.annual_return)} y2={h} />
@@ -185,9 +170,6 @@ export function Scatter({ widget }: { widget: ScatterWidget }) {
       )}
       <div className="absolute left-3 right-3 top-1.5 flex flex-wrap items-center justify-end gap-x-3 text-small text-fg-muted">
         {zoom.zoomed && <TextButton onClick={zoom.reset} title="Double-click the chart to reset too">Reset zoom</TextButton>}
-        {zone && <span className="pointer-events-none flex items-center gap-1.5">
-          <svg width={8} height={8} className="shrink-0"><rect width={8} height={8} rx={2} fill={tint("meets", 24)} /></svg>{zone}
-        </span>}
         <FoldedRuns n={hidden} />
         <span className="pointer-events-none flex items-center gap-1.5">
           <svg width={14} height={8} className="shrink-0"><line x1={0} x2={14} y1={4} y2={4} stroke={v("recommended")} strokeWidth={2} /></svg>

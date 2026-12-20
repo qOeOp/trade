@@ -17,8 +17,8 @@ from live import state
 CANDIDATE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}@[1-9][0-9]{0,8}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 # A run's choices: its Binance environment (live, the real account; demo, Binance Demo Trading: engine.live_venue.VENUES),
-# its duration (None: until stopped), the account's Binance leverage and its drawdown brake, which defaults to the
-# user's maximum-drawdown target and can only be tighter (engine.live_brake). Its cash floor is a share of the wallet at
+# its duration (None: until stopped), the account's Binance leverage and its drawdown brake, which defaults to
+# engine.live_stop.BRAKE_MAX and can only be tighter (engine.live_brake). Its cash floor is a share of the wallet at
 # its first arming, not a choice.
 ENVIRONMENTS = ("live", "demo")
 CONFIG_KEYS = frozenset({"environment", "duration_seconds", "leverage", "drawdown_brake"})

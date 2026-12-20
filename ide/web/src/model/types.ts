@@ -1,9 +1,10 @@
 // The view model (research-graph-view) as research_graph/layout.py writes it.
 
-type Status = "recommended" | "meets_targets" | "below_targets" | "undecided" | "masked" | "interrupted" | "precheck_failed" | "unrun";
+/** A version's standing in the view; one that `ran` carries no verdict: the closing rule's development gate is read apart
+ *  (`research multiple-testing`, state/testing.ts). */
+type Status = "recommended" | "ran" | "masked" | "interrupted" | "precheck_failed" | "unrun";
 export type Prediction = "held" | "failed" | "mixed" | "none";
 export type Role = "recommended" | "superseded" | "masked" | "interrupted" | "precheck_failed" | "unrun";
-export type Targets = { max_drawdown?: number | null; annual_return?: number | null };
 
 export type Trial = {
   trial_id: number;
@@ -66,7 +67,6 @@ export type LineageNode = {
 export type Widget = { type: string } & Record<string, unknown>;
 
 export type SummaryWidget = Widget & {
-  targets: Targets | null;
   /** The version the latest recommendation judgment names, which may since have lost its evidence: `status` is its
    *  standing now (`masked` when its latest research run is no longer eligible). */
   recommended: string | null;
@@ -84,7 +84,6 @@ export type SummaryWidget = Widget & {
 };
 
 export type LineageWidget = Widget & {
-  targets: Targets | null;
   axis: { max: number; scope_start: number | null };
   rows: { id: string; row: number }[];
   nodes: LineageNode[];
@@ -97,14 +96,12 @@ export type LineageWidget = Widget & {
 };
 
 export type ProgressWidget = Widget & {
-  targets: Targets | null;
   axis: { scope_start: number | null };
   points: { id: string; trial_id: number; x: number; annual_return: number; max_drawdown?: number | null }[];
   recommended: string[];
 };
 
 export type ScatterWidget = Widget & {
-  targets: Targets | null;
   points: { id: string; trial_id: number; annual_return: number; max_drawdown: number; eligible: boolean | null; status: Status }[];
 };
 
@@ -113,7 +110,7 @@ export type TableRow = {
   first_trial: number | null; runs: number;
   annual_return?: number | null; max_drawdown?: number | null; sharpe?: number | null; plan_win_rate?: number | null;
 };
-export type TableWidget = Widget & { targets: Targets | null; rows: TableRow[] };
+export type TableWidget = Widget & { rows: TableRow[] };
 
 export type NotesWidget = Widget & { items: string[] };
 export type DetailWidget = Widget & { default: string | null; items: Candidate[] };
@@ -128,6 +125,5 @@ export type View = {
   line: { name: string; start?: string | null; window?: string[] | null; market_day?: string | null;
           /** The gates the next registration of the line would meet: its line-record gates only; `research state` gives the market-day gate. */
           gates?: { code: string; message: string }[] };
-  targets: Targets | null;
   widgets: Widget[];
 };

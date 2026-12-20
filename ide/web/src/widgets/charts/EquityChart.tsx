@@ -5,7 +5,7 @@ import { CrosshairMode, LineStyle, type UTCTimestamp } from "lightweight-charts"
 import { useAtom } from "../../state/atom";
 import { basketShown, holdShown, pickedDay, pickedTrade, tradesTab } from "../../state/paperStream";
 import { useResolvedTheme } from "../../state/theme";
-import { afterFonts, chartLook, priceFormat, seriesColors } from "./chartTheme";
+import { afterFonts, chartLook, seriesColors } from "./chartTheme";
 import type { Down } from "./downLook";
 import { equityApi, usePickedSpan, type Api, type Now } from "./equityApi";
 import { EquityExtras } from "./equityExtras";
@@ -23,11 +23,10 @@ import { FIRST_SHARE, restore, spacing, timeAt, whenSettled } from "./viewAnchor
 const at = (t: number) => t as UTCTimestamp, views = new Map<string, { step: number; from: number; to: number }>();  // the view each set of stretches had last, for the session
 
 /** The account over the version's stretches (equityStretches.ts: its backtest a point a day, its paper
- *  runs a point a minute) as one line, after vibe-trading's daily-returns chart: equity as its indigo hero line; the pace the line's minimum annual
- *  return asks for as a dashed line, the gap filled green ahead and red behind (against the start with no
- *  return target); behind them which way the run held a position along the top, the drawdown an entry at each moment would take hanging
+ *  runs a point a minute) as one line, after vibe-trading's daily-returns chart: equity as its indigo hero line, the gap
+ *  to the start filled green ahead and red behind; behind them which way the run held a position along the top, the drawdown an entry at each moment would take hanging
  *  under it and, of the shown stretch, each day's return from the bottom and the stretches no position was held (equityLayers), any stretch
- *  a chain of runs was offline over all of them; on the line the drawdown limit's floor and the shown stretch's deepest drawdowns (equityNotes) and an arrow at each of its closes (equityCloses), whose click
+ *  a chain of runs was offline over all of them; on the line the shown stretch's deepest drawdowns (equityNotes) and an arrow at each of its closes (equityCloses), whose click
  *  picks the trade; the span of a trade picked in a table marked (spanMark) and glided to; the balance, the costs' band, a buy and hold as a fading area (shown as the viewer last chose for a backtest or a paper run, offered when the shown stretch has one), a backtest's equal-weight basket as a line (`basketNote` says what it is, or why there is none; `holdNote` why there is no buy and hold), and the exposure (equityExtras); a compared run's replay dotted.
  *  Each stretch is named at its start (stretchCaptions), a click on the name shows it and fits the view to it.
  *  The line is drawn at the finest step that keeps the points in view at least a pixel and a half apart
@@ -35,9 +34,9 @@ const at = (t: number) => t as UTCTimestamp, views = new Map<string, { step: num
  *  pan or zoom settles with the moment under the pointer kept in place (viewAnchor). It first shows the
  *  shown stretch with the end of the one before it (firstView), or the view these stretches last had. Wheel
  *  or drag the time axis to zoom, drag to pan, double-click for all of it; the keys are stretchKeys'. The readout row gives the layers' values under the pointer, `aside` at its right end. */
-export function EquityChart({ line, remembers, replay = null, annual, limit = null, closes = [], held = [], warmup = null, aside = null, basketNote = null, holdNote = null }: {
-  line: Line; remembers: string; replay?: readonly [number, number][] | null; annual: number | null; basketNote?: string | null; holdNote?: string | null;
-  limit?: number | null; closes?: readonly Close[]; held?: readonly Leaning[]; warmup?: number | null; aside?: ReactNode;
+export function EquityChart({ line, remembers, replay = null, closes = [], held = [], warmup = null, aside = null, basketNote = null, holdNote = null }: {
+  line: Line; remembers: string; replay?: readonly [number, number][] | null; basketNote?: string | null; holdNote?: string | null;
+  closes?: readonly Close[]; held?: readonly Leaning[]; warmup?: number | null; aside?: ReactNode;
 }) {
   const { minutes, placed, restarts, readings, days, drops, sealed } = line;
   const host = useRef<HTMLDivElement>(null), api = useRef<Api | null>(null);
@@ -111,15 +110,13 @@ export function EquityChart({ line, remembers, replay = null, annual, limit = nu
     a.captions.setTimeZone(zone); a.ticks.setTimeZone(zone);
     apply();
     afterFonts(apply);
-    a.pace.applyOptions({ visible: annual !== null });
     a.replay.applyOptions({ color: c.layers.line });
     a.equity.applyOptions({ color: c.layers.line, crosshairMarkerBorderColor: c.layers.line, crosshairMarkerBackgroundColor: c.island });
     if (a.start) a.equity.removePriceLine(a.start);
-    // The start as a line only where it is what the gap is measured against; with a pace, which starts
-    // there, only its tag, and none while the equity's own tag says the same.
-    a.start = a.equity.createPriceLine({ price: starting, color: c.ghost, lineWidth: 1, lineStyle: LineStyle.Solid, lineVisible: annual === null, axisLabelVisible: !flat, axisLabelColor: c.tag, axisLabelTextColor: c.fg, title: "" });
+    // The start as a line, what the gap is measured against, with its tag but none while the equity's own tag says the same.
+    a.start = a.equity.createPriceLine({ price: starting, color: c.ghost, lineWidth: 1, lineStyle: LineStyle.Solid, lineVisible: true, axisLabelVisible: !flat, axisLabelColor: c.tag, axisLabelTextColor: c.fg, title: "" });
     return () => { active = false; };
-  }, [theme, starting, annual, flat, zone]);
+  }, [theme, starting, flat, zone]);
 
   useEffect(() => {
     const a = api.current;
@@ -135,7 +132,6 @@ export function EquityChart({ line, remembers, replay = null, annual, limit = nu
       if (first !== step) { stepRef.current = first; setStep(first); return; }
     }
     a.equity.setData(points.map((p) => (p.down ? { time: at(p.time) } : { time: at(p.time), value: p.value })));
-    a.pace.setData(annual === null ? [] : points.map((p) => (p.down ? { time: at(p.time) } : { time: at(p.time), value: p.pace! })));
     const time = a.chart.timeScale();
     if (refit.current) {
       refit.current = false; keep.current = null; ready.current = false;
@@ -150,17 +146,17 @@ export function EquityChart({ line, remembers, replay = null, annual, limit = nu
       frame.current = requestAnimationFrame(() => { ready.current = true; api.current?.fenced(); });
     } else if (keep.current) { const k = keep.current; keep.current = null; a.fenced(); restore(time, points.map((p) => p.time), step, k.t, k.x, k.w); }
     else if (ready.current) a.fenced();
-  }, [points, annual]);
+  }, [points]);
 
   useEffect(() => {
     const c = seriesColors(theme === "dark");
     api.current?.layers.set(points, days, day ? dayStart(day) : null, starting, worst, held, c.layers, restarts, own ? [own.from, own.to] : null, placed.length > 1);
-    api.current?.notes.set(points, minutes, limit, c.notes, priceFormat(0).formatter, starting, shown >= 0 ? shown : null, drops);
+    api.current?.notes.set(points, minutes, c.notes, shown >= 0 ? shown : null, drops);
     api.current?.closes.set(points, closes, c.closes);
     // A lone stretch is named at the legend's head instead, so it takes no line of its own.
     api.current?.captions.set(placed.length > 1 ? placed.map((p) => ({ label: p.label, selected: p.selected, from: p.from })) : [], c.captions);
     extras.set({ points, readings, hold, basket, look: c.extras });
-  }, [points, minutes, days, day, starting, worst, held, limit, closes, readings, hold, basket, theme, restarts, placed, drops]);
+  }, [points, minutes, days, day, starting, worst, held, closes, readings, hold, basket, theme, restarts, placed, drops]);
 
   const replayed = useMemo(() => new Map((replay ?? []).map(([ns, value]) => [Math.floor(ns / 1e9), value])), [replay]); usePickedSpan(api, () => now.current.points.map((p) => p.time), theme === "dark", points.length > 0);
   useEffect(() => {

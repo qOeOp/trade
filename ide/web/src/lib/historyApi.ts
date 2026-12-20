@@ -4,6 +4,8 @@ import { getJson } from "./transport";
 
 type HistoryMeasures = {
   annual_return: number | null; mark_max_drawdown: number | null; sharpe_365: number | null; cycles: number | null; plan_win_rate: number | null;
+  /** The lowest daily-close return of the segment's trading window: a reading only. */
+  worst_day_return: number | null;
 };
 /** One history run (a veto year, the control, the holdout or the forward part) or the research run itself
  *  (`development`); measures only for a passed run. `cut`: a holdout that ends before the planned holdout's end or the
@@ -12,9 +14,10 @@ export type HistoryCell = {
   trial_id: number; kind: "veto" | "control" | "holdout" | "forward" | "development"; label: string;
   trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean; untradable: boolean; cut: boolean;
   measures?: HistoryMeasures;
-  /** Whether the segment meets both of the line's targets on its own, set by report/history.py on the cells a verdict
-   *  reads (a whole veto year of its full length, the countable holdout); null or absent on every other cell. */
-  meets_targets?: boolean | null;
+  /** Whether the segment passes its gate of the closing rule on its own, set by report/history.py on the cells a
+   *  verdict reads: a whole veto year of its full length (its annual return at least 0), the countable holdout (its
+   *  deflated Sharpe with prior trials at least 0.5; null when that cannot be computed); absent on every other cell. */
+  passes?: boolean | null;
   /** The segment's other history trials (one replayed again after an invalid run, or run before the test moved to `image`), kept in the
    *  ledger; absent on the development cell. */
   superseded?: number[];
@@ -24,19 +27,23 @@ export type HistoryCell = {
   years?: HoldoutYear[];
 };
 export type HoldoutYear = { label: string; days: number; short?: boolean; annual_return: number | null; close_drawdown: number | null };
+/** The closing rule's verdicts (report/closing_rule.py): the veto part fails on any whole veto year (of SHORT_DAYS or
+ *  more) with an annual return below 0; the holdout passes when its deflated Sharpe with prior trials reaches 0.5,
+ *  undecided when that cannot be computed. Annual returns, drawdowns and worst days are readings only. */
 export type HistorySummary = {
-  veto: { whole_years: number; profitable_years: number; median_annual_return: number | null; worst_annual_return: number | null;
-          worst_mark_max_drawdown: number | null; years_meeting_targets: number | null; meets_targets: boolean | null;
+  veto: { whole_years: number; profitable_years: number; losing_years: number; median_annual_return: number | null; worst_annual_return: number | null;
+          worst_mark_max_drawdown: number | null; worst_day_return: number | null; passes: boolean | null;
           /** Whole years of the line (their labels) this participant's data does not cover whole: read in no verdict. */
           uncovered?: string[] };
-  holdout: { annual_return: number | null; mark_max_drawdown: number | null; meets_targets: boolean | null; deflated_sharpe?: number | null;
-             /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants. */
-             deflated_sharpe_with_prior_trials?: number | null };
-  meets_targets: boolean | null; judged_on: "veto and holdout" | "veto" | "holdout" | null;
-  /** What the combined verdict lacks (it is then null unless a part read falls short: #3895): `veto YEAR` for a whole veto
-   *  year without both readings, `control` without a control run (on a corrected image, a passed one), `holdout` without a countable reading, `targets`
-   *  for a line without any. Absent from a server before 20261114-12. */
-  missing?: string[];
+  holdout: { annual_return: number | null; mark_max_drawdown: number | null; worst_day_return: number | null; passes: boolean | null;
+             deflated_sharpe: number | null;
+             /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants: the one the gate reads. */
+             deflated_sharpe_with_prior_trials: number | null };
+  passes: boolean | null; judged_on: "veto and holdout" | "veto" | "holdout" | null;
+  /** What the combined verdict lacks (it is then null unless a part read fails: #3895): `veto YEAR` for a whole veto
+   *  year without its reading, `control` without a control run (on a corrected image, a passed one), `holdout` without
+   *  a countable holdout, `holdout deflated Sharpe` for one whose deflated Sharpe cannot be computed. */
+  missing: string[];
 };
 export type HistoryRow = {
   source_sha256: string; candidate: string | null; run: number; development: HistoryCell; cells: HistoryCell[];
@@ -44,7 +51,8 @@ export type HistoryRow = {
 };
 export type HistoryLine = {
   line: string; closed: boolean; dev_start: string; dev_end: string;
-  targets: { max_drawdown: number | null; annual_return: number | null } | null;
+  /** Opened before the closing rule: its verdicts are a display-only re-read and decide nothing. */
+  reread: boolean;
   participants: number; research_trials: number;
   /** The planned segments with something to trade, how many have a run, and how many of those are invalid. */
   progress?: { segments: number; with_run: number; invalid: number };

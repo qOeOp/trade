@@ -30,7 +30,7 @@ export const useAxisView = () => useAtom(axisView);
 export const crosshair = atom<number | null>(null);
 export const useCrosshair = () => useAtom(crosshair);
 
-/** How the lineage canvas and the version tree show versions: "core" folds runs of unpassed versions into bars,
+/** How the lineage canvas and the version tree show versions: "core" folds runs of unrecommended versions into bars,
  *  "all" shows every version. The progress and scatter charts always show every run. */
 export const lineageMode = atom<LineageMode>("core");
 export const useLineageMode = () => useAtom(lineageMode);

@@ -27,9 +27,9 @@ import { continuous, stretchName } from "../charts/equityStretches";
  *  position". The charts keep their view per stage, version, contract and stretches, and show
  *  only once what they draw is read (the paper chain, backtest, or a contract's daily bars), a
  *  line typing itself out in their place meanwhile, so a switch never shows an empty chart that then fills. */
-export function ChartCard({ version, run, view, s, a, fills, stretches: history, targets, trial, backtest, testing, paper }: {
+export function ChartCard({ version, run, view, s, a, fills, stretches: history, trial, backtest, testing, paper }: {
   version: string | null; run: PaperRun | null; view: string; s: Stream | null; a: Account | null; fills: readonly Fill[]; stretches: readonly Stretch[];
-  targets: { limit: number | null; annual: number | null }; trial: number | null; backtest: Loaded | null; testing: boolean;
+  trial: number | null; backtest: Loaded | null; testing: boolean;
   /** What the legend says of the paper runs when there are none to draw. */
   paper: string | null;
 }) {
@@ -59,7 +59,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   // The backtest's buy and hold: the closes of the contracts its cycles traded, read while its equity is shown.
   const contracts = useMemo(() => [...new Set(drawn?.cycles.map((c) => c.symbol))].sort(), [drawn]);
   const { closes: holdCloses, note: holdNote } = useBuyAndHold(testing && equity ? contracts : [], drawn, market);
-  const line = useMemo(() => continuous(equity ? stretches : [], targets.annual, true, drawn, testing, holdCloses), [stretches, targets.annual, equity, drawn, testing, holdCloses]);
+  const line = useMemo(() => continuous(equity ? stretches : [], true, drawn, testing, holdCloses), [stretches, equity, drawn, testing, holdCloses]);
   const remembers = `${testing ? "backtest" : "paper"}:${version ?? ""}:${symbol}:${(drawn && equity) || lead ? `trial ${trial},` : ""}${stretches.map((x) => x.chain[0]!.paper_id).join()}`;
   // The contract's candles over every stretch, and the offline stretches inside each chain.
   const bars = useMemo(() => (ours ? stretches.flatMap((x) => x.piece.bars) : []), [ours, stretches]);
@@ -107,7 +107,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
         {/* Until the shown run is read; its chain's earlier runs join it once they are (state/runData.ts). */}
         {reading ? <ChartSkeleton note={reading} />
           : equity ? (
-          <EquityChart key={remembers} line={line} remembers={remembers} replay={replay} annual={targets.annual} limit={targets.limit} closes={closes} held={holding} warmup={warmup} basketNote={testing ? drawn?.basketNote ?? null : null} holdNote={holdNote}
+          <EquityChart key={remembers} line={line} remembers={remembers} replay={replay} closes={closes} held={holding} warmup={warmup} basketNote={testing ? drawn?.basketNote ?? null : null} holdNote={holdNote}
                        aside={(note || (!testing && run && s)) && <>{note && <span title={note}>{note}</span>}{!testing && run && s && <Observation run={run} s={s} part="facts" />}</>} />
         ) : (
           <CandleChart key={remembers} remembers={remembers} symbol={symbol} bars={bars} lead={lead} note={note} stretches={parts}

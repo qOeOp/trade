@@ -1,21 +1,20 @@
 import { drawable, RUN_PURPOSES } from "../../model/stage";
-import type { Targets, Trial } from "../../model/types";
+import type { Trial } from "../../model/types";
 import { useOnRunsPage } from "../../state/shell";
 import { useShown } from "../../state/shown";
 import { showTrial } from "../../state/navigate";
-import { meets, PURPOSE, tone } from "../../model/semantics";
+import { PURPOSE } from "../../model/semantics";
 import { reasonLabels } from "../../model/measures";
 import { useMemo, type ReactElement } from "react";
 import { pct, ratio } from "../../lib/format";
-import { textClass } from "../../theme/roles";
 import { Icon } from "../../icons/Icon";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { Missing, Skeleton } from "../../ui/Missing";
 import { Tip } from "../../ui/Tip";
 
 const col = columns<Trial>();
-const value = (x: number | null | undefined, text: string, ok: boolean | null = null, loading = false) =>
-  loading ? <Skeleton className="w-10" /> : x == null ? <Missing /> : <span className={textClass(tone(ok))}>{text}</span>;
+const value = (x: number | null | undefined, text: string, loading = false) =>
+  loading ? <Skeleton className="w-10" /> : x == null ? <Missing /> : text;
 const ENDED = { interrupted: "Interrupted", host_failure: "Host failure" } as const;
 const PLACEHOLDERS: Trial[] = [{ trial_id: 1, purpose: "research" }, { trial_id: 2, purpose: "research" }];
 
@@ -32,11 +31,11 @@ const STACK = [
   "@max-[32.3em]:[&_tr>:is(:nth-child(3),:nth-child(4),:nth-child(5))]:order-1",
   "@max-[32.3em]:[&_tr>:is(:nth-child(1),:nth-child(2),:nth-child(6))]:border-b-0 @max-[32.3em]:[&_tr>:is(:nth-child(1),:nth-child(2),:nth-child(6))]:pb-0",
 ].join(" ");
-/** A version's trials: purpose, readings against the targets, and whether each kept its evidence. On the
+/** A version's trials: purpose, readings (judged against nothing), and whether each kept its evidence. On the
  *  Runs page the replay its backtest draws is selected; on any page a sealed run with evidence (research
  *  or history) shows its backtest there, and a precheck or explore replay says why it cannot. The trial number and every reading align right, the
  *  purpose left (right too on two lines). */
-export function ReplayTable({ trials, targets, loading = false }: { trials: Trial[]; targets: Targets | null; loading?: boolean }) {
+export function ReplayTable({ trials, loading = false }: { trials: Trial[]; loading?: boolean }) {
   // A cell's function is its component: a new one each render would rebuild every cell.
   const cols = useMemo((): Column<Trial>[] => [
     col.accessor("trial_id", { header: "Trial", meta: { numeric: true, width: FIT.trial },
@@ -44,11 +43,11 @@ export function ReplayTable({ trials, targets, loading = false }: { trials: Tria
     col.accessor("purpose", { header: "Use",
       cell: (x) => (loading ? <Skeleton className="w-12" /> : PURPOSE[x.getValue()] ?? x.getValue()) }) as Column<Trial>,
     col.accessor("annual_return", { header: "Annual return", meta: { numeric: true }, sortUndefined: "last",
-      cell: (x) => value(x.getValue(), pct(x.getValue()), meets(x.getValue(), targets?.annual_return, true), loading) }) as Column<Trial>,
+      cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("max_drawdown", { header: "Drawdown", meta: { numeric: true }, sortUndefined: "last",
-      cell: (x) => value(x.getValue(), pct(x.getValue()), meets(x.getValue(), targets?.max_drawdown, false), loading) }) as Column<Trial>,
+      cell: (x) => value(x.getValue(), pct(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("sharpe", { header: "Sharpe", meta: { numeric: true }, sortUndefined: "last",
-      cell: (x) => value(x.getValue(), ratio(x.getValue()), null, loading) }) as Column<Trial>,
+      cell: (x) => value(x.getValue(), ratio(x.getValue()), loading) }) as Column<Trial>,
     col.accessor("eligible", { header: "Elig", meta: { align: "right", width: FIT.elig }, cell: (x) => {
       if (loading) return <Skeleton className="w-4" />;
       const t = x.row.original;
@@ -56,7 +55,7 @@ export function ReplayTable({ trials, targets, loading = false }: { trials: Tria
       // The check's ink stops 1px inside its box; the margin puts it flush with the header's right edge.
       return t.eligible ? <Icon name="check" tone="meets" className="-mr-px align-middle" /> : <Missing />;
     } }) as Column<Trial>,
-  ], [targets, loading]);
+  ], [loading]);
   const runsPage = useOnRunsPage(), { stage, trial } = useShown();
   const picks = !loading ? { onRow: (t: Trial) => { if (drawable(t)) showTrial(t.trial_id); },
     selected: runsPage && stage === "backtest" && trial ? String(trial.trial_id) : null,

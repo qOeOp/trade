@@ -15,8 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GRAPH = {
     "format": "research-graph@4", "source": "ledger",
     "scope": {"start": "2026-01-01T10:00:00Z"},
-    "line": {"name": "research-line-20260101-x", "start": "root@1", "window": ["2025-01-01", "2026-01-01"],
-             "targets": {"max_drawdown": 0.15, "annual_return": 0.2}},
+    "line": {"name": "research-line-20260101-x", "start": "root@1", "window": ["2025-01-01", "2026-01-01"]},
     "candidates": [
         {"id": "root@1", "parent": None, "created_at": "2026-01-01T09:00:00", "source": "class Root:\n    pass\n",
          "trials": [{"trial_id": 1, "purpose": "precheck"},
@@ -71,7 +70,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual((nodes["root@1"]["x"], nodes["a@1"]["x"], nodes["b@1"]["x"]), (2.0, 4.0, 5.0),
                          "a version sits at its first research run, over its bar")
         self.assertEqual({i: n["status"] for i, n in nodes.items()},
-                         {"root@1": "masked", "a@1": "recommended", "b@1": "below_targets"})
+                         {"root@1": "masked", "a@1": "recommended", "b@1": "ran"})
         self.assertEqual((nodes["a@1"]["prediction"], nodes["b@1"]["prediction"], nodes["root@1"]["prediction"]),
                          ("held", "mixed", "none"))
         self.assertEqual(nodes["b@1"]["failed_predictions"], ["n"], "a mixed mark names the prediction that failed")
@@ -95,19 +94,13 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual((summary["recommended"], summary["runs_since_recommendation_changed"], summary["masked_runs"]),
                          ("a@1", 1, 1), "one research run (trial 5) since a@1 became the recommendation")
 
-    def test_a_version_meets_the_targets_only_within_the_drawdown_target(self):
-        targets = GRAPH["line"]["targets"]
-        marks = {drawdown: layout.status({"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": drawdown}]},
-                                         targets) for drawdown in (0.1, 0.15, 0.25, None)}
-        self.assertEqual(marks, {0.1: "meets_targets", 0.15: "meets_targets", 0.25: "below_targets", None: "undecided"},
-                         "a run without its drawdown is not judged, as the closing history test judges none")
-
-    def test_a_line_without_both_targets_judges_no_version(self):
-        run = {"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": 0.1}]}
-        self.assertEqual([layout.status(run, targets) for targets in
-                          ({}, {"annual_return": 0.2}, {"max_drawdown": 0.15}, {"annual_return": 0.2, "max_drawdown": 0.15})],
-                         ["undecided", "undecided", "undecided", "meets_targets"],
-                         "the closing history test judges a segment on both targets or not at all")
+    def test_a_version_that_ran_carries_no_verdict(self):
+        """The development gate reads a deflated Sharpe that moves with every overlapping trial, so the view judges
+        no version on its readings (sharpe-closing-rule-20261220)."""
+        marks = {drawdown: layout.status({"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": drawdown}]})
+                 for drawdown in (0.1, 0.25, None)}
+        self.assertEqual(marks, {0.1: "ran", 0.25: "ran", None: "ran"})
+        self.assertEqual(layout.status({"trials": [{"purpose": "research", "annual_return": None}]}), "unrun")
 
     def test_a_recommendation_that_lost_its_evidence_is_shown_apart_from_its_eligibility(self):
         graph = copy.deepcopy(GRAPH)

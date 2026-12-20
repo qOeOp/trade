@@ -71,7 +71,7 @@ test("20261106-04: an empty middle run cannot duplicate or reverse downtime slot
   // The candle chart asks for a minimum number of blank slots as it zooms.
   const slots = downSlots(times, downsOf([...restarts].reverse()), 300, 4);
   assert.deepEqual(slots, [t + 48, t + 96, t + 144, t + 192]);
-  const minutes = withDowns(times.map((time) => ({ time, value: 100000, peak: 100000, pace: null })), restarts);
+  const minutes = withDowns(times.map((time) => ({ time, value: 100000, peak: 100000 })), restarts);
   for (const step of STEPS) {
     const points = resample(minutes, step);
     assert.ok(points.every((p, i) => !i || p.time > points[i - 1].time), `strict time order at step ${step}`);
@@ -85,7 +85,7 @@ test("a minute inside a downtime takes no slot of its own", () => {
   const times = [t, t + 60, t + 240];
   assert.deepEqual(downSlots(times, downsOf(restarts), 60), [t + 120, t + 180]);
   assert.deepEqual(downSlots(times, downsOf(restarts), 300, 3), [t + 120, t + 180]);
-  const minutes = withDowns(times.map((time) => ({ time, value: 100000, peak: 100000, pace: null })), restarts);
+  const minutes = withDowns(times.map((time) => ({ time, value: 100000, peak: 100000 })), restarts);
   assert.ok(minutes.every((p, i) => !i || p.time > minutes[i - 1].time), "strict time order");
 });
 const { backtest, cyclesHeld } = await namespace("model/backtest.ts");
@@ -479,12 +479,10 @@ test("a version's stretches join as one line: no room between them, each later o
   const b = piece(2, [line("started", T0 + 100 * MIN)], [[T0 + 100 * MIN, 100_000], [T0 + 101 * MIN, 90_000]], 90_000);
   const early = piece(3, [line("started", T0 + MIN)], [[T0 + MIN, 100_000]], 100_000);
   const l = stretches.continuous([{ chain: [sealed(1)], piece: a, selected: false, run: sealed(1) }, { chain: [sealed(2)], piece: b, selected: true, run: sealed(2) },
-                                   { chain: [sealed(3)], piece: early, selected: false, run: sealed(3) }], 0.1, true);
+                                   { chain: [sealed(3)], piece: early, selected: false, run: sealed(3) }], true);
   assert.deepEqual(l.minutes.map((p) => [p.time - S, Math.round(p.value), p.stretch]), [[0, 100_000, 0], [60, 110_000, 0], [6000, 110_000, 1], [6060, 99_000, 1]]);
   assert.deepEqual(l.placed.map((p) => [p.label, p.selected, p.first, p.last, p.scale]), [["Paper", false, 0, 1, 1], ["Paper", true, 2, 3, 1.1]], "a stretch starting before the last one ends is left out");
   assert.equal(Math.round(l.minutes[3].peak), 110_000, "each stretch's peak starts at its own start");
-  assert.equal(l.minutes[2].pace, l.minutes[1].pace, "the pace runs through the seam: the time between stretches does not compound");
-  assert.ok(l.minutes[1].pace > l.minutes[0].pace);
   assert.deepEqual(Object.keys(l.readings.get(S)), ["balance", "before", "margin", "exposure", "hold"]);
   assert.equal(l.readings.get(S).balance, null, "a stretch not shown reads its exposure alone");
   assert.deepEqual(stretches.covered(l.minutes, S, S + 6060), { span: 240, days: 0 }, "a step is picked for the minutes in view, not the time between stretches");
@@ -494,7 +492,7 @@ test("a version's stretches join as one line: no room between them, each later o
   assert.deepEqual(stretches.firstView(l.minutes, 0), { from: 0, to: 1 });
   const reach = stretches.shownReach(l.minutes, 1, 0, 3);
   assert.deepEqual([reach.minValue, reach.maxValue].map(Math.round), [99_000, 110_000], "the value axis fits the shown stretch alone");
-  const bad = stretches.continuous([{ chain: [sealed(1, { status: "invalid" })], piece: a, selected: false, run: sealed(1, { status: "invalid" }) }, { chain: [sealed(2)], piece: b, selected: true, run: sealed(2) }], 0.1, true);
+  const bad = stretches.continuous([{ chain: [sealed(1, { status: "invalid" })], piece: a, selected: false, run: sealed(1, { status: "invalid" }) }, { chain: [sealed(2)], piece: b, selected: true, run: sealed(2) }], true);
   assert.deepEqual(bad.placed.map((p) => [p.label, p.scale]), [["Paper · invalid", 1], ["Paper", 1]], "nothing carries on from an invalid chain: its evidence is untrusted");
   assert.deepEqual(bad.minutes.map((p) => p.cut ?? false), [false, false, true, false], "the line breaks where the next stretch starts anew");
   assert.ok(!l.minutes.some((p) => p.cut), "a stretch that carries on does not break the line");
@@ -503,7 +501,7 @@ test("a version's stretches join as one line: no room between them, each later o
 test("each point holds the lowest equity from it to its stretch's end, so the top band reads the drawdown an entry there takes", () => {
   const a = piece(1, [line("started", T0)], [[T0, 100_000], [T0 + MIN, 120_000], [T0 + 2 * MIN, 90_000], [T0 + 3 * MIN, 105_000]], 105_000);
   const b = piece(2, [line("started", T0 + 100 * MIN)], [[T0 + 100 * MIN, 100_000], [T0 + 101 * MIN, 80_000]], 80_000);
-  const l = stretches.continuous([{ chain: [sealed(1)], piece: a, selected: false, run: sealed(1) }, { chain: [sealed(2)], piece: b, selected: true, run: sealed(2) }], null, false);
+  const l = stretches.continuous([{ chain: [sealed(1)], piece: a, selected: false, run: sealed(1) }, { chain: [sealed(2)], piece: b, selected: true, run: sealed(2) }], false);
   assert.deepEqual(l.minutes.map((p) => Math.round(p.low)), [90_000, 90_000, 90_000, 105_000, 84_000, 84_000],
     "a later stretch's lows do not reach back into the one before it");
   const entry = l.minutes.map((p) => 1 - p.low / p.value);
@@ -513,7 +511,7 @@ test("each point holds the lowest equity from it to its stretch's end, so the to
   assert.ok(Math.abs(Math.max(...entry) - underwater) < 1e-12, "the deepest entry drawdown is the run's worst, so the band's scale is unchanged");
 });
 
-test("a version's paper runs are one stretch: the time between two chains is a gap no run ran, outside the pace", () => {
+test("a version's paper runs are one stretch: the time between two chains is a gap no run ran", () => {
   const S = T0 / 1e9, a = piece(1, [line("started", T0)], [[T0, 100_000], [T0 + MIN, 110_000]], 110_000, { seal: sealed(1, { stop: "STOP_FILE", stopped: T0 + MIN }).seal });
   const b = piece(2, [line("started", T0 + 100 * MIN)], [[T0 + 100 * MIN, 100_000], [T0 + 101 * MIN, 90_000]], 90_000);
   const one = sealed(1, { stop: "STOP_FILE", stopped: T0 + MIN }), two = sealed(2, { symbols: ["ETHUSDT"], created: T0 + 100 * MIN });
@@ -525,11 +523,10 @@ test("a version's paper runs are one stretch: the time between two chains is a g
   assert.deepEqual(gaps.map((g) => [g.gap, g.lead, g.resumed, (g.to - g.from) / 60_000]), [["idle", "Stopped by you", "next run", 99]]);
   assert.equal(downsOf(gaps)[0].label, "No run 1h 39m");
   assert.equal(stretchesOf([[one], [two]], pieces, null, one, true)[0].run.paper_id, 1, "a click on it keeps the run shown");
-  const l = stretches.continuous([s], 0.1, true);
+  const l = stretches.continuous([s], true);
   assert.deepEqual(l.placed.map((p) => p.label), ["Paper"]);
   assert.ok(l.minutes.some((p) => p.down), "the time no run ran takes room as a gap");
-  const after = l.minutes.find((p) => !p.down && p.time === S + 6000);
-  assert.ok(Math.abs(after.pace - l.minutes[1].pace) < 1e-6, "the pace does not compound while no run ran");
+  assert.ok(l.minutes.some((p) => !p.down && p.time === S + 6000), "the second chain's first minute follows the gap");
   const bad = stretchesOf([[sealed(1, { status: "invalid" })], [two]], pieces, null, two, true);
   assert.deepEqual(bad.map((x) => [x.chain.map((r) => r.paper_id), x.selected]), [[[1], false], [[2], true]], "nothing joins onto an invalid chain");
   const early = piece(3, [line("started", T0 + MIN / 2)], [[T0 + MIN / 2, 100_000]], 100_000);
@@ -589,32 +586,31 @@ test("20261106-06: a new flat paper account never inherits backtest returns or d
   const b = backtest(report()), run = running(3), p = piece(3, [line("started", T0)], [[T0, 100_000], [T0 + MIN, 100_000]], 100_000);
   const history = [{ chain: [run], piece: p, selected: true, run }];
   const paper = stage.chartHistory("paper", history, b);
-  const l = stretches.continuous(paper.stretches, 0.1, true, paper.backtest, false);
+  const l = stretches.continuous(paper.stretches, true, paper.backtest, false);
   assert.deepEqual(l.placed.map((x) => [x.run.paper_id, x.scale]), [[3, 1]]);
   assert.deepEqual(l.minutes.map((m) => m.value), [100_000, 100_000]);
   assert.equal(l.sealed, 0, "the backtest's sealed drawdown does not belong to paper");
   assert.ok(l.minutes.every((m) => !m.day && m.time >= T0 / 1e9));
   const pending = stage.chartHistory("paper", [], b);
-  assert.equal(stretches.continuous(pending.stretches, null, true, pending.backtest).minutes.length, 0,
+  assert.equal(stretches.continuous(pending.stretches, true, pending.backtest).minutes.length, 0,
     "a paper run with no readings cannot fall back to the research curve");
   const tested = stage.chartHistory("backtest", history, b);
-  const research = stretches.continuous(tested.stretches, null, true, tested.backtest, true);
+  const research = stretches.continuous(tested.stretches, true, tested.backtest, true);
   assert.ok(research.minutes.every((m) => m.day));
   assert.equal(research.placed.length, 1);
   assert.equal(research.placed[0].run, null);
   assert.equal(research.sealed, 0.05);
 });
 
-test("the backtest leads the line a day a point, the paper runs carry on from its end and the pace runs through the seam", () => {
+test("the backtest leads the line a day a point and the paper runs carry on from its end", () => {
   const b = backtest(report()), p = piece(2, [line("started", T0)], [[T0, 100_000], [T0 + MIN, 101_000]], 101_000);
-  const l = stretches.continuous([{ chain: [sealed(2)], piece: p, selected: true, run: sealed(2) }], 0.1, true, b, false);
+  const l = stretches.continuous([{ chain: [sealed(2)], piece: p, selected: true, run: sealed(2) }], true, b, false);
   assert.deepEqual(l.placed.map((x) => [x.label, x.run?.paper_id ?? null, x.selected, near(x.scale)]), [["Backtest · trial 9", null, false, 1], ["Paper", 2, true, 0.99]]);
   assert.deepEqual(l.minutes.map((m) => [!!m.day, Math.round(m.value)]), [[true, 110_000], [true, 99_000], [true, 99_000], [false, 99_000], [false, 99_990]]);
-  assert.ok(Math.abs(l.minutes[3].pace - l.minutes[2].pace) < 1e-6, "a day's point is the account at its close, so the pace meets the paper run's start");
   assert.deepEqual(stretches.covered(l.minutes, D0, T0 / 1e9 + 60), { span: 120, days: 3 }, "a day is one point at any step");
   assert.deepEqual({ ...l.readings.get(D0), exposure: near(l.readings.get(D0).exposure) }, { balance: null, before: null, margin: null, exposure: 0.5, hold: null }, "a backtest not shown reads its exposure alone");
   assert.deepEqual([l.drops, l.sealed], [null, 0.05], "the sealed drawdown marks only the backtest shown, and scales the dots always");
-  const shown = stretches.continuous([{ chain: [sealed(2)], piece: p, selected: false, run: sealed(2) }], 0.1, true, b, true);
+  const shown = stretches.continuous([{ chain: [sealed(2)], piece: p, selected: false, run: sealed(2) }], true, b, true);
   assert.equal(shown.readings.get(D0).positions, 1);
   assert.deepEqual(shown.drops.map((d) => [d.from - D0, d.to - D0, Math.round(d.peak), Math.round(d.trough), d.depth]), [[0, DAY, 110_000, 99_000, 0.05]],
                    "drawn between the days holding the sealed peak and trough, at the sealed depth");
@@ -629,9 +625,9 @@ test("a backtest's buy and hold buys each contract for an equal share at its fir
   assert.equal(near(dailyHold(days, { BTCUSDT: [[D0 - DAY, 50], [D0 + 2 * DAY, 75]] }, 1000).get(D0 + 2 * DAY)), 1500,
                "a close before the window is the base, a day without its own close keeps the last one");
   assert.equal(dailyHold(days, { BTCUSDT: [] }, 1000), null, "no closes, no buy and hold");
-  const b = backtest(report()), l = stretches.continuous([], null, true, b, true, { BTCUSDT: closes.BTCUSDT });
+  const b = backtest(report()), l = stretches.continuous([], true, b, true, { BTCUSDT: closes.BTCUSDT });
   assert.deepEqual([0, 1, 2].map((d) => l.readings.get(D0 + d * DAY).hold), [100_000, 110_000, 90_000], "the shown backtest reads its buy and hold each day");
-  assert.equal(stretches.continuous([], null, true, b, true).readings.get(D0).hold, null, "none without its closes");
+  assert.equal(stretches.continuous([], true, b, true).readings.get(D0).hold, null, "none without its closes");
 });
 
 test("a contract's backtest stretch is its day candles, else a blank a day of the window, its cycles drawn only while it is shown", () => {
@@ -666,17 +662,6 @@ test("a settled view takes one period and keeps it: days alone never change it, 
 test("a day's candle settles no narrower than 4 px, so what does not fit scrolls; shorter periods regroup instead", () => {
   assert.deepEqual([dayFloor(86_400, false), dayFloor(60, true), dayFloor(3_600, false)], [4, 4, 0]);
 });
-
-test("the drawdown floor's close steps run together into one slope; a lone step and one in from off the plot stay square", async () => {
-  const { stepVertices } = await namespace("widgets/charts/stepLine.ts");
-  assert.deepEqual(stepVertices([[0, 50], [10, 50], [20, 40], [40, 40]], 8), [[0, 50], [20, 50], [20, 40], [40, 40]], "a lone step");
-  assert.deepEqual(stepVertices([[0, 50], [20, 48], [24, 45], [27, 41], [60, 41], [80, 30], [90, 30]], 8),
-    [[0, 50], [20, 50], [27, 41], [80, 41], [80, 30], [90, 30]], "three steps 4 and 3 px apart are one slope from the first's foot to the last's top");
-  assert.deepEqual(stepVertices([[0, 50]], 8), [[0, 50]]);
-  assert.deepEqual(stepVertices([[0, 99], [10, 99], [20, 48], [24, 45], [27, 41], [60, 41]], 8, 99),
-    [[0, 99], [20, 99], [20, 48], [27, 41], [60, 41]], "the step in from off the plot stays square, the close steps after it a slope from its top");
-});
-
 
 test("20261106-01: a waiting restart keeps the previous observed equity and declares its own input start", () => {
   const until = T0 + 1440 * MIN;

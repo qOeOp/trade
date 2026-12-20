@@ -4,7 +4,7 @@ import type { LaunchRow, LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveW
 import { percent } from "./liveLaunchText";
 
 // The launch page's closing history test row (live/admission.py): preparing a run is refused LIVE_CANDIDATE_FALSIFIED or
-// LIVE_HISTORY_UNDECIDED unless the candidate's line judged it meeting the targets. The page asks the
+// LIVE_HISTORY_UNDECIDED unless the candidate's line judged it passing the closing rule. The page asks the
 // serving Live control for the same decision and says it first, since no other row can make up for it.
 
 /** The history row: the closing history test that preparation refuses on (LIVE_CANDIDATE_FALSIFIED, _UNDECIDED), said
@@ -15,22 +15,21 @@ export function historyRow(history: LiveHistoryRead | null, waiting: boolean, mi
   const { state, line, judgedOn } = history, only = "Live runs only a candidate the test passed; select another version.";
   return { ...base, value: { passed: "Passed", falsified: "Falsified", undecided: "Undecided", checking: null, unknown: null }[state],
     mark: state === "passed" ? "pass" : state === "falsified" || state === "undecided" ? "fail" : "wait",
-    reason: state === "passed" ? `Line ${line} judged it on the ${judgedOn}: it meets the targets.`
-      : state === "falsified" ? `Line ${line} judged it on the ${judgedOn} and it misses the targets. ${only}`
+    reason: state === "passed" ? `Line ${line} judged it on the ${judgedOn}: it passes the closing rule.`
+      : state === "falsified" ? `Line ${line} judged it on the ${judgedOn} and it fails the closing rule. ${only}`
       : state === "undecided" ? history.missing.join() === "line history"
         ? "No closing history test of it yet. Only its open line's test can decide it, if it passed a research run before that test began."
         : `Not decided: ${history.missing.join("; ")}. ${only}`
       : state === "checking" ? "Reading the verdict from the research ledger." : "The Live service did not answer just now. It is asked again in a moment." };
 }
 
-/** A target row: the candidate's development-period reading against the line's target, shown only, since the closing
- *  history test above is what decides (`selected`: a version is selected). */
-export const targetRow = (selected: boolean, label: string, got: number | null, want: number | null | undefined, higher: boolean): LaunchRow => ({
+/** A reading row: the candidate's development-period reading, shown only and judged against nothing, since the
+ *  closing history test above is what decides (`selected`: a version is selected). */
+export const readingRow = (selected: boolean, label: string, got: number | null): LaunchRow => ({
   id: label, label, value: got === null ? null : percent(got), source: "Research reading of this candidate", editable: false, required: false,
-  mark: got === null || want == null ? "shown" : (higher ? got >= want : got <= want) ? "pass" : "fail",
-  reason: !selected ? "Shown once a version is selected." : want == null ? "Your line has no target set. Shown only; it does not block starting."
-    : got === null ? `Target ${higher ? "at least" : "at most"} ${percent(want)}. No research reading of this candidate to show.`
-    : `Target ${higher ? "at least" : "at most"} ${percent(want)}, read over the development period. Shown only: the closing history test decides.`,
+  mark: "shown",
+  reason: !selected ? "Shown once a version is selected." : got === null ? "No research reading of this candidate to show."
+    : "Read over the development period. Shown only: the closing history test decides.",
 });
 
 /** Why Check account stays closed on the history test, or null once it passed. */

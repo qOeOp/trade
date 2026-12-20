@@ -50,7 +50,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
           <Command.Group heading="Run paper on">
             {pickable.map((n) => (
               <Command.Item key={n.id} value={versionValue(n)} onSelect={close(() => startDialog.set(n.id))} className={ITEM}>
-                <VersionLine node={n} targets={lineage?.targets ?? null} />
+                <VersionLine node={n} />
                 <span className="min-w-0 flex-1 truncate text-small text-fg-faint">{n === first && <span className="text-fg-muted">Selected · </span>}{n.change}</span>
               </Command.Item>
             ))}
@@ -92,7 +92,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
         <Command.Group heading={`Versions · ${nodes.length}`}>
           {nodes.map((n) => (
             <Command.Item key={n.id} value={versionValue(n)} onSelect={close(() => showVersion(n.id))} className={ITEM}>
-              <VersionLine node={n} targets={lineage?.targets ?? null} />
+              <VersionLine node={n} />
               <span className="min-w-0 flex-1 truncate text-small text-fg-faint">{n.change}</span>
             </Command.Item>
           ))}

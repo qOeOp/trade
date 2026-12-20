@@ -1,7 +1,7 @@
 """If this fails, `research graph` no longer rebuilds a line from the ledger alone as a valid,
 repeatable research-graph@4 document: versions with their source, runs and measures, the recommendation
 (a version the recommendation only names as `about` is not marked kept),
-a failed review that masks a run and one availability ignores for a run, the judgments as events, the targets in force for the line and
+a failed review that masks a run and one availability ignores for a run, the judgments as events, no targets, and
 only the line's own runs and versions, which `line list` names for every line; or a graph is drawn while the ledger service is unreachable, whose missing
 comparisons would read as research facts. A throwaway ledger, never the
 active one."""
@@ -109,8 +109,6 @@ class ResearchGraphTests(unittest.TestCase):
         first, second = cls.refs
         world.judge("recommendation", subjects=[{"role": "recommended", "candidate": first},
                                                 {"role": "about", "candidate": second}])
-        with db.connect(world.profile, "writer") as conn:
-            lines.set_targets(conn, None, 0.15, 0.2)
 
     def graph(self, **options):
         return graph.research_graph(self.world.profile, **options)
@@ -157,7 +155,7 @@ class ResearchGraphTests(unittest.TestCase):
         self.assertEqual(recommendation[-1]["recommends"], first)
         self.assertEqual(self.readings()["recommended"], first)
         self.assertNotIn("recommendation", graph.line_list(self.world.profile)["lines"][0], "only with --readings")
-        self.assertEqual(found["line"]["targets"], {"max_drawdown": 0.15, "annual_return": 0.2})
+        self.assertNotIn("targets", found["line"], "the closing rule's gates are fixed: no line carries targets")
         gates = [{"code": g["code"], "message": g["message"]} for g in status.research_state(self.world.profile, found["line"]["name"])["gates"]
                  if g["code"] in ("INTERPRETATION_REQUIRED", "REVIEW_DUE")]
         self.assertEqual(found["line"]["gates"], gates, "the line carries the registration gates `research state` reads")

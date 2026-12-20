@@ -79,20 +79,19 @@ import { loader, namespace } from "./load.mjs";
   });
 }
 
-// The figures the user judges a strategy by: target verdicts (model/semantics.ts), the Profit and loss
+// The figures a strategy is read by: the development gate in words (model/semantics.ts), the Profit and loss
 // bridge (model/bridge.ts) and a paper run's drawdown now (model/account.ts).
 {
   const load = loader();
-  const { verdict } = await load.namespace("model/semantics.ts");
+  const { gateWords } = await load.namespace("model/semantics.ts");
   const { bridge } = await load.namespace("model/bridge.ts");
   const { drawdownNow } = await load.namespace("model/account.ts");
 
-  test("a reading meets a minimum annual return at or above it and a maximum drawdown at or below it", () => {
-    const targets = { annual_return: 0.2, max_drawdown: 0.2 };
-    assert.deepEqual(verdict({ annual_return: 0.25, max_drawdown: 0.15 }, targets), { ret: true, dd: true });
-    assert.deepEqual(verdict({ annual_return: 0.1, max_drawdown: 0.3 }, targets), { ret: false, dd: false });
-    assert.deepEqual(verdict({ annual_return: 0.2, max_drawdown: 0.2 }, targets), { ret: true, dd: true });
-    assert.deepEqual(verdict({ annual_return: null, max_drawdown: 0.1 }, null), { ret: null, dd: null });
+  test("the development gate says passes, fails or undecided, and nothing before the testing reading", () => {
+    assert.match(gateWords(true), /^Passes the development gate/);
+    assert.match(gateWords(false), /^Fails the development gate/);
+    assert.match(gateWords(null), /undecided/);
+    assert.equal(gateWords(undefined), null);
   });
 
   test("the bridge takes fees off the gross: gross plus its costs is the net", () => {

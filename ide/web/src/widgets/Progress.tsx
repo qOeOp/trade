@@ -8,6 +8,8 @@ import { crosshair, hovered, hoverProps, requestFocus, useAxisView, useCrosshair
 import { select } from "../state/selection";
 import { useGlide } from "../ui/hooks/useGlide";
 import { useSize } from "../ui/hooks/useSize";
+import { gateWords, type Gate } from "../model/semantics";
+import { useGates } from "../state/testing";
 import { ChartPill, PILL_H } from "../ui/ChartPill";
 import { progressGutter, tickCount, VALUE_GUTTER as GUTTER } from "./ProgressLayout";
 import { chartKeys } from "../ui/chartKeys";
@@ -19,12 +21,12 @@ import { useFolded } from "./useFolded";
 // The top margin holds the legend (the panel names the chart); the plot starts right of the tick labels' gutter, the
 // labels and the readout pill's text ending GUTTER short of it (as in the scatter). The linked
 // lineage reserves the same width for the widest label or readout, with 8px to the island's edge.
-const TOP = 40, BOTTOM = 16, RIGHT = 12;
+const TOP = 40, BOTTOM = 16;
 // Bars fill 70% of a trial's slot up to 24px, flat; the far end is rounded, the foot on the axis square.
 const SLOT = 0.7, MAX_BAR = 24, R = 3;
-// A line may have no target (ledger/targets.py): then a gain is only a gain.
-const legend = (target: number | null): readonly [ColorRole, string][] =>
-  [["meets", "Meets target"], ["bar", target == null ? "Gain" : "Gain below target"], ["misses", "Loss"]];
+// A bar's colour is its run's development gate, once the line's testing reading is read: the return judges nothing.
+const LEGEND: readonly [ColorRole, string][] = [["meets", "Passes dev gate"], ["misses", "Fails dev gate"], ["bar", "No verdict"]];
+const tone = (gate: Gate): ColorRole => (gate === true ? "meets" : gate === false ? "misses" : "bar");
 const crisp = (n: number) => Math.round(n) + 0.5;
 // A level's height, as a transform so it can glide.
 const level = (y: number) => ({ transform: `translateY(${y}px)` });
@@ -36,8 +38,8 @@ function bar(x: number, w: number, base: number, end: number, r: number) {
 }
 
 // Research progress on the canvas's x: each research run's annual return as a bar from zero (up for a
-// gain, down for a loss) in grey, green where it meets the target and amber for a loss; the target as a
-// thin plot line. It pans with the canvas (which marks the selected version above), at once, while a new
+// gain, down for a loss) in grey, green where its run passes the closing rule's development gate and amber where it
+// fails it (state/testing.ts, once read). It pans with the canvas (which marks the selected version above), at once, while a new
 // reading glides: a bar's place along the axis is its group's, its height its own. The trial at the
 // crosshair is a shaded column behind the bars, its run's return read out on the value axis along a
 // dotted line from its bar. Layers are named groups in paint order, as Highcharts draws them. Runs of versions the
@@ -49,8 +51,8 @@ export function Progress({ widget }: { widget: ProgressWidget }) {
   const { x0, unit } = useAxisView();
   const at = useCrosshair();
   const all = widget.points, folded = useFolded(), points = all.filter((p) => !folded.has(p.id));
-  const target = widget.targets?.annual_return ?? null;
-  const values = [...all.map((p) => p.annual_return), target ?? 0, 0];
+  const gates = useGates(), gate = (p: (typeof points)[number]) => gates([p.trial_id]);
+  const values = [...all.map((p) => p.annual_return), 0];
   const floor = Math.max(TOP + 1, height - BOTTOM);
   // As many ticks as fit 28px apart, up to 8 (5% steps for a usual range), the frame ending on them.
   const count = tickCount(floor - TOP);
@@ -62,7 +64,6 @@ export function Progress({ widget }: { widget: ProgressWidget }) {
   const recommended = new Set(widget.recommended);
   const scope = widget.axis.scope_start;
   const barWidth = Math.min(MAX_BAR, Math.max(3, unit * SLOT));
-  const tone = (r: number): ColorRole => (r < 0 ? "misses" : target != null && r >= target ? "meets" : "bar");
   const column = (p: (typeof points)[number], fill: string) =>
     <rect key={`c${p.trial_id}`} x={sx(p.x) - unit / 2} y={TOP} width={unit} height={Math.max(y(0), y(p.annual_return)) - TOP} fill={fill} />;
   const byTrial = [...points].sort((a, b) => a.x - b.x);
@@ -100,20 +101,17 @@ export function Progress({ widget }: { widget: ProgressWidget }) {
             <g className="chart-series">
               {points.map((p) => (
                 <Tip key={p.trial_id} content={<EventTip kind={`trial ${p.trial_id} · research run`} version={p.id}
-                  note={`Annual return ${pct(p.annual_return)}${p.max_drawdown != null ? ` · drawdown ${pct(p.max_drawdown)}` : ""}${recommended.has(p.id) ? " · once recommended" : ""}`} />}>
-                  <g {...hoverProps(p.id)} data-light={tone(p.annual_return) === "bar" ? "" : undefined} className="enter cursor-pointer" onClick={() => { select(p.id); requestFocus(p.id); }} transform={`translate(${sx(p.x)} 0)`}>
-                    <path className={glide} d={bar(-barWidth / 2, barWidth, y(0), y(p.annual_return) + (p.annual_return === 0 ? -1 : 0), R)} fill={v(tone(p.annual_return))} />
+                  note={`Annual return ${pct(p.annual_return)}${p.max_drawdown != null ? ` · drawdown ${pct(p.max_drawdown)}` : ""}${recommended.has(p.id) ? " · once recommended" : ""}${gateWords(gate(p)) ? ` · ${gateWords(gate(p))}` : ""}`} />}>
+                  <g {...hoverProps(p.id)} data-light={tone(gate(p)) === "bar" ? "" : undefined} className="enter cursor-pointer" onClick={() => { select(p.id); requestFocus(p.id); }} transform={`translate(${sx(p.x)} 0)`}>
+                    <path className={glide} d={bar(-barWidth / 2, barWidth, y(0), y(p.annual_return) + (p.annual_return === 0 ? -1 : 0), R)} fill={v(tone(gate(p)))} />
                   </g>
                 </Tip>
               ))}
             </g>
             <g className="chart-plot-lines" pointerEvents="none">
               <line className={glide} style={level(crisp(y(0)))} x1={0} x2={width} stroke={v("axis")} />
-              {target != null && <line className={glide} style={level(crisp(y(target)))} x1={0} x2={width} stroke={v("meets")} strokeOpacity={0.55} />}
             </g>
           </g>
-          {target != null && <text className={`chart-plot-line-label ${glide}`} style={level(y(target) - 5)} x={width - RIGHT} textAnchor="end" fontSize={11} fill={v("fg-muted")}
-                                   stroke={v("island")} strokeWidth={3} strokeLinejoin="round" paintOrder="stroke" pointerEvents="none">Target {pct(target)}</text>}
           <g className="chart-axis-labels tabular-nums" fontSize={11} fill={v("fg-muted")} textAnchor="end">
             {ticks.filter((t) => readout == null || Math.abs(y(t) - readout) > PILL_H + 2).map((t) => (
               <text key={t} className={glide} style={level(y(t) + 3.5)} x={left - GUTTER}>{pct(t)}</text>
@@ -126,7 +124,7 @@ export function Progress({ widget }: { widget: ProgressWidget }) {
         {!all.length && <span className="mr-auto text-fg-faint">Each research run's annual return appears here.</span>}
         <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 text-fg-muted">
           <FoldedRuns n={all.length - points.length} />
-          {legend(target).filter(([role]) => points.some((p) => tone(p.annual_return) === role)).map(([role, label]) => (
+          {points.some((p) => gate(p) !== undefined) && LEGEND.filter(([role]) => points.some((p) => tone(gate(p)) === role)).map(([role, label]) => (
             <span key={label} className="flex items-center gap-1.5 whitespace-nowrap">
               <svg width={8} height={8} className="shrink-0"><rect width={8} height={8} rx={2} fill={v(role)} /></svg>{label}
             </span>

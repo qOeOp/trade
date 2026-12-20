@@ -3,22 +3,21 @@
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
-import { historyBlocker, historyRow, paperRow, targetRow, walletRow } from "./liveLaunchRows";
+import { historyBlocker, historyRow, paperRow, readingRow, walletRow } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { brakeFraction, durationSeconds } from "./liveSettings";
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
 
 /* The user changes each run setting here (live/configuration.py CONFIG_KEYS) and the contracts, which default to the
  * candidate's last research replay's as for Paper; the candidate is the version selected (in the research graph, or the release host's version picker). */
-/** engine/live_brake.py: the loosest brake (the drawdown target), and the cash floor from a wallet (85%, to the cent). */
+/** engine/live_stop.py: the loosest brake (BRAKE_MAX), and the cash floor from a wallet (85%, to the cent). */
 const BRAKE_MAX_PERCENT = 15, cashFloor = (wallet: string) => (Math.floor(Number(wallet) * 85 + 1e-9) / 100).toFixed(2);
 type LaunchInput = {
   view: LiveTradingView; source: LiveSource | null; edits: Readonly<Record<string, string>>;
   environment: LiveEnvironment; // the Demo/Live switch: whose key the run binds and where it trades
   checked: LiveRun | null; // the run this page prepared to check the account; its check and observation fill the account rows
-  // The candidate's research reading and its line's targets, when the drawn graph or the line list has them.
+  // The candidate's research reading, when the drawn graph or the line list has it: shown only.
   reading: { annual_return: number | null; max_drawdown: number | null } | null;
-  targets: { max_drawdown?: number | null; annual_return?: number | null } | null;
 };
 const CHECK = "Account check", NO_VERSION = "Select a version: in the research graph, or on the release host in the toolbar's Version.";
 const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =>
@@ -45,7 +44,7 @@ export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"
 export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
   runs.filter((run) => run.id !== self && (run.running || run.hostState === "unresolved" || run.accountOwned === true));
 
-function strategy({ view, source, edits, reading, targets }: LaunchInput, closed: string | null): LaunchRow[] {
+function strategy({ view, source, edits, reading }: LaunchInput, closed: string | null): LaunchRow[] {
   const found = source?.read === "found" ? source : null, symbols = launchSymbols(source, edits), contracts = contractsText(source, edits);
   const missing = closed ?? (!source ? NO_VERSION : source.read === "absent"
     ? "This version is no candidate Live can run: the research ledger does not hold it, or its source does not load."
@@ -86,8 +85,8 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
           : "The Live service could not read it just now and tries again within a few minutes." },
     // Paper reconciles source and contracts only (live/control.py paper_view): the leverage does not hold it back.
     paperRow(found && symbols ? source?.paper ?? null : null, waiting, (symbols ? null : pending) ?? missing, source?.paperActive ?? null),
-    targetRow(!!source, "Max drawdown", dd, targets?.max_drawdown, false),
-    targetRow(!!source, "Annual return", ret, targets?.annual_return, true),
+    readingRow(!!source, "Max drawdown", dd),
+    readingRow(!!source, "Annual return", ret),
   ];
 }
 
@@ -148,7 +147,7 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
   const until = durationSeconds(duration);
   const others = holding(view.runs, checked?.id ?? null), notify = view.notify;
   return [
-    { id: "drawdown_brake", label: "Drawdown brake", value: brake, unit: "%", source: "Your maximum-drawdown target, or tighter",
+    { id: "drawdown_brake", label: "Drawdown brake", value: brake, unit: "%", source: `Default ${BRAKE_MAX_PERCENT} %, or tighter`,
       editable: true, required: true,
       mark: fraction !== null && fraction > 0 && fraction <= BRAKE_MAX_PERCENT / 100 ? "pass" : "fail",
       reason: brake === null ? closed ?? "Not set."

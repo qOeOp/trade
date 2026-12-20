@@ -88,10 +88,9 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual([(item["name"], item["closed"], item["summary"]) for item in found["lines"]],
                          [(first["line"], True, "historical findings retained"), (second["line"], False, None)])
         self.assertEqual(found["lines"][0]["dev_start"], "2021-04-01")
-        self.assertEqual(set(found["lines"][0]), {*lines.LISTED, "summary", "targets"})
-        self.assertEqual(set(lines.list_lines(self.profile, every=True)["lines"][0]), {*lines.LISTED, "targets"},
+        self.assertEqual(set(found["lines"][0]), {*lines.LISTED, "summary"})
+        self.assertEqual(set(lines.list_lines(self.profile, every=True)["lines"][0]), set(lines.LISTED),
                          "a closing summary is up to 32 KiB, so only with full")
-        self.assertEqual([item["targets"] for item in found["lines"]], [None, None])
         historical = lines.list_lines(self.profile, first_head)
         self.assertEqual([(item["name"], item["closed"]) for item in historical["lines"]], [(first["line"], False)])
         self.assertEqual(lines.list_lines(self.profile, empty["ledger_commit"])["lines"], [])
@@ -101,10 +100,6 @@ class ResearchLineTests(unittest.TestCase):
                                                         "l JOIN dolt_diff_line_target t USING (to_commit) WHERE "
                                                         "l.to_line_id = %s", (third["line_id"],)), [(1,)],
                          "a line and its targets land in one commit")
-        listed = {item["name"]: item["targets"] for item in lines.list_lines(self.profile, every=True)["lines"]}
-        self.assertEqual((listed["ema-targets"]["max_drawdown"], listed["ema-targets"]["annual_return"],
-                          listed["ema-targets"]["source"]), (0.15, 0.2, "line"))
-        self.assertIsNone(listed[second["line"]])
         lines.close_line(self.profile, third["line"], b"targets read", lambda _: MARKET_DAYS)
         lines.close_line(self.profile, second["line"], b"all lines are now historical", lambda _: MARKET_DAYS)
         self.assertEqual([item["closed"] for item in lines.list_lines(self.profile, every=True)["lines"]], [True, True, True])

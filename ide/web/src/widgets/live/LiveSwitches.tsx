@@ -4,7 +4,6 @@ import { Tabs } from "../../ui/Tabs";
 import { symbolOf } from "../../lib/paperApi";
 import type { LiveRun } from "../../model/liveTrading";
 import { shownLeg } from "../../model/runSnapshot";
-import { useTargets } from "../../state/shown";
 import { EquityChart } from "../charts/EquityChart";
 import { EquityReading } from "../charts/EquityReading";
 import { liveLine, liveReading } from "./liveEquity";
@@ -32,13 +31,12 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
   ]} />;
 }
 
-/** The run's account over its minutes (liveEquity.ts), with the line's targets; a run whose runtime records
+/** The run's account over its minutes (liveEquity.ts); a run whose runtime records
  *  no minute results, or none known yet, says so in its place. */
 export function LiveEquity({ run }: { run: LiveRun }) {
-  const { annual, limit } = useTargets();
-  const line = useMemo(() => (run.equity ? liveLine(run.equity, annual) : null), [run.equity, annual]);
+  const line = useMemo(() => (run.equity ? liveLine(run.equity) : null), [run.equity]);
   if (!line) return <p className="grid h-full place-items-center px-3 text-center text-dense text-fg-faint">
     {run.equity ? "No minute of this run has a known result yet" : "This run recorded no minute results: its runtime predates them"}
   </p>;
-  return <EquityChart line={line} remembers={`live:${run.id}:equity`} annual={annual} limit={limit} />;
+  return <EquityChart line={line} remembers={`live:${run.id}:equity`} />;
 }

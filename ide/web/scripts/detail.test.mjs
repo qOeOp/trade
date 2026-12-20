@@ -6,17 +6,33 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loader, namespace } from "./load.mjs";
 
 // The tooltip's content rendered beside its trigger, so the markup shows what a hover would.
+// The development gate as state/testing's useGates gives it once the line's testing reading is read: by trial.
+let gates = new Map();
+const testing = { useGates: () => (trials) => { const t = [...trials].reverse().find((x) => gates.has(x)); return t === undefined ? undefined : gates.get(t); } };
 {
   const { VersionLine } = await loader({ stubs: {
     "icons/Icon": { Icon: ({ name }) => createElement("svg", { "data-icon": name }) },
     "ui/Tip": { Tip: ({ content, children }) => createElement(Fragment, null, children, createElement("output", null, content)) },
+    "state/testing": testing,
   } }).namespace("widgets/VersionLine.tsx");
 
   // A lineage node as ide/research_graph emits it (layout.py, the lineage widget's nodes).
-  const node = (prediction, failed_predictions) => ({ id: "rsi@3", row: 0, x: 2, status: "below_targets", role: "superseded",
+  const node = (prediction, failed_predictions) => ({ id: "rsi@3", row: 0, x: 2, status: "ran", role: "superseded",
     change: null, prediction, failed_predictions, trials: [2], reading: { annual_return: 0.1, max_drawdown: 0.2 } });
-  const targets = { max_drawdown: 0.15, annual_return: 0.2 };
-  const line = (n) => renderToStaticMarkup(createElement(VersionLine, { node: n, targets }));
+  const line = (n) => renderToStaticMarkup(createElement(VersionLine, { node: n }));
+
+  test("a version's badge shows the development gate only once the testing reading gives one; its readings judge nothing", () => {
+    gates = new Map();
+    assert.doesNotMatch(line(node("none", [])), /data-gate=/, "not read: no verdict");
+    gates = new Map([[2, true]]);
+    assert.match(line(node("none", [])), /data-gate="pass"[^>]*border-meets/);
+    gates = new Map([[2, false]]);
+    assert.match(line(node("none", [])), /data-gate="fail"[^>]*border-misses/);
+    gates = new Map([[2, null]]);
+    assert.match(line(node("none", [])), /data-gate="undecided"[^>]*border-line-strong/);
+    assert.doesNotMatch(line(node("none", [])), /text-meets|text-misses/, "the readings keep the plain colour");
+    gates = new Map();
+  });
 
   test("each prediction mark says what it means", () => {
     assert.match(line(node("held", [])), /aria-label="Predictions held".*<output>Predictions held<\/output>/);
@@ -43,13 +59,15 @@ import { loader, namespace } from "./load.mjs";
     "icons/Icon": { Icon: () => null },
     "state/selection": { useSelection: () => null, select: () => {} },
     "state/linking": { requestFocus: () => {}, hoverProps: () => ({}) },
+    "state/testing": testing,
+    "model/view": { useWidget: () => ({ nodes: [{ id: "rsi@2", trials: [1] }, { id: "rsi@3", trials: [2] }] }) },
   } }).namespace("widgets/VersionTable.tsx");
 
   // Rows as ide/research_graph emits the table widget.
   const row = (id, parent, status, role, first_trial) => ({ id, parent, status, role, prediction: "none", first_trial, runs: first_trial ? 1 : 0,
     annual_return: null, max_drawdown: null, sharpe: null, plan_win_rate: null });
-  const widget = { type: "table", targets: { max_drawdown: 0.15, annual_return: 0.2 }, rows: [
-    row("rsi@2", null, "below_targets", "superseded", 1), row("rsi@3", "rsi@2", "recommended", "recommended", 2),
+  const widget = { type: "table", rows: [
+    row("rsi@2", null, "ran", "superseded", 1), row("rsi@3", "rsi@2", "recommended", "recommended", 2),
     row("rsi@4", "rsi@2", "precheck_failed", "precheck_failed", null), row("rsi@5", "rsi@2", "unrun", "unrun", null),
   ] };
 
@@ -65,14 +83,26 @@ import { loader, namespace } from "./load.mjs";
   test("with the fold open the header folds again, and says nothing when there is nothing to fold", () => {
     folded = new Set();
     assert.match(renderToStaticMarkup(createElement(VersionTable, { widget })), /rsi@5/);
-    assert.match(renderToStaticMarkup(createElement(VersionTableTools)), /Fold unpassed/);
+    assert.match(renderToStaticMarkup(createElement(VersionTableTools)), /Fold unrecommended/);
     foldable = false;
     assert.equal(renderToStaticMarkup(createElement(VersionTableTools)), "");
+  });
+
+  test("the table's Dev gate column reads the testing reading: passes, fails, undecided, or nothing before it is read", () => {
+    folded = new Set();
+    const cell = () => [...renderToStaticMarkup(createElement(VersionTable, { widget })).matchAll(/>(Passes|Fails|Undecided)</g)].map((m) => m[1]);
+    gates = new Map();
+    assert.deepEqual(cell(), []);
+    gates = new Map([[1, false], [2, true]]);
+    assert.deepEqual(cell().sort(), ["Fails", "Passes"]);
+    gates = new Map([[1, null]]);
+    assert.deepEqual(cell(), ["Undecided"]);
+    gates = new Map();
   });
 }
 
 // The annual return is named "Annual return" wherever it shows, so "Return" in Details (the account's period return)
-// is never the same word as the measure the minimum annual return target judges (#4127).
+// is never the same word as the annual return reading (#4127).
 {
   test("the version table heads the annual return Annual return", async () => {
     const { VersionTable } = await loader({ stubs: {
@@ -83,8 +113,10 @@ import { loader, namespace } from "./load.mjs";
       "icons/Icon": { Icon: () => null },
       "state/selection": { useSelection: () => null, select: () => {} },
       "state/linking": { requestFocus: () => {}, hoverProps: () => ({}) },
+      "state/testing": testing,
+      "model/view": { useWidget: () => null },
     } }).namespace("widgets/VersionTable.tsx");
-    const widget = { type: "table", targets: { annual_return: 0.2, max_drawdown: 0.15 }, rows: [{ id: "rsi@2", parent: null, status: "below_targets",
+    const widget = { type: "table", rows: [{ id: "rsi@2", parent: null, status: "ran",
       role: "superseded", prediction: "none", first_trial: 1, runs: 1, annual_return: 0.97, max_drawdown: 0.1, sharpe: 1, plan_win_rate: 0.5 }] };
     const html = renderToStaticMarkup(createElement(VersionTable, { widget }));
     assert.match(html, />Annual return</);
@@ -97,7 +129,7 @@ import { loader, namespace } from "./load.mjs";
       "state/testing": { useTesting: () => ({ kind: "reading" }) },
       "ui/Tip": { Tip: ({ children }) => children },
     } }).namespace("widgets/Recommendation.tsx");
-    const widget = { type: "summary", status: "recommended", targets: { annual_return: 0.2, max_drawdown: 0.15 },
+    const widget = { type: "summary", status: "recommended",
       reading: { annual_return: 0.97, max_drawdown: 0.1, sharpe: 1 }, trial_counts: null, research_runs: 1,
       recommendations_unchanged: 1, recommendations: 1, runs_since_recommendation_changed: 0 };
     const html = renderToStaticMarkup(createElement(Recommendation, { widget }));
@@ -106,8 +138,8 @@ import { loader, namespace } from "./load.mjs";
   });
 }
 
-// The progress chart's legend names a gain against the target only when the line has one (ledger/targets.py: a line
-// reads its own targets, else the default, else none).
+// The progress chart colours a bar by its run's development gate once the testing reading gives one; the return
+// judges nothing.
 {
   const { Progress } = await loader({ stubs: {
     "widgets/useFolded": { useFolded: () => new Set() },
@@ -115,26 +147,26 @@ import { loader, namespace } from "./load.mjs";
     "ui/hooks/useSize": { useSize: () => [null, { width: 0, height: 0 }] },
     "ui/hooks/useGlide": { useGlide: () => "" },
     "state/selection": { select: () => {} },
+    "state/testing": testing,
     "state/linking": { crosshair: { set() {} }, hovered: { set() {} }, hoverProps: () => ({}), requestFocus: () => {},
       useAxisView: () => ({ x0: 0, unit: 32 }), useCrosshair: () => null },
   } }).namespace("widgets/Progress.tsx");
 
   const point = (trial_id, annual_return) => ({ id: `rsi@${trial_id}`, trial_id, x: trial_id, annual_return, max_drawdown: null });
-  const widget = (targets) => ({ type: "progress", targets, recommended: [], axis: { scope_start: null },
-    points: [point(1, 0.05), point(2, 0.3), point(3, -0.1)] });
+  const widget = { type: "progress", recommended: [], axis: { scope_start: null }, points: [point(1, 0.05), point(2, 0.3), point(3, -0.1)] };
 
-  test("with a target, gains are split into those meeting it and those below it", () => {
-    const html = renderToStaticMarkup(createElement(Progress, { widget: widget({ annual_return: 0.2, max_drawdown: 0.15 }) }));
-    assert.match(html, /Meets target/);
-    assert.match(html, /Gain below target/);
-    assert.match(html, /Loss/);
+  test("with the gate read, bars are split into those passing and failing it; a return alone says nothing", () => {
+    gates = new Map([[1, false], [2, true], [3, null]]);
+    const html = renderToStaticMarkup(createElement(Progress, { widget }));
+    assert.match(html, /Passes dev gate/);
+    assert.match(html, /Fails dev gate/);
+    assert.match(html, /No verdict/);
+    gates = new Map();
   });
 
-  test("without a target, a gain is named a gain, never below a target that is not set", () => {
-    const html = renderToStaticMarkup(createElement(Progress, { widget: widget(null) }));
-    assert.doesNotMatch(html, /target/i);
-    assert.match(html, />Gain</);
-    assert.match(html, /Loss/);
+  test("before the testing reading, no legend and no verdict", () => {
+    const html = renderToStaticMarkup(createElement(Progress, { widget }));
+    assert.doesNotMatch(html, /dev gate|target/i);
   });
 }
 

@@ -16,7 +16,7 @@ import { useResearchLines } from "../../state/researchLines";
 import { DAY_MS } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { pnlClass, textClass } from "../../theme/roles";
-import { ANNUAL_DAYS, annualized, drawdownNow, neededReturn, pace } from "../../model/account";
+import { ANNUAL_DAYS, annualized, drawdownNow } from "../../model/account";
 import { Board, type Facts } from "../../widgets/detail/ReadingsBoard";
 import { EquityLine } from "../../widgets/phone/EquityLine";
 import { clock, keep, since, Version } from "./RunCards";
@@ -26,21 +26,19 @@ import { PhoneTop } from "./PhoneTop";
 
 /** When a paper run started and, once sealed, stopped, in ms: a sealed run's listing has no readings, its seal has both. */
 const ms = (ns: number | null | undefined) => (ns != null ? ns / 1e6 : null), span = (run: PaperRun) => ({ start: ms(run.readings?.started_ns ?? run.seal?.started_ns), stop: ms(run.seal?.stopped_ns) });
-/** The desktop's targets card for a paper run, from its listing: the max drawdown against the limit (now: on the
- *  listing's outline of the path), the return against what the minimum annual return asks for by now (by its stop,
- *  once sealed), and the annual return once it has run 30 days. */
-function facts(run: PaperRun, targets: { max_drawdown?: number | null; annual_return?: number | null } | null | undefined, now: number): Facts {
+/** The desktop's readings card for a paper run, from its listing: the max drawdown (now: on the listing's outline of
+ *  the path), the return (by its stop, once sealed) and the annual return once it has run 30 days. */
+function facts(run: PaperRun, now: number): Facts {
   const money = paperEquity(run), { start, stop } = span(run), end = stop ?? now;
-  const days = start === null ? 0 : (end - start) / DAY_MS, minimum = targets?.annual_return ?? null;
-  const needed = minimum === null ? null : neededReturn(minimum, start, end), { ahead, usdt } = pace(money.ret, needed, money.starting);
+  const days = start === null ? 0 : (end - start) / DAY_MS;
   return {
-    basis: "Measured on the account's minute snapshots", limit: targets?.max_drawdown ?? null, minimum, mdd: run.readings?.max_drawdown ?? run.max_drawdown,
+    basis: "Measured on the account's minute snapshots", mdd: run.readings?.max_drawdown ?? run.max_drawdown,
     annual: annualized(money.ret, days), short: days < ANNUAL_DAYS ? days : undefined,
-    account: { ret: money.ret, needed, ahead, usdt, dd: drawdownNow(money.starting, money.points), ended: stop !== null, stale: false },
+    account: { ret: money.ret, dd: drawdownNow(money.starting, money.points), ended: stop !== null, stale: false },
   };
 }
 
-/** A paper run's page: its equity and health, its line against the start, the targets card, what it holds and the
+/** A paper run's page: its equity and health, its line against the start, the readings card, what it holds and the
  *  orders it placed, filled or not, from its stream (with its first contract's bars, the lightest a stream sends),
  *  followed while the page is open. */
 export function PaperPage({ id }: { id: number }) {
@@ -61,8 +59,8 @@ export function PaperPage({ id }: { id: number }) {
         <PhonePage>
           <div className="space-y-2 px-3 pt-3"><Skeleton className="w-40" /><Skeleton className="w-52" /><Skeleton className="w-32" /></div>
           <div className="px-3 pt-3 text-dense">
-            <Board f={{ basis: "Measured on the account's minute snapshots", limit: null, minimum: null, mdd: null, annual: null, reading: true,
-                        account: { ret: null, needed: null, ahead: null, usdt: null, dd: null, ended: false, stale: true } }} />
+            <Board f={{ basis: "Measured on the account's minute snapshots", mdd: null, annual: null, reading: true,
+                        account: { ret: null, dd: null, ended: false, stale: true } }} />
           </div>
         </PhonePage>
       </>
@@ -87,7 +85,7 @@ export function PaperPage({ id }: { id: number }) {
         </div>
         {money.points.length > 1 && <div className="px-3 pt-3"><EquityLine points={money.points} levels={levels} places={0} /></div>}
         <div className="px-3 pt-3 text-dense">
-          <Board f={facts(run, line?.targets, now)} />
+          <Board f={facts(run, now)} />
         </div>
         <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [

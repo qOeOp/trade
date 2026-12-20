@@ -1,5 +1,5 @@
 import { useTimeZone } from "../../state/timeZone";
-import type { Candidate, DetailWidget, Targets } from "../../model/types";
+import type { Candidate, DetailWidget } from "../../model/types";
 import { when, plural } from "../../lib/format";
 import { useView } from "../../model/view";
 import { Icon } from "../../icons/Icon";
@@ -46,7 +46,7 @@ const SIDE = "@3xl:pt-0";
 const PLACEHOLDER: Candidate = { id: "", status: null, prediction_class: "none" };
 
 /** One version's detail, as the inspector shows the selected one. */
-function VersionDetail({ c, targets, versions = [], loading = false }: { c: Candidate; targets: Targets | null; versions?: readonly Candidate[]; loading?: boolean }) {
+function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; versions?: readonly Candidate[]; loading?: boolean }) {
   // The version's own fields wait only for the first view (`loading`); what the shown stage's report or
   // stream gives (its readings and performance, the comparison with its control) waits for that too (`busy`).
   const zone = useTimeZone(), stageReading = useStageReading(), runsPage = useOnRunsPage();
@@ -61,7 +61,7 @@ function VersionDetail({ c, targets, versions = [], loading = false }: { c: Cand
   const alpha = perDay(cmp?.alpha_basket_difference, cmp?.alpha_basket_difference_se);
   return (
     <div className="@container space-y-3 px-2 pb-3 text-dense">
-      <Header c={c} loading={loading}><Readings c={c} targets={targets} loading={loading} /></Header>
+      <Header c={c} loading={loading}><Readings c={c} loading={loading} /></Header>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 @3xl:grid-cols-[repeat(2,minmax(0,1fr))]">
       <TranslatedCardGroup title="Change and hypothesis" loading={loading} sections={[
         { title: "What changed", text: c.change }, { title: "Hypothesis", text: c.hypothesis },
@@ -106,7 +106,7 @@ function VersionDetail({ c, targets, versions = [], loading = false }: { c: Cand
       <StagePerformance />
       <CardGroup title="Evidence">
       <Section title="Replays" open={loading || !!(c.trials ?? []).length} aside={loading ? <Skeleton className="w-24" /> : `${plural(runs.length, "research run")} · ${plural((c.trials ?? []).length, "trial")} in all`}>
-        <ReplayTable trials={c.trials ?? []} targets={targets} loading={loading} />
+        <ReplayTable trials={c.trials ?? []} loading={loading} />
       </Section>
       <Section title="Versus control" open={!!cmp || comparing || compared.kind === "failed"}>
         {cmp || comparing ? (
@@ -168,11 +168,11 @@ export function Detail({ widget }: { widget: DetailWidget }) {
 
 function SelectedDetail({ widget }: { widget: DetailWidget }) {
   const selected = useSelection();
-  const { line, targets } = useView(), status = useAtom(viewStatus), waiting = !line.name && status.busy;
+  const { line } = useView(), status = useAtom(viewStatus), waiting = !line.name && status.busy;
   const runsPage = useOnRunsPage(), { run } = useShown();
   const loose = !waiting && runsPage && run !== null && selected === null;
   const c = loose ? undefined : widget.items.find((item) => item.id === (selected ?? widget.default));
-  if (c) return <VersionDetail c={c} targets={targets} versions={widget.items} />;
-  if (waiting) return <VersionDetail c={{ ...PLACEHOLDER, id: run?.candidate ?? selected ?? "" }} targets={targets} loading />;
+  if (c) return <VersionDetail c={c} versions={widget.items} />;
+  if (waiting) return <VersionDetail c={{ ...PLACEHOLDER, id: run?.candidate ?? selected ?? "" }} loading />;
   return <p className="p-4 text-fg-faint">{executionPlane() ? VERSION_ELSEWHERE : loose ? "No version of this line declared for this run" : widget.items.length ? "Pick a version in the lineage, the table or the scatter." : "No versions to show"}</p>;
 }

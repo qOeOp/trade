@@ -17,7 +17,7 @@ export type LaunchRow = {
   span?: boolean; text?: boolean; // the value is whole seconds, drawn in SPAN_UNITS; typed as words (contracts), not a number
   source: string; // where the value comes from, as the page says it; empty for a value the user types here
   editable: boolean; mark: Mark;
-  required: boolean; // whether starting needs this row to have a value and pass; one that is not (the targets) is shown only
+  required: boolean; // whether starting needs this row to have a value and pass; one that is not (a reading) is shown only
   reason: string | null; // why it fails or waits, and who can change that; or a note on a passing or shown value
 };
 export type LiveFact = { label: string; value: string | null; format?: "nanoseconds" | "since"; attention?: boolean };

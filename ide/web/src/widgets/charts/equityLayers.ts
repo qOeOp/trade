@@ -1,8 +1,8 @@
 // The equity chart's own layers, drawn as one series primitive on the equity series so they move with
 // its scales, after vibe-trading's band chart, each in its band of the pane (equityZones.ts). Beneath the series: the stretches where the run held no
 // position, faintly shaded, and which way it held along the top (equityBands' sideTrack), and the hovered day's column (the day bars above the exposure's band, `lift`); the value gridlines; the gap between equity
-// and the pace it is measured against, flat, in the profit colour where equity is ahead and the loss
-// colour where behind, and the pace as a long-dashed line; the drawdown and day bands (equityBands), behind the line as vibe-trading's. Above it the equity line itself (the series draws none):
+// and the start it is measured against, flat, in the profit colour where equity is ahead and the loss
+// colour where behind; the drawdown and day bands (equityBands), behind the line as vibe-trading's. Above it the equity line itself (the series draws none):
 // a knockout stroke in the island's colour parting it from the fills and casting a deep, soft shadow
 // downward, then the line on it, a whole number of device pixels wide, as vibe-trading's. Everything is drawn in device pixels, edges
 // snapped, and from the visible points only, thinned to each pixel column's first, lowest, highest and
@@ -23,11 +23,11 @@ import { paneView, Primitive } from "./primitive";
  *  (downLook.ts); `stretch` the index of the stretch it belongs to (equityStretches.ts); `cut` where a
  *  stretch starts anew, not carrying on from the one before it, so the line and its fill break there. */
 /** `peak`: the highest equity so far in its stretch; `low`: the lowest from it to its stretch's end. */
-export type EquityPoint = { time: number; value: number; peak: number; low: number; pace: number | null; minute?: number; down?: boolean; stretch?: number; cut?: boolean; day?: boolean };
-export type EquityLook = { line: string; pace: string; knockout: string; knockoutWidth: number; haze: string; ahead: string; behind: string;
+export type EquityPoint = { time: number; value: number; peak: number; low: number; minute?: number; down?: boolean; stretch?: number; cut?: boolean; day?: boolean };
+export type EquityLook = { line: string; knockout: string; knockoutWidth: number; haze: string; ahead: string; behind: string;
                            ceiling: string; flat: string; column: string; up: string; down: string; upStrong: string; downStrong: string; grid: string; restart: DownLook };
-/** Whether equity has not moved from its first point: then the pace it trails has no gap worth filling
- *  (the line alone says "not moved yet") and the value axis takes in the pace (equityApi.ts). */
+/** Whether equity has not moved from its first point: then it has no gap to the start worth filling (the line
+ *  alone says "not moved yet"). */
 export const unmoved = (points: readonly EquityPoint[]): boolean => points.length > 0 && points.every((p) => p.value === points[0]!.value);
 const BLUR = 10, DROP = 6;  // px: the line's shadow's blur and how far down it falls
 /** How far (px) the line's knockout and shadow reach above and below it: the value axis keeps this much
@@ -54,7 +54,7 @@ export class EquityLayers extends Primitive {
   constructor(private readonly plot: () => Plot, private readonly foot: () => number, private readonly head: () => number) { super(); }
 
   /** The points and the shown stretch's days, the day picked (its start, in seconds), the balance equity
-   *  is measured against where it has no pace, the worst drawdown (from every minute), where the shown
+   *  is measured against, the worst drawdown (from every minute), where the shown
    *  stretch held a position and which way (seconds), the colours, the restarts of its chains of runs, the shown
    *  stretch's first and last minute (s; null when there is none) and whether the stretches' names are drawn. */
   set(points: readonly EquityPoint[], days: readonly DayBar[], picked: number | null, base: number, worst: number, held: readonly Leaning[], look: EquityLook,
@@ -133,7 +133,7 @@ export class EquityLayers extends Primitive {
     if (days && this.hovered !== null) { const s = span(f.x(this.hovered), f.x(this.hovered + DAY_S)); f.c.fillStyle = look!.column; f.c.fillRect(s.at, 0, s.len, f.h); }
     f.c.fillStyle = look!.grid;
     for (const p of this.ticks) f.c.fillRect(0, Math.round(this.y(p, f.vr)), f.w, Math.max(1, Math.round(f.vr)));
-    inPlot(f.c, this.plot(), f.w, f.vr, () => { if (!unmoved(points)) this.gap(f); this.pace(f); });
+    if (!unmoved(points)) inPlot(f.c, this.plot(), f.w, f.vr, () => this.gap(f));
     const top = this.head();
     drawdownRows(f, points, this.worst, look!, top);
     sideTrack(f, points, this.held, look!, top);
@@ -155,31 +155,20 @@ export class EquityLayers extends Primitive {
     return out;
   }
 
-  /** The band between equity and its pace, filled flat twice: clipped above the pace, then below it, each
+  /** The band between equity and the start, filled flat twice: clipped above the start, then below it, each
    *  fading into the plot's edges (equityZones). */
   private gap({ c, vr, h, keep: all, xs }: Frame): void {
-    const plot = this.plot(), look = this.look!, ref = (i: number) => this.y(this.points[i]!.pace ?? this.base, vr), val = (i: number) => this.y(this.points[i]!.value, vr);
+    const plot = this.plot(), look = this.look!, ref = () => this.y(this.base, vr), val = (i: number) => this.y(this.points[i]!.value, vr);
     for (const keep of this.runs(all)) {
       const band = new Path2D(), above = new Path2D(), below = new Path2D();
       keep.forEach((i, k) => band[k ? "lineTo" : "moveTo"](xs.get(i)!, val(i)));
-      [...keep].reverse().forEach((i) => band.lineTo(xs.get(i)!, ref(i)));
-      for (const clip of [above, below]) keep.forEach((i, k) => clip[k ? "lineTo" : "moveTo"](xs.get(i)!, ref(i)));
+      [...keep].reverse().forEach((i) => band.lineTo(xs.get(i)!, ref()));
+      for (const clip of [above, below]) keep.forEach((i, k) => clip[k ? "lineTo" : "moveTo"](xs.get(i)!, ref()));
       const x0 = xs.get(keep[0]!)!, x1 = xs.get(keep.at(-1)!)!;
       above.lineTo(x1, 0); above.lineTo(x0, 0); above.closePath();
       below.lineTo(x1, h); below.lineTo(x0, h); below.closePath();
       for (const [clip, colour] of [[above, look.ahead], [below, look.behind]] as const) { c.save(); c.clip(clip); c.fillStyle = toEdges(c, plot, vr, colour); c.fill(band); c.restore(); }
     }
-  }
-
-  /** The pace, long-dashed, broken where it has none. */
-  private pace({ c, hr, vr, keep: all, xs }: Frame): void {
-    const path = new Path2D();
-    for (const keep of this.runs(all)) {
-      let on = false;
-      for (const i of keep) { const v = this.points[i]!.pace; if (v === null) on = false; else { path[on ? "lineTo" : "moveTo"](xs.get(i)!, this.y(v, vr)); on = true; } }
-    }
-    Object.assign(c, { strokeStyle: this.look!.pace, lineWidth: Math.max(1, Math.floor(hr)) });
-    c.setLineDash([6 * hr, 6 * hr]); c.stroke(path); c.setLineDash([]);
   }
 
   private line(f: Frame): void { inPlot(f.c, this.plot(), f.w, f.vr, () => this.stroke(f)); }

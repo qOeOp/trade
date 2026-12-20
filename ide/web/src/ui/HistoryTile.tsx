@@ -7,13 +7,13 @@ import { v } from "../theme/roles";
 const HATCH = "repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in oklab, currentColor 22%, transparent) 4px 5px)";
 
 /** One History heatmap tile: `step` the annual return's colour (null: the grey middle), `quiet` muted text for a
- *  segment with nothing to read or counted in no verdict, `short` greyed (too short to count), `meets` a small filled star in the corner, in the bright yellow the scatter marks its selected run with (no border: the colour is the annual return and a ring on top of it read as noise), `partial` hatched, `invalid` its words in the fail colour. With `onPick` it is a button (`label` its name) that shows its run, ringed in the focus blue
+ *  segment with nothing to read or counted in no verdict, `short` greyed (too short to count), `passes` a small filled star in the corner, in the bright yellow the scatter marks its selected run with (no border: the colour is the annual return and a ring on top of it read as noise), `partial` hatched, `invalid` its words in the fail colour. With `onPick` it is a button (`label` its name) that shows its run, ringed in the focus blue
  *  while `picked`. */
-export function HistoryTile({ step, quiet, short, meets, partial, invalid = false, children, onPick, picked = false, label }: {
-  step: Step | null; quiet: boolean; short: boolean; meets: boolean; partial: boolean; invalid?: boolean; children: ReactNode;
+export function HistoryTile({ step, quiet, short, passes, partial, invalid = false, children, onPick, picked = false, label }: {
+  step: Step | null; quiet: boolean; short: boolean; passes: boolean; partial: boolean; invalid?: boolean; children: ReactNode;
   onPick?: () => void; picked?: boolean; label?: string;
 }) {
-  const tile = <Tile step={step} quiet={quiet} short={short} meets={meets} partial={partial} invalid={invalid}>{children}</Tile>;
+  const tile = <Tile step={step} quiet={quiet} short={short} passes={passes} partial={partial} invalid={invalid}>{children}</Tile>;
   if (!onPick) return <div>{tile}</div>;
   return (
     <button type="button" aria-pressed={picked} aria-label={label} onClick={onPick}
@@ -21,8 +21,8 @@ export function HistoryTile({ step, quiet, short, meets, partial, invalid = fals
   );
 }
 
-function Tile({ step, quiet, short, meets, partial, invalid, children }: {
-  step: Step | null; quiet: boolean; short: boolean; meets: boolean; partial: boolean; invalid: boolean; children: ReactNode;
+function Tile({ step, quiet, short, passes, partial, invalid, children }: {
+  step: Step | null; quiet: boolean; short: boolean; passes: boolean; partial: boolean; invalid: boolean; children: ReactNode;
 }) {
   const [ink] = inkRoles(step);
   return (
@@ -30,7 +30,7 @@ function Tile({ step, quiet, short, meets, partial, invalid, children }: {
          style={{ backgroundColor: short ? v("heat-0") : v(fillRole(step)), color: invalid ? v("fail-fg") : quiet ? v("fg-muted") : v(ink),
                   backgroundImage: partial ? HATCH : undefined, opacity: short ? 0.6 : 1 }}>
       {children}
-      {meets && <span aria-label="Meets both targets" className="absolute right-[3px] top-[3px] grid"><Icon name="star" size={12} tone="selected-mark" className="size-[9px] fill-current" /></span>}
+      {passes && <span aria-label="Passes its gate" className="absolute right-[3px] top-[3px] grid"><Icon name="star" size={12} tone="selected-mark" className="size-[9px] fill-current" /></span>}
     </div>
   );
 }

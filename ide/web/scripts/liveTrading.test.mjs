@@ -31,7 +31,7 @@ await components.link(loader({ stubs: {
   "state/atom": { useAtom: () => ({}) },
   "state/timeZone": { useTimeZone: () => "UTC" },
   "state/stage": { choices: {}, choiceOf: () => ({}), chooseRun: () => {} },
-  "model/view": { useView: () => ({ targets: null, widgets: [] }), useWidget: () => undefined },
+  "model/view": { useView: () => ({ widgets: [] }), useWidget: () => undefined },
   "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
   "state/researchReadings": { useLineReadings: () => ({ lines: {} }) },
   "widgets/runs/RunStages": { RunStages: () => null },

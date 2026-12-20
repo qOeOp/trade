@@ -179,6 +179,12 @@ def sharpe_365(returns: Sequence[float]) -> float | None:
     return None if deviation == 0 else statistics.fmean(returns) / deviation * math.sqrt(365)
 
 
+def worst_day(returns: Sequence[float]) -> float | None:
+    """The largest one-day loss of a daily return series (its lowest return); None without a day. Read from the stored
+    daily closes, so a move inside a day that recovers by its close does not show."""
+    return min(returns) if returns else None
+
+
 def lag_selection(observations: int) -> int:
     """Newey-West (1994)'s lag selection parameter n = floor(4 (T / 100) ** (2 / 9)): where the
     autocovariance sums that estimate the bandwidth are truncated (not the bandwidth itself)."""

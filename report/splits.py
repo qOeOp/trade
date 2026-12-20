@@ -75,13 +75,11 @@ def _without_best(cuts: list[datetime], whole: int, returns: list[float]) -> flo
     return annual_return(math.prod(1 + returns[k] for k in rest), sum(days[k] for k in rest))
 
 
-def dev_years(run: Mapping, annual_target: float | None = None) -> dict | None:
+def dev_years(run: Mapping) -> dict | None:
     """The development years of a run's trading window, cut at its trade start's anniversaries, and a last part
     year (`partial`) when the window does not end on one: each segment's compound return over the stored daily
-    returns dated in it, and with `annual_target` whether a whole year reaches the target or by how much it falls
-    short, how many whole years reach it, the worst whole year's return and the window's annual return over its
-    days without the best whole year (the part year's included). A part year is not read against the annual
-    target. Each year also carries its sealed bar-close MARK drawdown with its peak and trough (null when the
+    returns dated in it, the worst whole year's return and the window's annual return over its days without the
+    best whole year (the part year's included). Each year also carries its sealed bar-close MARK drawdown with its peak and trough (null when the
     reading has none). A slice of one continuous run: positions and the equity peak carry across segments, so a
     year's drawdown may start from an earlier year's peak. None for a window of one whole year or less."""
     cut = _segments(run, 12)
@@ -96,13 +94,8 @@ def dev_years(run: Mapping, annual_target: float | None = None) -> dict | None:
                                    "return": value, "mark_max_drawdown": fall.get("mark_max_drawdown"),
                                    "peak_utc": fall.get("peak_utc"), "trough_utc": fall.get("trough_utc"),
                                    "partial": k >= whole}
-        if annual_target is not None and k < whole:
-            item.update(at_target=value >= annual_target, short_by=max(annual_target - value, 0.0))
         years.append(item)
-    return {"years": years, "annual_target": annual_target,
-            "years_at_target": None if annual_target is None else sum(value >= annual_target
-                                                                      for value in returns[:whole]),
-            "worst_year_return": min(returns[:whole]),
+    return {"years": years, "worst_year_return": min(returns[:whole]),
             "return_without_best_year": _without_best(cuts, whole, returns)}
 
 
@@ -110,7 +103,7 @@ def dev_quarters(run: Mapping) -> dict | None:
     """The development quarters of a run's trading window with fewer than two whole years, where dev_years gives at
     most one whole year: the window cut every three months from its trade start, a last part quarter (`partial`)
     when it does not end on a cut, each quarter's compound return, the worst whole quarter's return and the window's
-    annual return over its days without the best whole quarter. Not read against the annual target. A slice of
+    annual return over its days without the best whole quarter. A slice of
     one continuous run, like dev_years. None for a window of two whole years or more, or of one quarter or less."""
     start, end = (datetime.fromtimestamp(run[key] // 10**9, UTC) for key in ("trade_start_ns", "trade_end_ns"))
     if (end.year - 2, *end.timetuple()[1:6]) >= start.timetuple()[:6]:

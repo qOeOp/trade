@@ -33,7 +33,7 @@ test("the report's basket is compounded over the backtest's days, in the startin
   const grown = [1.02, 1.02 * 0.99, 1.02 * 0.99 * 1.005];
   b.days.forEach((d, k) => assert.ok(Math.abs(d.basket - grown[k]) < 1e-12, `day ${k}`));
   assert.equal(b.basketNote, NOTE);
-  const line = stretches.continuous([], null, true, b, true);
+  const line = stretches.continuous([], true, b, true);
   assert.ok(Math.abs(line.readings.get(D0 + 2 * DAY).basket - 100_000 * grown[2]) < 1e-6, "the basket in the starting balance");
 
   const unread = backtest(report({ days: ["2026-09-01", "2026-09-02", "2026-09-03"], returns: null, null_reason: "MARKET_RETURNS_UNAVAILABLE: no market profile", definition_note: NOTE }));
@@ -46,7 +46,7 @@ test("the report's basket is compounded over the backtest's days, in the startin
 const drawn = (props) => renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(EquityLegend, props)));
 
 test("the legend offers the basket with its return under the pointer, and says what it is", () => {
-  const point = { time: D0 + 2 * DAY, value: 99_000, peak: 110_000, pace: null, stretch: 0 };
+  const point = { time: D0 + 2 * DAY, value: 99_000, peak: 110_000, stretch: 0 };
   const props = {
     name: "trial 9", point, stretch: null, named: null, minutes: [point], offline: null,
     reading: { balance: null, before: null, margin: null, exposure: null, hold: null, basket: 101_000 },

@@ -77,10 +77,10 @@ export function chartLook(zone: TimeZone = "UTC"): DeepPartial<ChartOptions> {
  *  the text colour (the position); its trades as flat boxes in profit and loss at the fifth of full colour
  *  TradingView's position tool fills with, and the fills as arrows in the candle pair; the
  *  events' flags in the secondary text colour, a warning's in the events' blue, and the gaps hatched in it; equity
- *  in indigo with the layers beneath it: its shadow (deeper on `dark`), the gap to its pace in profit and
- *  loss, kept faint so the line leads, the pace itself in the secondary text colour, the drawdown rows in a faint grey, the day bars in both (stronger
- *  for the picked day), the flat stretches and the gridlines; its notes with the drawdown limit and the
- *  deepest drawdowns hatched in the loss colour, the closes as arrows in both and the pace's tag on the neutral tag colour;
+ *  in indigo with the layers beneath it: its shadow (deeper on `dark`), the gap to the start in profit and
+ *  loss, kept faint so the line leads, the drawdown rows in a faint grey, the day bars in both (stronger
+ *  for the picked day), the flat stretches and the gridlines; its notes with the
+ *  deepest drawdowns hatched in the loss colour, the closes as arrows in both;
  *  its extras: the costs' band in a faint grey with a stronger rim (indigo is the line's), the open profit and loss filled
  *  faintly in both, the buy and hold as a grey line over a grey area fading out to the plot's foot, kept fainter than the
  *  flat stretches' shading, the basket as a line alone in the secondary text colour, the exposure in indigo (filled faintly); the stretches' names
@@ -108,16 +108,15 @@ export function seriesColors(dark = false) {
     cycles: { up: canvasColor("pnl-up", dark ? 0.38 : 0.2), down: canvasColor("pnl-down", dark ? 0.38 : 0.2), upText: canvasColor("pnl-up"), downText: canvasColor("pnl-down"), font },
     flags,
     layers: {
-      line: canvasColor("equity"), pace: canvasColor("fg-muted", 0.9), knockout: canvasColor("island"), knockoutWidth: dark ? 5 : 4, haze: canvasColor("line-shadow", dark ? 0.9 : 0.45),
+      line: canvasColor("equity"), knockout: canvasColor("island"), knockoutWidth: dark ? 5 : 4, haze: canvasColor("line-shadow", dark ? 0.9 : 0.45),
       ahead: canvasColor("pnl-up", dark ? 0.12 : 0.11), behind: canvasColor("pnl-down", dark ? 0.14 : 0.11),
       ceiling: canvasColor("fg-faint", dark ? 0.8 : 0.75), flat: canvasColor("fg", dark ? 0.035 : 0.04), column: canvasColor("fg", dark ? 0.05 : 0.035),
       up: canvasColor("pnl-up", dark ? 0.42 : 0.4), down: canvasColor("pnl-down", dark ? 0.42 : 0.4), upStrong: canvasColor("pnl-up", 0.9), downStrong: canvasColor("pnl-down", 0.9),
       grid: canvasColor("grid", 0.45), restart,
     },
     notes: {
-      floor: canvasColor("pnl-down", 0.75), floorTag: canvasTint("pnl-down", 16), floorText: canvasColor("pnl-down"), bracket: canvasColor("pnl-down", 0.85),
-      drop: canvasColor("pnl-down", dark ? 0.7 : 0.6), dropWash: canvasColor("island", dark ? 0.6 : 0.65), pace: canvasColor("fg-muted"), paceTag: canvasColor("line-strong"),
-      paceText: canvasColor("fg"), island: canvasColor("island"), font,
+      bracket: canvasColor("pnl-down", 0.85), drop: canvasColor("pnl-down", dark ? 0.7 : 0.6), dropWash: canvasColor("island", dark ? 0.6 : 0.65),
+      island: canvasColor("island"), font,
     },
     closes: { up: canvasColor("pnl-up"), down: canvasColor("pnl-down"), halo: canvasColor("island") },
     picked: { fill: canvasColor("focus", dark ? 0.14 : 0.08), edge: canvasColor("focus", dark ? 0.7 : 0.55) },

@@ -22,7 +22,7 @@ export function useFolded(): ReadonlySet<string> {
   }, [lineage, mode, selected, expanded]);
 }
 
-/** Whether the lineage has versions its fold would hide, so "Fold unpassed" has something to fold. */
+/** Whether the lineage has versions its fold would hide, so "Fold unrecommended" has something to fold. */
 export function useFoldable(): boolean {
   const lineage = useWidget<LineageWidget>("lineage"), mode = useLineageMode(), expanded = useExpandedBranches(), selected = useSelection();
   return useMemo(() => {
@@ -35,5 +35,5 @@ export function useFoldable(): boolean {
 /** Every version shown again, as the lineage's "Expand all". */
 export const unfold = () => { lineageMode.set("all"); expandedBranches.set(new Set()); };
 
-/** Unpassed versions folded again, as the lineage's "Fold unpassed". */
+/** Unrecommended versions folded again, as the lineage's "Fold unrecommended". */
 export const fold = () => { lineageMode.set("core"); expandedBranches.set(new Set()); };

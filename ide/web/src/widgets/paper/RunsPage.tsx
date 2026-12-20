@@ -4,7 +4,7 @@ import { usePaperService } from "../../state/paper";
 import { useAtom } from "../../state/atom";
 import { useRunData } from "../../state/runData";
 import { paperTab } from "../../state/stage";
-import { useShown, useTargets } from "../../state/shown";
+import { useShown } from "../../state/shown";
 import { Crashed } from "../../ui/Crashed";
 import { ChartSkeleton } from "../../ui/Missing";
 import { ChartCard } from "./ChartCard";
@@ -47,9 +47,9 @@ export function RunsPage() {
   const service = usePaperService();
   const { version, trial, run: listed, stage, liveRun } = useShown(), backtest = useBacktest();
   const data = useRunData(), tab = useAtom(paperTab);
-  const targets = useTargets(), versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
+  const versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
 
-  const card = { version, targets, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
+  const card = { version, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
   if (stage === "live") return <Crashed name="Live" reset={[version, liveRun?.id]}><LiveRunCanvas /></Crashed>;
   // The stage tabs stay while Paper does not answer: a backtest is read from the ledger, without the run's last facts.
   const offline = service === "offline", run = offline ? null : listed;

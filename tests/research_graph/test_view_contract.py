@@ -2,7 +2,7 @@
 have drifted apart: a key one side writes the other does not declare, or a key the page needs that is never written.
 
 The objects layout.py builds must carry exactly the keys their TypeScript types declare (an optional key may be
-absent). What it passes through from the graph (line, scope, targets, candidates) may carry keys the page does not
+absent). What it passes through from the graph (line, scope, candidates) may carry keys the page does not
 read, but every key the page declares there must be one the graph schema (ide/schema/graph.schema.json) allows."""
 
 import copy

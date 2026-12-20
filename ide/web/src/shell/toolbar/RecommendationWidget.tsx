@@ -32,7 +32,7 @@ export function RecommendationWidget() {
         return node && (
           <DropdownItem key={`${t.candidate}-${i}`} onSelect={() => select(t.candidate, { reveal: true })}
                         hint={`from trial ${(t.x0 == null ? null : number.get(Math.floor(t.x0))) ?? "-"} · ${plural(t.judgments.length, "judgment")}`}>
-            <VersionLine node={node} targets={lineage.targets} />
+            <VersionLine node={node} />
           </DropdownItem>
         );
       })}

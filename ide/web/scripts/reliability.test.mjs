@@ -66,7 +66,7 @@ test("a refused read of the line is read again when the cards open again", async
   const asked = [], effects = [];
   const answers = [{ kind: "refused", code: "OUT_OF_MEMORY", message: "open it again to retry" }, { kind: "ready", body: { multiple_testing: null, deflated_sharpe: {} } }];
   const { useTesting } = await alone("state/testing.ts", { stubs: {
-    react: { useEffect: (f) => { effects.push(f); } },
+    react: { useEffect: (f) => { effects.push(f); }, useMemo: (f) => f() },
     "lib/transport": { getJson: async (url) => { asked.push(url); return answers.shift(); } },
     "model/view": { useView: () => ({ line: { name: "line" }, scope: { ledger_commit: "c1" } }) },
     "state/atom": { atom: (v) => ({ get: () => v, set: (n) => { v = n; } }), useAtom: (a) => a.get() },

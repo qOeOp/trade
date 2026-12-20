@@ -1,23 +1,19 @@
 // One line of the History page as the page lays it out: its own segment columns (only those some row has), the
-// participants' common name prefix, the rows grouped by verdict, the closest participant, its readings against the targets,
-// each column's invalid runs and what a part of the closest participant reads. Everything is read from
+// participants' common name prefix, the rows grouped by verdict, the leading participant, its gates and readings,
+// each column's invalid runs and what a part of the leading participant reads. Everything is read from
 // `research history`; nothing here decides a verdict.
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
-import { ordered, partsRead, type Order } from "./history";
-import { causeNames, gap, shortfalls, verdictCounts, verdictOf, type Part, type Shortfall } from "./historyReading";
+import { holdoutDsr, ordered, partsRead } from "./history";
+import { causeNames, failures, verdictCounts, verdictOf, type Failure, type Part } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
 export const pctTo = (v: number | null | undefined, digits: number): string =>
   v == null ? MISSING : `${(+(v * 100).toFixed(digits) || 0).toFixed(digits)}%`.replace(/^-/, "−");
-/** A target in percent, a decimal only when it has one: 20%, 12.5%. */
-export const pctTarget = (v: number | null | undefined): string => pctTo(v, v != null && Math.abs(v * 100 - Math.round(v * 100)) > 1e-9 ? 1 : 0);
-/** A gap in percentage points, signed: +3.6, −9.7; one that rounds to zero is 0.0. */
-export const points = (v: number): string => (Math.abs(v) * 100 < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${(Math.abs(v) * 100).toFixed(1)}`);
 
 /** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
-/** The table's fixed column widths: the participant, the verdict, the veto years' return, drawdown and years, the holdout's return, drawdown and DSR, then
+/** The table's fixed column widths: the participant, the verdict, the veto years' worst year, drawdown and years, the holdout's DSR, return and drawdown, then
  *  each segment slot; in a `narrow` pane the fixed ones narrow. Given the width to `fill`, the slots share what is left
  *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
  *  each, then the table stops short of the pane. */
@@ -72,16 +68,18 @@ export function lineColumns(line: HistoryLine): Column[] {
   ];
 }
 
-/** A line's answer in words, whether any participant meets the targets, and its tone. */
+/** A line's answer in words, whether any participant passes the closing rule, and its tone; a line opened before
+ *  the rule (`reread`) is said a re-read, which decides nothing. */
 export function lineAnswer(line: HistoryLine): { text: string; tone: "meets" | "misses" | "none" } {
   const c = verdictCounts(line);
-  if (!line.targets) return { text: "No targets set", tone: "none" };
-  if (c.meets) return { text: `${c.meets} of ${line.rows.length} meet the targets`, tone: "meets" };
-  return { text: c.undecided ? "None meets yet" : "No participant meets the targets", tone: "misses" };
+  if (c.passes) return { text: `${c.passes} of ${line.rows.length} ${line.reread ? "pass on re-read" : "pass"}`, tone: "meets" };
+  return { text: c.undecided ? "None passes yet" : "No participant passes", tone: line.reread ? "none" : "misses" };
 }
+/** What a line opened before the closing rule is, in words. */
+export const REREAD = "Re-read under the Sharpe closing rule; decides nothing";
 
 /** A row's annual return in each segment slot, oldest first (the holdout's years left out), for the head row's line of
- *  the closest participant: one value per slot, so a point stays over its segment; null for an empty slot, a segment
+ *  the leading participant: one value per slot, so a point stays over its segment; null for an empty slot, a segment
  *  without a reading and one too short to count (its annualised stub would flatten the rest). */
 export const segmentReturns = (row: HistoryRow, cols: readonly Column[]): (number | null)[] =>
   cols.filter((c) => c.kind !== "holdout_year").map((c) => {
@@ -112,61 +110,66 @@ export const shortName = (row: HistoryRow, prefix: string): string => {
 };
 
 export type Group = { verdict: boolean | null; rows: HistoryRow[] };
-/** The rows, already in their order, split by verdict: meeting, missing, undecided; a group without rows is left out. */
+/** The rows, already in their order, split by verdict: passing, failing, undecided; a group without rows is left out. */
 export const groups = (rows: readonly HistoryRow[]): Group[] =>
   ([true, false, null] as const).map((verdict) => ({ verdict, rows: rows.filter((r) => verdictOf(r) === verdict) })).filter((g) => g.rows.length);
 
-/** The line's closest participant among the rows the table lists (`rows`, after the page's filters; all of them by
- *  default), of those with a summary: a meeting row, else an undecided one with nothing short yet (it may still meet),
- *  else the least gap, ties kept in the closest order; none without targets. */
-export function closest(line: HistoryLine, rows: readonly HistoryRow[] = line.rows): HistoryRow | null {
-  const t = line.targets;
-  if (!t || t.annual_return == null || t.max_drawdown == null) return null;
-  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && partsRead(r) > 0 && !shortfalls(r, t).length ? 1 : 2);
-  const listed = ordered(rows, "closest" satisfies Order, t).filter((r) => r.summary);
-  const far = (r: HistoryRow) => gap(r, t) ?? Infinity;
-  return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) || far(a) - far(b) : 0) || i - j)[0]?.[0] ?? null;
+/** The line's leading participant among the rows the table lists (`rows`, after the page's filters; all of them by
+ *  default), of those with a summary: a passing row, else an undecided one with nothing failing yet (it may still
+ *  pass), else the one read on most parts, ties kept in the verdict order (by the holdout's deflated Sharpe). */
+export function leading(line: HistoryLine, rows: readonly HistoryRow[] = line.rows): HistoryRow | null {
+  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && partsRead(r) > 0 && !failures(r).length ? 1 : 2);
+  const listed = ordered(rows, "verdict").filter((r) => r.summary);
+  return listed.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || (rank(a) === 2 ? partsRead(b) - partsRead(a) : 0) || i - j)[0]?.[0] ?? null;
 }
 
-/** The line to open first: the one whose closest participant (`near`, by line) is read on the most parts, then
- *  meets, may still meet or misses, then has the least gap to its line's targets; the first line when none has one. */
+/** The line to open first: the one whose leading participant (`near`, by line) is read on the most parts, then
+ *  passes, may still pass or fails, then has the highest holdout deflated Sharpe; the first line when none has one. */
 export function openingLine(lines: readonly HistoryLine[], near: (line: HistoryLine) => HistoryRow | null): HistoryLine | null {
-  const rank = (r: HistoryRow, l: HistoryLine) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !shortfalls(r, l.targets).length ? 1 : 2);
+  const rank = (r: HistoryRow) => (verdictOf(r) === true ? 0 : verdictOf(r) === null && !failures(r).length ? 1 : 2);
   const found = lines.map((l) => [l, near(l)] as const).filter((x): x is readonly [HistoryLine, HistoryRow] => x[1] !== null && partsRead(x[1]) > 0);
-  found.sort(([la, a], [lb, b]) => partsRead(b) - partsRead(a) || rank(a, la) - rank(b, lb) || (gap(a, la.targets) ?? Infinity) - (gap(b, lb.targets) ?? Infinity));
+  found.sort(([, a], [, b]) => partsRead(b) - partsRead(a) || rank(a) - rank(b) || (holdoutDsr(b) ?? -Infinity) - (holdoutDsr(a) ?? -Infinity));
   return found[0]?.[0] ?? lines[0] ?? null;
 }
 
-/** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 misses · 1 undecided"), or "". */
-export function hiddenWords(n: { meets: number; misses: number; undecided: number }): string {
-  const total = n.meets + n.misses + n.undecided, parts = [n.meets && `${n.meets} meet`, n.misses && `${n.misses} ${n.misses === 1 ? "miss" : "misses"}`, n.undecided && `${n.undecided} undecided`].filter(Boolean);
+export type Hidden = { passes: number; fails: number; undecided: number };
+/** The rows the filters hide, by verdict, in words ("3 rows hidden by the filters: 2 fail · 1 undecided"), or "". */
+export function hiddenWords(n: Hidden): string {
+  const total = n.passes + n.fails + n.undecided, parts = [n.passes && `${n.passes} pass`, n.fails && `${n.fails} fail`, n.undecided && `${n.undecided} undecided`].filter(Boolean);
   return total ? `${total} ${total === 1 ? "row" : "rows"} hidden by the filters: ${parts.join(" · ")}` : "";
 }
 
-/** Whether a reading holds against its target: a return at least the target, a drawdown at most it. */
-export const holds = (value: number, target: number, kind: "return" | "DD"): boolean => (kind === "return" ? value >= target : value <= target);
-
-/** A part's two readings against the targets, each on its own: the value, whether it holds (null without a target)
- *  and its gap to the target; null where the part has no such reading. A drawdown read without a return still shows. */
-export type Reading = { value: number; ok: boolean | null; gap: number | null };
-export function partValues(row: HistoryRow, targets: HistoryLine["targets"], part: Part): { ret: Reading | null; dd: Reading | null } {
-  const s = row.summary, [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
-  const read = (value: number | null | undefined, target: number | null | undefined, kind: "return" | "DD"): Reading | null =>
-    value == null ? null : target == null ? { value, ok: null, gap: null } : { value, ok: holds(value, target, kind), gap: value - target };
-  return { ret: read(ret, targets?.annual_return, "return"), dd: read(dd, targets?.max_drawdown, "DD") };
+/** A part's gate reading and verdict: the veto years' worst whole year (annual return at least 0 passes), the
+ *  holdout's deflated Sharpe with prior trials (at least 0.5 passes); `value` null where the part has none, `ok` the
+ *  part's own verdict (null undecided). Null without a summary. */
+export type Gate = { value: number | null; ok: boolean | null };
+export function partGate(row: HistoryRow, part: Part): Gate | null {
+  const s = row.summary;
+  if (!s) return null;
+  return part === "veto" ? { value: s.veto.worst_annual_return, ok: s.veto.passes }
+    : { value: s.holdout.deflated_sharpe_with_prior_trials, ok: s.holdout.passes };
+}
+/** A part's readings, which judge nothing: its annual return (the veto years' median), its MARK drawdown (the worst
+ *  whole year's) and its worst day. */
+export function partReadings(row: HistoryRow, part: Part): { ret: number | null; dd: number | null; day: number | null } {
+  const s = row.summary;
+  if (!s) return { ret: null, dd: null, day: null };
+  return part === "veto" ? { ret: s.veto.median_annual_return, dd: s.veto.worst_mark_max_drawdown, day: s.veto.worst_day_return }
+    : { ret: s.holdout.annual_return, dd: s.holdout.mark_max_drawdown, day: s.holdout.worst_day_return };
 }
 
-/** A summary's `missing` as short words: a veto year by its label, the control run as "control replay". */
-export const needWords = (missing: readonly string[] | undefined): string[] =>
-  (missing ?? []).map((m) => m.startsWith("veto ") ? m.slice(5) : m === "control" ? "control replay" : m);
+/** A summary's `missing` as short words: a veto year by its label, the control run as "control replay", the holdout's
+ *  deflated Sharpe as "holdout DSR". */
+export const needWords = (missing: readonly string[]): string[] =>
+  missing.map((m) => m.startsWith("veto ") ? m.slice(5) : m === "control" ? "control replay" : m === "holdout deflated Sharpe" ? "holdout DSR" : m);
 
-/** The small line under a verdict: the parts it read (meets), the parts short (misses) or what it waits on. */
+/** The small line under a verdict: the parts it read (passes), the parts failing (fails) or what it waits on. */
 export function verdictNote(row: HistoryRow): string {
   const s = row.summary;
   if (!s) return "control replay differs";
-  if (s.meets_targets === true) return s.judged_on === "holdout" ? "holdout" : "veto + holdout";
-  if (s.meets_targets === false) return (["veto", "holdout"] as const).filter((p) => s[p].meets_targets === false).join(", ");
-  return [...new Set((s.missing ?? []).map((m) => m.startsWith("veto ") ? "veto" : m))].join(", ");
+  if (s.passes === true) return s.judged_on === "holdout" ? "holdout" : "veto + holdout";
+  if (s.passes === false) return (["veto", "holdout"] as const).filter((p) => s[p].passes === false).join(", ");
+  return [...new Set(s.missing.map((m) => m.startsWith("veto ") ? "veto" : m === "holdout deflated Sharpe" ? "holdout DSR" : m))].join(", ");
 }
 
 /** A column's invalid runs over the line's rows, as the line's replay count counts them, with their causes' words,
@@ -183,17 +186,18 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
   const s = row.summary;
   if (!s) return { word: "no verdict", causes: [] };
   const runs = part === "holdout" ? row.cells.filter((c) => c.kind === "holdout")
-    : row.cells.filter((c) => c.kind === "veto" && (s.missing ?? []).includes(`veto ${c.label}`));
+    : row.cells.filter((c) => c.kind === "veto" && s.missing.includes(`veto ${c.label}`));
   const bad = runs.filter((c) => c.status === "invalid" && !c.untradable);
   if (bad.length) return { word: "invalid", causes: [...new Set(bad.flatMap((c) => causeNames(c.causes)))] };
   // Every veto segment ran but none is a whole year (report/history.py's _veto): nothing to judge them on.
   if (part === "veto" && s.veto.whole_years === 0) return { word: "no whole veto year", causes: [] };
   if (part === "holdout" && runs.some((c) => c.cut)) return { word: "cut short", causes: [] };
+  if (part === "holdout" && s.missing.includes("holdout deflated Sharpe")) return { word: "no deflated Sharpe", causes: [] };
   return { word: runs.length ? "not run yet" : "not replayed yet", causes: [] };
 }
 
 /** The other participants whose part is not judged because a run of it is invalid, with the causes in words, by the
- *  closest one's own rule (unjudged): its line row says so when it has no reading of that part to show. */
+ *  leading one's own rule (unjudged): its line row says so when it has no reading of that part to show. */
 export function invalidElsewhere(line: HistoryLine, near: HistoryRow, part: Part): { row: HistoryRow; causes: string[] }[] {
   return line.rows.filter((r) => r !== near).flatMap((r) => {
     const u = unjudged(r, part);
@@ -201,16 +205,12 @@ export function invalidElsewhere(line: HistoryLine, near: HistoryRow, part: Part
   });
 }
 
-/** What one part of a row reads against the targets, for the line's header: its shortfalls, that it holds, or why it is
- *  not judged. A part read on one reading alone names the other in `unread`, with why when the page can tell:
- *  the veto years' return is not read when every whole year is under the short-segment days (its drawdown alone counts). */
-export function partReading(row: HistoryRow, targets: HistoryLine["targets"], part: Part): {
-  short: Shortfall[]; holds: boolean; why: string | null; unread: { measure: "return" | "DD"; why: string | null }[];
-} {
-  const s = row.summary, short = shortfalls(row, targets).filter((f) => f.part === part), ok = s?.[part].meets_targets ?? null;
-  const [ret, dd] = !s ? [null, null] : part === "veto" ? [s.veto.median_annual_return, s.veto.worst_mark_max_drawdown] : [s.holdout.annual_return, s.holdout.mark_max_drawdown];
-  const whole = row.cells.filter((c) => c.kind === (part === "veto" ? "veto" : "holdout") && (part !== "veto" || c.whole_year) && c.measures);
-  const shortYear = whole.length > 0 && whole.every((c) => c.short) ? (part === "veto" ? "short year" : "short holdout") : null;
-  const unread = !s ? [] : ([["return", ret], ["DD", dd]] as const).filter(([, v]) => v == null).map(([measure]) => ({ measure, why: shortYear }));
-  return { short, holds: ok === true, why: short.length || ok !== null ? null : unjudged(row, part).word, unread };
+/** What one part of a row reads under the closing rule, for the line's header: what it fails on, that it passes,
+ *  or why it is not judged. A veto part whose every whole year is under the short-segment days passes on nothing
+ *  judged (`why` "short years"). */
+export function partReading(row: HistoryRow, part: Part): { fails: Failure[]; passes: boolean; why: string | null } {
+  const s = row.summary, fails = failures(row).filter((f) => f.part === part), ok = s?.[part].passes ?? null;
+  const whole = row.cells.filter((c) => c.kind === "veto" && c.whole_year && c.measures);
+  const short = part === "veto" && whole.length > 0 && whole.every((c) => c.short) ? "short years" : null;
+  return { fails, passes: ok === true, why: ok === true ? short : fails.length || ok !== null ? null : unjudged(row, part).word };
 }

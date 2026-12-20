@@ -1,5 +1,4 @@
-// The small marks of progress toward the targets the History page draws in its rows: a line of a participant's
-// return over its segments with the target dashed, and a line's replayed segments as a bar. Each is
+// The small marks the History page draws in its rows: a line of a participant's return over its segments, and a line's replayed segments as a bar. Each is
 // drawn at whole pixels so its edges stay crisp at any device pixel ratio.
 import { useId } from "react";
 
@@ -8,11 +7,11 @@ const polyline = (xs: readonly number[], ys: readonly number[]): string => xs.ma
 
 /** A participant's annual return over its segments, one x position per segment slot, oldest first: thin straight
  *  segments in the link blue with a point at each reading, broken where a slot has no reading (null), over a dot-matrix fill clipped to the area under
- *  it (1px dots on a 3px pitch), the return target as a faint dashed line, the last reading a larger dot. Padded so nothing clips; no glow, which blurs at this height. */
-export function SegmentLine({ values, target, width = 160, height = 24 }: { values: readonly (number | null)[]; target: number | null | undefined; width?: number; height?: number }) {
+ *  it (1px dots on a 3px pitch), the last reading a larger dot. Padded so nothing clips; no glow, which blurs at this height. */
+export function SegmentLine({ values, width = 160, height = 24 }: { values: readonly (number | null)[]; width?: number; height?: number }) {
   const id = useId(), read = values.filter((v): v is number => v != null);
   if (read.length < 2) return <span className="text-fg-ghost">–</span>;
-  const pad = 3, lo = Math.min(...read, target ?? Infinity), hi = Math.max(...read, target ?? -Infinity), span = hi - lo || 1;
+  const pad = 3, lo = Math.min(...read), hi = Math.max(...read), span = hi - lo || 1;
   const x = (i: number) => pad + (i * (width - 2 * pad)) / Math.max(1, values.length - 1), y = (v: number) => pad + ((hi - v) / span) * (height - 2 * pad);
   // The runs of consecutive readings, each its own piece of curve.
   const runs: { xs: number[]; ys: number[] }[] = [];
@@ -21,7 +20,7 @@ export function SegmentLine({ values, target, width = 160, height = 24 }: { valu
     const last = runs[runs.length - 1];
     if (last && values[i - 1] != null) { last.xs.push(x(i)); last.ys.push(y(v)); } else runs.push({ xs: [x(i)], ys: [y(v)] });
   });
-  const end = values.reduce<number>((k, v, i) => (v == null ? k : i), 0), ty = target == null ? null : Math.round(y(target)) + 0.5;
+  const end = values.reduce<number>((k, v, i) => (v == null ? k : i), 0);
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden className="block shrink-0 overflow-visible">
       <defs>
@@ -31,7 +30,6 @@ export function SegmentLine({ values, target, width = 160, height = 24 }: { valu
       </defs>
       {runs.map((r, k) => r.xs.length > 1 && <rect key={k} x={r.xs[0]} y={0} width={r.xs[r.xs.length - 1]! - r.xs[0]!} height={height}
                                                     fill={`url(#${id}d)`} opacity={0.35} clipPath={`url(#${id}c${k})`} />)}
-      {ty != null && <line x1={0} x2={width} y1={ty} y2={ty} className="stroke-meets" strokeWidth={1} strokeDasharray="2 3" opacity={0.45} shapeRendering="crispEdges" />}
       {runs.map((r, k) => r.xs.length > 1 && <path key={k} d={polyline(r.xs, r.ys)} fill="none" className="stroke-link" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" />)}
       {values.map((v, i) => v != null && i !== end && <circle key={i} cx={x(i)} cy={y(v)} r={1.5} className="fill-link stroke-island" strokeWidth={1} />)}
       <circle cx={x(end)} cy={y(values[end]!)} r={2} className="fill-link stroke-island" strokeWidth={1} />

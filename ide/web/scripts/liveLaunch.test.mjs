@@ -21,7 +21,7 @@ const view = (over = {}) => ({ availability: "ready", notice: null, reason: null
 const checked = (over = {}) => ({ environment: "live", id: "web-check", candidate: "rsi@4", symbols: ["BTCUSDT"], sourceHash: HASH, config, brake: { ratio: 0.15, start: null, peak: null }, host: [], running: false, ended: true,
   hostState: "preflight_complete", accountOwned: false, accountCheck: { state: "passed", readAt: null },
   venue: { canTrade: true, hedgeMode: true, multiAssets: true, wallet: "100", available: "98" }, ...over });
-const columns = (v, c = null, extra = {}) => model.launchColumns({ view: v, source: source(found), edits: {}, checked: c, reading: null, targets: null, environment: "live", ...extra });
+const columns = (v, c = null, extra = {}) => model.launchColumns({ view: v, source: source(found), edits: {}, checked: c, reading: null, environment: "live", ...extra });
 const row = (cols, id) => cols.flatMap((column) => column.rows).find((item) => item.id === id);
 
 test("with every row passing start opens; the contracts, leverage, brake and duration are the user's to change", () => {
@@ -101,7 +101,7 @@ test("contracts are typed as words, default to the last research replay's, and i
   assert.deepEqual(model.launchSymbols(source(found), { contracts: "btcusdt, ETHUSDT" }), ["BTCUSDT", "ETHUSDT"]);
   assert.equal(row(columns(view()), "contracts").reason, null);
   for (const text of ["", "BTCUSDT, BTCUSDT", "BTCUSD", "BTC-USDT"]) {
-    const bad = { view: view(), source: source(found), edits: { contracts: text }, checked: null, reading: null, targets: null, environment: "live" };
+    const bad = { view: view(), source: source(found), edits: { contracts: text }, checked: null, reading: null, environment: "live" };
     assert.equal(row(model.launchColumns(bad), "contracts").mark, "fail", text);
     assert.match(model.checkBlocker(bad, true), /valid contracts/, text);
   }
@@ -132,7 +132,7 @@ test("with no saved key the API key row fails, saying where to save one, and the
 });
 
 test("the account check waits for a key the server still holds and the leverage and brake Live prepares the run with", () => {
-  const input = (over = {}, edits = {}) => ({ view: view(over), source: source(found), edits, checked: null, reading: null, targets: null, environment: "live" });
+  const input = (over = {}, edits = {}) => ({ view: view(over), source: source(found), edits, checked: null, reading: null, environment: "live" });
   assert.equal(model.checkBlocker(input(), true), null);
   assert.match(model.checkBlocker(input({ credentials: { live: [{ ...key, available: false }], demo: [] } }), true),
     /Save the Live API key again in Settings \(Account: API key\)/);
@@ -162,7 +162,7 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   const missing = source({ state: "missing", replays: [], tolerance: "0.1" }), cols = columns(view(), checked(), { source: missing });
   assert.equal(row(cols, "evidence").mark, "fail");
   assert.match(row(cols, "evidence").reason, /Check account reads the wallet; Live then replays the candidate's sealed run from it \(Account: Replay at wallet\)/);
-  const input = { view: view(), source: missing, edits: {}, checked: null, reading: null, targets: null, environment: "live" };
+  const input = { view: view(), source: missing, edits: {}, checked: null, reading: null, environment: "live" };
   assert.equal(model.checkBlocker(input, true), null, "the check reads the wallet a replay must start near");
   assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy: Replay evidence).");
   assert.equal(model.startBlocker({ ...input, source: source(found) }), null);
@@ -191,7 +191,7 @@ test("the closing history test is the first Strategy row: only a passed one open
   assert.equal(blocker({}), null);
   const falsified = row(history({ state: "falsified" }), "history");
   assert.equal(falsified.mark, "fail");
-  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it misses the targets\. .*select another version/);
+  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it fails the closing rule\. .*select another version/);
   assert.match(blocker({ state: "falsified" }), /\(Strategy: Closing history test\)/);
   const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"] }), "history");
   assert.deepEqual([none.mark, none.value], ["fail", "Undecided"]);
@@ -202,7 +202,7 @@ test("the closing history test is the first Strategy row: only a passed one open
     assert.match(blocker({ state }), /Waiting for the closing history test/);
   }
   assert.equal(model.ready(history({ state: "undecided" })), false);
-  assert.match(row(columns(view(), null, { source: source(found), targets: { max_drawdown: 0.2, annual_return: 0.3 }, reading: { max_drawdown: 0.1, annual_return: 0.5 } }), "Annual return").reason,
+  assert.match(row(columns(view(), null, { source: source(found), reading: { max_drawdown: 0.1, annual_return: 0.5 } }), "Annual return").reason,
     /development period\. Shown only: the closing history test decides/);
 });
 
@@ -287,9 +287,9 @@ test("a replay from the wallet: offered once the wallet is read and no replay is
   assert.equal(wallet.evidenceKey(missing), "");
 });
 
-test("targets are shown with their answer but never hold back the start; another run on the account does", () => {
-  const cols = columns(view(), checked(), { reading: { annual_return: 0.1, max_drawdown: 0.3 }, targets: { max_drawdown: 0.2, annual_return: 0.2 } });
-  for (const id of ["Max drawdown", "Annual return"]) { assert.equal(row(cols, id).mark, "fail"); assert.equal(row(cols, id).required, false); }
+test("readings are shown, never judged, and never hold back the start; another run on the account does", () => {
+  const cols = columns(view(), checked(), { reading: { annual_return: 0.1, max_drawdown: 0.3 } });
+  for (const id of ["Max drawdown", "Annual return"]) { assert.equal(row(cols, id).mark, "shown"); assert.equal(row(cols, id).required, false); }
   assert.equal(model.ready(cols), true);
   const other = { ...checked(), id: "web-other", running: true, hostState: "running" };
   const busy = columns(view({ runs: [other] }), checked());
@@ -301,7 +301,7 @@ test("targets are shown with their answer but never hold back the start; another
   assert.match(row(lost, "alone").reason, /web-lost still holds the account/);
   assert.equal(model.ready(lost), false);
   const brake = (percent) => row(columns(view(), checked(), { edits: { drawdown_brake: percent } }), "drawdown_brake").mark;
-  assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "only tighter than the target");
+  assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "at most the product's brake (15%)");
 });
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.
@@ -312,7 +312,7 @@ async function page(state) {
     "widgets/live/LiveNoReply": { LiveNoReply: () => null },
     "state/paper": { usePaperRuns: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false, useStartBlocked: () => null },
     "state/stage": { chooseRun() {} }, "state/shell": { showRunsPage() {} },
-    "state/liveRun": { useLaunchReading: () => ({ reading: null, targets: null }),
+    "state/liveRun": { useLaunchReading: () => null,
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,
       useLiveHistory: (read) => read ? passed : null,
       useLivePaper: (read, symbols) => read && symbols ? reconciled : null },

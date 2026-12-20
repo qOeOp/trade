@@ -142,7 +142,7 @@ Stages hand over only through these documents, so each can be replaced alone.
 
 ## Graph (`research-graph@4`)
 
-One research line from one source: the line and its targets, candidate versions with parent,
+One research line from one source: the line, candidate versions with parent,
 change, complete strategy source, duties, hypothesis, predictions and outcomes, registration, control, trials with
 readings and eligibility, comparison, source reviews, interpretation and status; timed events
 (judgments, a priority judgment recording a change of approach or a line decision as its own kind, line changes,
@@ -151,24 +151,25 @@ Unknown values are null. The schema is authoritative.
 
 ## View model (`research-graph-view`)
 
-Served by `/api/view`: a manifest (`line`, `targets`) and `widgets`, one per `type`. Each widget is
+Served by `/api/view`: a manifest (`line`) and `widgets`, one per `type`. Each widget is
 self-contained, so each can be drawn, cached or sent on its own; where it goes and its title are the page's.
 Positions are in research units, never pixels.
 
 | Type | Content |
 |---|---|
-| `summary` | the current recommendation, its reading against the targets, how many research runs and recommendation judgments it has held through, version and run counts, masked runs |
-| `lineage` | `targets`, `axis` (positions: the line's n-th trial at n, other lines' trials taking no room; `max`, `scope_start`), `rows` (lineage depth first), `nodes` (id, row, `x` at the first research run or else the first trial, `status`, `prediction`, `change`, `reading`), `edges`, `revisions` (a version drawn without its parent, from the latest earlier revision of its strategy ID), `trail` (one segment per stretch where the recommendation stayed on one version, with its judgments), `decisions` (the graph's `approach_change` and `line_decision` events, priority judgments opening `Change of approach.` or `Line decision.`, each at the gap after the trial before it, with its kind, time, ref and text), `trials` (each trial with its number, `x`, version and purpose) |
-| `progress` | `targets`, `axis` (the lineage's `scope_start`), `points` (research runs' returns with their trial number and `x`) and `recommended` (the versions the trail passed through) |
-| `scatter` | `targets` and `points` (research runs: annual return, max drawdown, eligibility, status) |
-| `table` | `targets` and `rows`: one per version with its role, status, prediction, first trial, research-run count and the last run's readings |
+| `summary` | the current recommendation, its reading, how many research runs and recommendation judgments it has held through, version and run counts, masked runs |
+| `lineage` | `axis` (positions: the line's n-th trial at n, other lines' trials taking no room; `max`, `scope_start`), `rows` (lineage depth first), `nodes` (id, row, `x` at the first research run or else the first trial, `status`, `prediction`, `change`, `reading`), `edges`, `revisions` (a version drawn without its parent, from the latest earlier revision of its strategy ID), `trail` (one segment per stretch where the recommendation stayed on one version, with its judgments), `decisions` (the graph's `approach_change` and `line_decision` events, priority judgments opening `Change of approach.` or `Line decision.`, each at the gap after the trial before it, with its kind, time, ref and text), `trials` (each trial with its number, `x`, version and purpose) |
+| `progress` | `axis` (the lineage's `scope_start`), `points` (research runs' returns with their trial number and `x`) and `recommended` (the versions the trail passed through) |
+| `scatter` | `points` (research runs: annual return, max drawdown, eligibility, status) |
+| `table` | `rows`: one per version with its role, status, prediction, first trial, research-run count and the last run's readings |
 | `notes` | `items`: plain notes (the graph's `gaps`) |
 | `candidate-detail` | `default` (the recommended version; without one, the version of the latest research run, else the first) and `items`: the graph's candidate records (without their source) with `prediction_class` |
 | `sources` | `items`: each version's `id`, `parent` (null when it is not in the graph) and `source` (null when the graph holds none), by id |
 
-`status` is one of `recommended`, `meets_targets`, `below_targets`, `undecided` (the line lacks one of its two
-targets, or the run its drawdown, so it is not judged), `masked`, `interrupted` (no run, and its
-latest research replay was sealed interrupted or as a host failure), `precheck_failed`, `unrun`; `prediction` one of `held`, `failed`, `mixed`, `none`. A new kind of chart is a new widget
+`status` is one of `recommended`, `masked`, `interrupted` (no run, and its latest research replay was sealed
+interrupted or as a host failure), `precheck_failed`, `unrun`, `ran` (it carries no verdict: the closing rule's
+development gate, deflated Sharpe at the line's effective trial count at least 0.5, moves with every overlapping
+trial, so the page reads it from `research multiple-testing` and shows it only once that reading is loaded); `prediction` one of `held`, `failed`, `mixed`, `none`. A new kind of chart is a new widget
 type, which the page draws by its own renderer.
 
 ## Renderer
@@ -200,7 +201,7 @@ chart (`[` and `]` once the chart has the focus show another run's stretch, `F` 
 the run picked in the toolbar's run menu (every run by version; runs naming no version of this line under
 Unattributed) after the line and ledger widgets, with ■ or ▶, the run's equity, return and state, and its delete.
 Details and Trades follow the stage the page shows, the backtest (the version's last research run with economic
-evidence) or a paper run: Details names it over its readings (a paper run's with its targets under them) and adds its
+evidence) or a paper run: Details names it over its readings (a paper run's account under them) and adds its
 Performance group, on both pages; on the lineage the readings stay the last research run's. The first time it shows,
 the page opens Details and Trades. Hovering any mark highlights its version everywhere; `⌘K` jumps to a version or
 runs a command; `Home` goes back to the start of the axis; `#<version>` in the address opens on that version and
@@ -231,7 +232,7 @@ translation service or written to the ledger. Failed requests can be retried.
 |---|---|---|
 | `theme/` | `tokens.css` (the only colour literals: IntelliJ Islands surfaces, four validated data hues and IntelliJ's Python colours), `base.css`, `code.css` (the source view), `roles.ts` (role names, `v()`, `wash()`, `textClass()`) | nothing |
 | `lib/` | pure helpers: formatting, guarded storage, key bindings, ranges | nothing |
-| `model/` | view types, semantics (roles, predictions, targets), the view context, the lineage tree | lib |
+| `model/` | view types, semantics (roles, predictions, the development gate), the view context, the lineage tree | lib |
 | `icons/` | the icon registry (Lucide), `Icon`, `RoleMark`, `PredictionMark` | theme, model |
 | `state/` | small atoms: hover linking, focus requests, axis, crosshair, selection (mirrored in `#<version>`), theme, shell | lib, model |
 | `ui/` | every control and shared view part (`IconButton`, `Tip`, `DataTable`, `ReadingBadge`, `VersionLine`, ...) | theme, icons, lib, model, state |

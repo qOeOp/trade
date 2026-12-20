@@ -1,9 +1,7 @@
 // A paper run's account as the Runs page shows it, from the journal so far, the last minute's state and
 // the readings (or, once sealed, the seal): equity and what moved it since the start (closed trades
-// before fees, fees, funding, open positions), the drawdown now and at its deepest, the return a minimum
-// annual return asks for by now, and what its closed trades say.
+// before fees, fees, funding, open positions), the drawdown now and at its deepest, and what its closed trades say.
 import { amount, type JournalLine, type Readings, type PaperState, type Seal } from "../lib/paperApi";
-import { YEAR_MS } from "../lib/time";
 import { START } from "./chain";
 import { heldSides } from "./held";
 import { fills, restartsOf } from "./paper";
@@ -41,17 +39,6 @@ export function drawdownNow(starting: number, path: readonly (readonly [number, 
   for (const [, value] of path) peak = Math.max(peak, value);
   const latest = path.at(-1)?.[1];
   return latest == null ? null : 1 - latest / peak;
-}
-
-/** The return a minimum annual return asks for after the run's time from `start` to `end` (ms), compounding. */
-export const neededReturn = (annual: number, start: number | null, end: number) => (start === null ? null : (1 + annual) ** ((end - start) / YEAR_MS) - 1);
-
-/** How far a return is ahead of what the minimum asks for by now, and that in USDT: by the difference of the two
- *  figures as shown (four decimals), so the notes add up on screen. */
-export function pace(ret: number | null | undefined, needed: number | null, starting: number): { ahead: number | null; usdt: number | null } {
-  const shown = (n: number) => Math.round(n * 1e4) / 1e4;
-  const ahead = needed === null || ret == null ? null : shown(ret) - shown(needed);
-  return { ahead, usdt: ahead === null ? null : ahead * starting };
 }
 
 /** A paper run's return is annualized once it has run this long. */
