@@ -74,10 +74,6 @@ CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is rea
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
-INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and `status`, which "
-                "reports this plugin's version, the services' and the newest release. While the services start or "
-                "upgrade only `status` is listed and research calls answer UPGRADING or SERVICES_NOT_READY: call "
-                "again later. A refusal (code, message, next_actions) says what to do.")
 
 
 def refusal(code: str, message: str, *actions: str) -> dict:
@@ -520,6 +516,11 @@ CHECK = types.Tool(name="check_environment", description=(
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 OWN = (STATUS, CHECK, PREPARE)
+INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and the entry's own "
+                + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
+                "services' and the newest release. While the services start or upgrade only the entry's own tools are "
+                "listed and research calls answer UPGRADING or SERVICES_NOT_READY: call again later. A refusal (code, "
+                "message, next_actions) says what to do.")
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 

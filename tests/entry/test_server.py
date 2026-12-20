@@ -114,6 +114,9 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(self.call(built, "research_status")[1]["code"], code)
                 self.assertEqual(self.call(built, "status")[1]["services_refusal"]["code"], code)
 
+    def test_its_instructions_name_the_tools_it_lists_while_the_services_are_down(self):
+        self.assertTrue(all(f"`{name}`" in entry.INSTRUCTIONS for name in OWN))
+
     def test_a_first_listing_waits_only_briefly_for_the_services(self):
         built = self.entry(join=lambda: time.sleep(3))
         started = time.monotonic()

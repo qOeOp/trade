@@ -1,0 +1,1 @@
+- Distribution: the entry's MCP instructions name the tools it lists while the services start or upgrade (`status`, `check_environment`, `prepare`, taken from that list), not `status` alone.
