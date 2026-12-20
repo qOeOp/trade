@@ -12,7 +12,8 @@ name: release
 # for a pull request opened or merged with the workflow's own token, so neither the pull request's required checks
 # nor the merge commit's main build would ever run. The release itself uses the workflow's token.
 #
-# Job atelier then appends the version to the release list (deploy/release-list.md) and pushes it to the public plugin
+# Job atelier then appends the version to the release list (deploy/release-list.md), writes the plugin from
+# deploy/atelier/ with the released entry image (deploy/release_list.py plugin) and pushes both to the public plugin
 # repository qOeOp/atelier with the ATELIER_DEPLOY_KEY secret, a deploy key with write access to that repository only,
 # which the owner chose (2026-12-20). A job of its own, so that a failed push is rerun without releasing again. Started
 # with `withdraw`, the workflow releases nothing and only marks the version withdrawn there: the owner's decision
@@ -37,6 +38,7 @@ on:
       - .github/scripts/release.test.cjs
       - .github/scripts/release-ready.cjs  # release.cjs decides with its assess
       - deploy/*.py  # release_list.py and what it imports, which job atelier runs with the system Python
+      - deploy/atelier/**
       - tests/deploy/test_release_list.py
 
 permissions: {}
@@ -234,7 +236,14 @@ jobs:
             echo "::error::the admitted IDE and service images were built from ${ide% *} and ${service% *}, not $REVISION"; exit 1
           fi
           ide="${ide#* }" service="${service#* }" runtime="${runtime#* }"
-          { echo "ide=$ide"; echo "service=$service"; echo "runtime=$runtime"; } >> "$GITHUB_OUTPUT"
+          # The plugin starts the entry image of the released commit, which no channel records: its index by digest.
+          entry=ghcr.io/qoeop/trade-entry
+          digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$entry:sha-$REVISION" | jq -er .digest)"
+          platforms="$(docker buildx imagetools inspect --raw "$entry@$digest" | jq -c '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort')"
+          if [ "$platforms" != '["linux/amd64","linux/arm64"]' ]; then
+            echo "::error::$entry:sha-$REVISION is not an index of linux/amd64 and linux/arm64: $platforms"; exit 1
+          fi
+          { echo "ide=$ide"; echo "service=$service"; echo "runtime=$runtime"; echo "entry=$entry@$digest"; } >> "$GITHUB_OUTPUT"
       - name: Append the version to the release list (or mark it withdrawn) and push it
         env:
           VERSION: ${{ inputs.version }}
@@ -243,6 +252,7 @@ jobs:
           IDE: ${{ steps.index.outputs.ide }}
           SERVICE: ${{ steps.index.outputs.service }}
           RUNTIME: ${{ steps.index.outputs.runtime }}
+          ENTRY: ${{ steps.index.outputs.entry }}
           DEPLOY_KEY: ${{ secrets.ATELIER_DEPLOY_KEY }}
         run: |
           if [ -z "$DEPLOY_KEY" ]; then
@@ -261,9 +271,17 @@ jobs:
             message="withdraw: v$VERSION"
           else
             python3 "$GITHUB_WORKSPACE/deploy/release_list.py" add releases.json "$VERSION" "$REVISION" "$IDE" "$SERVICE" "$RUNTIME"
+            # The plugin is the newest release's that is not withdrawn: every file but the list comes from
+            # deploy/atelier/, the rest goes. A rerun of an older release's job leaves it as it is.
+            if [ "$(python3 "$GITHUB_WORKSPACE/deploy/release_list.py" newest releases.json)" = "$VERSION" ]; then
+              git ls-files -z | grep -zvx releases.json | xargs -0 -r git rm -q --
+              python3 "$GITHUB_WORKSPACE/deploy/release_list.py" plugin . "$VERSION" "$ENTRY"
+            else
+              echo "v$VERSION is not the newest release that is not withdrawn: the plugin stays"
+            fi
             message="release: v$VERSION"
           fi
-          git add releases.json
+          git add -A
           if git diff --cached --quiet; then echo "releases.json already holds $message"; exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -qm "$message"

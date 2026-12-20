@@ -1,4 +1,5 @@
-"""The release list: every released version's commit, line and images, by index digest (deploy/release-list.md).
+"""What the release workflow writes to qOeOp/atelier: the release list, every released version's commit, line and
+images by index digest (deploy/release-list.md), and the plugin, rendered from deploy/atelier/ (`plugin`).
 
 The release workflow appends one entry per version (`add`) and pushes `releases.json` to the public plugin repository
 `qOeOp/atelier` (.github/workflows/release.yml, job `atelier`). Its reader is to be the entry container, since the
@@ -8,6 +9,8 @@ entry reads qOeOp/trade's GitHub releases (entry/server.py). Standard library on
 
 Usage: python3 deploy/release_list.py add FILE VERSION REVISION IDE SERVICE RUNTIME
        python3 deploy/release_list.py withdraw FILE VERSION
+       python3 deploy/release_list.py newest FILE
+       python3 deploy/release_list.py plugin DIRECTORY VERSION ENTRY
 """
 
 from __future__ import annotations
@@ -98,9 +101,49 @@ def withdraw(text: str | None, version: str) -> str:
     return render(entries)
 
 
+def newest(entries: list[dict]) -> str | None:
+    """The newest listed version that is not withdrawn, the one the plugin's entry image comes from; None without one."""
+    found = [entry["version"] for entry in entries if not entry["withdrawn"]]
+    return found[-1] if found else None
+
+
+TEMPLATE = Path(__file__).resolve().parent / "atelier"  # the plugin repository's files, with @VERSION@ and @ENTRY@
+ENTRY = re.compile(r"ghcr\.io/qoeop/trade-entry@sha256:[0-9a-f]{64}\Z")
+
+
+def plugin(directory: Path, version: str, entry: str) -> None:
+    """Write the plugin of `version`, which starts `entry` (the entry image by index digest), into `directory` (the
+    plugin repository's work tree): every file of TEMPLATE, replacing what is there; releases.json is not one."""
+    if VERSION.fullmatch(version) is None or ENTRY.fullmatch(entry) is None:
+        raise ValueError(f"not a version and the entry image by index digest: {version!r} {entry!r}")
+    for source in sorted(path for path in TEMPLATE.rglob("*") if path.is_file()):
+        text = source.read_text().replace("@VERSION@", version).replace("@ENTRY@", entry)
+        if "@VERSION@" in text or "@ENTRY@" in text:
+            raise ValueError(f"{source} still holds a placeholder")
+        if source.suffix == ".json":
+            json.loads(text)
+        target = directory / source.relative_to(TEMPLATE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "newest":
+        try:
+            print(newest(parse(Path(argv[1]).read_text())) or "")
+        except (OSError, ValueError) as exc:
+            print(f"{argv[1]}: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if len(argv) == 4 and argv[0] == "plugin":
+        try:
+            plugin(Path(argv[1]), argv[2], argv[3])
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
     if not (len(argv) == 7 and argv[0] == "add" or len(argv) == 3 and argv[0] == "withdraw"):
-        print("\n".join(line.strip() for line in (__doc__ or "").strip().splitlines()[-2:]), file=sys.stderr)
+        print("\n".join(line.strip() for line in (__doc__ or "").strip().splitlines()[-4:]), file=sys.stderr)
         return 2
     path = Path(argv[1])
     try:

@@ -60,3 +60,14 @@ write key of `qOeOp/atelier` only), and a release does not start without it.
 Withdrawing a version is the owner's decision: start the `release` workflow with the version and `withdraw` checked
 (`gh workflow run release.yml -f version=X.Y.Z -f withdraw=true`). It releases nothing and only sets that entry's
 `withdrawn` to `true`; it refuses a version the list does not hold.
+
+## The plugin
+
+The same push writes the Claude Code plugin beside the list, from [`deploy/atelier/`](atelier/): the marketplace
+(`.claude-plugin/marketplace.json`) and the plugin `atelier` (`plugins/atelier/`). Its MCP server runs
+`docker run -i --rm` of the released commit's entry image by index digest, with the Docker connection the user
+configures (default `/var/run/docker.sock`). Its one skill checks Docker and the entry image, calls the status tool
+before work and states the distribution rules (plan §8). Research skills are not in it: the services serve them. Every
+file but `releases.json` is that of the newest listed version that is not withdrawn: a rerun of an older release's job
+leaves the plugin as it is, and a withdrawal changes only the list. Install it with
+`/plugin marketplace add qOeOp/atelier` and `/plugin install atelier@atelier`.

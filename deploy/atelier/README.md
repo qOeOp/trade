@@ -1,0 +1,24 @@
+# Atelier
+
+Atelier is strategy research on Binance futures data that runs in Docker on your own computer. This repository is its
+Claude Code plugin marketplace and its release list. The release workflow of
+[`qOeOp/trade`](https://github.com/qOeOp/trade) writes everything here; do not edit it by hand.
+
+## Install
+
+You need Docker (Docker Desktop on macOS, Docker Engine on Linux; Windows is not supported). In Claude Code:
+
+```text
+/plugin marketplace add qOeOp/atelier
+/plugin install atelier@atelier
+```
+
+The plugin starts one small entry container per session (`docker run -i --rm`), pinned by digest. It forwards to
+Atelier's research services on your computer, which serve the research tools. The entry container is given your Docker connection, which is root on your computer.
+
+## What is here
+
+- `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration and one skill that
+  checks Docker and the services before work and states the rules an Agent follows.
+- `releases.json`: every released version, its commit, its line and its images by index digest
+  ([format](https://github.com/qOeOp/trade/blob/main/deploy/release-list.md)).
