@@ -70,6 +70,8 @@
 - [版本发布带上 ledger 镜像与 market-import（2026-11-16）](release-moves-ledger-mirror-20261116.zh.md)
 - [main 自动发布与 Paper 执行隔离](remote-continuous-delivery.zh.md)
 - [远程主机只留执行面（设计）](remote-execution-plane-only-20261207.zh.md)
+- [远程执行主机走 SSH：实施设计（2026-12-20）](remote-execution-ssh-20261220.zh.md)
+- [远程执行主机撤掉 Web、登录、对外入口、研究副本与研究镜像（2026-12-20，计划）](remote-execution-removal-20261220.zh.md)
 - [研究展示与远程Paper的数据路径分离](remote-paper-data-split.zh.md)
 - [重复或修订的收盘 K 线不再交给源码（2026-11-21）](repeated-bar-20261121.zh.md)
 - [回放镜像：换镜像不再整线搬运行（2026-11-11）](replay-image-20261111.zh.md)
