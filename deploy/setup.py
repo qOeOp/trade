@@ -317,10 +317,15 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
     # A release of a later line than `current`'s is written only after a confirmed cutover's checks passed: with no
     # journal left, that cutover ended before `current` moved (its archive took the confirmation), and the ledger is
-    # of the new line already; any release of that line goes on from there.
-    moved = (finished is not None and pending is None and finished["line"] != release["line"]
-             and any(value["line"] == release["line"] for value in written(data)))
-    agreed = pending is not None or moved or confirmed(data, release, before)
+    # of that line already (`crossed`, its newest such release): any release of it goes on from there; a further line
+    # is the user's move from that line, confirmed in the IDE that runs on it, its ledger read on that release's
+    # definition.
+    crossed = max((value for value in written(data) if finished is not None and pending is None
+                   and value["line"] != finished["line"]
+                   and version_key(value["version"]) > version_key(finished["version"])),
+                  key=lambda value: version_key(value["version"]), default=None)
+    moved = crossed is not None and crossed["line"] == release["line"]
+    agreed = pending is not None or moved or confirmed(data, release, crossed or before)
     try:
         how = direction(before, release, finished is not None, agreed)
     except Refused as refused:
@@ -403,7 +408,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     journal = pending
     if how == "update" and pending is None:  # a pending cutover goes on from its journal, as on a workstation
         assert before is not None  # an update has an installed release
-        named = stopped or before
+        named = stopped or crossed or before
         if moved:
             # The ledger is of the new line already: read by this release's code where it runs healthy, never started
             # on the earlier line's definition, and moved forward from otherwise, as within a line.
