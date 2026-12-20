@@ -10,6 +10,8 @@ Live action's only human step on this host is the Web's sign-in, which this sock
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 import http.client
 from http.server import BaseHTTPRequestHandler
 import json
@@ -27,6 +29,7 @@ from shared.http import UnixConnection, body_length
 from . import live_proxy
 
 MAX_BODY = live_proxy.MAX_BODY
+DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413: the gateway's request limit
 PAPER = "/api/paper/"
 STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM's event stream
 
@@ -40,6 +43,7 @@ def handler(live_socket: Path | None, paper: str | None):
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 60  # each read of the request: the gateway sends it whole at once (its stdin is read in 60 s)
 
         def log_message(self, *args) -> None:  # a Unix peer has no address; requests are the services' to log
             pass
@@ -85,6 +89,12 @@ def handler(live_socket: Path | None, paper: str | None):
                 return
             if length > MAX_BODY:
                 self.answer(413, _failure("EXEC_REQUEST", "The request is too large."))
+                # then read and dropped (to the gateway's limit), so a client still writing it reads the answer
+                # instead of a broken pipe; one that sends none closes, or the read times out
+                left = min(length, DISCARDED)
+                with suppress(OSError):
+                    while left and (part := self.rfile.read(min(left, 65536))):
+                        left -= len(part)
                 return
             body = self.rfile.read(length) if length else None
             if body is not None and len(body) != length:
@@ -111,7 +121,7 @@ def handler(live_socket: Path | None, paper: str | None):
                 return
             self.answer(status, value)
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = handle_any
 
     return Handler
 
