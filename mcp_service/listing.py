@@ -10,14 +10,16 @@ import json
 import sys
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import tasks, tools
+from mcp_service import skills, tasks, tools
 
 
 def listing() -> list[dict]:
+    description, schema, writes = skills.TOOL
     return [*({"name": tool.name, "description": tool.description, "input_schema": tool.schema, "writes": tool.writes}
               for tool in tools.registry(COMMANDS, build_parser()).values()),
             *({"name": name, "description": description, "input_schema": schema, "writes": writes}
-              for name, (description, schema, writes) in tasks.TOOLS.items())]
+              for name, (description, schema, writes) in tasks.TOOLS.items()),
+            {"name": "skill_read", "description": description, "input_schema": schema, "writes": writes}]
 
 
 def main() -> int:

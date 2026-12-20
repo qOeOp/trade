@@ -54,6 +54,12 @@ for name in ("live.authority", "deploy.live_configuration", "deploy.live_host"):
             subprocess.run([sys.executable, "-I", "-c", source, str(installed)], cwd=work,
                            capture_output=True, text=True, check=True)
 
+    def test_the_service_image_carries_the_skills_it_serves(self):
+        from mcp_service import skills
+        with tempfile.TemporaryDirectory(prefix="skills-context-") as temporary:
+            service_context(Path(temporary))
+            self.assertEqual(skills.load(Path(temporary) / ".agents/skills").keys(), skills.load().keys())
+
     def test_the_service_image_carries_the_control_code_and_compose_definition_a_release_copies(self):
         from deploy.release_host import DEFINITION, IMAGE_DEPLOY
 
