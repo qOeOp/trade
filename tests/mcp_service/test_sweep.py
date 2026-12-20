@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from market import export
-from mcp_service import sweep
+from mcp_service import sweep, temporary
+from shared.errors import Refusal
 
 NOW = time.time()
 
@@ -60,6 +61,16 @@ class SweepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             self.assertEqual(sweep.sweep(Path(empty), NOW), {"calls": 0, "scratch": 0, "kept": 0, "cache": 0})
 
+    def test_a_temporary_ledger_an_upgrade_s_restart_removed_tells_the_agent_to_make_a_new_one(self) -> None:
+        """#5824: an in-line upgrade restarts the service, whose sweep removes its temporary ledgers; the upgrade does
+        not wait for them (plan §15.2). A call naming one is refused TEMP_LEDGER_UNKNOWN, whose next action says the
+        restart ended it. If this fails, the Agent loses its trial without a word or reads it as a new installation."""
+        (self.made("ledger-0123abcd") / "temp-0123abcd.json").write_text("{}")
+        sweep.sweep(self.root, NOW)
+        with patch.object(tempfile, "tempdir", str(self.root)), self.assertRaises(Refusal) as ended:
+            temporary.root("temp-0123abcd")
+        self.assertEqual(ended.exception.code, "TEMP_LEDGER_UNKNOWN")
+        self.assertIn("an upgrade of the services included", " ".join(ended.exception.as_dict()["next_actions"]))
 
 
 class ContainerTests(unittest.TestCase):
