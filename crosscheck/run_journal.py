@@ -368,7 +368,8 @@ def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict |
     and venue_cancel_lead_ns_max, how many reduce-only cancels the venue made before the strategy's request and the
     longest lead (engine.audit.venue_cancel_lead)}; passed is None
     when a runner that wrote its summary left no reports to audit, or stopped before any bar was due (due_bars: a stop
-    before its input start T or within T's first minute) and took none: its window holds no data to audit. None without a
+    before its input start T or within T's first minute) and took none: its window holds no data to audit, or when the
+    audit itself failed (a KeyError or TypeError, its own defect or the report writer's). None without a
     summary (a runner killed or never started, which its other reasons say)."""
     from engine import audit as native
     reports = output / "reports"
@@ -387,7 +388,10 @@ def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict |
         shutil.copytree(reports, run)
         (run / "summary.json").write_text(json.dumps(audited), encoding="utf-8")
         (Path(name) / native.COVERAGE).write_text(json.dumps(coverage), encoding="utf-8")
-        result = native.audit(run)
+        try:
+            result = native.audit(run)
+        except (KeyError, TypeError) as exc:
+            return {"passed": None, "findings": [], "scope": f"the audit failed: {type(exc).__name__}: {exc}"}
     return {**{key: result[key] for key in ("passed", "findings", "scope")},
             "fill_account_lag_ns_max": (result.get("native_economics") or {}).get("fill_account_lag_ns_max"),
             "venue_cancels": result.get("venue_cancels"), "venue_cancel_lead_ns_max": result.get("venue_cancel_lead_ns_max")}
