@@ -15,7 +15,7 @@ async function page(stored = null, views = [], { search = "?line=line-a", lines 
     fetch: (url) => new Promise((resolve) => requests.push({ url, resolve })),
     EventSource: class { static CLOSED = 2; constructor(url) { events = this; urls.push(url); streams++; this.readyState = 1; } close() { this.readyState = 2; streams--; } },
   });
-  const live = await namespace("live.ts", { context, sources: ["lib/lines", "lib/transport"], packages: [], stubs: {
+  const live = await namespace("graphFeed.ts", { context, sources: ["lib/lines", "lib/transport"], packages: [], stubs: {
     "state/researchLines": { readResearchLines: (at) => { read.push(at); return Promise.resolve(); }, researchLines: { get: () => ({ lines }) } },
     "state/phone": { phoneNow: () => phone?.now ?? false, onPhoneChange: (listener) => { phone.changed = listener; return () => { phone.changed = null; }; } },
     "lib/storage": {

@@ -24,7 +24,7 @@ async function page(query = "?line=line-a") {
     "state/phone": { phoneNow: () => false, onPhoneChange: () => () => {} },
   } });
   const index = await graph.namespace("state/researchLines.ts");
-  const live = await graph.namespace("live.ts");
+  const live = await graph.namespace("graphFeed.ts");
   const flush = async () => {
     for (let n = 0; n < 16; n++) {
       await Promise.resolve();

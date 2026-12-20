@@ -3,7 +3,7 @@ import { atom, useAtom } from "./atom";
 /** A way out of a failure: a link with a label. */
 export type Choice = { label: string; href: string };
 
-/** What the page says before its first view (live.ts follow's `status`): a line, whether one is on its way, and the
+/** What the page says before its first view (graphFeed.ts follow's `status`): a line, whether one is on its way, and the
  *  lines to choose from or what the product says to do next. */
 export const viewStatus = atom<{ text: string; busy: boolean; choices?: Choice[]; next?: string[] }>({ text: "", busy: true });
 

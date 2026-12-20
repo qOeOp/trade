@@ -28,7 +28,7 @@ export function PhoneShell() {
   const tab = useAtom(phoneTab), run = usePhoneRun(), paper = usePaperService(), overview = useOverviewService(), market = overview === "present" || overview === "offline";
   const dot = runsDot(useLiveTrading().view.runs, usePaperRuns(), paper);
   // The lines' readings, on every tab: their head is what keeps the line index current on a phone, which follows no graph
-  // (live.ts followGraph), and the Paper page names a run's line from it.
+  // (graphFeed.ts followGraph), and the Paper page names a run's line from it.
   useEffect(() => {
     follow(null, null);
     followReadings(true);

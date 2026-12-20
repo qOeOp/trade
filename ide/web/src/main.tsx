@@ -6,7 +6,7 @@ import { Waiting } from "./ui/Waiting";
 import { readSetup, type Setup } from "./lib/setupApi";
 import { SIGN_IN, signedOut } from "./lib/transport";
 import { shared } from "./lib/shared";
-import { followGraph } from "./live";
+import { followGraph } from "./graphFeed";
 import { executionPlane, RESEARCH_ELSEWHERE } from "./lib/plane";
 import { researchLines } from "./state/researchLines";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
