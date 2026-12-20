@@ -171,6 +171,17 @@ def direction(before: dict | None, release: dict) -> str:
     return "same" if before["revision"] == release["revision"] else "update"
 
 
+def attempted(data: Path) -> dict | None:
+    """The newest release a first install wrote and did not finish (no `current`), None when there is none."""
+    found = []
+    for path in (data / "deploy").glob(f"*/{RELEASE}"):
+        try:
+            found.append(release_of(path))
+        except Refused:  # a damaged release directory names nothing
+            continue
+    return max(found, key=lambda value: version_key(value["version"]), default=None)
+
+
 def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     """The release of this line whose images the env file names when that is not the installed one: an update that
     wrote the env file and its definition, its checks passed, and did not finish."""
@@ -216,28 +227,35 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     usage = shutil.disk_usage(data)
     progress.step("disk", free_bytes=usage.free)
     running = manager(docker, env)
-    before = installed(data)
+    # The release things are moved from: `current`'s, else that of a first install that did not finish (it wrote its
+    # release, then failed), which this session resumes when it is this release and moves on from like an installed
+    # one otherwise: forward only, within its line, after this release's own ledger checks.
+    before = installed(data) or attempted(data)
     how = direction(before, release)
-    resumed = before is None and any((data / "deploy").glob(f"*/{RELEASE}"))  # a first install of this code's
-    if before is None and not resumed and (running or (data / "dolt" / "service.json").exists()):
+    if how == "same" and not (data / "deploy" / "current").exists():
+        how = "first"  # this very release's first install, resumed
+    if before is None and (running or (data / "dolt" / "service.json").exists()):
         # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
         raise Refused("NOT_MANAGED_HERE", f"{data} holds {PROJECT} containers or a ledger, but "
                                           f"{data / 'deploy' / 'current'} names no release")
     values = {key: release[key] for key in KEYS[3:]}
     if how == "same":
+        assert before is not None  # direction() names "same" only from a release
         # Only what stopped starts again; images in the env file other than `current`'s, or a service on another
         # definition, are an update another session did not finish (a newer release than `current`, which writes the
         # env file before it moves anything): moving them back here would be the backward move refused above.
         named = read_env(env) if env.exists() else {}
         images = sorted(key for key in KEYS[3:] if named.get(key) != release[key])
-        current = hashes(docker, [*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE])
+        current = hashes(docker, [*compose(env, data / "deploy" / before["revision"] / "compose.yaml"), *PROFILE])
         moved = sorted(name for name, item in running.items() if name in current and item["hash"] != current[name])
         if images or moved:
             found = [*([f"the env file names other {', '.join(images)} than version {release['version']}"]
                        if images else []),
                      *([f"{', '.join(moved)} run another definition than version {release['version']}'s"]
                        if moved else [])]
-            raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session did not finish; "
+            newer = unfinished(data, env, before)
+            raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session"
+                                               f"{f' (version {newer['version']})' if newer else ''} did not finish; "
                                                "prepare from a session of that version or later")
     if how == "update" and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
@@ -267,13 +285,19 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             # Stopped, or perhaps on the unfinished release's images: start it on the installed definition as it is
             # (compose leaves one already there alone), so its line can be read.
             progress.step("start", services=[LEDGER_SERVICE], definition=before["version"])
-            docker(*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE,
+            docker(*compose(env, data / "deploy" / before["revision"] / "compose.yaml"), *PROFILE,
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
             if running.get(LEDGER_SERVICE, {}).get("state") != "running":
+                if stopped is not None:
+                    # Hand the env file back to the unfinished update, so its own session resumes it as before and
+                    # every session says the same thing: the ledger does not start, on either.
+                    write_env(env, {key: stopped[key] for key in KEYS[3:]})
                 raise Refused("LEDGER_STOPPED", f"the ledger does not start on the installed version "
-                                                f"{before['version']}, so its line cannot be compared with "
-                                                f"{release['version']}'s; its log says why")
+                                                f"{before['version']}"
+                                                f"{f' nor on {stopped['version']}, whose update did not finish' if stopped else ''}"
+                                                f", so its line cannot be compared with {release['version']}'s; its "
+                                                "log says why; prepare again once it can start")
         if not check:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
             try:
@@ -289,7 +313,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     progress.step("plan", action=how, installed=None if before is None else before["version"],
                   version=release["version"], **({"resumed": True} if resumed_update else {}),
                   **({"ledger": f"{ledger}: started on the installed version first"}
-                     if check and how == "update" and ledger not in (None, "running") else {}))
+                     if check and how == "update" and ledger not in (None, "running") else {}),
+                  **({"unfinished": f"{stopped['version']}: the env file goes back to the installed images first"}
+                     if check and stopped is not None and not resumed_update else {}))
     if check:
         return how
     if how == "first":

@@ -340,6 +340,48 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(state["code"], "LEDGER_UNCHECKED")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
+    def test_when_the_ledger_starts_on_neither_the_unfinished_update_still_resumes_from_its_session(self):
+        """N to N+1 failed after writing the env file; N+2 puts it back to N and N's ledger does not start (say on what
+        N+1's left). N+2 hands the env file back, so N+1's session resumes, and no refusals point at each other."""
+        self.prepare()
+        self.docker.hash = "h2"
+        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
+        latest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"
+            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.health = "healthy"
+            engine = self.docker
+            self.docker = Dead(self.env)
+            self.docker.containers, self.docker.hash = engine.containers, "h2"
+            _, state = self.prepare(latest, task="t3")
+            self.assertEqual(state["code"], "LEDGER_STOPPED")
+            self.assertIn("0.8.6", state["message"])
+            self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], middle["TRADE_SERVICE_IMAGE"])
+            self.assertEqual(self.prepare(task="t4")[1]["code"], "UPDATE_UNFINISHED")
+            self.docker = engine
+            self.docker.containers["ledger"]["state"] = "running"
+            code, state = self.prepare(middle, task="t5")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_a_first_install_that_did_not_finish_is_moved_on_from_only_forward_and_within_its_line(self):
+        self.docker.health = "unhealthy"
+        self.assertEqual(self.prepare(release("0.8.6", NEWER))[1]["code"], "SERVICES_FAILED")
+        self.docker.health = "healthy"
+        (self.data / "dolt").mkdir(exist_ok=True)
+        (self.data / "dolt" / "service.json").write_text("{}")  # the ledger it started
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.assertEqual(self.prepare(release("0.9.0", "3" * 40), task="t2")[1]["code"], "CONFIRM_IN_IDE")
+            self.assertEqual(self.prepare(release("0.8.5", REVISION), task="t3")[1]["code"], "RESTART_AGENT")
+            cutover.return_value.assess.assert_not_called()
+            code, state = self.prepare(release("0.8.7", "3" * 40), task="t4")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        cutover.return_value.assess.assert_called_once()
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+
     def test_an_update_never_moves_back_a_newer_unfinished_one(self):
         self.prepare()
         newest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
