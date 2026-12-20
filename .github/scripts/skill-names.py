@@ -223,9 +223,9 @@ def links(source: Path, text: str) -> list[str]:
 # Rule 2
 
 # Names rule 2 does not follow, each because it is an external host transcript format field, not a product
-# identifier: Codex rollouts and Claude Code sessions, which product-doctor's hosts.md and its evals cite exactly
+# identifier: Codex rollouts, Claude Code sessions and Antigravity logs, which product-doctor's hosts.md and its evals cite exactly
 # because agents query them. No repository file needs to hold them.
-EXTERNAL = {"custom_tool_call", "function_call", "parent_thread_id", "session_meta", "tool_use"}
+EXTERNAL = {"assistant", "custom_tool_call", "function_call", "parent_thread_id", "session_meta", "tool_calls", "tool_use"}
 
 
 def followed(span: str) -> str | None:
