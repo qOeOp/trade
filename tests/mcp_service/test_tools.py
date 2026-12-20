@@ -68,11 +68,12 @@ class RegistryTests(unittest.TestCase):
                 self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
                 self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
 
-    def test_a_tool_requires_the_selector_withholding_leaves(self) -> None:
-        tool = registry()["replay_report"]
-        self.assertEqual(tool.schema["required"], ["trial_id"])
-        with self.assertRaises(tools.jsonschema.ValidationError):
-            tools.argv(tool, {"tables": True})
+    def test_a_replay_reports_directories_are_workspace_paths(self) -> None:
+        # A precheck's cache, a reproduction and a source reviewer's directory, all three in the Agent's workspace.
+        properties = registry()["replay_report"].schema["properties"]
+        for name in ("directory", "reproduction", "review"):
+            self.assertIn("a path in the workspace", properties[name]["description"], name)
+        self.assertIn("reproduction_trial", properties)
 
     def test_a_description_states_the_contract_once(self) -> None:
         for tool in registry().values():
@@ -128,7 +129,7 @@ class ArgvTests(unittest.TestCase):
     def test_no_tool_takes_a_service_path(self) -> None:
         for name in ("replay_report", "market_coverage", "research_graph"):
             properties = registry()[name].schema["properties"]
-            for withheld in ("reproduction", "lifecycle_bundle", "workers", "directory", "market"):
+            for withheld in ("lifecycle_bundle", "workers", "market"):
                 self.assertNotIn(withheld, properties, name)
             # `ledger` names only a temporary ledger of the service's own (ledgers.py), never a profile file.
             self.assertEqual(properties.get("ledger", temporary.ARGUMENT), temporary.ARGUMENT, name)
@@ -245,6 +246,23 @@ class WorkspacePathTests(unittest.TestCase):
                                        self.workspace)
             self.assertTrue(error)
             self.assertFalse((self.workspace / "export").exists())
+
+    def test_a_review_directory_is_made_from_a_copy_of_the_cache_and_copied_into_the_workspace(self) -> None:
+        (self.workspace / "runs" / "p" / "reports").mkdir(parents=True)
+        (self.workspace / "runs" / "p" / "reports" / "fills.csv").write_text("fill")
+        stand_in = ("import json, pathlib, shutil, sys; value = lambda o: next(a for a in sys.argv[1:] "
+                    "if a.startswith(o + '=')).removeprefix(o + '='); cache = pathlib.Path(value('--directory')); "
+                    "review = pathlib.Path(value('--review')); review.mkdir(); "
+                    "shutil.copy(cache / 'reports' / 'fills.csv', review / 'report.json'); "
+                    "print(json.dumps({'source': 'review', 'review_directory': str(review), "
+                    "'cache_in_workspace': str(cache).startswith(sys.argv[1])}))")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", stand_in, str(self.workspace), *line]):
+            answer, error = tools.call(registry()["replay_report"], {"trial_id": 7, "directory": "runs/p",
+                                                                    "review": "reviews/p"}, self.workspace)
+        self.assertFalse(error, answer)
+        self.assertEqual(answer, {"source": "review", "review_directory": str(self.workspace / "reviews" / "p"),
+                                  "cache_in_workspace": False})  # the command read the service's copy
+        self.assertEqual((self.workspace / "reviews" / "p" / "report.json").read_text(), "fill")
 
     def test_an_output_over_an_existing_name_copies_nothing(self) -> None:
         (self.workspace / "taken.py").write_text("mine")
