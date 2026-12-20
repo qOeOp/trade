@@ -1,9 +1,9 @@
 # Exit reasons
 
-- The single-run report (`replay report --trial-id RUN`) gives each closing order type's closed net
+- The single-run report (`replay_report` with `trial_id`) gives each closing order type's closed net
   PnL as `top_exit_share.exit_net`, open cycles excluded: read that split there, never recompute it.
 - For a split it does not give (by entry plan, by closing tag, or with its parts apart), build the
-  table from `tables()` cycles of an eligible run: one row per entry-plan tag (`plan_tag`), one
+  table from the tables' cycles of an eligible run: one row per entry-plan tag (`plan_tag`), one
   column per exit category, each cell the closed count and closed net PnL with price PnL,
   commissions and funding apart. The exit category is only the closing order's tag
   (`closing_order_tag`, `exit:` tags by research-round's strategy authoring) or, untagged, its order

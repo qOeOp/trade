@@ -10,7 +10,7 @@ could not have taken at that price.
   `percentage` (read it as a number; ±1…±5 are among the bands) the resting quantity (`depth`, base units) and notional between the best
   price and that distance. Negative bands are bids (a sell hits them), positive bands are asks (a buy
   hits them). Download into a fresh empty directory under /tmp and verify the checksum first.
-- Pair each fill from `tables()` with the last snapshot at or before the fill's time on the same UTC
+- Pair each fill from the tables with the last snapshot at or before the fill's time on the same UTC
   day; a fill more than two minutes after the last snapshot, or before the day's first, is unverified
   and counted separately. Compare the fill's quantity with the `-1` band for a sell and the `1` band
   for a buy.
