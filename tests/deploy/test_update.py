@@ -575,7 +575,7 @@ class CutoverTests(unittest.TestCase):
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
         others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "market-import", "paper",
-                                          "docker-api"))
+                                          "docker-api", "mcp"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "trade-ide",
                                                                                    "stop")),
@@ -760,13 +760,15 @@ class CutoverTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def update(self, data: Path, docker: Workstation, hub: DoltHub, busy: tuple[str, ...] = ()) -> Path:
+    def update(self, data: Path, docker: Workstation, hub: DoltHub, busy: tuple[str, ...] = (),
+               more: tuple[str, ...] = ()) -> Path:
         env = data / ".env"
+        running = {name: {"state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}
+                   for name in ("ledger", *more)}
         source = Mock()
         source.git.return_value = "services: {}\n"
         with patch("deploy.update.paper_busy", return_value=list(busy)), patch("deploy.update.MOVE_POLL", 0), \
-                patch("deploy.update.services", return_value={"ledger": {
-                    "state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}}), \
+                patch("deploy.update.services", return_value=running), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
                 patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
                 patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
@@ -802,6 +804,19 @@ class MainTests(unittest.TestCase):
                     archive = next(index for index, call in enumerate(docker.calls)
                                    if generation.ARCHIVER_SCRIPT in call)
                     self.assertLess(stop, archive, "the runs are sealed before the archive")
+
+    def test_an_update_moves_mcp_where_it_was_created_and_starts_it_nowhere_else(self):
+        for more, profile in (((), False), (("mcp",), True)):
+            with self.subTest(more=more), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                docker = Workstation(data, fill(data))
+                docker.line = "v0.5"
+                (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
+                self.update(data, docker, DoltHub("data"), more=more)
+                moves = [call for call in docker.calls if call[0] == "compose" and ("up" in call or "pull" in call
+                                                                                    or "config" in call)]
+                self.assertTrue(moves)
+                self.assertEqual({"--profile" in call and "mcp" in call for call in moves}, {profile})
 
     def test_an_ended_run_with_no_runner_refuses_an_update_of_the_same_line(self):
         with tempfile.TemporaryDirectory() as directory:
