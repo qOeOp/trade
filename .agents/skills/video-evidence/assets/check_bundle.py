@@ -196,7 +196,8 @@ def refused_hosts(path):
         return []
     urls = [doc.get("webpage_url"), doc.get("url")]
     for key in ("formats", "requested_formats"):
-        entries = doc.get(key) if isinstance(doc.get(key), list) else []
+        entries = doc.get(key)  # jq's .formats[]? walks an array or an object's values
+        entries = list(entries.values()) if isinstance(entries, dict) else entries if isinstance(entries, list) else []
         if any(entry is not None and not isinstance(entry, dict) for entry in entries):
             return [f"unreadable probe: {key} holds a non-object"]
         urls += [entry.get("url") for entry in entries if entry]
