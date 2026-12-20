@@ -3,7 +3,7 @@
 // heading, or the map's title for a bare <a id>), the body (the first prose paragraph after the
 // anchor), the owner (the nearest enclosing anchored heading) and where (the chapter section). The id
 // follows the anchor scheme.
-import { chapterSource } from './docs-pages.mjs';
+import { chapterSource } from './docs-entries.mjs';
 
 const SKIPPED = /-pending$/;
 
@@ -135,51 +135,47 @@ function readRegion(lines) {
   return { body, first, bold: bold && plainHeading(bold) };
 }
 
-/** Builds { zh, en } from the chapter table; throws on duplicate ids or <Ref id> without an entry. */
+/** Builds the index from the chapter table; throws on duplicate ids or <Ref id> without an entry. */
 export async function buildRdIndex(entries, docsRoot) {
-  const index = { zh: {}, en: {} };
-  const pending = { zh: [], en: [] };
+  const index = {};
+  const pending = [];
   const refs = [];
   const problems = [];
   for (const [slug, source] of entries) {
-    for (const locale of ['en', 'zh']) {
-      const { file, markdown } = await chapterSource(docsRoot, source, locale);
-      for (const [, id] of markdown.matchAll(/<Ref\s+id="([^"]+)"/g)) refs.push({ id, locale, file });
-      for (const region of regions(markdown)) {
-        const scheme = classify(region.anchor);
-        if (!scheme) continue;
-        const { body, first, bold } = readRegion(region.lines);
-        // An anchor kept only to forward old links to the definition elsewhere is not a definition.
-        const forward = first && linkOnly(first);
-        if (forward && forward[1].endsWith(`#${region.anchor}`)) continue;
-        const at = `${file}:${region.line}`;
-        const seen = index[locale][scheme.id];
-        if (seen) { problems.push(`Duplicate index id ${scheme.id}: ${seen.at} and ${at}`); continue; }
-        // A bare <a id> takes its title from a bold line right after it, else its id.
-        const title = region.title !== undefined ? unnumbered(region.title) : bold ?? scheme.id;
-        const entry = { kind: scheme.kind, title, slug, anchor: region.anchor };
-        if (scheme.chapter) entry.where = region.section;
-        else if (region.owner) entry.owner = region.owner;
-        index[locale][scheme.id] = { ...entry, at };
-        pending[locale].push([scheme.id, body ?? '']);
-      }
+    const { file, markdown } = await chapterSource(docsRoot, source);
+    for (const [, id] of markdown.matchAll(/<Ref\s+id="([^"]+)"/g)) refs.push({ id, file });
+    for (const region of regions(markdown)) {
+      const scheme = classify(region.anchor);
+      if (!scheme) continue;
+      const { body, first, bold } = readRegion(region.lines);
+      // An anchor kept only to forward old links to the definition elsewhere is not a definition.
+      const forward = first && linkOnly(first);
+      if (forward && forward[1].endsWith(`#${region.anchor}`)) continue;
+      const at = `${file}:${region.line}`;
+      const seen = index[scheme.id];
+      if (seen) { problems.push(`Duplicate index id ${scheme.id}: ${seen.at} and ${at}`); continue; }
+      // A bare <a id> takes its title from a bold line right after it, else its id.
+      const title = region.title !== undefined ? unnumbered(region.title) : bold ?? scheme.id;
+      const entry = { kind: scheme.kind, title, slug, anchor: region.anchor };
+      if (scheme.chapter) entry.where = region.section;
+      else if (region.owner) entry.owner = region.owner;
+      index[scheme.id] = { ...entry, at };
+      pending.push([scheme.id, body ?? '']);
     }
   }
   // The label a <Ref> shows: sections and capabilities read as their numbered section, tables as their title.
-  for (const entry of [...Object.values(index.zh), ...Object.values(index.en)]) {
+  for (const entry of Object.values(index)) {
     entry.label = entry.where ? entry.where.split('：')[0] : entry.title;
   }
   // Bodies are reduced after every entry exists, so a self-closing ref shows its label.
-  for (const locale of ['zh', 'en']) {
-    const label = (id) => (index[locale][id] ?? index.zh[id])?.label ?? id;
-    for (const [id, raw] of pending[locale]) {
-      const entry = index[locale][id];
-      entry.body = reduce(raw, label);
-      delete entry.at;
-    }
+  const label = (id) => index[id]?.label ?? id;
+  for (const [id, raw] of pending) {
+    const entry = index[id];
+    entry.body = reduce(raw, label);
+    delete entry.at;
   }
-  for (const { id, locale, file } of refs) {
-    if (!index[locale][id]) problems.push(`<Ref id="${id}"> in ${file} has no index entry`);
+  for (const { id, file } of refs) {
+    if (!index[id]) problems.push(`<Ref id="${id}"> in ${file} has no index entry`);
   }
   if (problems.length) throw new Error(`Definition index:\n  ${[...new Set(problems)].join('\n  ')}`);
   return index;

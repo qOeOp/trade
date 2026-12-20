@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { entries } from './lib/docs-entries.mjs';
-import { basePath, docsRoute, parentNavigationRoute } from './lib/docs-routes.mjs';
+import { basePath, docsRoot, docsRoute } from './lib/docs-routes.mjs';
 import { containsNavigationHref, internalDocumentRoutes, navigationMarkup } from './lib/static-navigation.mjs';
 
 const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,13 +93,11 @@ try {
     .sort();
   if (routes.length === 0) throw new Error('No exported routes found in docs-site/out');
 
-  const locales = ['en', 'zh'];
   const expectedRoutes = new Set([
     `${basePath}/`,
-    `${basePath}/en/`,
     `${basePath}/zh/`,
     `${basePath}/api/search`,
-    ...locales.flatMap((locale) => entries.map(([slug]) => docsRoute(locale, slug))),
+    ...entries.map(([slug]) => docsRoute(slug)),
   ]);
   const routeSet = new Set(routes);
   const missingRoutes = [...expectedRoutes].filter((route) => !routeSet.has(route)).sort();
@@ -130,21 +128,14 @@ try {
     } else if (body.length === 0) failures.push(`${route}: response body is empty`);
   }
 
-  for (const locale of locales) {
-    for (const [slug] of entries) {
-      const childRoute = docsRoute(locale, slug);
-      const parentRoute = parentNavigationRoute(locale);
-      const parentBody = responseBodies.get(parentRoute);
-      if (!parentBody) {
-        failures.push(`${childRoute}: navigation parent was not exported (${parentRoute})`);
-        continue;
-      }
-      const markup = navigationMarkup(parentBody);
-      if (!markup) {
-        failures.push(`${childRoute}: navigation container missing from ${parentRoute}`);
-      } else if (!containsNavigationHref(markup, childRoute, parentRoute)) {
-        failures.push(`${childRoute}: not linked from navigation container in ${parentRoute}`);
-      }
+  const parentBody = responseBodies.get(docsRoot);
+  const markup = parentBody && navigationMarkup(parentBody);
+  for (const [slug] of entries) {
+    const childRoute = docsRoute(slug);
+    if (!parentBody) failures.push(`${childRoute}: navigation parent was not exported (${docsRoot})`);
+    else if (!markup) failures.push(`${childRoute}: navigation container missing from ${docsRoot}`);
+    else if (!containsNavigationHref(markup, childRoute, docsRoot)) {
+      failures.push(`${childRoute}: not linked from navigation container in ${docsRoot}`);
     }
   }
 
@@ -162,7 +153,7 @@ try {
     throw new Error(`Static route check failed:\n${failures.join('\n')}`);
   }
   console.log(
-    `Static route check passed: ${expectedRoutes.size} expected routes and ${routes.length} exported routes returned non-404 data; ${locales.length * entries.length} localized pages are linked from their navigation parent.`,
+    `Static route check passed: ${expectedRoutes.size} expected routes and ${routes.length} exported routes returned non-404 data; ${entries.length} chapters are linked from their navigation parent.`,
   );
 } finally {
   await new Promise((resolvePromise, reject) =>

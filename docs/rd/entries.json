@@ -2,154 +2,132 @@
  [
   "index",
   "index",
-  "Research Chain",
   "研发长链",
   ""
  ],
  [
   "tour",
   "rd/tour",
-  "One round, start to finish",
   "一轮研究走一遍",
   "start"
  ],
  [
   "concepts",
   "rd/concepts",
-  "Core Concepts",
   "核心概念",
   "start"
  ],
  [
   "entry",
   "rd/entry",
-  "1 Entry",
   "1 入口",
   "begin"
  ],
  [
   "library",
   "rd/library",
-  "2 Strategy Library",
   "2 策略库",
   "begin"
  ],
  [
   "lineage",
   "rd/lineage",
-  "3 Candidate Lineage",
   "3 候选谱系",
   "begin"
  ],
  [
   "strategy-file",
   "rd/strategy-file",
-  "4 Strategy File",
   "4 策略文件",
   "begin"
  ],
  [
   "hypothesis",
   "rd/hypothesis",
-  "5 Hypothesis",
   "5 提假设",
   "iterate"
  ],
  [
   "replay-environment",
   "rd/replay-environment",
-  "6 Replay Environment",
   "6 回放环境",
   "iterate"
  ],
  [
   "audit",
   "rd/audit",
-  "7 Integrity Audit and Evidence Eligibility",
   "7 完整性审计与证据资格",
   "iterate"
  ],
  [
   "report",
   "rd/report",
-  "8 Report",
   "8 报告",
   "iterate"
  ],
  [
   "comparison",
   "rd/comparison",
-  "9 Comparison Evidence",
   "9 比较证据",
   "iterate"
  ],
  [
   "attribution",
   "rd/attribution",
-  "10 Performance Attribution",
   "10 绩效归因",
   "iterate"
  ],
  [
   "feedback",
   "rd/feedback",
-  "11 Feedback and Priority",
   "11 反馈与研究优先级",
   "iterate"
  ],
  [
   "ledger-runtime",
   "rd/ledger-runtime",
-  "12 Ledger",
   "12 账本",
   "close"
  ],
  [
   "runtime",
   "rd/runtime",
-  "12 (cont.) Runtime and Reproduction",
   "12（续）运行时与复现",
   "close"
  ],
  [
   "principles",
   "rd/principles",
-  "13 Principles",
   "13 总则",
   "close"
  ],
  [
   "platform-architecture",
   "rd/platform-architecture",
-  "Architecture overview",
   "架构总览",
   "design"
  ],
  [
   "design-code-ide",
   "rd/design-code-ide",
-  "Trade IDE",
   "交易 IDE",
   "code"
  ],
  [
   "design-ledger",
   "rd/design-ledger",
-  "Database",
   "数据库",
   "database"
  ],
  [
   "appendix-references",
   "rd/appendix-references",
-  "References",
   "参考资料",
   "appendices"
  ],
  [
   "appendix-open",
   "rd/appendix-open",
-  "Open and unverified items",
   "待定与待验证事项",
   "appendices"
  ]

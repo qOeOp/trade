@@ -4,16 +4,16 @@ import { siteMetadata } from '@/lib/metadata';
 import { docsTree } from '@/lib/source';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import type { ReactNode } from 'react';
-import '../global.css';
+import './global.css';
 
 export const metadata = siteMetadata;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="zh-CN" suppressHydrationWarning>
       <body className="flex min-h-screen flex-col">
-        <Provider locale="en">
-          <DocsLayout tree={docsTree('en')} {...baseOptions('en')}>
+        <Provider>
+          <DocsLayout tree={docsTree()} {...baseOptions}>
             {children}
           </DocsLayout>
         </Provider>

@@ -219,7 +219,7 @@ project is not affiliated with, sponsored or endorsed by Binance.
 - [`deploy/`](deploy/): the base deployment, one compose project (ledger, market-import, paper, docker-api and the IDE) and the Dockerfile of its three images; [`deploy/remote/`](deploy/remote/README.md) adds what a server needs, automatic release of version tags included ([How a version reaches the host](deploy/remote/README.md#how-a-version-reaches-the-host)).
 - [`ide/`](ide/): the trade IDE, a page onto the research; its first view is the research graph, with its stdlib tool: the research graph format, the view-model layout and the web renderer; beside it the Market page's data (`ide/overview/`). Research happens in your own Agent, through the MCP server, not in the IDE.
 - [`mcp_service/`](mcp_service/): the MCP server, one tool per research product command, those that run Docker as tasks (`python -m mcp_service`).
-- [`docs/rd/`](docs/rd/) (published at https://qoeop.github.io/trade/): the research-chain site: rules, architecture and decisions. Functions and skills are read from the code and `.agents/skills/`. A chapter's English page with no `.mdx` file of its own is built from its `.zh.mdx`.
+- [`docs/rd/`](docs/rd/) (published at https://qoeop.github.io/trade/): the research-chain site: rules, architecture and decisions. Functions and skills are read from the code and `.agents/skills/`. Chapters are written in Chinese only (`.zh.mdx`).
 - [`docs/operator/`](docs/operator/README.md): the operator manual, FAQ and troubleshooting, for the person who runs the product.
 - [`docs/plans/`](docs/plans/): storage decisions, field reviews and notes from past work; each says when it was written, and the code wins where they differ.
 
