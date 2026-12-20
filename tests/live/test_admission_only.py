@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy import live_configuration as installed
-from live import authority, control, serve, state, wallet_replay
+from live import authority, control, reconcile, serve, state, wallet_replay
 from tests.live.test_web_control import UnixClient
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64
@@ -124,13 +124,20 @@ class AdmissionOnlyTests(unittest.TestCase):
             self.assertEqual(connection.getresponse().status, 200)
         self.assertEqual(seen, [("material", "s@2", {"symbols": ["BTCUSDT", "ETHUSDT"], "leverage": "3"})])
 
-    def test_replays_at_a_wallet_are_named_as_paper_containers(self):
-        with patch.object(wallet_replay, "replay_one", return_value={"status": "passed"}) as replay:
-            wallet_replay.in_process(self.config, "c" * 32, 7, "1000")
-        name = replay.call_args.args[-1]
-        self.assertRegex(name, r"^trade-paper-live-wallet-[0-9a-f]+$")
-        self.assertEqual(name, f"trade-paper-live-wallet-{state.root_key(self.config.root)}")
-
+    def test_replays_and_comparisons_run_as_its_own_processes(self):
+        """Not in the control, which an OOM would take with them (#4840), nor in a container of its own image, which
+        its docker-api admits none of; a replay's stages are named as Paper's containers."""
+        done = type("Done", (), {"returncode": 0, "stdout": json.dumps({"trial_id": 7, "status": "passed"}),
+                                 "stderr": ""})()
+        with patch.object(wallet_replay.daily.subprocess, "run", return_value=done) as run, \
+                patch.object(wallet_replay.daily, "child", side_effect=AssertionError("container")):
+            wallet_replay.launch(self.config, "c" * 32, 7, "1000", local=True)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[1:6], ["-m", "cli.main", "live", "wallet-replay", "--root"])
+            self.assertEqual(argv[-2:], ["--stages", f"trade-paper-live-wallet-{state.root_key(self.config.root)}"])
+            done.stdout = json.dumps({"paper_id": 4})
+            reconcile.launch(self.config, 4, local=True)
+            self.assertEqual(run.call_args.args[0][3:5], ["live", "paper-compare"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -128,14 +128,18 @@ def stage_name(root: Path) -> str:
     return f"trade-live-wallet-{state.root_key(root)}"
 
 
-def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:
+def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str, *,
+           local: bool = False) -> dict:
     """Run `live wallet-replay` in a child container of this control's image (daily.launch_argv) and read its result;
-    outside a container (the control run by hand) it replays nothing."""
+    outside a container (the control run by hand) it replays nothing. `local`: a workstation's research-only
+    control's, as a process of its own container (daily.local_child), its stages named as Paper's containers, which
+    its docker-api admits (deploy/compose.yaml docker-api-live)."""
     argv = ["live", "wallet-replay", "--root", str(config.root), "--research-ledger", str(config.research_ledger),
             "--market-root", str(config.market_root), "--research-at", research_at, "--trial-id", str(trial_id),
             "--balance", starting_balance, "--runtime", config.runtime]
     try:
-        done = daily.child("trade-live-wallet", argv)
+        done = (daily.local_child([*argv, "--stages", f"trade-paper-live-wallet-{state.root_key(config.root)}"])
+                if local else daily.child("trade-live-wallet", argv))
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"the replay ran longer than {daily.CONTAINER_SECONDS // 3600} hours and was stopped") from None
     if done is None:
@@ -147,13 +151,6 @@ def launch(config: configuration.Configuration, research_at: str, trial_id: int,
                                                                                                         "invalid"):
         raise RuntimeError("the replay container returned no result for its run")
     return value
-
-
-def in_process(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:
-    """launch's replay in this process, for a workstation's research-only control: its docker-api (deploy/compose.yaml
-    docker-api-live) admits Paper's container names only, so its stages are named as one (trade-paper-live-wallet-)."""
-    return replay_one(config.root, config.research_ledger, config.market_root, research_at, trial_id,
-                      starting_balance, config.runtime, f"trade-paper-live-wallet-{state.root_key(config.root)}")
 
 
 class WalletReplays:

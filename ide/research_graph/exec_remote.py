@@ -90,20 +90,30 @@ def prepared(admission: Path | None, body: dict) -> dict:
 
 
 def started(admission: Path | None, remote: Remote, run_id: str, body: dict) -> dict:
-    """A start's body with the Paper run this computer's control reconciled for the host's run (live.control.paper_view),
-    else none: the host asks for one at a first start only (live.control._paper_reconciled)."""
+    """A start's body with the Paper run this computer's control reconciled for the host's run (live.control.paper_view):
+    a first start's only (live.control._paper_reconciled), refused here, before the passphrase reaches the host, when
+    this computer has no reconciled one; a restart's is none."""
     status, value = send(remote, "GET", f"/api/live/runs/{run_id}", None)
     run = value.get("data") if status == 200 and value.get("ok") is True else None
+    if not isinstance(run, dict):
+        found = value.get("error")
+        error: dict = found if isinstance(found, dict) else {}
+        raise Refused(status if status >= 400 else 502, str(error.get("code") or "LIVE_RESPONSE_UNKNOWN"),
+                      str(error.get("message") or "The remote host did not read this run."))
     paper = None
-    if isinstance(run, dict) and isinstance(run.get("candidate"), dict) and isinstance(run.get("source"), dict):
-        candidate = run["candidate"]
+    if not (isinstance(run.get("host"), dict) and run["host"].get("mode") == "run"):  # a first start
+        candidate: dict = run["candidate"] if isinstance(run.get("candidate"), dict) else {}
+        source: dict = run["source"] if isinstance(run.get("source"), dict) else {}
         strategy_id, revision = _candidate(f"{candidate.get('strategy_id')}@{candidate.get('revision')}")
         found = _read(admission, f"{CANDIDATES}{strategy_id}/{revision}/paper/{_symbols(run.get('symbols'))}")
-        if (found.get("state") == "reconciled" and type(found.get("paper_id")) is int
-                and found.get("source_sha256") == run["source"].get("source_sha256")
-                and isinstance(found.get("replay_code"), dict)):
-            paper = {"paper_id": found["paper_id"], "state": "reconciled", "source_sha256": found["source_sha256"],
-                     "symbols": run["symbols"], "replay_code": found["replay_code"]}
+        if (found.get("state") != "reconciled" or type(found.get("paper_id")) is not int
+                or found.get("source_sha256") != source.get("source_sha256")
+                or not isinstance(found.get("replay_code"), dict)):
+            raise Refused(400, "LIVE_PAPER_UNRECONCILED", "This computer has no sealed Paper run of this source on "
+                          "these contracts that reconciles with its replay"
+                          + (" yet: it is still checking." if found.get("state") == "checking" else "."))
+        paper = {"paper_id": found["paper_id"], "state": "reconciled", "source_sha256": found["source_sha256"],
+                 "symbols": run["symbols"], "replay_code": found["replay_code"]}
     return {**body, "passphrase": body.get("passphrase"), "paper": paper}
 
 

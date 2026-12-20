@@ -607,8 +607,6 @@ class DockerHost:
             args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
         if self.config.exec_socket_dir is not None:
             args.append("--exec-socket=/run/trade-exec/api.sock")
-            if self.config.live_execution_only:  # its Live control asks each first start for the host's passphrase
-                args.append("--exec-live-writes")
         self.docker(*args)
         self.docker("network", "connect", FRONTEND, name)
 

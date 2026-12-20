@@ -20,6 +20,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -376,6 +377,14 @@ def tick(root: Path, market_root: Path, now: int, last: int | None) -> int | Non
     except Exception:
         pass  # the run's record says what the comparison found; the next hour tries again
     return now
+
+
+def local_child(command: list[str]) -> subprocess.CompletedProcess:
+    """Run `python -m cli.main *command` as a process of this container, stopped after CONTAINER_SECONDS
+    (TimeoutExpired): a workstation's research-only control's child, whose docker-api admits no container of its own
+    image (live.serve). The command makes itself what the kernel kills first (cli.live_commands)."""
+    return subprocess.run([sys.executable, "-m", "cli.main", *command], capture_output=True, text=True,
+                          timeout=CONTAINER_SECONDS, check=False)
 
 
 def child(prefix: str, command: list[str], memory: str = MEMORY) -> subprocess.CompletedProcess | None:

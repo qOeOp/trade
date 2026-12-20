@@ -136,17 +136,6 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
                 "reason": unreconciled(result)}
 
 
-def in_process(config: configuration.Configuration, paper_id: int, *, compare: Callable[..., dict],
-               held_since: Callable[[Iterable[dict]], int | None]) -> dict:
-    """launch's comparison in this process, for a workstation's research-only control, whose docker-api admits no
-    child container of its own image (live.serve); `compare` and `held_since` are paper.compare's."""
-    try:
-        return compare_one(config.root, config.paper_ledger, config.market_root, paper_id, compare=compare,
-                           held_since=held_since)
-    except Exception as exc:  # compared again after RETRY_NS, as a child container that failed is
-        raise ComparisonFailed(f"{type(exc).__name__}: {exc}"[:300]) from None
-
-
 def failure(done: subprocess.CompletedProcess) -> str:
     """Why a child container (daily.child) ended without a result: the refusal cli.main printed last on its standard error
     ("CODE: message", at most 300 characters), else its exit status."""
@@ -155,13 +144,14 @@ def failure(done: subprocess.CompletedProcess) -> str:
     return f"the container exited with status {done.returncode}"
 
 
-def launch(config: configuration.Configuration, paper_id: int) -> dict:
+def launch(config: configuration.Configuration, paper_id: int, *, local: bool = False) -> dict:
     """Run `live paper-compare` of one run in a comparison container (daily.child) and read its result; outside a
-    container (the control run by hand) it compares nothing. ComparisonFailed when the container ends without one."""
+    container (the control run by hand) it compares nothing. ComparisonFailed when the container ends without one.
+    `local`: a workstation's research-only control's, as a process of its own container (daily.local_child)."""
+    argv = ["live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
+            "--market-root", str(config.market_root), "--paper-id", str(paper_id)]
     try:
-        done = daily.child("trade-live-paper", [
-            "live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
-            "--market-root", str(config.market_root), "--paper-id", str(paper_id)])
+        done = daily.local_child(argv) if local else daily.child("trade-live-paper", argv)
     except subprocess.TimeoutExpired:
         raise ComparisonFailed(f"the comparison container ran longer than {daily.CONTAINER_SECONDS // 3600} hours") \
             from None

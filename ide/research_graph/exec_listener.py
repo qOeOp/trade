@@ -4,11 +4,11 @@
 not by browser headers: no page reaches it. Only GET and POST under /api/live and /api/paper are forwarded, to the
 same Live control socket and Paper router the Web forwards to; nothing is retried and no answer is changed.
 
-Live actions are forwarded only with `live_writes` (--exec-live-writes), which the release gives a host whose Live
-control only executes (TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and
-checks the material the workstation sends; any other Live control's only human step is the Web's sign-in, which
-this socket does not have, so its actions answer EXEC_LIVE_READ_ONLY. A preparation's body carries that material:
-it may be up to MATERIAL_BODY, and at most LARGE of them are read at once.
+A Live action is forwarded only while the Live control says, in its listing read just before, that it only executes
+(TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and checks the material the
+workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does not have,
+so its actions answer EXEC_LIVE_READ_ONLY. A preparation's body carries that material: it may be up to MATERIAL_BODY,
+and at most LARGE of them are read at once.
 """
 
 from __future__ import annotations
@@ -45,7 +45,26 @@ def _failure(code: str, message: str) -> dict:
     return {"ok": False, "error": {"code": code, "message": message}}
 
 
-def handler(live_socket: Path | None, paper: str | None, live_writes: bool = False):
+def _execution_only(live_socket: Path) -> bool:
+    """Whether the Live control's listing says it only executes (live.control.listing)."""
+    try:
+        status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None, "live-control")
+    except live_proxy.Unconfirmed:
+        return False
+    data = value.get("data")
+    return status == 200 and isinstance(data, dict) and data.get("execution_only") is True
+
+
+def _drain(handler: BaseHTTPRequestHandler, length: int) -> None:
+    """Read and drop up to `length` bytes (at most the gateway's limit) of a body an answer refused, so a client still
+    writing it reads the answer instead of a broken pipe; one that sends none closes, or the read times out."""
+    left = min(length, DISCARDED)
+    with suppress(OSError):
+        while left and (part := handler.rfile.read(min(left, 65536))):
+            left -= len(part)
+
+
+def handler(live_socket: Path | None, paper: str | None):
     target = urlsplit(paper) if paper else None
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,12 +82,12 @@ def handler(live_socket: Path | None, paper: str | None, live_writes: bool = Fal
 
         def route(self) -> tuple[str, http.client.HTTPConnection] | None:
             if live_proxy.matches(self.path):
-                if self.command != "GET" and not live_writes:
-                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "Live actions are not taken over SSH yet; "
-                                                                     "use the host's Live page."))
-                    return None
                 if live_socket is None:
                     self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no Live control."))
+                    return None
+                if self.command != "GET" and not _execution_only(live_socket):
+                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control does not ask for the "
+                                                                     "start passphrase: use the host's Live page."))
                     return None
                 return "live", UnixConnection(live_socket, 900)
             if self.path.startswith(PAPER):
@@ -82,10 +101,12 @@ def handler(live_socket: Path | None, paper: str | None, live_writes: bool = Fal
         def handle_any(self) -> None:
             # The body is read before any refusal but its size's: an answer that leaves it unread closes the
             # socket on a client still writing it, which then sees a broken pipe instead of the answer.
-            large = self.command == "POST" and urlsplit(self.path).path == PREPARE and live_writes
+            large = self.command == "POST" and urlsplit(self.path).path == PREPARE
             if large and not LARGE.acquire(blocking=False):
                 self.answer(503, _failure("EXEC_BUSY", "Other preparations are being sent; send this one again "
                                                        "with the same request ID."))
+                with suppress(ValueError):
+                    _drain(self, int(self.headers.get("Content-Length") or 0))
                 return
             try:
                 self.handle_read(large)
@@ -99,12 +120,7 @@ def handler(live_socket: Path | None, paper: str | None, live_writes: bool = Fal
             except live_proxy.Refused as refused:
                 self.answer(refused.status, _failure(*refused.words(EXEC)))
                 if refused.status == 413:
-                    # then read and dropped (to the gateway's limit), so a client still writing it reads the answer
-                    # instead of a broken pipe; one that sends none closes, or the read times out
-                    left = min(int(refused.detail), DISCARDED)
-                    with suppress(OSError):
-                        while left and (part := self.rfile.read(min(left, 65536))):
-                            left -= len(part)
+                    _drain(self, int(refused.detail))
                 return
             if self.command not in ("GET", "POST"):
                 self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))
@@ -139,13 +155,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         pass  # a gateway that went away mid-answer is not an error of this service
 
 
-def bind(path: Path, live_socket: Path | None, paper: str | None, live_writes: bool = False) -> Server:
+def bind(path: Path, live_socket: Path | None, paper: str | None) -> Server:
     """The listener at `path`, mode 0660 (group: its directory's, set-group-ID by install-exec.sh), replacing a socket
     nothing answers on any more."""
     if path.is_symlink() or path.exists() and not path.is_socket():
         raise RuntimeError(f"{path} is not a socket this service may replace")
     path.unlink(missing_ok=True)
-    server = Server(str(path), handler(live_socket, paper, live_writes))
+    server = Server(str(path), handler(live_socket, paper))
     os.chmod(path, 0o660)
     return server
 
@@ -167,20 +183,20 @@ TAKEOVER_SECONDS = 2.0
 
 
 def serve_in_background(path: Path, live_socket: Path | None, paper: str | None,
-                        seconds: float = TAKEOVER_SECONDS, *, live_writes: bool = False) -> Server | None:
+                        seconds: float = TAKEOVER_SECONDS) -> Server | None:
     """Serve `path` once no other Web does. A release's candidate Web runs beside the routed one while it warms
     (deploy/release_host.py), so it takes the socket only after the routed one stopped, within `seconds`; a
     candidate that fails and is stopped leaves the routed Web serving. Returns the server when bound now (for
     tests), else None while waiting."""
     if not answering(path):
-        server = bind(path, live_socket, paper, live_writes)
+        server = bind(path, live_socket, paper)
         threading.Thread(target=server.serve_forever, name="exec-listener", daemon=True).start()
         return server
 
     def wait() -> None:
         while answering(path):
             time.sleep(seconds)
-        bind(path, live_socket, paper, live_writes).serve_forever()
+        bind(path, live_socket, paper).serve_forever()
 
     threading.Thread(target=wait, name="exec-listener", daemon=True).start()
     return None

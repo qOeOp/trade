@@ -52,8 +52,10 @@ HISTORY = threading.Lock()  # one closing history test read at a time (do_GET)
 # not read it now (503; the page asks again): a read never holds the page, or the reads behind it, for ever (#4911).
 HISTORY_SECONDS = 60
 # A run's material for the IDE's remote Live (control.material): the closing history test, as above, then the
-# execution image's probes and the replay evidence; the first probe may pull the image.
-MATERIAL_SECONDS = 900
+# execution image's probes and the replay evidence; the first probe may pull the image. One at a time, each waiting
+# HISTORY_SECONDS for the one before it: with the run, within the IDE's wait (ide/research_graph/exec_remote.py).
+MATERIAL = threading.Lock()
+MATERIAL_SECONDS = 840
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -182,9 +184,8 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
             try:
                 path = self.route()
                 if found := re.fullmatch(CANDIDATE + "/material/(" + LEVERAGE + ")/(" + SYMBOLS + ")", path):
-                    # A workstation's research-only control only (control.execute), in the same child as a history
-                    # test and one at a time with them: it runs that test first.
-                    if not config.admission_only or not HISTORY.acquire(timeout=MATERIAL_SECONDS):
+                    # A workstation's research-only control only (control.execute), in a child as a history test.
+                    if not config.admission_only or not MATERIAL.acquire(timeout=HISTORY_SECONDS):
                         self.answer(400 if not config.admission_only else 503, control.error(
                             "LIVE_CONFIG" if not config.admission_only else "LIVE_RECORD_UNAVAILABLE"))
                         return
@@ -193,7 +194,7 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                                            {"symbols": unquote(found[4]).split(","), "leverage": found[3]},
                                            binding=binding, timeout=MATERIAL_SECONDS)
                     finally:
-                        HISTORY.release()
+                        MATERIAL.release()
                     self.answer(*answered)
                     return
                 if found := re.fullmatch(CANDIDATE + "/history", path):
@@ -382,11 +383,8 @@ def admission_root(config_file: Path) -> None:
         state.private_directory(Path(tmp))
 
 
-def serve(config_file: Path, *, binding: release.Binding | None = None,
-          compare: Any = None, held_since: Any = None) -> None:
-    """Serve the control `config_file` names. `compare` and `held_since` are paper.compare's (Paper sits beside Live in
-    the package layers): a workstation's research-only control compares Paper runs in its own process
-    (reconcile.compare_one), as it replays at a wallet (wallet_replay.replay_one), through its own docker-api."""
+def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
+    """Serve the control `config_file` names."""
     if binding is None:
         admission_root(config_file)
     scope = authority.from_file(config_file, binding)
@@ -408,9 +406,8 @@ def serve(config_file: Path, *, binding: release.Binding | None = None,
 
     evidence = control.Evidence()
     if config.admission_only:  # no child container of its own image: docker-api admits none (deploy/compose.yaml)
-        reconciliation = reconcile.Reconciliation(partial(reconcile.in_process, compare=compare,
-                                                          held_since=held_since))
-        replays = wallet_replay.WalletReplays(wallet_replay.in_process)
+        reconciliation = reconcile.Reconciliation(partial(reconcile.launch, local=True))
+        replays = wallet_replay.WalletReplays(partial(wallet_replay.launch, local=True))
     else:
         # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
         reconciliation = reconcile.Reconciliation()
