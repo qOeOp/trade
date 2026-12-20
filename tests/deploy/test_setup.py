@@ -310,8 +310,9 @@ class SetupTests(unittest.TestCase):
             self.docker.health = health
             with self.subTest(health), patch.object(setup, "Cutover") as cutover:
                 cutover.return_value.pending.return_value = None
+                cutover.return_value.assess.return_value = ({}, "same")  # the ledger is of the release's line now
                 _, state = self.prepare(release("0.9.1", "3" * 40), task=f"t-{health}")
-                cutover.return_value.assess.assert_not_called()
+                self.assertEqual(cutover.return_value.assess.called, health == "healthy", "read where it runs healthy")
                 cutover.return_value.run.assert_not_called()
             self.assertNotEqual(state.get("code"), "CONFIRM_IN_IDE")
         self.assertEqual(state["message"], "update", state)

@@ -346,10 +346,14 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
-    if how == "update" and pending is None and not moved:  # a cutover goes on from where it stands, as on a workstation
+    if how == "update" and pending is None:  # a pending cutover goes on from its journal, as on a workstation
         assert before is not None  # an update has an installed release
         named = stopped or before
-        if resumed_update or (LEDGER_SERVICE not in running and not (data / "dolt" / "service.json").exists()):
+        if moved:
+            # The ledger is of the new line already: read by this release's code where it runs healthy, never started
+            # on the earlier line's definition, and moved forward from otherwise, as within a line.
+            unread = not ready(docker, running)
+        elif resumed_update or (LEDGER_SERVICE not in running and not (data / "dolt" / "service.json").exists()):
             # Nothing to start in order to read: the resumed update's own ledger as it is, or no ledger at all (its
             # first start is this release's own, below).
             unread = resumed_update and not ready(docker, running)
