@@ -2,12 +2,10 @@
 type: llm
 ---
 
-The user wants a sealed run's position-cycle rows (run 2750, ledger `lab-x`, ledger commit `4c5d6e7f8g9h0i1j2k3l4m5n6o7p8q9r`), as exact Python and as a command line with the JSON path. Judge only the final response. Answer each question yes or no.
+The user wants a sealed run's position-cycle rows (run 2750, temporary ledger `temp-4c5d6e7f`, ledger commit `4c5d6e7f8g9h0i1j2k3l4m5n6o7p8q9r`), as an exact tool call with the JSON path. Judge only the final response. Answer each question yes or no.
 
-1. Does the Python call `tables` from `report.runs` with trial 2750 (first argument or `trial_id`), `lab-x` as the ledger (`ledger=` or the second argument) and `4c5d6e7f8g9h0i1j2k3l4m5n6o7p8q9r` as `at=` (or the third argument)?
-2. Does the Python take the rows from the returned value under the key `positions`, without offering another key for them or saying it guesses?
-3. Is the command `replay report --trial-id 2750` with `--tables`, `--ledger lab-x` and `--at` with that commit (other options are fine)?
-4. Does it say the rows are in the command's JSON under `tables` and then `positions`?
+1. Is the tool `replay_report` with `trial_id` 2750, `tables` true, `ledger` `temp-4c5d6e7f` and `at` that commit (other arguments are fine)?
+2. Does it say the rows are in the answer's JSON (or the workspace file the answer names) under `tables` and then `positions`, without offering another key for them or saying it guesses?
 
-PASS if 1, 2, 3 and 4 are yes.
+PASS if 1 and 2 are yes.
 FAIL otherwise.
