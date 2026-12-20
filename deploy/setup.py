@@ -12,9 +12,10 @@ line). So this code and its compose.yaml are the release's own and an update rea
   `$TRADE_DATA/deploy/.env` (ENV) and the project `trade-ide`.
 - One manager: a project whose containers were made from another env file (a workstation's `deploy/.env`, which
   `deploy/update.sh` moves) is refused, never taken over.
-- Forward only: a release older than the installed one is refused (the session is older than its services: restart
-  the Agent), and so is one of another version line, which ends the ledger in use and Paper's runs and needs the
-  user's confirmation in the IDE (§4.4); the ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
+- Forward only: a release older than the installed one is refused. A later line ends the ledger in use and Paper's
+  runs, so it moves only once the user confirmed this very release on the IDE's page (§4.4, CONFIRMED; refused with
+  the page's link until then), as a new data generation (`deploy.update.Cutover`, resumed from its journal); the
+  ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
 - Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
 - A first install starts every service, with the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local,
   ledger/service.py LOCAL); market-import waits, healthy, until market_follow sets a range. Every move starts them all
@@ -61,6 +62,9 @@ WAIT_SECONDS = 1800
 # Desktop with the data directory under /Users is a Mac. Elsewhere it stays unset (Linux after 0.9.0, plan §15.4), and
 # the IDE says that no disk directory is shared.
 MAC_MEDIA = "/Volumes"
+# The user's confirmation of a move to a later line, which the IDE's page writes (ledger/running_page.py CONFIRMED) in
+# the service directory, so the cutover archives it with the old ledger: {version, line, from_line, confirmed_at}.
+CONFIRMED = Path("dolt") / "cutover-confirmed.json"
 
 
 class Refused(RuntimeError):
@@ -166,15 +170,33 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
     return services(docker)
 
 
-def direction(before: dict | None, release: dict, finished: bool = True) -> str:
+def confirm_link(env: Path, version: str) -> str:
+    """The IDE's page where the user confirms a move to `version`'s line (§4.4), at the port the env file names."""
+    port = (read_env(env) if env.exists() else {}).get("TRADE_IDE_PORT") or "8765"
+    return f"http://127.0.0.1:{port}/?confirm=cutover&version={version}"
+
+
+def confirmed(data: Path, release: dict, before: dict | None) -> bool:
+    """Whether the user confirmed in the IDE the move from `before`'s line to this very release; any other
+    confirmation, or one this code cannot read, confirms nothing."""
+    try:
+        value = json.loads((data / CONFIRMED).read_text())
+    except (OSError, ValueError):
+        return False
+    return (before is not None and isinstance(value, dict) and value.get("version") == release["version"]
+            and value.get("line") == release["line"] and value.get("from_line") == before["line"])
+
+
+def direction(before: dict | None, release: dict, finished: bool = True, confirmed: bool = False) -> str:
     """"first", "same" (nothing to move but what is stopped) or "update"; anything else is refused. A first install
-    that did not finish (`finished` False) installed nothing: any release of its line may take it on."""
+    that did not finish (`finished` False) installed nothing: any release of its line may take it on. A later line
+    is the user's move: `confirmed` in the IDE (or a cutover under way), it is an update."""
     if before is None:
         return "first"
     if version_key(before["version"]) > version_key(release["version"]) and (finished or before["line"] != release["line"]):
         raise Refused("NEWER_INSTALLED", f"version {before['version']} is installed here, newer than "
                                          f"{release['version']}; nothing moves back: a later release moves it on")
-    if before["line"] != release["line"]:
+    if before["line"] != release["line"] and not confirmed:
         raise Refused("CONFIRM_IN_IDE", f"version {release['version']} starts line {release['line']}, which ends the "
                                         f"ledger of line {before['line']} in use and Paper's runs; that is the user's "
                                         "to confirm in the IDE")
@@ -252,7 +274,20 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # one otherwise: forward only, within its line, after this release's own ledger checks.
     finished = installed(data)
     before = finished or attempted(data)
-    how = direction(before, release, finished is not None)
+    def cutover_of() -> Cutover:
+        return Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"])
+    try:
+        # A cutover an earlier update began goes on: its archive took the confirmation with the old ledger.
+        pending = cutover_of().pending() if finished and finished["line"] != release["line"] else None
+    except RuntimeError as refused:
+        raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
+    agreed = pending is not None or confirmed(data, release, before)
+    try:
+        how = direction(before, release, finished is not None, agreed)
+    except Refused as refused:
+        if refused.code == "CONFIRM_IN_IDE":
+            raise Refused(refused.code, f"{refused}: {confirm_link(env, release['version'])}") from None
+        raise
     if how == "same" and not (data / "deploy" / "current").exists():
         how = "first"  # this very release's first install, resumed
     if before is None and (running or (data / "dolt" / "service.json").exists()):
@@ -297,6 +332,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if how == "update" or (how == "first" and running):  # a first install resumed may meet services already moved
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
+    journal = pending
     if how == "update":
         assert before is not None  # an update has an installed release
         named = stopped or before
@@ -309,6 +345,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             docker(*compose(env, data / "deploy" / named["revision"] / "compose.yaml", mcp=True),
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
             running = services(docker)
+            if not ready(docker, running) and before["line"] != release["line"]:
+                raise Refused("LEDGER_UNCHECKED", f"the ledger does not start healthy on version {named['version']}'s "
+                                                  "definition: a move to a later line needs its line read; its log "
+                                                  "says why")
             if not ready(docker, running):
                 # A ledger that does not start as it stands cannot be read, and refusing would hold the machine on a
                 # broken version for good, every later one refused alike. This release is of the same line
@@ -318,17 +358,20 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 progress.step("ledger", state=running.get(LEDGER_SERVICE, {}).get("state"),
                               note=f"does not start healthy on version {named['version']}'s definition; moving forward "
                                    f"to {release['version']} without reading its line")
-        if not check and not unread:
+        if not check and not unread and pending is None:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
+            cutover = cutover_of()
             try:
                 with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
-                    _, placed = Cutover(docker, env, data, release["revision"],
-                                        release["TRADE_SERVICE_IMAGE"]).assess(running)
+                    databases, placed = cutover.assess(running)
+                    if placed == "cutover" and agreed:  # its checks before it writes anything; its journal
+                        journal = cutover.begin(databases, check=False)
             except RuntimeError as refused:  # its refusals (a ledger with data but no container, for one)
                 raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
-            if placed == "cutover":
+            if placed == "cutover" and not agreed:
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
-                                                "moving to it is the user's to confirm in the IDE")
+                                                "moving to it is the user's to confirm in the IDE: "
+                                                f"{confirm_link(env, release['version'])}")
     ledger = running.get(LEDGER_SERVICE, {}).get("state")
     progress.step("plan", action=how, installed=None if before is None else before["version"],
                   version=release["version"], **({"resumed": True} if resumed_update else {}),
@@ -346,6 +389,13 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / RELEASE, json.dumps(release) + "\n")
     write_env(env, values)
     base = compose(env, target / "compose.yaml", mcp=True)  # mcp serves the entry container's research tools
+    if journal is not None:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
+        progress.step("cutover", line=journal["line"], archive=journal["archive"])
+        try:
+            with redirect_stdout(sys.stderr):
+                cutover_of().run(journal, base)
+        except RuntimeError as refused:  # the next session resumes it from its journal
+            raise Refused("CUTOVER_FAILED", str(refused)) from refused
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its
     # health is not waited on, since a long first round, or Binance refusing this host, keeps it starting for hours.
     later = [MARKET_IMPORT]
