@@ -11,6 +11,8 @@ import argparse
 import json
 import os
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +27,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from cli.main import COMMANDS, build_parser
 from ledger import server as ledger_server
 from market import scope as ranges
-from mcp_service import ledgers, market as market_import, skills as served_skills, tasks as long_tasks, tools, viewers
+from mcp_service import ledgers, market as market_import, skills as served_skills, sweep, tasks as long_tasks, tools, \
+    viewers
 from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
@@ -213,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="the scope file market-import reads (its --scope-file), which market_follow writes")
     parser.add_argument("--market-status", type=Path, metavar="FILE",
                         help="market-import's status file (its --status), which market_follow's task reads")
+    parser.add_argument("--sweep-temporary", action="store_true",
+                        help="the temporary directory (TMPDIR) is this service's alone: at start, remove what an "
+                             "earlier run left there (sweep.py)")
     args = parser.parse_args(argv)
     if (args.market_scope is None) != (args.market_status is None):
         parser.error("--market-scope and --market-status go together")
@@ -220,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--workspace {args.workspace} is not a directory")
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
     os.environ[ledger_server.OWNER] = str(os.getpid())  # a temporary ledger's Dolt service ends with this one
+    if args.sweep_temporary:  # before any call or task runs
+        print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())

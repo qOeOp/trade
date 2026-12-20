@@ -82,6 +82,7 @@ class McpServiceTests(unittest.TestCase):
         mcp, own, paper = services["mcp"], services["docker-api-mcp"], services["docker-api"]
         self.assertEqual(mcp["environment"]["DOCKER_HOST"], "tcp://docker-api-mcp:2375")
         self.assertEqual(mcp["environment"]["TMPDIR"], "/data/mcp-tmp")
+        self.assertIn("--sweep-temporary", mcp["command"])  # that directory is mcp's alone (sweep.py)
         self.assertEqual(own["image"], paper["image"])  # one pin moves both
         self.assertIn("--research", own["command"])
         self.assertEqual([item for item in own["command"] if item.startswith("--mount-root")],

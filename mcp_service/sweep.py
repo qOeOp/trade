@@ -1,0 +1,63 @@
+"""What an earlier run of this service left in its temporary directory, removed at its start (--sweep-temporary).
+
+The service's TMPDIR (in compose `$TRADE_DATA/mcp-tmp`, its alone) is host disk that outlives its container. A call
+or task removes its own directories when it ends, but one the service was stopped or killed in leaves them; a failed
+replay keeps its working directory for diagnosis (run_files reads it); and the market export cache keeps each window
+replays read. Nothing of an earlier run is in use once this one starts, before it serves a call, so at start:
+
+- a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER)
+  and a command's scratch directory (SCRATCH) are removed;
+- a kept replay directory goes once older than KEPT_DAYS, so one kept just before a restart can still be read;
+- an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py, so
+  no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
+
+Only names these produce are touched: HOME is the same directory, and what else lives there (Docker's config) stays.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import time
+from pathlib import Path
+
+CALLS = ("mcp-call-", "ledger-")  # tools.py's private directories; ledger/control.py temp's roots
+# The research commands' own temporary directories, each removed by its command when it ends.
+SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "evidence-note-",
+           "dolt-version-", "backup-head-")
+KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis when a container started
+KEPT_DAYS = 7
+CACHE_DAYS = 30
+DAY = 86400
+EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
+
+
+def sweep(root: Path, now: float | None = None) -> dict[str, int]:
+    """Remove from `root` what an earlier run left there; how many of each were removed."""
+    now = time.time() if now is None else now
+    removed = {"calls": 0, "scratch": 0, "kept": 0, "cache": 0}
+    for path in root.iterdir():
+        if path.is_symlink() or not path.is_dir():
+            continue
+        kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith(SCRATCH)
+                else "kept" if path.name.startswith(KEPT) and now - path.stat().st_mtime > KEPT_DAYS * DAY else None)
+        if kind:
+            shutil.rmtree(path, ignore_errors=True)
+            removed[kind] += 1
+    from market import export  # only here: the service itself never exports
+
+    cache = root / export.default_cache().name
+    if cache.is_dir() and not cache.is_symlink():
+        current = export.exporter_sha256()[:16]
+        for day in [day for day in cache.iterdir() if day.is_dir() and not day.is_symlink()]:
+            for entry in day.iterdir():
+                made = EXPORTER.search(entry.name)
+                if made is None or made.group(1) != current or now - entry.stat().st_mtime > CACHE_DAYS * DAY:
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry, ignore_errors=True)
+                    else:
+                        entry.unlink(missing_ok=True)
+                    removed["cache"] += 1
+            if not any(day.iterdir()):
+                day.rmdir()
+    return removed
