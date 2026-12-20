@@ -366,7 +366,7 @@ class DockerHost:
         """`docker compose` on the host's project from the compose `files` (`definition`) and the env file, with `env`
         in the process environment, which compose reads over the env file (the env file is never written)."""
         return self.docker("compose", "--env-file", str(ENV_FILE), *[arg for path in files for arg in ("-f", path)],
-                           "--profile", "local-research-import", *args, timeout=timeout, env=env)
+                           "--profile", "local-research-import", "--profile", "exec", *args, timeout=timeout, env=env)
 
     def condition(self, name: str) -> dict | None:
         """A compose service's container as Docker last saw it: running, its health check's status (None without
@@ -639,35 +639,26 @@ class DockerHost:
         return json.loads(self.docker("exec", EXEC, "python3", "-c", PROBE, path, "exec", EXEC_SOCKET, timeout=25))
 
     def exec_health(self, live: bool = True) -> None:
-        """The committed release through the execution interface: Paper's health and, unless `live` is False (the
-        caller holds the Live account lock its listing reads under, as `health`), the Live listing."""
+        """The committed release through the execution interface: Paper's health and, unless `live` is False, the Live
+        listing: a caller holding the Live account lock (Live barrier) would wait on itself there, since the listing
+        reads under that lock (live/state.py reading)."""
         for path in ("/api/paper/health", *(["/api/live"] if live else [])):
             value = self.exec_probe(path)
             if value.get("status") != 200 or not value.get("ok", True):
                 raise ReaderFailure("execution interface", path, answered(value) if value.get("status") != 200
                                     else "not ok")
 
-    def answer(self, name: str, path: str, routed: bool = False) -> dict:
-        """`probe`'s facts when the Web answered 200; else ReaderFailure naming the Web, the path and what it said."""
-        value = self.probe(name, path, routed)
-        if value.get("status") != 200:
-            raise ReaderFailure("routed Web" if routed else "Web", path, answered(value))
-        return value
-
-    def health(self, name: str, routed: bool = False, live: bool = True, paper: bool = True) -> None:
-        """`live` False leaves out /api/live: a caller holding the Live account lock (Live barrier) would wait on
-        itself there, since the listing reads under that lock (live/state.py reading). `paper` False leaves out
-        /api/paper/health: a candidate Web the release starts while the previous Paper controller still serves (0.x
-        keeps no compatibility between versions, Release.apply). /api/lines
-        shows the Web reads the research mirror its version picker lists (it serves no research graph to warm)."""
-        for path in [
-            *(["/api/paper/health"] if paper else []),
-            "/api/lines",
-            *(["/api/live"] if routed and live else []),
-        ]:
-            value = self.answer(name, path, routed)
+    def health(self, name: str, paper: bool = True) -> None:
+        """The Web `name` read in its own container. `paper` False leaves out /api/paper/health: a candidate Web the
+        release starts while the previous Paper controller still serves (0.x keeps no compatibility between versions,
+        Release.apply). /api/lines shows the Web reads the research mirror its version picker lists (it serves no
+        research graph to warm)."""
+        for path in [*(["/api/paper/health"] if paper else []), "/api/lines"]:
+            value = self.probe(name, path)
+            if value.get("status") != 200:
+                raise ReaderFailure("Web", path, answered(value))
             if not (value["lines"] is not None if path == "/api/lines" else value.get("ok", True)):
-                raise ReaderFailure("routed Web" if routed else "Web", path, "not ok")
+                raise ReaderFailure("Web", path, "not ok")
 
     def warm(self, name: str, protected: dict, paper: bool = True) -> None:
         def guard() -> None:

@@ -20,7 +20,7 @@ from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, 
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
 from .release_host import (IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
-                           read_journal, revision, sync_directory)
+                           read_journal, revision, sync_directory, until_ready)
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
 from .services import Follow, drift, settled
@@ -346,8 +346,8 @@ class Release:
         print(f"Created the first release {sha}; start the routers, then verify it", flush=True)
 
     def verify(self) -> None:
-        """The installed first release through the routers: Paper and Web readiness and routed health. It changes
-        nothing."""
+        """The installed first release: Paper and Web readiness, then the committed release through the execution
+        interface. It changes nothing."""
         paper = self.paper().host
         controller, web = paper.disk_route(), self.host.disk_route()
         if paper.live_route() != controller or self.host.live_route() != web:
@@ -355,7 +355,7 @@ class Release:
         protected = self.host.protected()
         paper.warm_controller(controller, protected)
         self.host.warm(web, protected)
-        self.host.exec_health()
+        until_ready(self.host.exec_health, 60, 3, errors=(RuntimeError, subprocess.TimeoutExpired))  # just started
         print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:

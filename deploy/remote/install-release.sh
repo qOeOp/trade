@@ -57,7 +57,7 @@ python3 -m deploy.release install
 d=/var/lib/trade-release/control/current/deploy
 compose() {
   docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
-    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml "$@"
+    -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec "$@"
 }
 compose config --quiet
 # The routers read the routes `install` wrote; OAuth2 Proxy already forwards to the Web router. OAuth2 Proxy and

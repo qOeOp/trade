@@ -596,10 +596,18 @@ that account's key. To install, as root from `/opt/trade-app`:
 1. `sh deploy/remote/install-exec.sh`. It makes the account, the `trade-exec-api` group, the socket directory, the
    forced command and `/etc/ssh/sshd_config.d/trade-exec.conf`, checks with `sshd -T` that sshd really applies them to
    `trade-exec`, and reloads sshd. Running it again reinstalls the gateway and the sshd file only.
-2. Start the execution interface once from the routed version's definition; the release moves it from then on.
-   Until it runs, the compose services wait and the health check after each release fails:
-   `d=/var/lib/trade-release/control/current/deploy; docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml
-   -f $d/remote/compose.yaml -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml up -d --no-deps exec`.
+2. On a host installed before the execution interface was its own service, start it once from the routed version's
+   definition, on the service image the ledger runs (the env file's is the install's); the release moves it from
+   then on. Until it runs, the compose services and a data generation's cutover wait, and the health check after
+   each release fails. Remove `TRADE_EXEC_SOCKET_DIR` from `/etc/trade/remote.env`; until no older Web runs, one may
+   take the socket for a moment while `exec` restarts (its Live is still that release's own).
+
+   ```sh
+   d=/var/lib/trade-release/control/current/deploy
+   TRADE_SERVICE_IMAGE=$(docker inspect --format '{{.Config.Image}}' trade-ide-ledger-1) \
+     docker compose --env-file /etc/trade/remote.env -f $d/compose.yaml -f $d/remote/compose.yaml \
+     -f $d/remote/cd.compose.yaml -f $d/remote/paper-cd.compose.yaml --profile exec up -d --no-deps exec
+   ```
 3. On the workstation, `python3 -m deploy.exec_register --data <TRADE_DATA> --host <this host>`
    ([Remote execution](../README.md#remote-execution)); compare the fingerprint it prints with
    `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` here, and add the line it prints to

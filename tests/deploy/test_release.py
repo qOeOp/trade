@@ -1042,9 +1042,9 @@ class SelectionTests(unittest.TestCase):
         host = DockerHost(Config())
         answers = {"/api/lines": {"status": 200, "lines": 0}}
         host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
-        host.health(WEB + B, routed=True, paper=False)
+        host.health(WEB + B, paper=False)
         asked = [call.args[1] for call in host.probe.call_args_list]
-        self.assertEqual(asked, ["/api/lines", "/api/live"], "only the line list and Live to probe on the release host")
+        self.assertEqual(asked, ["/api/lines"], "only the line list to probe on the release host's Web")
         self.assertFalse(any("/api/view" in path for path in asked))
         for refused in ({"status": 409}, {"status": 200, "lines": None}):
             answers["/api/lines"] = refused
@@ -1138,12 +1138,15 @@ class FollowHost(WebHost):
         self.stamp = moment(AFTER)  # the creation time of what recreate makes
         self.live_locked = False  # whether the release holds the Live account lock
         self.readers = []
+        self.exec_absent = False  # whether the execution interface Paper is read through is not running
 
     def created(self, name):
         assert name == WEB + A
         return moment(WEB_CREATED)
 
     def follower(self, name):
+        if name == release_host.EXEC:  # running, and on no definition the tests compare
+            return None if self.exec_absent else running(TARGET["service"], BEFORE, "exec")
         return self.services.get(name)
 
     def definition(self, service, sha):
@@ -1251,6 +1254,17 @@ class FollowTests(unittest.TestCase):
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
+
+    def test_without_the_execution_interface_nothing_moves_and_paper_is_never_paused(self):
+        """E1: Paper's listing is read through the compose service exec; until the owner starts it the services wait,
+        without freezing Paper's writes for a read that cannot answer, and say why."""
+        self.host.exec_absent = True
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.release.follow(WEB + A)
+        self.assertEqual(self.host.recreated, [])
+        self.assertEqual(self.controller.live, paper_route(PAPER + A), "never paused")
+        self.assertIn("compose service exec) is not running", out.getvalue())
 
     def test_a_follow_that_moves_nothing_hands_its_reads_to_the_settled_and_drift_checks(self):
         # #4270: Follow.run, settled and drift each read all seven services and two of them the compose definition.
@@ -1617,13 +1631,13 @@ class ReaderDiagnosisTests(unittest.TestCase):
                          [[None, None, None], ["PAPER_CACHE_UNAVAILABLE", 5, ["STOPPED:PAPER_CACHE_UNAVAILABLE"]]])
         self.assertNotIn("daily_returns", found["runs"][1])
 
-    def test_a_routed_web_health_failure_names_the_reader_path_and_status(self):
+    def test_a_web_health_failure_names_the_reader_path_and_status(self):
         host = DockerHost(Config())
         host.probe = Mock(side_effect=lambda name, path, routed=False:
                           {"status": 503} if path == "/api/lines" else {"status": 200, "ok": True})
         with self.assertRaises(RuntimeError) as raised:
-            host.health(WEB + A, routed=True)
-        self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/lines: HTTP 503")
+            host.health(WEB + A)
+        self.assertEqual(failure_summary(raised.exception), "Web unhealthy at /api/lines: HTTP 503")
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):
         controller = PaperHost(Config(state=Path(tempfile.mkdtemp())))

@@ -19,11 +19,11 @@ KEPT = {"ide": ["DAC_READ_SEARCH"], "docker-api": ["DAC_READ_SEARCH"], "docker-a
 
 @unittest.skipUnless(shutil.which("docker"), "needs Docker Compose")
 class Hardening(unittest.TestCase):
-    def services(self, *files: str) -> dict:
+    def services(self, *files: str, profiles: tuple = ("*",)) -> dict:
         with tempfile.TemporaryDirectory() as root:
             env = Path(root) / "trade.env"
             env.write_text(ENV)
-            command = ["docker", "compose", "--env-file", str(env), "--profile", "*"]
+            command = ["docker", "compose", "--env-file", str(env), *(arg for name in profiles for arg in ("--profile", name))]
             for name in files:
                 command += ["-f", str(DEPLOY / name)]
             result = subprocess.run([*command, "config", "--format", "json"], capture_output=True, text=True,
@@ -37,6 +37,13 @@ class Hardening(unittest.TestCase):
                     self.assertEqual(service.get("cap_drop"), ["ALL"])
                     self.assertEqual(service.get("cap_add", []), KEPT.get(name, []))
                     self.assertIn("no-new-privileges:true", service.get("security_opt", []))
+
+    def test_the_release_hosts_whole_project_up_starts_only_its_own_services(self):
+        """README.md step 5 runs `up` before install-exec.sh: neither the execution interface (its own profile, whose
+        socket directory install-exec.sh makes) nor the workstation's Live control and its Docker API start there."""
+        self.assertEqual(set(self.services(*COMPOSE, profiles=())),
+                         {"ledger", "docker-api", "ide-router", "paper-router", "oauth2", "edge"})
+        self.assertIn("exec", self.services(*COMPOSE, profiles=("exec",)))
 
 
 if __name__ == "__main__":

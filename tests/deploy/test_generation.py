@@ -22,7 +22,7 @@ from deploy import generation
 from deploy.generation import ARCHIVE, JOURNAL, MOUNTED, VOLUME, Generation, OriginUnreadable
 from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
-from deploy.release_host import LEDGER, MARKET_IMPORT, WEB, Config
+from deploy.release_host import EXEC, LEDGER, MARKET_IMPORT, WEB, Config
 from ledger import publish
 from market import files, universe
 from tests.deploy._fakes import run_archive, version_image
@@ -104,6 +104,8 @@ class Host:
         return name in self.docker.containers
 
     def follower(self, name):
+        if name == EXEC:
+            return {"image": SERVICE}  # the execution interface Paper is read through
         return {"image": SERVICE} if name in self.docker.containers - self.docker.stopped else None
 
     def definition(self, service, sha):

@@ -55,6 +55,11 @@ services:
       - trade-paper-controller:/var/lib/trade-controllers
   paper:
     profiles: [workstation]
+  # The workstation's research-only Live control (deploy/compose.yaml): this host's Live controls are the release's.
+  live:
+    profiles: [workstation]
+  docker-api-live:
+    profiles: [workstation]
   market-import:
     profiles: [local-research-import]
     logging: *journald
@@ -63,8 +68,11 @@ services:
   # The execution interface for the trade-exec SSH account's forced command (exec-gateway; README.md, Execution over
   # SSH): Paper through the Paper router and the committed release's Live control, which it finds in the release
   # state for each request (ide/research_graph/exec_listener.py). Root, as the release's Live sockets are root's;
-  # its socket's directory is install-exec.sh's, set-group-ID trade-exec-api, which compose does not create.
+  # its socket's directory is install-exec.sh's, set-group-ID trade-exec-api, which compose does not create. Its own
+  # profile: a whole-project `up` (README.md, step 5) runs before install-exec.sh made that directory.
   exec:
+    profiles: [exec]
+    init: true  # stopped at once on each move: the server has no SIGTERM handler of its own
     image: ${TRADE_SERVICE_IMAGE:?run deploy/images.py}
     command: [python, ide/ide.py, exec, --socket=/run/trade-exec/api.sock, --release-state=/var/lib/trade-release,
               --paper=http://paper-router:8767]

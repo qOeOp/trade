@@ -13,7 +13,11 @@ import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from deploy import release_host
+from deploy.live_host import LiveHost
 
 from tests.research_graph.test_serve import FakeProduct, ask, serve, started
 from research_graph import exec_listener, live_proxy
@@ -280,11 +284,11 @@ class ListenerTests(Sockets):
         state = self.directory / "release"
         (state / "router").mkdir(parents=True)
         route = state / "router" / "active.json"
-        for revision in ("a" * 40, "b" * 40):
-            route.write_text(json.dumps({"apps": {"http": {"servers": {"ide": {"routes": [{"handle": [
-                {"handler": "reverse_proxy", "upstreams": [{"dial": f"trade-release-web-{revision}:8765"}]}]}]}}}}}))
+        live = LiveHost(SimpleNamespace(state=state), None)
+        for revision in ("a" * 40, "b" * 40):  # the route the release commits, and the socket its Live control binds
+            route.write_text(json.dumps(release_host.route_config(release_host.WEB + revision)))
             self.assertEqual(exec_listener.committed_live(state),
-                             state / "live" / revision / "socket" / "control.sock")
+                             live.socket(release_host.WEB + revision) / "control.sock")
         for written in ("{", json.dumps({"apps": {}}), json.dumps({"apps": {"http": {"servers": {"ide": {"routes": [
                 {"handle": [{"upstreams": [{"dial": "trade-release-web-x/../..:8765"}]}]}]}}}}})):
             with self.subTest(route=written):

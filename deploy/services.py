@@ -20,7 +20,7 @@ import time
 
 from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
-from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
+from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, EXEC, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
                            SERVICES, WEB, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, ReaderFailure, ReleaseRefusal
 from .source import GitSource
@@ -307,6 +307,11 @@ class Follow:
         """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
         Live configuration inspects it), `paper_quiet` read before it (unread with `skip()`), and
         return True; otherwise call `busy` with the LiveBusy, or None for Paper, and return False."""
+        if not skip() and self.host.follower(EXEC) is None:  # Paper's listing is read through it: no pause for nothing
+            print("The execution interface (compose service exec) is not running; start it as remote/README.md, "
+                  "Execution over SSH, says", flush=True)
+            busy(None)
+            return False
         paper = self.release.paper().host
         controller = paper.disk_route()
         paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash

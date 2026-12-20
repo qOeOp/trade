@@ -505,7 +505,8 @@ class Generation:
         Follow(self.release, None).hold(
             live, service, lambda held, _: body(held),
             lambda busy: self.wait(sha, "live", f"{busy}.") if busy else
-            self.wait(sha, "paper", "a Paper operation is in progress."),
+            self.wait(sha, "paper", "a Paper operation is in progress, or the execution interface it is read through "
+                                    "(compose service exec) is not running."),
             lambda: resumed and self.host.follower(LEDGER) is None, self.runners)
 
     def resume(self, control: str) -> bool:
