@@ -349,3 +349,17 @@ class CheckBundleTests(unittest.TestCase):
         lenient, strict = self.in_parallel([lambda: self.failed(restored, "--restored"), lambda: self.failed(restored)])
         self.assertEqual(lenient, (0, set()))
         self.assertIn("png_present", strict[1])
+
+    def test_the_probe_gate_prints_each_url_off_a_public_https_host(self):
+        probe = self.tmp / "probe.raw.json"
+        probe.write_text(json.dumps({"extractor_key": "Generic", "webpage_url": "https://www.example.org/talk",
+                                     "url": "https://user:pw@cdn.example.org/v.mp4", "formats": [
+                                         {"url": "https://cdn.example.org:8443/v.mp4"}, {"url": "https://0x7f.1./v.mp4"}]}))
+        gate = lambda path: subprocess.run([sys.executable, "-I", str(CHECKER), "--hosts", str(path)],
+                                           capture_output=True, text=True, timeout=60)
+        refused = gate(probe)
+        self.assertEqual((refused.returncode, refused.stderr), (0, ""))
+        self.assertEqual(refused.stdout.splitlines(),
+                         ["https://USERINFO@cdn.example.org", "https://cdn.example.org:8443", "https://0x7f.1."])
+        edit_json(probe, lambda d: d.update(extractor_key="Youtube"))  # the rule covers generic extractors only
+        self.assertEqual(gate(probe).stdout, "")
