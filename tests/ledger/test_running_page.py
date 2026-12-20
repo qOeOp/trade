@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
 import signal
 import threading
 from pathlib import Path
@@ -16,14 +17,15 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ledger import db, first_run, publish, running_page, server, service
+from ledger import admin, db, first_run, publish, running_page, server, service, strategies
 from shared.refusals import refuse
-from tests.ledger.dolt import BINARY, SKIP, service_port
+from tests.ledger.dolt import BINARY, SKIP, service_port, source
 from tests.helpers import refused, scratch, tempdir
 
 
-@unittest.skipUnless(BINARY, SKIP)
-class ConnectTests(unittest.TestCase):
+class RunningLedger(unittest.TestCase):
+    """A ledger kept here, running, with its page on a port of its own."""
+
     def setUp(self):
         self.root = tempdir(self.addCleanup, prefix="rp-", dir=scratch())
         self.service_root, self.data, self.backups = self.root / "s", self.root / "data", self.root / "backups"
@@ -76,6 +78,9 @@ class ConnectTests(unittest.TestCase):
     def profile(self) -> db.LedgerProfile:
         return db.load_profile(service.LEDGER)
 
+
+@unittest.skipUnless(BINARY, SKIP)
+class ConnectTests(RunningLedger):
     def test_a_ledger_kept_here_reads_as_local_and_answers_only_the_ide(self):
         status, answer = self.call()
         self.assertEqual((status, answer["state"], answer["local"], answer["repository"]), (200, "done", True, None))
@@ -187,6 +192,86 @@ class ConnectTests(unittest.TestCase):
             service._publish_if_behind()
         publishing.assert_not_called()
         self.assertEqual(logged.call_args_list, [], "no refused publish every round")
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class SecondBackupTests(RunningLedger):
+    """A ledger kept here names a second backup location on the page: only an existing directory under the shared
+    disk directory, synced at once and in the rounds while reachable; an unplugged disk is never made."""
+
+    def setUp(self):
+        super().setUp()
+        self.media = self.root / "Volumes"
+        (self.media / "Disk" / "trade").mkdir(parents=True)
+        self.page.backup_root, self.page.media = self.backups / service.LEDGER, self.media
+
+    def head(self) -> str:
+        with db.read_as_of(self.profile()) as conn:
+            return db.head_commit(conn)
+
+    def backed_up(self) -> dict:
+        for _ in range(600):
+            second = self.call()[1]["backups"]["second"]
+            if second and second["synced_at"]:
+                return second
+            time.sleep(0.05)
+        self.fail("the second location never synced")
+
+    def test_only_an_existing_directory_under_the_shared_disks_is_taken(self):
+        self.page.media = None
+        status, answer = self.call("POST", running_page.BACKUP, {"path": str(self.media / "Disk" / "trade")})
+        self.assertEqual((status, answer["code"]), (400, "BACKUP_LOCATION_INVALID"))
+        self.page.media = self.media
+        for path in ("relative/path", str(self.media / "Missing" / "trade"), str(self.root), str(self.media),
+                     str(self.backups / service.LEDGER / "inside")):
+            with self.subTest(path):
+                status, answer = self.call("POST", running_page.BACKUP, {"path": path})
+                self.assertEqual((status, answer["code"]), (400, "BACKUP_LOCATION_INVALID"))
+        self.assertFalse((self.media / "Missing").exists(), "an unplugged disk's directory is never made")
+        self.assertIsNone(self.call()[1]["backups"]["second"])
+
+    def test_a_named_location_syncs_at_once_and_an_unplugged_disk_keeps_its_last_sync(self):
+        location = self.media / "Disk" / "trade"
+        status, answer = self.call("POST", running_page.BACKUP, {"path": str(location)})
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["backups"]["second"]["path"], str(location))
+        second = self.backed_up()
+        self.assertTrue(second["available"])
+        self.assertEqual(admin.backup_head(location / "backup"), self.head())
+        unplugged = self.root / "unplugged"
+        (self.media / "Disk").rename(unplugged)
+        answer = self.call()[1]["backups"]
+        self.assertEqual((answer["second"]["available"], answer["second"]["synced_at"]), (False, second["synced_at"]))
+        strategies.publish_candidate(self.profile(), source("later"), "later", "Fixture", "while the disk is out")
+        service._back_up_second()
+        self.assertFalse((self.media / "Disk").exists(), "nothing is made where the disk was")
+        (unplugged).rename(self.media / "Disk")
+        service._back_up_second()
+        self.assertEqual(admin.backup_head(location / "backup"), self.head(), "plugged in again, it catches up")
+
+    def test_a_failing_location_says_why_and_a_removed_backup_is_made_again(self):
+        location = self.media / "Disk" / "trade"
+        self.call("POST", running_page.BACKUP, {"path": str(location)})
+        second = self.backed_up()
+        shutil.rmtree(location / "backup")
+        location.chmod(0o555)
+        self.addCleanup(location.chmod, 0o755)
+        service._back_up_second()
+        failing = self.call()[1]["backups"]["second"]
+        self.assertTrue(failing["error"], "a sync that fails is not shown as fine")
+        self.assertEqual(failing["synced_at"], second["synced_at"])
+        location.chmod(0o755)
+        service._back_up_second()
+        self.assertIsNone(self.call()[1]["backups"]["second"]["error"])
+        self.assertEqual(admin.backup_head(location / "backup"), self.head(), "a removed backup is made again")
+
+    def test_a_published_ledger_shows_no_backups_and_takes_no_location(self):
+        self.call("POST", running_page.KEY)
+        self.connect(self.remote)
+        self.connected()
+        self.assertIsNone(self.call()[1]["backups"])
+        status, answer = self.call("POST", running_page.BACKUP, {"path": str(self.media / "Disk" / "trade")})
+        self.assertEqual((status, answer["code"]), (400, "REMOTE_MISMATCH"))
 
 
 if __name__ == "__main__":

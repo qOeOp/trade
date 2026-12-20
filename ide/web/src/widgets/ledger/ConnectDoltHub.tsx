@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "radix-ui";
 import { connectDoltHub, makeKey, namesRepository, readLedger, stepLine, type RunningLedger, type SetupRefusal } from "../../lib/setupApi";
+import { showLedger } from "../../state/ledgerPages";
 import { FormButton, TextField } from "../../ui/Field";
 import { External, PANEL, SCRIM } from "../../ui/primitives";
 import { Typing } from "../../ui/Typing";
@@ -34,7 +35,7 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
   const running = typeof ledger === "object" && ledger?.connect.state === "running";
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => void readLedger().then((next) => { if (next) setLedger(next); }), POLL_MS);
+    const timer = window.setInterval(() => void readLedger().then((next) => { if (next) { setLedger(next); showLedger(next); } }), POLL_MS);
     return () => window.clearInterval(timer);
   }, [running]);
   const act = async (call: () => Promise<RunningLedger | SetupRefusal>) => { setAsking(true); answered(await call()); setAsking(false); };

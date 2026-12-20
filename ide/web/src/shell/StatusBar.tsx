@@ -21,6 +21,7 @@ import { Tip } from "../ui/Tip";
 import { UpdateStatus } from "../widgets/UpdateStatus";
 import { PublicCopyStatus, ReleaseStatus } from "../widgets/About";
 import { VersionLine } from "../widgets/VersionLine";
+import { BackupStatus } from "../widgets/ledger/BackupStatus";
 
 /** Where the stage the Runs page shows comes from. */
 const SOURCE = { backtest: "", paper: " · 1m bars · Binance public data · Sandbox fills", live: " · native execution observations" } as const;
@@ -50,7 +51,8 @@ const lineCounts = (s: SummaryWidget) => `${plural(s.candidates, "version")} · 
 /** The window's bottom row, on the frame, as IntelliJ's: the path to the selected version (line ›
  *  ancestors › version, each step clickable) at the left, then on the Runs page where the stage it shows
  *  comes from, and the last notice; the version under the pointer, else the selected one, as its
- *  VersionLine and the line's counts at the right, after the public copy's fault (when it has one), the market
+ *  VersionLine and the line's counts at the right, after the public copy's fault (when it has one), a ledger kept
+ *  here only (or its second backup out of reach), the market
  *  import's state (when the server has its status) and the graph's update, and on the Runs page after the count of running paper runs
  *  missing data or protection. Before there is a view, why there is none takes the path's place on the Runs and
  *  Market pages (the editor says it otherwise). */
@@ -81,6 +83,7 @@ export function StatusBar() {
       <span className="ml-auto flex shrink-0 items-center gap-4 pr-2">
         {runs && !live && gapped > 0 && <span className="text-misses-fg">{plural(gapped, "running paper run")} with missing bars or protection gaps</span>}
         <PublicCopyStatus />
+        <BackupStatus />
         <ReleaseStatus />
         <MarketImportStatus />
         <UpdateStatus />

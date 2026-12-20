@@ -1,10 +1,23 @@
 // The ledger's confirmations, which only the user makes, on the IDE's own pages (docs/plans/product-distribution-
-// 20261208.zh.md §4.4): connecting DoltHub later. An address can open one (`?confirm=dolthub`), as the Agent's
-// tools link to it; nothing else confirms them.
+// 20261208.zh.md §4.4): connecting DoltHub later and a second backup location. An address can open one
+// (`?confirm=dolthub`), as the Agent's tools link to it; nothing else confirms them. For the status bar, the running
+// ledger's page is read every minute: a ledger kept here only, or whose second backup is out of reach.
+import { polled, type Answer } from "../lib/polled";
+import type { RunningLedger } from "../lib/setupApi";
 import { atom, useAtom } from "./atom";
 
-export type LedgerPage = "dolthub";
-const PAGES = new Set<string>(["dolthub"]);
+export type LedgerPage = "dolthub" | "backup";
+const PAGES = new Set<string>(["dolthub", "backup"]);
+const POLL_MS = 60_000;
+
+const ledger = atom<RunningLedger | null>(null);
+export const useRunningLedger = () => useAtom(ledger);
+/** Follows the running ledger's page; a deployment without one (no setup port, the release host) leaves it null. */
+export const detectLedger = () => polled("/api/setup/", POLL_MS, (answer: Answer) => {
+  const body = answer?.ok ? answer.body as RunningLedger | null : null;
+  if (body && typeof body.connect === "object") ledger.set(body);
+});
+export const showLedger = (value: RunningLedger) => ledger.set(value);
 
 const open = atom<LedgerPage | null>(null);
 export const useLedgerPage = () => useAtom(open);

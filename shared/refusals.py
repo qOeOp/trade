@@ -355,6 +355,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SERVICE_MANAGED": ("Stop or restart it with `docker compose -p trade-ide stop ledger` or `docker compose -p trade-ide restart ledger`.",),
     "LEDGER_BUSY": ("Wait until the Paper runs the message names are stopped and sealed and no command writes, then "
                     "connect again from the IDE's page; nothing was changed.",),
+    "BACKUP_LOCATION_INVALID": ("Ask the user for an existing directory they can write on a disk under the directory "
+                                "the message names (plug the disk in first); with none shared, the deployment's "
+                                "TRADE_BACKUP_MEDIA names it.",),
     "JUDGMENT_BODY_UNREADABLE": ("Write the judgment text to a UTF-8 file and pass it with --body.",),
     "JUDGMENT_BODY_EMPTY": ("Write the judgment text to the --body file; it holds only blank space now.",),
     # The market directory (market/)

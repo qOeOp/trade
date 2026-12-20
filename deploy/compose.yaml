@@ -85,6 +85,7 @@ services:
       - --controllers=/var/lib/trade-controllers
       - --researchers=/var/lib/trade-researchers
       - --setup=ledger:8770
+      - --backup-media=${TRADE_BACKUP_MEDIA:-}
     environment:
       TRADE_LEDGER_HOME: ${TRADE_DATA}/ledgers
       HOME: /tmp
@@ -104,6 +105,10 @@ services:
       # The DoltHub key, needed to bootstrap and to publish; nothing else sees it. Writable because a first start
       # makes one when this directory is empty; a directory holding anything (a `dolt login` ~/.dolt) is not written.
       - ${TRADE_DOLTHUB:-${TRADE_DATA}/dolthub}:/run/dolthub/.dolt
+      # Where removable disks are mounted (TRADE_BACKUP_MEDIA, /Volumes on macOS), at the host's path, for a second
+      # backup location of a ledger kept here (ledger/second_backup.py); unset, the backups' own directory stands in
+      # and no second location can be named.
+      - ${TRADE_BACKUP_MEDIA:-${TRADE_DATA}/dolt-backups}:${TRADE_BACKUP_MEDIA:-/run/trade/no-media}
     # research: the network it shares with mcp alone, so ide and paper never reach mcp.
     networks: [default, research]
     healthcheck:
