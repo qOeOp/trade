@@ -1,5 +1,4 @@
-"""Which trials count as tests of a strategy, a line's multiple-testing reading and a run's deflated Sharpe range
-(`research multiple-testing` reads them alone)."""
+"""Which trials count as tests, a line's multiple-testing reading and a run's deflated Sharpe range."""
 
 from __future__ import annotations
 
