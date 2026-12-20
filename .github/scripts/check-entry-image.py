@@ -1,6 +1,7 @@
 """Start the entry image as an Agent does (`docker run -i --rm`, no network, no Docker connection) and check that it
-answers within the Agent's start timeout, names its version, lists `status` and the research tools, and refuses a
-research call plainly when it cannot reach the services."""
+answers within the Agent's start timeout, names its version, lists only its own `status` while no services answer (it
+carries no research tools; it reads them live from the services), and refuses a research call plainly when it cannot
+reach the services."""
 
 import json
 import os
@@ -86,10 +87,10 @@ def check(process: subprocess.Popen, requests: list[dict], started: float) -> No
     expected = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]["version"]
     assert version == expected, f"the entry image says version {version}, pyproject.toml {expected}"
     names = [tool["name"] for tool in answers[2]["result"]["tools"]]
-    assert names[0] == "status" and "research_status" in names and len(names) > 10, names
+    assert names == ["status"], names
     call = answers[3]["result"]
     assert call["isError"] and json.loads(call["content"][0]["text"])["code"] == "SERVICES_UNREACHABLE", call
-    print(f"Entry image {version}: answered in {time.monotonic() - started:.1f} s, lists {len(names)} tools, refuses "
+    print(f"Entry image {version}: answered in {time.monotonic() - started:.1f} s, lists only status, refuses "
           "a research call without the Docker connection")
 
 
