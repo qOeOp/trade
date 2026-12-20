@@ -1,0 +1,1 @@
+- Skills (docs): nautilus-report-analysis reads the drill-down tables through the `replay_report` tool (`tables`), whose answer is a workspace file, and names the MCP tools in place of `python -m cli.main` and `report.runs.tables()`; video-evidence looks up the ledger's bundles with `ledger_sql` and, when it is served over MCP, writes its assets out from `skill_read`.
