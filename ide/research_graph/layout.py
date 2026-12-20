@@ -164,15 +164,17 @@ def build_view(graph: dict) -> dict:
         x = clock(at)
         return None if x is None else math.floor(x) + 0.5
     row = rows(candidates)
+    runs_of = {c["id"]: research_runs(c) for c in candidates}  # each version's research runs, read once
+    last_of = {c["id"]: last_run(c) for c in candidates}
 
     def x_of(c: dict) -> float | None:
-        runs = research_runs(c)  # over its own bar on the progress chart, when it has one
+        runs = runs_of[c["id"]]  # over its own bar on the progress chart, when it has one
         trial = runs[0]["trial_id"] if runs else first_trial(c)
         return float(place[trial]) if trial is not None else (gap(c["created_at"]) if c.get("created_at") else None)
 
     nodes = []
     for c in candidates:
-        last = last_run(c)
+        last = last_of[c["id"]]
         nodes.append({"id": c["id"], "row": row[c["id"]], "x": x_of(c), "status": status(c),
                       "role": c.get("status"), "change": c.get("change"),
                       "prediction": prediction(c), "failed_predictions": failed_predictions(c), "trials": [t["trial_id"] for t in c.get("trials") or []],
@@ -202,12 +204,12 @@ def build_view(graph: dict) -> dict:
     while streak > 0 and named[streak - 1] == current:
         streak -= 1
     held_since = gap(recs[streak]["at"]) if current else None
-    runs = [t for c in candidates for t in research_runs(c)]
+    runs = [t for c in candidates for t in runs_of[c["id"]]]
     # Without a recommendation the line opens on the version of its latest research run (one that ran, as in last_run),
     # not one never replayed.
-    latest_run_version = max(((t["trial_id"], c["id"]) for c in candidates for t in research_runs(c)
+    latest_run_version = max(((t["trial_id"], c["id"]) for c in candidates for t in runs_of[c["id"]]
                               if t.get("status", "") is not None), default=(0, None))[1]
-    best = last_run(next(c for c in candidates if c["id"] == current)) if current else {}
+    best = last_of[current] if current else {}
     prediction_of = {n["id"]: n["prediction"] for n in nodes}
     priority = next((e for e in reversed(graph["events"]) if e["kind"] in PRIORITY_KINDS), None)
     widgets = [
@@ -233,17 +235,17 @@ def build_view(graph: dict) -> dict:
          "axis": {"scope_start": gap(start) if start else None},
          "points": [{"id": c["id"], "trial_id": t["trial_id"], "x": place[t["trial_id"]], "annual_return": t["annual_return"],
                      "max_drawdown": t.get("max_drawdown")}
-                    for c in candidates for t in research_runs(c) if t.get("annual_return") is not None],
+                    for c in candidates for t in runs_of[c["id"]] if t.get("annual_return") is not None],
          "recommended": sorted({t["candidate"] for t in trail})},
         {"type": "scatter",
          "points": [{"id": c["id"], "trial_id": t["trial_id"], "annual_return": t["annual_return"],
                      "max_drawdown": t["max_drawdown"], "eligible": t.get("eligible"), "status": status_of[c["id"]]}
-                    for c in candidates for t in research_runs(c)
+                    for c in candidates for t in runs_of[c["id"]]
                     if t.get("annual_return") is not None and t.get("max_drawdown") is not None]},
         {"type": "table",
          "rows": [{"id": c["id"], "parent": c.get("parent"), "role": c.get("status"), "status": status_of[c["id"]],
-                   "prediction": prediction_of[c["id"]], "failed_predictions": failed_predictions(c), "first_trial": first_trial(c), "runs": len(research_runs(c)),
-                   **{k: last_run(c).get(k) for k in MEASURES}}
+                   "prediction": prediction_of[c["id"]], "failed_predictions": failed_predictions(c), "first_trial": first_trial(c), "runs": len(runs_of[c["id"]]),
+                   **{k: last_of[c["id"]].get(k) for k in MEASURES}}
                   for c in candidates]},
         {"type": "notes", "items": graph["gaps"]},
         {"type": "candidate-detail",

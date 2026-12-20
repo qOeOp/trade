@@ -214,6 +214,20 @@ class Hub:
                 pass
         return self.product.commit()
 
+    def current_head(self) -> str:
+        """The head a read without `at` is answered at: the one read last while a live page keeps it fresh; else (a
+        phone's) read once a poll, drawing nothing. ProductError when it cannot be read."""
+        with self.lock:
+            if time.monotonic() - self.checked <= self.poll and self.head is not None:
+                return self.head
+        return json.loads(self.reads.get(("head", int(time.monotonic() // self.poll)), self._head))
+
+    def service(self) -> dict:
+        """The ledger's state (`ledger service status`) for the head, read for up to STATUS_SECONDS."""
+        with self.lock:
+            head = self.head
+        return json.loads(self.reads.get(("service", head, int(time.monotonic() // STATUS_SECONDS)), self.product.service))
+
     def refresh(self, wait: bool = False) -> None:
         """Read the head and, when it moved, fetch every open live page's graph at it."""
         if not self.refreshing.acquire(blocking=wait):
