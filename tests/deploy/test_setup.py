@@ -260,6 +260,76 @@ class SetupTests(unittest.TestCase):
             _, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual(state["code"], "CONFIRM_IN_IDE")
 
+    def test_a_later_line_moves_only_on_the_users_confirmation_of_this_very_release(self):
+        self.prepare()  # 0.8.5, line v0.8
+        later = release("0.9.0", NEWER)
+        with self.env.open("a") as file:
+            file.write("TRADE_IDE_PORT=8800\n")
+        confirmation = self.data / setup.CONFIRMED
+        confirmation.parent.mkdir(parents=True, exist_ok=True)
+        for name, value in (("none", None), ("another version", {"version": "0.9.1", "line": "v0.9", "from_line": "v0.8"}),
+                            ("from another line", {"version": "0.9.0", "line": "v0.9", "from_line": "v0.7"})):
+            with self.subTest(name), patch.object(setup, "Cutover") as cutover:
+                cutover.return_value.pending.return_value = None
+                confirmation.unlink(missing_ok=True)
+                if value:
+                    confirmation.write_text(json.dumps(value))
+                _, state = self.prepare(later, task=f"c-{len(name)}")
+                self.assertEqual(state["code"], "CONFIRM_IN_IDE")
+                self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.9.0", state["message"])
+                cutover.return_value.run.assert_not_called()
+        journal = {"line": "v0.9", "archive": "a"}
+        confirmation.write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8",
+                                            "confirmed_at": "2026-12-20T00:00:00Z"}))
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            cutover.return_value.begin.return_value = journal
+            with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
+                self.assertEqual(self.prepare(later, task="c-busy")[1]["code"], "BUSY", "the idle check still runs")
+            cutover.return_value.run.assert_not_called()
+            _, state = self.prepare(later, task="c-yes")
+        self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
+        cutover.return_value.begin.assert_called_once_with({}, check=False)
+        self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_a_cutover_goes_on_after_an_interruption_with_the_confirmation_archived(self):
+        self.prepare()
+        journal = {"line": "v0.9", "archive": "a", "phase": "archived"}
+        self.docker.health = "unhealthy"  # the new line's ledger as an interrupted cutover left it
+        self.docker.calls.clear()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = journal
+            self.prepare(release("0.9.0", NEWER), task="t2")
+        self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
+        # The cutover ended (no journal, its confirmation archived), then a later step failed before `current` moved:
+        # any release of the new line goes on from there, on a ledger healthy or not, never on the earlier definition.
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+        for health in ("unhealthy", "healthy"):
+            self.docker.health = health
+            with self.subTest(health), patch.object(setup, "Cutover") as cutover:
+                cutover.return_value.pending.return_value = None
+                cutover.return_value.assess.return_value = ({}, "same")  # the ledger is of the release's line now
+                _, state = self.prepare(release("0.9.1", "3" * 40), task=f"t-{health}")
+                self.assertEqual(cutover.return_value.assess.called, health == "healthy", "read where it runs healthy")
+                cutover.return_value.run.assert_not_called()
+            self.assertNotEqual(state.get("code"), "CONFIRM_IN_IDE")
+        self.assertEqual(state["message"], "update", state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+        self.assertFalse([call for call in self.docker.calls if "up" in call and any(REVISION in arg for arg in call)],
+                         "the earlier line's ledger never starts again over the new generation")
+
+    def test_a_later_line_is_never_moved_to_on_a_ledger_that_cannot_be_read(self):
+        self.prepare()
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
+        self.docker.health = "unhealthy"
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            _, state = self.prepare(release("0.9.0", NEWER), task="t2")
+        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
+        cutover.return_value.run.assert_not_called()
+
     def test_another_manager_s_deployment_is_never_taken_over(self):
         self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
         _, state = self.prepare()
