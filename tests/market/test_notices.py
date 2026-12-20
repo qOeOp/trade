@@ -2,10 +2,17 @@
 rules set every clock."""
 
 from datetime import UTC, datetime
+import http.client
 import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 from market import lifecycle, notices
+from shared.refusals import refuse
 from tests.helpers import assert_refused
 
 
@@ -163,6 +170,67 @@ class EpisodeTests(unittest.TestCase):
             self.assertEqual(again["manifest"], None, halts)
             self.assertIn("no notice states a set", [item["reason"][:22] for item in again["uncovered"]["AERGOUSDT"]],
                           halts)
+
+def answer(code: str) -> bytes:
+    return json.dumps({"success": True, "data": {"code": code, "publishDate": 1, "title": "t",
+                                                 "body": "<p>x</p>"}}).encode()
+
+
+class RequestTests(unittest.TestCase):
+    """A service without internet reads the notices market-import fetched for it from the CMS API, and nothing else."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.requests, self.cache = self.root / "requests.json", self.root / "notices"
+        self.cache.mkdir()
+        env = mock.patch.dict(os.environ, {notices.CACHE: str(self.cache), notices.REQUESTS: str(self.requests)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def serve(self, fetch):
+        polls = iter([False, True])
+        with mock.patch.object(notices, "fetch_notice", fetch):
+            notices.serve(self.requests, self.cache, stopped=lambda: next(polls), sleep=lambda _: None, log=lambda _: None)
+
+    def test_a_missing_notice_is_requested_then_read_and_a_refusal_is_reported_once_then_asked_again(self):
+        good, bad, late = "a" * 32, "b" * 32, "c" * 32
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices([good, bad]))
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices([good, bad]))  # still the first attempt
+        self.assertEqual(json.loads(self.requests.read_text()), {good: 0, bad: 0})
+
+        def down(code):
+            if code == bad:
+                raise refuse("SOURCE_UNREACHABLE", "down", missing=(code,))
+            return answer(code)
+        self.serve(down)
+        self.assertEqual(notices.read_notices([good])[good].text, "x")
+        assert_refused(self, "SOURCE_UNREACHABLE", lambda: notices.read_notices([good, bad, late]))
+        self.assertEqual(json.loads(self.requests.read_text()), {good: 0, bad: 1, late: 0})  # asked again, with late
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices([bad]))
+        self.serve(answer)
+        self.assertEqual(sorted(notices.read_notices([good, bad, late])), [good, bad, late])
+        self.assertEqual(sorted(path.name for path in self.cache.glob(f"binance-{bad}-*")), [f"binance-{bad}-1.json"])
+
+        stale = self.cache / f"binance-{good}-0.json"
+        os.utime(stale, (1, 1))  # a day old: fetched again, as the CMS API is read for each bundle
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices([good]))
+        self.assertEqual(json.loads(self.requests.read_text())[good], 1)
+
+    def test_what_a_fetch_raises_does_not_stop_the_fetching(self):
+        assert_refused(self, "NOTICE_PENDING", lambda: notices.read_notices(["a" * 32]))
+
+        def broken(code):
+            raise http.client.IncompleteRead(b"")
+        self.serve(broken)
+        self.serve(answer)
+        self.assertEqual(notices.read_notices(["a" * 32])["a" * 32].text, "x")
+
+    def test_a_cached_response_of_another_announcement_is_refused(self):
+        self.requests.write_text(json.dumps({"a" * 32: 0}))
+        (self.cache / f"binance-{'a' * 32}-0.json").write_bytes(answer("e" * 32))
+        assert_refused(self, "LIFECYCLE_INPUT", lambda: notices.read_notices(["a" * 32]))
+
 
 if __name__ == "__main__":
     unittest.main()
