@@ -274,8 +274,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # one otherwise: forward only, within its line, after this release's own ledger checks.
     finished = installed(data)
     before = finished or attempted(data)
-    def cutover_of() -> Cutover:
-        return Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"])
+    made: list[Cutover] = []
+
+    def cutover_of() -> Cutover:  # one for the session: its checks keep what it read for the move
+        made[:] = made or [Cutover(docker, env, data, release["revision"], release["TRADE_SERVICE_IMAGE"])]
+        return made[0]
     try:
         # A cutover an earlier update began goes on: its archive took the confirmation with the old ledger.
         pending = cutover_of().pending() if finished and finished["line"] != release["line"] else None
