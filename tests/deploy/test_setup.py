@@ -126,11 +126,13 @@ class SetupTests(unittest.TestCase):
         image.mkdir(exist_ok=True)
         (image / setup.RELEASE).write_text(json.dumps(value or release()))
         (image / "compose.yaml").write_text("services: {}\n")
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as printed:
             code = setup.main(["check" if check else "prepare", "--data", str(self.data), "--task", task,
                                "--release", str(image / setup.RELEASE), "--definition", str(image / "compose.yaml")],
                               self.docker)
-        return code, json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
+        state = json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
+        self.assertEqual(json.loads(printed.getvalue().splitlines()[-1]), state, "its last line: what `prepare` reads")
+        return code, state
 
     def ups(self, every: bool = False) -> list[tuple]:
         """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
