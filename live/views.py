@@ -611,7 +611,10 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
         host_view = {"state": _enum(host.get("state"), HOST_STATES) if host_stable and host is not None else None,
                      "mode": _enum(host.get("mode"), MODES) if host else None,
                      "account_owned": None, "exit_code": host.get("exit_code") if host and
-                     type(host.get("exit_code")) is int else None}
+                     type(host.get("exit_code")) is int else None,
+                     # whether any launch ran it: a start after one needs no Paper check or passphrase
+                     # (control.execute), which a remote start's IDE reads (ide/research_graph/exec_remote.py)
+                     "started": any(row.get("mode") == "run" for row in runs.host_events(directory)) if host else None}
         released, reason = None, None
         if custody is not None:
             host_view["account_owned"] = _boolean(host.get("account_owned")) if host else None

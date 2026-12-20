@@ -502,7 +502,7 @@ class RemoteLiveTests(Sockets):
         self.assertEqual([seen[:2] for seen in self.host], [("GET", "/api/live/runs/r")])
 
     def test_a_restart_reads_nothing_here_and_names_no_paper_run(self):
-        RUN["host"] = {"mode": "run"}
+        RUN["host"] = {"mode": "reconcile", "started": True}  # its latest launch reconciled it
         self.addCleanup(RUN.pop, "host")
         self.assertEqual(self.post("/api/exec/remote/live/runs/r/start",
                                    {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64})[0], 200)

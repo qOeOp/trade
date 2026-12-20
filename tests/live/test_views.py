@@ -403,6 +403,7 @@ class LiveViewTests(LiveViewFixture):
         result = views.run_view(self.root, self.run_id)
         self.assertEqual(result["terminal"]["event"], "clean_stop")
         self.assertTrue(result["host"]["account_owned"])
+        self.assertTrue(result["host"]["started"])  # it ran: a later start is a restart (control.execute)
         self.assertFalse(result["custody"]["released"])
         self.assertFalse(result["custody"]["archived"])
         self.assertTrue(result["account"]["venue_flat"])

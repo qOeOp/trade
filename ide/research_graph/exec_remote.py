@@ -101,7 +101,7 @@ def started(admission: Path | None, remote: Remote, run_id: str, body: dict) -> 
         raise Refused(status if status >= 400 else 502, str(error.get("code") or "LIVE_RESPONSE_UNKNOWN"),
                       str(error.get("message") or "The remote host did not read this run."))
     paper = None
-    if not (isinstance(run.get("host"), dict) and run["host"].get("mode") == "run"):  # a first start
+    if not (isinstance(run.get("host"), dict) and run["host"].get("started") is True):  # a first start
         candidate: dict = run["candidate"] if isinstance(run.get("candidate"), dict) else {}
         source: dict = run["source"] if isinstance(run.get("source"), dict) else {}
         strategy_id, revision = _candidate(f"{candidate.get('strategy_id')}@{candidate.get('revision')}")

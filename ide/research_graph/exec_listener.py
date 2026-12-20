@@ -50,7 +50,7 @@ def _execution_only(live_socket: Path) -> bool:
     try:
         status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None, "live-control")
     except live_proxy.Unconfirmed:
-        return False
+        return False  # its write is refused: nothing is sent to a control whose mode is not known
     data = value.get("data")
     return status == 200 and isinstance(data, dict) and data.get("execution_only") is True
 
@@ -58,7 +58,7 @@ def _execution_only(live_socket: Path) -> bool:
 def _drain(handler: BaseHTTPRequestHandler, length: int) -> None:
     """Read and drop up to `length` bytes (at most the gateway's limit) of a body an answer refused, so a client still
     writing it reads the answer instead of a broken pipe; one that sends none closes, or the read times out."""
-    left = min(length, DISCARDED)
+    left = max(0, min(length, DISCARDED))
     with suppress(OSError):
         while left and (part := handler.rfile.read(min(left, 65536))):
             left -= len(part)
@@ -86,8 +86,9 @@ def handler(live_socket: Path | None, paper: str | None):
                     self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no Live control."))
                     return None
                 if self.command != "GET" and not _execution_only(live_socket):
-                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control does not ask for the "
-                                                                     "start passphrase: use the host's Live page."))
+                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that "
+                                                                     "it asks for the start passphrase, so it takes "
+                                                                     "no action over SSH."))
                     return None
                 return "live", UnixConnection(live_socket, 900)
             if self.path.startswith(PAPER):
