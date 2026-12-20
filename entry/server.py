@@ -15,8 +15,9 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `status` and at those calls, one read serving ten minutes;
 - the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for. Forward only, and never across a line, which
-  `status` leaves to the user's confirmation in the IDE (CONFIRM_IN_IDE). An unreadable list moves nothing.
+  which moves them (deploy/setup.py); a running task is waited for. Forward only. A later line moves only once the
+  user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
+  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing.
 
 - the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
   are forwarded as they serve them, so this entry declares that extension too;
@@ -31,7 +32,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-import contextvars
 from dataclasses import dataclass, field
 import http.client
 import io
@@ -56,18 +56,21 @@ from mcp.shared.exceptions import MCPError
 import mcp_types as types
 from pydantic import TypeAdapter
 
+from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, _left, line, line_name, newest,
+                            parse, releases)
+
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
 SOCKET = "/var/run/docker.sock"
-RELEASES = "https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json"  # deploy/release-list.md
-RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
 # A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
-RELEASE_KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 INTERNAL_ERROR = -32603
 SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
+LEDGER_CONTAINER = "trade-ide-ledger-1"  # mounts the service directory, where the IDE's page writes CONFIRMED
+CONFIRMED = "dolt/cutover-confirmed.json"  # under the data directory: the user's move to a later line (deploy/setup.py)
+IDE_CONTAINER, IDE_PORT = "trade-ide-ide-1", "8765"  # the IDE's container and the port it publishes unless set
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
 # services serve as tasks (mcp_service/tools.py LONG): the check runs before the call that submits one. It replaces
@@ -75,61 +78,19 @@ PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a la
 # add and the sealed `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
+CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
-LIST_SECONDS = 15  # a read of the release list, at most; less when the call has less time left
-# When the call in progress must have answered (a time.monotonic() value): the Docker join and the release read cap
-# their socket timeouts at the time left, so a thread a timed-out call leaves behind ends with it (anyio copies this
-# into the worker thread). A DNS lookup takes no timeout and can outlast it.
-DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
-VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and `status`, which "
                 "reports this plugin's version, the services' and the newest release. While the services start or "
                 "upgrade only `status` is listed and research calls answer UPGRADING or SERVICES_NOT_READY: call "
                 "again later. A refusal (code, message, next_actions) says what to do.")
 
 
-def parse(version: str) -> tuple[int, int, int]:
-    found = VERSION.fullmatch(version.strip())
-    if found is None:
-        raise ValueError(f"not a release version: {version!r}")
-    major, minor, patch = (int(part) for part in found.groups())
-    return major, minor, patch
-
-
-def line(version: tuple[int, int, int]) -> tuple[int, ...]:
-    """A version's line, as deploy/generation.py line: the minor version before 1.0, the major from 1.0."""
-    return version[:2] if version[0] == 0 else version[:1]
-
-
-def line_name(version: tuple[int, int, int]) -> str:
-    """A line as the release list names it: v0.<minor> before 1.0, v<major> from 1.0."""
-    return "v" + ".".join(map(str, line(version)))
-
-
 def refusal(code: str, message: str, *actions: str) -> dict:
     return {"code": code, "message": message, "next_actions": list(actions)}
-
-
-class Unlisted(ValueError):
-    """The release list was read and names no release of this version's line."""
-
-
-class Withdrawn(ValueError):
-    """The release list was read and withdraws this version: research refuses on it (§15.3)."""
-
-
-def _left(cap: float) -> float:
-    """`cap` seconds, or the time the call in progress has left when that is less; TimeoutError when none is."""
-    deadline = DEADLINE.get()
-    if deadline is None:
-        return cap
-    left = deadline - time.monotonic()
-    if left <= 0:
-        raise TimeoutError("the call has no time left")
-    return min(cap, left)
 
 
 class Refused(Exception):
@@ -139,8 +100,9 @@ class Refused(Exception):
 
 
 def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None = None,
-            seconds: float = JOIN_SECONDS) -> tuple[int, str]:
-    """One Docker API request over its Unix socket: the status and the body. A bytes body is a tar archive."""
+            seconds: float = JOIN_SECONDS, raw: bool = False) -> tuple[int, Any]:
+    """One Docker API request over its Unix socket: the status and the body (bytes with `raw`, else text). A bytes
+    body is a tar archive."""
     class Connection(http.client.HTTPConnection):
         def connect(self):
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -155,7 +117,8 @@ def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None 
             connection.request(method, path, None if body is None else json.dumps(body),
                                {"Content-Type": "application/json"} if body is not None else {})
         response = connection.getresponse()
-        return response.status, response.read().decode(errors="replace")
+        answered = response.read()
+        return response.status, answered if raw else answered.decode(errors="replace")
     finally:
         connection.close()
 
@@ -186,46 +149,53 @@ def setup_running(socket_path: str = SOCKET) -> bool:
         return False
 
 
-@dataclass(frozen=True)
-class Release:
-    """One entry of the release list."""
-    version: tuple[int, int, int]
-    release: dict  # what the setup container installs: the entry's RELEASE_KEYS
-    withdrawn: bool
-
-    @property
-    def text(self) -> str:
-        return ".".join(map(str, self.version))
-
-
-def releases(url: str = RELEASES) -> list[Release]:
-    """The release list (deploy/release-list.md), oldest first; ValueError for one not of its format, read whole."""
-    request = urllib.request.Request(url, headers={"User-Agent": "trade-entry"})
-    with urllib.request.urlopen(request, timeout=_left(LIST_SECONDS)) as response:
-        listed = json.load(response)
-    items = listed.get("releases") if isinstance(listed, dict) and set(listed) == {"releases"} else None
-    if not isinstance(items, list) or not items:
-        raise ValueError("the release list names no release")
-    found = []
-    for item in items:
-        if (not isinstance(item, dict) or set(item) != {*RELEASE_KEYS, "withdrawn"}
-                or not isinstance(item["withdrawn"], bool) or not isinstance(item["version"], str)):
-            raise ValueError(f"the release list holds an entry not of its format: {str(item)[:200]}")
-        version = parse(item["version"])
-        if item["line"] != line_name(version):
-            raise ValueError(f"the release list names line {item['line']!r} for version {item['version']}")
-        found.append(Release(version, {key: item[key] for key in RELEASE_KEYS}, item["withdrawn"]))
-    return found
+def _caller(socket_path: str) -> Callable[..., str]:
+    """A Docker API step that raises RuntimeError on any answer but those it accepts."""
+    def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
+             seconds: float = JOIN_SECONDS) -> str:
+        status, text = _docker(socket_path, method, path, body, seconds)
+        if status not in ok:
+            raise RuntimeError(f"Docker answered {method} {path.split('?')[0]} with {status}: {text[:300]}")
+        return text
+    return call
 
 
-def newest(found: list[Release], version: str) -> tuple[Release, Release]:
-    """The newest release of `version`'s line and of any line, withdrawn ones left out (deploy/release-list.md)."""
-    kept = [release for release in found if not release.withdrawn]
-    own = line(parse(version))
-    same = [release for release in kept if line(release.version) == own]
-    if not same:  # a list that names nothing of this line cannot say this version is its newest
-        raise Unlisted(f"the release list names no release of version {version}'s line")
-    return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)
+def services_home(call: Callable[..., str]) -> tuple[Path, str]:
+    """The data directory and its owner, from the running services: the env file compose names, mcp's user."""
+    services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
+    env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
+    data, user = Path(env).parent.parent, services["Config"]["User"]
+    if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
+        raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
+                           f"{user!r})")
+    return data, user
+
+
+def confirmation(socket_path: str) -> dict | None:
+    """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
+    through the ledger's container, which mounts it; None when there is none or it cannot be read."""
+    with suppress(Exception):
+        data, _ = services_home(_caller(socket_path))
+        query = urllib.parse.urlencode({"path": str(data / CONFIRMED)})
+        status, archive = _docker(socket_path, "GET", f"/containers/{LEDGER_CONTAINER}/archive?{query}", raw=True)
+        if status == 200:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                member = tar.next()
+                file = tar.extractfile(member) if member is not None and member.isfile() else None
+                value = json.loads(file.read(1 << 16)) if file is not None else None
+            return value if isinstance(value, dict) else None
+    return None
+
+
+def ide_port(socket_path: str) -> str:
+    """The host port the IDE publishes (TRADE_IDE_PORT, deploy/compose.yaml), the default where it cannot be read."""
+    with suppress(Exception):
+        status, text = _docker(socket_path, "GET", f"/containers/{IDE_CONTAINER}/json")
+        if status == 200:
+            bound = json.loads(text)["HostConfig"]["PortBindings"][f"{IDE_PORT}/tcp"][0]["HostPort"]
+            if re.fullmatch(r"[0-9]{1,5}", bound):
+                return bound
+    return IDE_PORT
 
 
 def start_setup(socket_path: str, release: Release, task: str) -> None:
@@ -234,19 +204,9 @@ def start_setup(socket_path: str, release: Release, task: str) -> None:
     connection's group, the data directory at its own path, the release passed as a file. Both read from the
     running services: the data directory from the env file compose names, the owner from mcp's user. A name already
     taken (another session's start) is that session's upgrade. RuntimeError when Docker refuses a step."""
-    def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
-             seconds: float = JOIN_SECONDS) -> str:
-        status, text = _docker(socket_path, method, path, body, seconds)
-        if status not in ok:
-            raise RuntimeError(f"Docker answered {method} {path.split('?')[0]} with {status}: {text[:300]}")
-        return text
+    call = _caller(socket_path)
 
-    services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
-    env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
-    data, user = Path(env).parent.parent, services["Config"]["User"]
-    if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
-        raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
-                           f"{user!r})")
+    data, user = services_home(call)
     own = json.loads(call("GET", f"/containers/{socket.gethostname()}/json"))
     host = next((mount["Source"] for mount in own.get("Mounts", []) if mount.get("Destination") == socket_path), None)
     if host is None:
@@ -304,11 +264,14 @@ class Entry:
     listed: Callable[[], list[Release]] = releases
     setup: Callable[[], bool] = setup_running
     start: Callable[[Release, str], None] = lambda release, task: start_setup(SOCKET, release, task)
+    confirmed: Callable[[], dict | None] = lambda: confirmation(SOCKET)
+    port: Callable[[], str] = lambda: ide_port(SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
     changed: Callable[[], Awaitable[None]] | None = None  # tells the client the tool list changed (build sets it)
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
-    _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
+    _tried: tuple[float, str] | None = field(default=None, init=False)
+    _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read  # the list read and the release last started
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
 
@@ -327,13 +290,15 @@ class Entry:
 
     def target(self, services: str) -> Release | None:
         """The release to move the services to, by the list a status or research call read last and not one started
-        on that read already: a newer one of their line. None reads nothing."""
+        on that read already: a newer one of their line, else the newest of a later line (which moves only on the
+        user's confirmation). None reads nothing."""
         if self._release is None or self.clock() - self._release[0] > RELEASE_SECONDS:
             return None
         try:
-            found, _ = newest(self._release[1], services)
+            found, latest = newest(self._release[1], services)
         except (Unlisted, ValueError):
             return None
+        found = found if found.version > parse(services) else latest
         if found.version <= parse(services) or self._tried == (self._release[0], found.text):
             return None
         return found
@@ -483,9 +448,15 @@ async def _status(entry: Entry) -> dict:
                                                                           f"{part:g} s",
                                                "Check the network, then call `status` again.")
 
+    async def port() -> None:  # the IDE's, for a link to its page: the default unless read in time
+        found["port"] = IDE_PORT
+        with suppress(TimeoutError), anyio.fail_after(part):
+            found["port"] = await anyio.to_thread.run_sync(entry.port, abandon_on_cancel=True)
+
     async with anyio.create_task_group() as group:
         group.start_soon(services)
         group.start_soon(releases)
+        group.start_soon(port)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
     unknown = _version_refusal(answer["services"]) if answer["services"] is not None else None
@@ -507,7 +478,10 @@ async def _status(entry: Entry) -> dict:
         answer["upgrade_refusal"] = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it (§4.4)",
-            "Tell the user a new line is out; they confirm it in the IDE. Research goes on on this line meanwhile.")
+            "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
+            "runs first); the services then move once idle. Research goes on on this line meanwhile: "
+            f"http://127.0.0.1:{found['port']}/?confirm=cutover"
+            f"&version={answer['newest_release']}")
     return answer
 
 
@@ -565,7 +539,18 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
     if listing is None or _version_refusal(listing.version) is not None:
         return
     found = entry.target(listing.version)
-    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True) or await _busy(entry):
+    if found is None or await anyio.to_thread.run_sync(entry.setup, abandon_on_cancel=True):
+        return
+    if line(found.version) != line(parse(listing.version)):
+        # The user's move, confirmed in the IDE for this very release: read at most once a minute.
+        if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
+            return
+        entry._asked = entry.clock()
+        agreed = await anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True) or {}
+        if (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) != (
+                found.text, line_name(found.version), line_name(parse(listing.version))):
+            return
+    if await _busy(entry):
         return
     entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
     task = f"upgrade-{found.text}-{int(time.time())}"

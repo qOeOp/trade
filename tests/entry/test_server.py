@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 import anyio
@@ -21,7 +22,7 @@ import mcp
 from mcp.server.lowlevel import Server
 import mcp_types as types
 
-from entry import server as entry
+from entry import releases as listing, server as entry
 
 
 TOOLS = [{"name": "research_status", "description": "Research status.", "writes": False,
@@ -68,6 +69,12 @@ def services(version: str, calls: list, delay: float = 0, tools: list | None = N
 
 def down():
     raise entry.Refused(entry.refusal("SERVICES_NOT_READY", "the services' network does not exist yet"))
+
+
+def setUpModule():  # no test reaches a real Docker: what a test does not stand in for finds no socket
+    patcher = mock.patch.object(entry, "SOCKET", "/nonexistent/docker.sock")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class EntryTests(unittest.TestCase):
@@ -277,6 +284,53 @@ class EntryTests(unittest.TestCase):
         built.clock = lambda: time.monotonic() + entry.RELEASE_SECONDS + 1
         anyio.run(entry.watch_once, built)
         self.assertEqual(len(started), 1, "a list older than ten minutes moves nothing until a call reads it again")
+
+    def test_a_later_line_moves_only_on_the_users_confirmation_of_that_release_and_status_links_its_page(self):
+        started: list = []
+        confirmed: list = [None]
+        reads: list = []
+        now = [0.0]
+        built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
+                            listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.10.1"), R("0.11.0", withdrawn=True)],
+                            setup=lambda: False, start=lambda release, task: started.append(release.text),
+                            confirmed=lambda: reads.append(1) or confirmed[0], port=lambda: "8800",
+                            clock=lambda: now[0])
+        refused = self.call(built, "status")[1]["upgrade_refusal"]
+        self.assertEqual(refused["code"], "CONFIRM_IN_IDE")
+        self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.10.1", refused["next_actions"][0])
+        for agreed in (None, {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"},
+                       {"version": "0.10.1", "line": "v0.11", "from_line": "v0.9"},
+                       {"version": "0.10.1", "line": "v0.10", "from_line": "v0.8"}):
+            confirmed[0] = agreed
+            anyio.run(entry.watch_once, built)
+            now[0] += entry.CONFIRM_SECONDS + 1
+        self.assertEqual(started, [], "no confirmation of this very release from this line: nothing starts")
+        confirmed[0] = {"version": "0.10.1", "line": "v0.10", "from_line": "v0.9", "confirmed_at": "2026-12-20T00:00Z"}
+        anyio.run(entry.watch_once, built)
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(len(reads), 5, "read at most once a minute")
+        self.assertEqual(started, ["0.10.1"])
+
+    def test_a_hung_ide_port_read_delays_no_status_answer(self):
+        built = entry.Entry("0.9.1", service=lambda: services("0.9.1", []), join=lambda: None,
+                            listed=lambda: [R("0.9.1"), R("0.10.0")], setup=lambda: False,
+                            port=lambda: time.sleep(5) or "8800")
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            began = time.monotonic()
+            status = self.call(built, "status")[1]
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(status["services"], "0.9.1")
+        self.assertIn(f"http://127.0.0.1:{entry.IDE_PORT}/?confirm=cutover", status["upgrade_refusal"]["next_actions"][0])
+
+    def test_a_newer_release_of_the_line_goes_before_a_later_line(self):
+        started: list = []
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,
+                            listed=lambda: [R("0.9.0"), R("0.9.1"), R("0.10.0")], setup=lambda: False,
+                            start=lambda release, task: started.append(release.text),
+                            confirmed=lambda: {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"})
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, ["0.9.1"])
 
     def test_nothing_moves_while_setup_runs_on_the_newest_or_an_unreadable_list(self):
         for name, listed, setup in (("setup runs", lambda: [R("0.9.1")], True), ("newest", lambda: [R("0.9.0")], False),
@@ -503,6 +557,36 @@ class SetupStartTests(unittest.TestCase):
                 self.start(**change)
 
 
+class DockerReadTests(unittest.TestCase):
+    def read(self, routes: dict):
+        def docker(path, method, url, body=None, seconds=entry.JOIN_SECONDS, raw=False):
+            self.seen.append(url)
+            return routes.get(url.split("?")[0], (404, b"" if raw else ""))
+        self.seen: list = []
+        with mock.patch.object(entry, "_docker", docker):
+            return entry.confirmation("/s"), entry.ide_port("/s")
+
+    def test_the_confirmation_is_read_through_the_ledgers_container_and_the_port_from_the_ides(self):
+        value = {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"}
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            text = json.dumps(value).encode()
+            info = tarfile.TarInfo("cutover-confirmed.json")
+            info.size = len(text)
+            tar.addfile(info, io.BytesIO(text))
+        services = {"Config": {"User": "501:20", "Labels": {
+            "com.docker.compose.project.environment_file": "/Users/u/trade/deploy/.env"}}}
+        ide = {"HostConfig": {"PortBindings": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8800"}]}}}
+        found = self.read({f"/containers/{entry.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
+                           f"/containers/{entry.LEDGER_CONTAINER}/archive": (200, archive.getvalue()),
+                           f"/containers/{entry.IDE_CONTAINER}/json": (200, json.dumps(ide))})
+        self.assertEqual(found, (value, "8800"))
+        self.assertIn(urllib.parse.quote("/Users/u/trade/dolt/cutover-confirmed.json", safe=""), self.seen[1])
+
+    def test_none_confirmed_and_the_default_port_where_nothing_can_be_read(self):
+        self.assertEqual(self.read({}), (None, entry.IDE_PORT))
+
+
 class ReleaseTests(unittest.TestCase):
     def test_the_release_list_is_read_whole_in_its_format(self):
         response = mock.MagicMock()
@@ -510,15 +594,15 @@ class ReleaseTests(unittest.TestCase):
         listed = [{**ENTRY, "withdrawn": False}, {**ENTRY, "version": "0.9.1", "withdrawn": True}]
         response.read.return_value = json.dumps({"releases": listed}).encode()
         with mock.patch("urllib.request.urlopen", return_value=response) as opened:
-            self.assertEqual(entry.releases(), [R("0.9.0"), R("0.9.1", withdrawn=True)])
-        self.assertEqual(opened.call_args.args[0].full_url, entry.RELEASES)
+            self.assertEqual(listing.releases(), [R("0.9.0"), R("0.9.1", withdrawn=True)])
+        self.assertEqual(opened.call_args.args[0].full_url, listing.RELEASES)
         for case in ({"releases": []}, {"releases": listed, "schema": 1}, [listed],
                      {"releases": [{**ENTRY, "withdrawn": "no"}]}, {"releases": [ENTRY]},
                      {"releases": [{**ENTRY, "line": "v0.8", "withdrawn": False}]}):
             with self.subTest(case=case):
                 response.read.return_value = json.dumps(case).encode()
                 with mock.patch("urllib.request.urlopen", return_value=response), self.assertRaises(ValueError):
-                    entry.releases()
+                    listing.releases()
 
     def test_a_withdrawn_release_is_never_the_newest(self):
         found = [R("0.9.0"), R("0.9.1"), R("0.9.2", withdrawn=True), R("0.10.0", withdrawn=True)]
@@ -551,18 +635,18 @@ class TimeLeftTests(unittest.TestCase):
         return server.getsockname()
 
     def bounded(self, call):
-        token = entry.DEADLINE.set(time.monotonic() + 0.5)
+        token = listing.DEADLINE.set(time.monotonic() + 0.5)
         started = time.monotonic()
         try:
             with self.assertRaises((OSError, entry.Refused)):
                 call()
         finally:
-            entry.DEADLINE.reset(token)
+            listing.DEADLINE.reset(token)
         return time.monotonic() - started
 
     def test_the_release_read_waits_no_longer_than_the_call_has_left(self):
         host, port = self.silent(socket.AF_INET, ("127.0.0.1", 0))
-        self.assertLess(self.bounded(lambda: entry.releases(f"http://{host}:{port}/releases")), 2)
+        self.assertLess(self.bounded(lambda: listing.releases(f"http://{host}:{port}/releases")), 2)
 
     def test_the_docker_join_waits_no_longer_than_the_call_has_left(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -571,13 +655,13 @@ class TimeLeftTests(unittest.TestCase):
             self.assertLess(self.bounded(lambda: entry.join_network(path, container="c")), 2)
 
     def test_no_time_left_is_a_timeout_and_without_a_call_the_caps_hold(self):
-        self.assertEqual(entry._left(15), 15)
-        token = entry.DEADLINE.set(time.monotonic() - 1)
+        self.assertEqual(listing._left(15), 15)
+        token = listing.DEADLINE.set(time.monotonic() - 1)
         try:
             with self.assertRaises(TimeoutError):
-                entry._left(15)
+                listing._left(15)
         finally:
-            entry.DEADLINE.reset(token)
+            listing.DEADLINE.reset(token)
 
 
 class VersionTests(unittest.TestCase):
