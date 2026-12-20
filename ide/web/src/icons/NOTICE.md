@@ -12,12 +12,6 @@ comment naming its set and licence. Their licence texts are in `LICENSE` too:
 [Tabler Icons](https://github.com/tabler/tabler-icons), [with icons](https://github.com/withevergrow/withicons) and
 [iconsax-react](https://github.com/rendinjast/iconsax-react) (MIT); [System UIcons](https://github.com/CoreyGinnivan/system-uicons) (Unlicense).
 
-The model providers' marks (DeepSeek, OpenAI, Anthropic) are [LobeHub](https://github.com/lobehub/lobe-icons)'s,
-from the npm package `@lobehub/icons-static-svg` (pinned the same way); `brands.ts` imports them and `BrandMark` in
-`Icon.tsx` fills them in the current colour, paths unchanged. Copyright © 2023 LobeHub, MIT License; the
-package ships no licence file, so its text is in `LICENSE` here, copied from the project's repository. The marks themselves are their companies' trademarks;
-the page shows them only to name the provider an agent uses.
-
 The tooltip arrow (`TipArrow` in `marks.tsx`) is [Element Plus](https://element-plus.org)'s, its two paths copied from
 Element Plus's design kit and filled with the page's tooltip colours. Copyright © 2020-present Element Plus, MIT License.
 

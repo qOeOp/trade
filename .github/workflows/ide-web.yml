@@ -6,7 +6,6 @@ on:
     paths:
       - .github/workflows/ide-web.yml
       - ide/web/**
-      - ide/agent/**
       - ide/overview/**
       - .github/actions/ci-paths/**
       - .github/scripts/ci-paths.py
@@ -58,7 +57,7 @@ jobs:
   node:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
-    name: Type-check and test the chat service and the market overview
+    name: Type-check and test the market overview
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -69,12 +68,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            ide/agent/package-lock.json
-            ide/overview/package-lock.json
-      - run: npm ci --prefix ide/agent
-      - run: npm run check --prefix ide/agent
-      - run: npm test --prefix ide/agent
+          cache-dependency-path: ide/overview/package-lock.json
       - run: npm ci --prefix ide/overview
       - run: npm run check --prefix ide/overview
       - run: npm test --prefix ide/overview

@@ -527,7 +527,7 @@ class InstallTests(unittest.TestCase):
                                  ("start", WEB + B)],
                          "the controller reads its own route to know it is active; the Web reaches a ready control")
         self.paper.create_controller.assert_called_once_with(PAPER + B, TARGET["service"], TARGET["runtime"])
-        self.assertEqual(self.host.containers, {WEB + B: True}, "no Agent on the release host")
+        self.assertEqual(self.host.containers, {WEB + B: True}, "only the Web on the release host")
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_install_refuses_an_installed_host_or_an_unadmitted_build(self):
@@ -1015,7 +1015,6 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(mount, create)
         self.assertIn("--market-import=/run/trade/market-import/market-import/status.json", create)
         self.assertIn("--execution-plane", create, "the release host's Web serves no research graph")
-        self.assertFalse(any(arg.startswith("--agent=") for arg in create), "the release host's Web reaches no Agent")
         self.assertFalse([arg for arg in create if "market," in arg], "the release host's Web reads no market directory")
         self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
 
@@ -1027,7 +1026,7 @@ class SelectionTests(unittest.TestCase):
         host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
         host.health(WEB + B, routed=True, paper=False)
         asked = [call.args[1] for call in host.probe.call_args_list]
-        self.assertEqual(asked, ["/api/lines", "/api/live"], "no Agent to probe on the release host")
+        self.assertEqual(asked, ["/api/lines", "/api/live"], "only the line list and Live to probe on the release host")
         self.assertFalse(any("/api/view" in path for path in asked))
         for refused in ({"status": 409}, {"status": 200, "lines": None}):
             answers["/api/lines"] = refused

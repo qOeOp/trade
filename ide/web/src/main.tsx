@@ -10,7 +10,6 @@ import { followGraph } from "./live";
 import { executionPlane, RESEARCH_ELSEWHERE } from "./lib/plane";
 import { researchLines } from "./state/researchLines";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
-import { detectAgentService } from "./state/agent";
 import { firstRun } from "./state/firstRun";
 import { openLinkedLedgerPage } from "./state/ledgerPages";
 import { detectOverview } from "./state/market";
@@ -105,7 +104,6 @@ function serveExecution(): void {
 }
 
 if (executionPlane()) serveExecution(); else { openLinkedLedgerPage(); void begin(); }
-void detectAgentService();
 void detectPaperService();
 void detectMarketImport();
 detectStatus();

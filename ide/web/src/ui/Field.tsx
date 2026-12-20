@@ -1,9 +1,8 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../icons/Icon";
-import { Checkbox } from "./Checkbox";
 import { Kbd } from "./primitives";
 
-// The app's form controls (the agent form, Live, paper dialogs, the phone): a labelled text field, a checklist and a button.
+// The app's form controls (Live, paper dialogs, the phone): a labelled text field and a button.
 // Fields and buttons share one height, 28px, IntelliJ's control height.
 /** A control's label above it: its own line, 6px clear of the control (the label's bottom margin
  *  collapses with the control's 4px top margin), while a hint under the control stays 4px close. */
@@ -45,31 +44,6 @@ export function TextField({ label, hint, value, onValue, suggest, placeholder, .
       </span>
       {hint != null && <span className="block text-small text-fg-faint">{hint}</span>}
     </label>
-  );
-}
-
-export function Checklist({ items, checked, onToggle, star, onStar }: {
-  items: readonly string[]; checked: ReadonlySet<string>; onToggle: (item: string) => void; star: string | null; onStar: (item: string) => void;
-}) {
-  return (
-    <ul className="max-h-56 overflow-auto rounded-control border border-line-strong py-0.5">
-      {items.map((item) => (
-        <li key={item} className="flex h-(--row-h) items-center gap-2 px-2 hover:bg-row-hover">
-          <label className="flex min-w-0 flex-1 cursor-default items-center gap-2">
-            <Checkbox checked={checked.has(item)} onChange={() => onToggle(item)} />
-            <span className="truncate font-mono text-dense">{item}</span>
-          </label>
-          {/* The default is a label; every other chosen model offers "make default", always shown so it is found;
-              the label keeps the button's inset, so both end on one edge. */}
-          {item === star ? <span className="shrink-0 px-1 text-small text-fg-muted">default</span> : checked.has(item) && (
-            <button type="button" onClick={() => onStar(item)}
-              className="shrink-0 rounded-badge px-1 text-small text-fg-faint transition-colors hover:bg-hover hover:text-fg">
-              make default
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 

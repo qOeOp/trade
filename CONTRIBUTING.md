@@ -40,7 +40,7 @@ The Dolt integration tests need the pinned Dolt binary and skip without it ([`RE
 that should preserve replay behavior is accepted only by the paired native replays in
 [`engine/README.md`](engine/README.md#paired-acceptance), not by green tests.
 
-Web code (`ide/web`; in `ide/agent` and `ide/overview` also run `npm test`):
+Web code (`ide/web`; in `ide/overview` also run `npm test`):
 
 ```bash
 cd ide/web && npm ci && npm run check

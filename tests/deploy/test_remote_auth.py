@@ -188,7 +188,7 @@ class RemoteAuthTests(unittest.TestCase):
     def test_unauthenticated_page_api_and_event_stream_never_reach_upstream(self):
         before = len(self.web.hits)
         self.assertEqual(self.get("/")[0], 302)
-        for path in ("/api/view", "/api/paper/runs", "/api/events", "/api/agent/agents"):
+        for path in ("/api/view", "/api/paper/runs", "/api/events", "/api/live"):
             self.assertEqual(self.get(path)[0], 401, path)
         self.assertEqual(len(self.web.hits), before)
 

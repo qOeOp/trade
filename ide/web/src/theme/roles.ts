@@ -8,14 +8,12 @@ const CHART = ["edge", "bar", "grid", "axis", "scope", "crosshair", "selected-ma
   "candle-up", "candle-down", "pnl-up", "pnl-down", "equity", "event", "line-shadow",
   "heat-0", "heat-up-1", "heat-up-2", "heat-up-3", "heat-down-1", "heat-down-2", "heat-down-3",
   "heat-ink", "heat-ink-0", "heat-ink-1", "heat-badge", "heat-badge-0", "heat-badge-1", "heat-badge-edge", "heat-badge-edge-0", "heat-badge-edge-1", "heat-edge"] as const;
-const BRAND = ["brand-deepseek", "brand-openai", "brand-anthropic"] as const;
 
 type SurfaceRole = (typeof SURFACE)[number];
 export type TextRole = (typeof TEXT)[number];
 export type DataRole = (typeof DATA)[number];
 type ChartRole = (typeof CHART)[number];
-export type BrandRole = (typeof BRAND)[number];
-export type ColorRole = SurfaceRole | TextRole | DataRole | ChartRole | BrandRole;
+export type ColorRole = SurfaceRole | TextRole | DataRole | ChartRole;
 
 /** The CSS value of a colour role. */
 export const v = (role: ColorRole) => `var(--${role})` as const;

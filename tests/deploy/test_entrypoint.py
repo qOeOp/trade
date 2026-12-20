@@ -18,14 +18,11 @@ class EntrypointTests(unittest.TestCase):
             bin_dir.mkdir()
             # The overview dies at once, as the kernel's OOM kill left it; serve exits 0 once it has started twice.
             (bin_dir / "node").write_text('#!/bin/sh\necho "$1" >> "$STARTS"\nexit 3\n')
-            # The chat service starts too; its data directory is the container's, not this host's.
-            for name in ("mkdir", "chmod"):
-                (bin_dir / name).write_text("#!/bin/sh\n")
             (bin_dir / "python3").write_text(
                 '#!/bin/sh\nfor _ in $(seq 100); do\n'
                 '  [ "$(grep -c overview "$STARTS" 2>/dev/null)" -ge 2 ] && exit 0\n  sleep 0.1\ndone\nexit 1\n'
             )
-            for name in ("node", "python3", "mkdir", "chmod"):
+            for name in ("node", "python3"):
                 (bin_dir / name).chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STARTS": str(starts)}
             process = subprocess.Popen(["sh", str(ENTRYPOINT)], env=env, stderr=subprocess.PIPE, text=True,
@@ -42,7 +39,7 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(process.returncode, 0, stderr)
             self.assertIn("overview exited with status 3; restarting in 1s", stderr)
 
-    def test_the_release_host_starts_neither_node_service(self):
+    def test_the_release_host_starts_no_overview(self):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir, calls = Path(directory, "bin"), Path(directory, "calls")
             bin_dir.mkdir()
@@ -61,7 +58,6 @@ class EntrypointTests(unittest.TestCase):
             [served] = calls.read_text().splitlines()
             self.assertTrue(served.startswith("python3 "), served)
             self.assertNotIn("--overview", served)
-            self.assertNotIn("--agent", served)
             self.assertIn("--paper=http://paper-router:8767", served)
             self.assertIn("--execution-plane", served)
 

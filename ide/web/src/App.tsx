@@ -15,7 +15,7 @@ import { LedgerPages } from "./widgets/ledger/LedgerPages";
 import { UnresolvedRuns } from "./widgets/live/UnresolvedRuns";
 
 /** Providers only, and which shell: the view model for everyone (null until there is one, when each shell says why
- *  and Runs, Market and Agent still work), tooltips that open after 500ms and then instantly; over either shell,
+ *  and Runs and Market still work), tooltips that open after 500ms and then instantly; over either shell,
  *  an expired session, a refused paper action, the ledger's confirmations and, on the desktop, an unresolved Live run and a linked version the
  *  line does not hold. */
 export function App({ view }: { view: View | null }) {

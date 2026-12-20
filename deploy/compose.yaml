@@ -23,12 +23,12 @@ x-product: &product
   logging: *logging
 
 services:
-  # The page and the chat service. They read ledger with the reader accounts only: the profiles below
+  # The page and the Market page's overview. They read ledger with the reader accounts only: the profiles below
   # name the reader-only service file ledger writes into trade-ledger-readers, never service.json.
   ide:
     image: ${TRADE_IDE_IMAGE:?run deploy/images.py, README.md here}
     init: true
-    # It runs as root and reads the reader service.json, 0600 under TRADE_UID; it writes only its own volume, so
+    # It runs as root and reads the reader service.json, 0600 under TRADE_UID; it writes no volume, so
     # the one capability it keeps bypasses read permission only.
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH]
@@ -44,8 +44,6 @@ services:
       - source: market
         target: /run/trade/ledgers/market.json
     volumes:
-      # The chat service's agents (with their API keys) and threads.
-      - trade-ide-agent:/data/agent
       - trade-ledger-readers:/run/trade/ledger-readers:ro
       - ${TRADE_DATA:?set TRADE_DATA in .env}/market:${TRADE_DATA}/market:ro
       # market-import's status file, for the status bar (its archive cache beside it is read by nothing).
@@ -289,7 +287,6 @@ configs:
       {"name": "market", "holds": "market", "kind": null, "root": "${TRADE_DATA}/market"}
 
 volumes:
-  trade-ide-agent:
   trade-dolt-data:
   trade-ledger-readers:
   trade-ledger-researchers:

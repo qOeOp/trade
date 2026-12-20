@@ -868,9 +868,6 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(product.local("2026-11-20"), {"market_day": "2026-11-20", "contracts": [{"symbol": "BTCUSDT", **bounds}]})
         self.assertEqual(run.call_args.args, ("market", "coverage", "--start=2026-11-20T00:00:00Z", "--end=2026-11-20T00:01:00Z"))
 
-    def test_without_a_chat_service_there_is_no_agent(self):
-        self.assertEqual(self.get("/api/agent/health").status, 404)
-
 
 # A stand-in product command line in a checkout of its own: `python -m cli.main <what> ...` answers JSON, refuses after a
 # warning (the product's own refusal text, `refusal` beside the marks), crashes, is killed by the kernel (SIGKILL), or runs until `release` exists while it marks itself running.
@@ -1031,15 +1028,15 @@ class MarketImportTests(unittest.TestCase):
         self.assertEqual(self.get(**{"Sec-Fetch-Site": "cross-site"})[0].status, 403)
 
 
-class AgentForwardTests(unittest.TestCase):
-    """A stand-in chat service records what reaches it and streams its answer in two pieces."""
+class StreamForwardTests(unittest.TestCase):
+    """A stand-in paper service records what reaches it and streams its answer in two pieces."""
 
     def setUp(self):
         self.seen: list[dict] = []
         seen = self.seen
         release = self.release = threading.Event()
 
-        class Agent(serve.BaseHTTPRequestHandler):
+        class Paper(serve.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
             def do_POST(self):
@@ -1047,7 +1044,7 @@ class AgentForwardTests(unittest.TestCase):
                 seen.append({"path": self.path, "host": self.headers["Host"], "body": body})
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
-                if self.path == "/api/agent/folded":
+                if self.path == "/api/paper/folded":
                     self.send_header("Cache-Control", "no-store\r\n Set-Cookie: injected=1")
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
@@ -1059,9 +1056,9 @@ class AgentForwardTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.agent = started(self, Agent)
+        self.paper = started(self, Paper)
         hub = serve.Hub(FakeProduct(), "build")
-        url = "http://{}:{}".format(*self.agent.server_address)
+        url = "http://{}:{}".format(*self.paper.server_address)
         self.server = started(self, serve.handler(hub, frozenset({"here:1"}), url))
 
     def post(self, path, body, **headers):
@@ -1071,34 +1068,28 @@ class AgentForwardTests(unittest.TestCase):
                                                              "Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token,
                                                              **headers})
 
-    def test_a_chat_request_reaches_the_service_and_its_answer_streams_back(self):
-        response = self.post("/api/agent/chat", b'{"q": 1}')
+    def test_a_request_reaches_the_service_and_its_answer_streams_back(self):
+        response = self.post("/api/paper/runs", b'{"q": 1}')
         self.assertEqual(response.status, 200)
         self.assertEqual(response.fp.readline(), b"data: one\n", "the first piece arrives before the answer ends")
         self.release.set()
         self.assertEqual(response.read(), b"\ndata: two\n\n")
-        host = "{}:{}".format(*self.agent.server_address)
-        self.assertEqual(self.seen, [{"path": "/api/agent/chat", "host": host, "body": b'{"q": 1}'}])
-
-    def test_a_chat_answer_is_not_gzipped(self):
-        response = self.post("/api/agent/chat", b"{}", **{"Accept-Encoding": "gzip"})
-        self.assertNotIn("Content-Encoding", response.headers)
-        self.release.set()
-        self.assertEqual(response.read(), b"data: one\n\ndata: two\n\n")
+        host = "{}:{}".format(*self.paper.server_address)
+        self.assertEqual(self.seen, [{"path": "/api/paper/runs", "host": host, "body": b'{"q": 1}'}])
 
     def test_a_folded_service_header_cannot_add_a_header_to_the_answer(self):
         self.release.set()
-        response = self.post("/api/agent/folded", b"{}")
+        response = self.post("/api/paper/folded", b"{}")
         self.assertIsNone(response.getheader("Set-Cookie"))
         self.assertEqual(response.getheader("Cache-Control"), "no-store Set-Cookie: injected=1")
         response.read()
 
     def test_another_site_cannot_reach_the_service(self):
-        self.assertEqual(self.post("/api/agent/chat", b"{}", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
-        self.assertEqual(self.post("/api/agent/chat", b"{}", Host="elsewhere:1").status, 403)
+        self.assertEqual(self.post("/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
+        self.assertEqual(self.post("/api/paper/runs", b"{}", Host="elsewhere:1").status, 403)
         for headers in ({"Sec-Fetch-Site": "same-site"}, {serve.PAPER_TOKEN: "x"}, {serve.PAPER_TOKEN: ""}):
-            self.assertEqual(self.post("/api/agent/agents", b"{}", **headers).status, 403, headers)
-        self.assertEqual(self.post("/api/view", b"{}").status, 404, "only agent paths take a body")
+            self.assertEqual(self.post("/api/paper/runs", b"{}", **headers).status, 403, headers)
+        self.assertEqual(self.post("/api/view", b"{}").status, 404, "only forwarded paths take a body")
         self.assertEqual(self.seen, [])
 
 
@@ -1133,7 +1124,7 @@ class DevAssetsTests(unittest.TestCase):
         self.vite = started(self, Vite)
         self.vite_host = "{}:{}".format(*self.vite.server_address)
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), None, "http://127.0.0.1:1",
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), "http://127.0.0.1:1",
             dev_assets=f"http://{self.vite_host}"))
 
     def get(self, path, **headers):
@@ -1199,7 +1190,7 @@ class PaperForwardTests(unittest.TestCase):
         self.paper = started(self, Paper)
         url = "http://{}:{}".format(*self.paper.server_address)
         self.server = started(self, serve.handler(
-            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), None, url))
+            serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), url))
 
     def call(self, method, path, body=None, **headers):
         return ask(self, self.server, method, path, body, **{"Content-Type": "application/json", **headers})

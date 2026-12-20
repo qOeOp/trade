@@ -611,8 +611,8 @@ class Tick(unittest.TestCase):
         probe, condition, new_line = notices.watch.call_args.args
         probe("/api/about")
         host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/about", False)
-        probe("/api/agent/health", routed=True)
-        host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/agent/health", True)
+        probe("/api/paper/health", routed=True)
+        host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/paper/health", True)
         self.assertEqual(condition, host.condition)
         with patch.object(release, "new_line", return_value=True) as lined:
             self.assertTrue(new_line())

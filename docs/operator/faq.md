@@ -43,7 +43,7 @@ readable and reproducible.
 
 **I lost the host. Is the research lost?**
 What was published is on DoltHub: start a new host with empty directories and give its first start the same
-repository. Unpublished writes, Agent settings and the Live root are lost unless you backed them up ([Backups](README.md#backups)).
+repository. Unpublished writes and the Live root are lost unless you backed them up ([Backups](README.md#backups)).
 
 **Is any of this investment advice?**
 No. Results are replays and simulations; Live places real orders and a loss can exceed the limits you set.

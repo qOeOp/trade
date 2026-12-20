@@ -250,34 +250,29 @@ def check_replay_image(output: Path) -> None:
     print(f"Native {platform.machine()} replay image: closure only, protected-entry replay passed")
 
 
-def check_node_services(root: Path, scratch: Path) -> None:
-    """Start the IDE image's chat service and Market overview as its entrypoint does and wait until each listens: a
-    module that does not load would otherwise pass here and restart forever under the entrypoint's supervise loop."""
-    services = {
-        "chat": ([f"{root}/ide/agent/src/main.ts", f"--product={root}", "--ledger=research", "--market=market",
-                  f"--data={scratch}/agent", "--host=127.0.0.1", "--port=8766"], 8766),
-        "overview": ([f"{root}/ide/overview/src/main.ts", "--host=127.0.0.1", "--port=8768"], 8768),
-    }
-    for name, (args, port) in services.items():
-        process = subprocess.Popen(["node", *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        try:
-            deadline = time.monotonic() + 30
-            while True:
-                if process.poll() is not None:
-                    said = process.stderr.read() if process.stderr else ""
-                    raise AssertionError(f"the {name} service exited with {process.returncode}: {said}")
-                try:
-                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                    break
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise AssertionError(f"the {name} service did not listen on {port} within 30 s") from None
-                    time.sleep(0.2)
-        finally:
-            process.kill()
-            process.wait()
-            assert process.stderr is not None
-            process.stderr.close()
+def check_overview(root: Path) -> None:
+    """Start the IDE image's Market overview as its entrypoint does and wait until it listens: a module that does not
+    load would otherwise pass here and restart forever under the entrypoint's supervise loop."""
+    process = subprocess.Popen(["node", f"{root}/ide/overview/src/main.ts", "--host=127.0.0.1", "--port=8768"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            if process.poll() is not None:
+                said = process.stderr.read() if process.stderr else ""
+                raise AssertionError(f"the overview service exited with {process.returncode}: {said}")
+            try:
+                socket.create_connection(("127.0.0.1", 8768), timeout=1).close()
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise AssertionError("the overview service did not listen on 8768 within 30 s") from None
+                time.sleep(0.2)
+    finally:
+        process.kill()
+        process.wait()
+        assert process.stderr is not None
+        process.stderr.close()
 
 
 def main() -> None:
@@ -329,8 +324,8 @@ def main() -> None:
 
         assert built_page()
         assert subprocess.check_output(["node", "--version"], text=True).startswith("v24.")
-        check_node_services(Path("/opt/trade"), Path("/tmp"))
-        print(f"Native {args.arch} IDE page, Node and its two services loaded")
+        check_overview(Path("/opt/trade"))
+        print(f"Native {args.arch} IDE page, Node and its overview service loaded")
         return
     if args.kind == "service":
         # The product images mark their code (runtime/pairing.py); the suites stand in a checkout's registration world

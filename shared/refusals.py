@@ -5,7 +5,7 @@ message says what was refused. Every code a product package raises is listed her
 codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
 itself, such as the running ledger page's CONNECT_FAILED, `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
 FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
-such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE. Nor the LiveRefusal codes live/
+such as AUTH_REQUIRED, SETUP_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE. Nor the LiveRefusal codes live/
 raises (LIVE_CONFIG, LIVE_ACCOUNT_RESPONSE, ...): engine/live_errors.REFUSALS lists them. Each code listed is one a
 product package can refuse with: a test walks both ways.
 """

@@ -20,7 +20,7 @@ export class NoAnswer extends ApiError {}
 /** An error in one line: a refusal as `CODE: message`. */
 export const errorText = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
 
-/** The page's token for agent, Paper, setup and Live writes; empty when none of them is configured. */
+/** The page's token for Paper, setup and Live writes; empty when none of them is configured. */
 const paperToken = () => document.querySelector<HTMLMetaElement>('meta[name="trade-paper-token"]')?.content ?? "";
 
 // An expired sign-in: OAuth2 Proxy in front of a deployment answers every /api request 401 once its session cookie
@@ -57,7 +57,7 @@ export async function pageFetch(url: string, init: RequestInit = {}): Promise<Re
 const steps = (found: unknown): string[] =>
   Array.isArray(found) ? found.filter((step): step is string => typeof step === "string") : [];
 
-/** One JSON request to the service `name` (AGENT, PAPER) under `url`; throws its refusal as an ApiError, `name`_UNAVAILABLE
+/** One JSON request to the service `name` (PAPER) under `url`; throws its refusal as an ApiError, `name`_UNAVAILABLE
  *  when nothing answered and `name`_FAILED when the answer is not JSON. `signIn`, when given, is what a 401 says. */
 export async function serviceApi<T>(name: string, url: string, init: { method?: string; body?: unknown } = {}, signIn?: string): Promise<T> {
   let response: Response;

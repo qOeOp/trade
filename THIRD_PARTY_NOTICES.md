@@ -55,12 +55,11 @@ No image contains market data: a deployment downloads it into its own market dir
 | Go standard library (the Docker API proxy) | docker-api | BSD-3-Clause |
 | git, ca-certificates, procps (Debian) | service, IDE | GPL-2.0 and others, per `/usr/share/doc/*/copyright` |
 
-## The IDE page and its chat service
+## The IDE page
 
-The page (`ide/web`) bundles its npm dependencies into one script and one stylesheet: 313 packages, all permissive (MIT 274,
-ISC 24, Apache-2.0 9, BSD-3-Clause 2, 0BSD, Unlicense, AFL-2.1 OR BSD-3-Clause, MIT and ISC), plus the fonts
-below; list the packages with `npm ls --omit=dev --all` in `ide/web`. The chat service (`ide/agent`) installs 16 packages
-(Apache-2.0 9, MIT 6, AFL-2.1 OR BSD-3-Clause 1). Icons and brand marks: [`ide/web/src/icons/NOTICE.md`](ide/web/src/icons/NOTICE.md),
+The page (`ide/web`) bundles its npm dependencies into one script and one stylesheet: 170 packages, all permissive (MIT 144,
+ISC 21, Apache-2.0, BSD-3-Clause, 0BSD, Unlicense, MIT and ISC), plus the fonts
+below; list the packages with `npm ls --omit=dev --all` in `ide/web`. Icons: [`ide/web/src/icons/NOTICE.md`](ide/web/src/icons/NOTICE.md),
 with their licence texts beside it.
 
 ## Fonts
@@ -76,4 +75,4 @@ with their licence texts beside it.
 The IDE's optional translation downloads [Transformers.js](https://github.com/huggingface/transformers.js) 4.3.2
 (Apache-2.0) from jsDelivr and the `onnx-community/translategemma-text-4b-it-ONNX` weights from Hugging Face, under
 Google's Gemma Terms of Use. Coin logos load from Binance's static host and remain Binance's (trademarks: §8 of the
-dataset terms). The model providers' APIs the chat service calls are under each provider's own terms.
+dataset terms).

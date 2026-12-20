@@ -4,7 +4,6 @@ import { Icon } from "../icons/Icon";
 import { shortSha } from "../lib/format";
 import { commitHref, guideHref, releaseBehind, releaseHref, ledgerGap, paperLine, placeOf, runtimeDigest, type About } from "../model/about";
 import { summary } from "../model/marketImport";
-import { useAgentService } from "../state/agent";
 import { copyFault, readAbout, useAbout, usePaperHealth, usePublicCopy, useReleaseBehind } from "../state/about";
 import { useOverviewService } from "../state/market";
 import { useMarketImport } from "../state/marketImport";
@@ -45,12 +44,11 @@ function Ledger({ about }: { about: About }) {
 }
 
 function Services() {
-  const agent = useAgentService(), paper = usePaperService(), health = usePaperHealth();
+  const paper = usePaperService(), health = usePaperHealth();
   const market = useOverviewService(), imports = useMarketImport();
   const said = imports.kind === "ready" ? summary(imports.reply) : null;
   return (
     <>
-      <Row name="Agent"><Fault tone={agent === "offline" ? "fail" : null}>{NAMES[agent]}</Fault></Row>
       <Row name="Paper"><Fault tone={paper === "offline" ? "fail" : null}>{NAMES[paper]}{paper === "present" && health ? ` · ${paperLine(health)}` : ""}</Fault></Row>
       {paper === "present" && health?.runtime && <Row name="Paper image"><Code>{runtimeDigest(health.runtime)}</Code></Row>}
       <Row name="Market page"><Fault tone={market === "offline" ? "fail" : null}>{NAMES[market]}</Fault></Row>
@@ -102,7 +100,7 @@ function AboutBody() {
         <Services />
       </dl>
       <p className="text-fg-muted">
-        Research runs through the Agent: ask it to start research. A version then runs on paper from its menu, with public
+        Research runs in your own Agent, through this deployment's MCP server: ask it to start research. A version then runs on paper from its menu, with public
         market data and simulated fills. Real orders come only from a Live run that the operator saves a credential for and starts on the Live page.
       </p>
       <p className="flex flex-wrap gap-x-3 gap-y-1">

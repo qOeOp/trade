@@ -2,7 +2,7 @@
 import { cycleTheme, THEME_LABEL, type ThemeChoice } from "../state/theme";
 import { requestFocus } from "../state/linking";
 import { showLineage } from "../state/editors";
-import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, SIDES, toggleSide, toggleSplit, toggleToolWindow, type Side } from "../state/shell";
+import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, SIDES, toggleSide, toggleToolWindow, type Side } from "../state/shell";
 import type { ToolWindow } from "./toolWindows";
 import { executionPlane } from "../lib/plane";
 import { openLiveCredentials, openLiveLaunch } from "../state/liveWorkspace";
@@ -33,7 +33,6 @@ export function commands(windows: readonly ToolWindow[], market: boolean, theme:
     { id: "live:new", label: "New live run", run: openLiveLaunch },
     { id: "live:credentials", label: "Live settings…", run: openLiveCredentials },
     { id: "side:right", label: "Toggle right tool windows", keys: "⌘B", binding: "$mod+KeyB", run: () => toggleSide("right") },
-    ...(windows.some((w) => w.id === "agent") ? [{ id: "split", label: "Toggle the Agent under Details", run: toggleSplit }] : []),
     { id: "side:bottom", label: "Toggle bottom tool windows", keys: "⌘J", binding: "$mod+KeyJ", run: () => toggleSide("bottom") },
     { id: "hide-active", label: "Hide active tool window", keys: "⇧Esc", binding: "Shift+Escape", run: () => {
       const side = activeIsland.get() as Side;
