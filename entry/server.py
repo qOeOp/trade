@@ -128,7 +128,7 @@ class Entry:
     listed: Callable[[], list[Release]] = releases
     setup: Callable[[], bool] = lambda: docker_api.setup_running(docker_api.SOCKET)
     start: Callable[..., None] = lambda *args: docker_api.start_setup(docker_api.SOCKET, *args)
-    finished: Callable[[], dict | None] = lambda: docker_api.finished_setup(docker_api.SOCKET)
+    finished: Callable[[str], dict | None] = lambda action: docker_api.finished_setup(docker_api.SOCKET, action)
     confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
     port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
@@ -137,7 +137,8 @@ class Entry:
     _release: tuple[float, list[Release]] | None = field(default=None, init=False)
     _tried: tuple[float, str] | None = field(default=None, init=False)  # the list read and the release last started
     _asked: float | None = field(default=None, init=False)  # when the user's confirmation was last read
-    _starting: threading.Thread | None = field(default=None, init=False)  # `prepare`'s start: its pull takes minutes
+    _starting: tuple[threading.Thread, str] | None = field(default=None, init=False)  # an entry tool's start, its
+    # action: the pull takes minutes
     _start_error: str | None = field(default=None, init=False)  # why that start failed, said at the next call
     _reads: int = field(default=0, init=False)  # reads of the services started
     _recorded: int = field(default=0, init=False)  # the read `known` came from: an older one finishing later is dropped
@@ -502,22 +503,24 @@ PREPARE = types.Tool(name="prepare", description=(
     "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
     "`uid` and `gid` (`id -u`, `id -g`). It adopts a deploy/update.sh deployment only of that very release, and moves "
     "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
-    "would do."),
+    "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
         "data": {"type": "string"}, "uid": {"type": "integer", "minimum": 0}, "gid": {"type": "integer", "minimum": 0}},
         "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
-    "What `prepare` would do here, changing nothing: the setup container's check (deploy/setup.py), with `prepare`'s "
-    "arguments and release. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says "
-    "what to do first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, "
-    "`running`, then the outcome once. One setup container runs at a time, so either tool may answer the other's "
-    "outcome: its `action` says which."),
+    "What `prepare` would do here: the setup container's check (deploy/setup.py), with `prepare`'s arguments and "
+    "release. It installs and moves nothing; it pulls the release's service image and writes its progress file in the "
+    "data directory. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
+    "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
+    "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
+    "refuses SETUP_BUSY."),
     input_schema=PREPARE.input_schema,
-    annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+    annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 OWN = (STATUS, CHECK, PREPARE)
+TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 
 async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bool]:
@@ -526,20 +529,28 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     def run(call: Callable[[], Any]) -> Awaitable[Any]:
         return anyio.to_thread.run_sync(call, abandon_on_cancel=True)
 
+    def busy(other: str) -> tuple[dict, bool]:
+        tool = TOOL[other]
+        return refusal("SETUP_BUSY", f"the setup container runs `{tool}`'s {other}, or holds its unread outcome",
+                       f"Call `{tool}` until it gives its outcome, then call `{TOOL[action]}` again."), True
+
     if entry._starting is not None:
-        if entry._starting.is_alive():
-            return {"state": "starting"}, False
+        if entry._starting[0].is_alive():
+            return ({"state": "starting", "action": action}, False) if entry._starting[1] == action else \
+                busy(entry._starting[1])
         failed, entry._starting, entry._start_error = entry._start_error, None, None
         if failed:
             return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
                            "Call it again; if it persists, check Docker and the network."), True
     try:
-        found = await run(entry.finished)
+        found = await run(lambda: entry.finished(action))
         if found is None and await run(entry.setup):
             found = {"state": "running", "message": "the services' own upgrade runs"}
     except Exception as error:  # noqa: BLE001 - Docker that cannot be asked
         return refusal("SERVICES_UNREACHABLE", f"Docker could not be asked: {error}",
                        "Check the plugin's Docker connection setting, then call it again."), True
+    if found is not None and found.get("action", action) != action:
+        return busy(found["action"])
     if found is not None:
         return found, found.get("state") in ("refused", "failed")
     home = None
@@ -570,8 +581,8 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
         except Exception as error:  # noqa: BLE001 - said at the next call
             entry._start_error = str(error)[:500]
 
-    entry._starting = threading.Thread(target=start, daemon=True)
-    entry._starting.start()
+    entry._starting = (threading.Thread(target=start, daemon=True), action)
+    entry._starting[0].start()
     return {"state": "starting", "action": action, "version": release.text, "task": task}, False
 
 
@@ -683,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     entry = Entry(args.version, join=lambda: join_network(socket_path),
                   setup=lambda: docker_api.setup_running(socket_path),
                   start=lambda *args: docker_api.start_setup(socket_path, *args),
-                  finished=lambda: docker_api.finished_setup(socket_path),
+                  finished=lambda action: docker_api.finished_setup(socket_path, action),
                   confirmed=lambda: docker_api.confirmation(socket_path), port=lambda: docker_api.ide_port(socket_path))
     server = build(entry)
 

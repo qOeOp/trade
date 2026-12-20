@@ -161,17 +161,18 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         raise
 
 
-def finished_setup(socket_path: str) -> dict | None:
-    """The setup container an entry tool started (start_setup `kept`): {"state": "running", "action": ...} while it
-    runs; once it ended, the task state it printed last (deploy/setup.py Progress.end), read from its log, and the
-    container removed; None when there is none kept."""
+def finished_setup(socket_path: str, action: str) -> dict | None:
+    """The setup container an entry tool started (start_setup `kept`), as `action`'s tool reads it: {"state":
+    "running", "action": ...} while it runs; once it ended, the task state it printed last (deploy/setup.py
+    Progress.end), read from its log, and the container removed, but only `action`'s: another action's outcome is
+    {"state": "ended", "action": ...}, left for its own tool; None when there is none kept."""
     call = _caller(socket_path)
     held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-    action = (held.get("Config", {}).get("Labels") or {}).get(KIND)
-    if action not in KEPT:
+    held_by = (held.get("Config", {}).get("Labels") or {}).get(KIND)
+    if held_by not in KEPT:
         return None
-    if held["State"].get("Running"):
-        return {"state": "running", "action": action}
+    if held["State"].get("Running") or held_by != action:
+        return {"state": "running" if held["State"].get("Running") else "ended", "action": held_by}
     status, log = _docker(socket_path, "GET", f"/containers/{held['Id']}/logs?stdout=1", raw=True)
     lines = stdout_lines(log) if status == 200 else []
     found = next((value for value in map(_json, reversed(lines))  # the task's state, never a step's (Progress.end)

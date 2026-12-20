@@ -6,7 +6,7 @@
 #
 #   fresh-setup.sh IDE_IMAGE SERVICE_IMAGE RUNTIME_IMAGE   (each name@sha256:digest)
 #
-# The release is passed as a file, as the entry container passes the release list's entry (entry/server.py
+# The release is passed as JSON text, as the entry container passes the release list's entry (entry/docker_api.py
 # start_setup); this build's images are not a release. The ledger is the runner's own, new and kept on this computer
 # (no DoltHub); market-import starts too and waits, with no range, for one (market_follow). It removes what it made
 # when it ends.

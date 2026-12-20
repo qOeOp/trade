@@ -86,21 +86,21 @@ def release_of(path: Path) -> dict:
         raise Refused("RELEASE_UNREADABLE", f"{path} is not a release: {exc}") from exc
 
 
-def release_in(text: str, path: str) -> dict:
+def release_in(text: str, source: str) -> dict:
     """The release `text` holds, checked: anything else would name what this code cannot vouch for."""
     try:
         value = json.loads(text)
     except ValueError as exc:
-        raise Refused("RELEASE_UNREADABLE", f"{path} is not a release: {exc}") from exc
+        raise Refused("RELEASE_UNREADABLE", f"{source} is not a release: {exc}") from exc
     if not isinstance(value, dict) or set(value) != set(KEYS):
-        raise Refused("RELEASE_UNREADABLE", f"{path} names {sorted(value) if isinstance(value, dict) else value}, "
+        raise Refused("RELEASE_UNREADABLE", f"{source} names {sorted(value) if isinstance(value, dict) else value}, "
                                             f"not {list(KEYS)}")
     if (not isinstance(value["version"], str) or not generation.VERSION.fullmatch(value["version"])
             or not isinstance(value["revision"], str) or not REVISION.fullmatch(value["revision"])
             or value["line"] != generation.line(value["version"])
             or not all(isinstance(value[key], str) and IMAGE.fullmatch(value[key]) and
                        value[key].startswith(f"ghcr.io/qoeop/trade-{key.split('_')[1].lower()}@") for key in KEYS[3:])):
-        raise Refused("RELEASE_UNREADABLE", f"{path} does not hold a version, a revision, its line and the three "
+        raise Refused("RELEASE_UNREADABLE", f"{source} does not hold a version, a revision, its line and the three "
                                             "images by digest")
     return value
 
