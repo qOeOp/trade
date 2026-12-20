@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-import contextvars
 from dataclasses import dataclass, field
 import http.client
 import io
@@ -57,14 +56,14 @@ from mcp.shared.exceptions import MCPError
 import mcp_types as types
 from pydantic import TypeAdapter
 
+from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, _left, line, line_name, newest,
+                            parse, releases)
+
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
 NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
 SOCKET = "/var/run/docker.sock"
-RELEASES = "https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json"  # deploy/release-list.md
-RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
 # A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
-RELEASE_KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 INTERNAL_ERROR = -32603
@@ -83,57 +82,14 @@ WATCH_SECONDS = 15  # how often a session reads the services' version and tools,
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
-LIST_SECONDS = 15  # a read of the release list, at most; less when the call has less time left
-# When the call in progress must have answered (a time.monotonic() value): the Docker join and the release read cap
-# their socket timeouts at the time left, so a thread a timed-out call leaves behind ends with it (anyio copies this
-# into the worker thread). A DNS lookup takes no timeout and can outlast it.
-DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
-VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and `status`, which "
                 "reports this plugin's version, the services' and the newest release. While the services start or "
                 "upgrade only `status` is listed and research calls answer UPGRADING or SERVICES_NOT_READY: call "
                 "again later. A refusal (code, message, next_actions) says what to do.")
 
 
-def parse(version: str) -> tuple[int, int, int]:
-    found = VERSION.fullmatch(version.strip())
-    if found is None:
-        raise ValueError(f"not a release version: {version!r}")
-    major, minor, patch = (int(part) for part in found.groups())
-    return major, minor, patch
-
-
-def line(version: tuple[int, int, int]) -> tuple[int, ...]:
-    """A version's line, as deploy/generation.py line: the minor version before 1.0, the major from 1.0."""
-    return version[:2] if version[0] == 0 else version[:1]
-
-
-def line_name(version: tuple[int, int, int]) -> str:
-    """A line as the release list names it: v0.<minor> before 1.0, v<major> from 1.0."""
-    return "v" + ".".join(map(str, line(version)))
-
-
 def refusal(code: str, message: str, *actions: str) -> dict:
     return {"code": code, "message": message, "next_actions": list(actions)}
-
-
-class Unlisted(ValueError):
-    """The release list was read and names no release of this version's line."""
-
-
-class Withdrawn(ValueError):
-    """The release list was read and withdraws this version: research refuses on it (§15.3)."""
-
-
-def _left(cap: float) -> float:
-    """`cap` seconds, or the time the call in progress has left when that is less; TimeoutError when none is."""
-    deadline = DEADLINE.get()
-    if deadline is None:
-        return cap
-    left = deadline - time.monotonic()
-    if left <= 0:
-        raise TimeoutError("the call has no time left")
-    return min(cap, left)
 
 
 class Refused(Exception):
@@ -190,48 +146,6 @@ def setup_running(socket_path: str = SOCKET) -> bool:
         return status == 200 and bool(json.loads(body).get("State", {}).get("Running"))
     except (OSError, http.client.HTTPException, ValueError):
         return False
-
-
-@dataclass(frozen=True)
-class Release:
-    """One entry of the release list."""
-    version: tuple[int, int, int]
-    release: dict  # what the setup container installs: the entry's RELEASE_KEYS
-    withdrawn: bool
-
-    @property
-    def text(self) -> str:
-        return ".".join(map(str, self.version))
-
-
-def releases(url: str = RELEASES) -> list[Release]:
-    """The release list (deploy/release-list.md), oldest first; ValueError for one not of its format, read whole."""
-    request = urllib.request.Request(url, headers={"User-Agent": "trade-entry"})
-    with urllib.request.urlopen(request, timeout=_left(LIST_SECONDS)) as response:
-        listed = json.load(response)
-    items = listed.get("releases") if isinstance(listed, dict) and set(listed) == {"releases"} else None
-    if not isinstance(items, list) or not items:
-        raise ValueError("the release list names no release")
-    found = []
-    for item in items:
-        if (not isinstance(item, dict) or set(item) != {*RELEASE_KEYS, "withdrawn"}
-                or not isinstance(item["withdrawn"], bool) or not isinstance(item["version"], str)):
-            raise ValueError(f"the release list holds an entry not of its format: {str(item)[:200]}")
-        version = parse(item["version"])
-        if item["line"] != line_name(version):
-            raise ValueError(f"the release list names line {item['line']!r} for version {item['version']}")
-        found.append(Release(version, {key: item[key] for key in RELEASE_KEYS}, item["withdrawn"]))
-    return found
-
-
-def newest(found: list[Release], version: str) -> tuple[Release, Release]:
-    """The newest release of `version`'s line and of any line, withdrawn ones left out (deploy/release-list.md)."""
-    kept = [release for release in found if not release.withdrawn]
-    own = line(parse(version))
-    same = [release for release in kept if line(release.version) == own]
-    if not same:  # a list that names nothing of this line cannot say this version is its newest
-        raise Unlisted(f"the release list names no release of version {version}'s line")
-    return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)
 
 
 def _caller(socket_path: str) -> Callable[..., str]:

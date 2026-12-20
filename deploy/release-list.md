@@ -2,7 +2,7 @@
 
 The trust root of the distributed product
 ([distribution plan](../docs/plans/product-distribution-20261208.zh.md) §7, §15.2, §15.3): which versions were
-released, and the images each one runs. The entry container reads it (`entry/server.py`; the services reach no
+released, and the images each one runs. The entry container reads it (`entry/releases.py`; the services reach no
 network): it checks by it that the services run the newest release of their line before research writes, and
 upgrades them to that release by starting its `TRADE_SERVICE_IMAGE` as the setup container with the entry, without
 `withdrawn`, as the release to install. It reads the list whole and refuses one not of this format. The IDE is to

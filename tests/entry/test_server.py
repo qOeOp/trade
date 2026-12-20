@@ -22,7 +22,7 @@ import mcp
 from mcp.server.lowlevel import Server
 import mcp_types as types
 
-from entry import server as entry
+from entry import releases as listing, server as entry
 
 
 TOOLS = [{"name": "research_status", "description": "Research status.", "writes": False,
@@ -576,15 +576,15 @@ class ReleaseTests(unittest.TestCase):
         listed = [{**ENTRY, "withdrawn": False}, {**ENTRY, "version": "0.9.1", "withdrawn": True}]
         response.read.return_value = json.dumps({"releases": listed}).encode()
         with mock.patch("urllib.request.urlopen", return_value=response) as opened:
-            self.assertEqual(entry.releases(), [R("0.9.0"), R("0.9.1", withdrawn=True)])
-        self.assertEqual(opened.call_args.args[0].full_url, entry.RELEASES)
+            self.assertEqual(listing.releases(), [R("0.9.0"), R("0.9.1", withdrawn=True)])
+        self.assertEqual(opened.call_args.args[0].full_url, listing.RELEASES)
         for case in ({"releases": []}, {"releases": listed, "schema": 1}, [listed],
                      {"releases": [{**ENTRY, "withdrawn": "no"}]}, {"releases": [ENTRY]},
                      {"releases": [{**ENTRY, "line": "v0.8", "withdrawn": False}]}):
             with self.subTest(case=case):
                 response.read.return_value = json.dumps(case).encode()
                 with mock.patch("urllib.request.urlopen", return_value=response), self.assertRaises(ValueError):
-                    entry.releases()
+                    listing.releases()
 
     def test_a_withdrawn_release_is_never_the_newest(self):
         found = [R("0.9.0"), R("0.9.1"), R("0.9.2", withdrawn=True), R("0.10.0", withdrawn=True)]
@@ -617,18 +617,18 @@ class TimeLeftTests(unittest.TestCase):
         return server.getsockname()
 
     def bounded(self, call):
-        token = entry.DEADLINE.set(time.monotonic() + 0.5)
+        token = listing.DEADLINE.set(time.monotonic() + 0.5)
         started = time.monotonic()
         try:
             with self.assertRaises((OSError, entry.Refused)):
                 call()
         finally:
-            entry.DEADLINE.reset(token)
+            listing.DEADLINE.reset(token)
         return time.monotonic() - started
 
     def test_the_release_read_waits_no_longer_than_the_call_has_left(self):
         host, port = self.silent(socket.AF_INET, ("127.0.0.1", 0))
-        self.assertLess(self.bounded(lambda: entry.releases(f"http://{host}:{port}/releases")), 2)
+        self.assertLess(self.bounded(lambda: listing.releases(f"http://{host}:{port}/releases")), 2)
 
     def test_the_docker_join_waits_no_longer_than_the_call_has_left(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -637,13 +637,13 @@ class TimeLeftTests(unittest.TestCase):
             self.assertLess(self.bounded(lambda: entry.join_network(path, container="c")), 2)
 
     def test_no_time_left_is_a_timeout_and_without_a_call_the_caps_hold(self):
-        self.assertEqual(entry._left(15), 15)
-        token = entry.DEADLINE.set(time.monotonic() - 1)
+        self.assertEqual(listing._left(15), 15)
+        token = listing.DEADLINE.set(time.monotonic() - 1)
         try:
             with self.assertRaises(TimeoutError):
-                entry._left(15)
+                listing._left(15)
         finally:
-            entry.DEADLINE.reset(token)
+            listing.DEADLINE.reset(token)
 
 
 class VersionTests(unittest.TestCase):
