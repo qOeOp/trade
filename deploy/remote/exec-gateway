@@ -1,0 +1,122 @@
+#!/usr/bin/python3 -IS
+"""The forced command of the `trade-exec` SSH account (deploy/remote/README.md, "Execution over SSH").
+
+One SSH connection carries one request: a single line of JSON on stdin, {"method": "GET"|"POST", "path": "/api/...",
+"body": <object or null>}. It is sent as HTTP to the execution interface's socket and its answer is written as one line
+of JSON on stdout, {"status": <HTTP status>, "body": <object>}. Nothing else is reachable: the command the client asked
+for (SSH_ORIGINAL_COMMAND) is ignored, no file is read or written, and nothing is retried; a request whose answer did
+not arrive whole is checked again by its own request ID. Standard library only: the host's own python3 runs it.
+"""
+
+import http.client
+import json
+import re
+import signal
+import socket
+import sys
+
+# The socket is the forced command's own argument (deploy/remote/trade-exec.sshd.conf), which no client can change.
+SOCKET = sys.argv[1] if len(sys.argv) == 2 else "/var/lib/trade-exec/run/api.sock"
+# Generous, since this file rarely changes on the host: the execution interface, released with each version, keeps
+# each route's own limits (64 KiB today; the plan's PR D raises a Live preparation's, whose source is up to 8 MiB).
+MAX_REQUEST = 32 * 1024 * 1024
+MAX_RESPONSE = 32 * 1024 * 1024
+READ_SECONDS = 60
+TIMEOUT = 900  # a Live preparation reads for minutes (live/control.py _stage)
+PATH = re.compile(r"/api/(live|paper)(/[A-Za-z0-9._~%@,:=&?/-]*)?\Z")
+
+
+def answer(status, body):
+    sys.stdout.buffer.write(json.dumps({"status": status, "body": body}, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+    sys.stdout.buffer.flush()
+
+
+def refuse(status, code, message):
+    answer(status, {"ok": False, "error": {"code": code, "message": message}})
+
+
+def unique(pairs):
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError("duplicate key")
+        found[key] = value
+    return found
+
+
+def request():
+    """The one request on stdin, or None after refusing it. A client that sends no end within READ_SECONDS is cut off,
+    so a key holder cannot keep gateways waiting."""
+    signal.alarm(READ_SECONDS)
+    data = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    signal.alarm(0)
+    if len(data) > MAX_REQUEST:
+        refuse(413, "EXEC_REQUEST", "The request is too large.")
+        return None
+    text = data.removesuffix(b"\n")
+    if b"\n" in text or b"\r" in text:
+        refuse(400, "EXEC_REQUEST", "Send exactly one request line.")
+        return None
+    try:
+        value = json.loads(text, object_pairs_hook=unique, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+    except (ValueError, UnicodeDecodeError):
+        refuse(400, "EXEC_REQUEST", "The request is not one JSON object.")
+        return None
+    if (not isinstance(value, dict) or set(value) != {"method", "path", "body"}
+            or value["method"] not in ("GET", "POST") or not isinstance(value["path"], str)
+            or not PATH.fullmatch(value["path"]) or "/../" in value["path"] + "/" or "/./" in value["path"] + "/"
+            or not (value["body"] is None or isinstance(value["body"], dict))
+            or (value["method"] == "GET") != (value["body"] is None)):
+        refuse(400, "EXEC_REQUEST", "Only GET and POST of /api/live and /api/paper are served here.")
+        return None
+    return value
+
+
+class Connection(http.client.HTTPConnection):
+    def __init__(self):
+        super().__init__("exec-api", timeout=TIMEOUT)
+
+    def connect(self):
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(self.timeout)
+            connection.connect(SOCKET)
+        except BaseException:
+            connection.close()
+            raise
+        self.sock = connection
+
+
+def main():
+    value = request()
+    if value is None:
+        return
+    body = None if value["body"] is None else json.dumps(value["body"]).encode()
+    upstream = Connection()
+    try:
+        try:
+            upstream.connect()
+        except OSError:
+            refuse(503, "EXEC_UNAVAILABLE", "The execution interface is not running on this host.")
+            return
+        try:
+            upstream.request(value["method"], value["path"], body=body,
+                             headers={"Host": "exec-api", "Content-Type": "application/json"})
+            response = upstream.getresponse()
+            data = response.read(MAX_RESPONSE + 1)
+            if len(data) > MAX_RESPONSE:
+                raise ValueError("too large")
+            found = json.loads(data)
+            if not isinstance(found, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError, http.client.HTTPException):
+            # The request may have been accepted: no retry, the client checks its request ID.
+            refuse(502, "EXEC_RESPONSE_UNKNOWN", "The execution interface did not return a confirmed response.")
+            return
+        answer(response.status, found)
+    finally:
+        upstream.close()
+
+
+if __name__ == "__main__":
+    main()
