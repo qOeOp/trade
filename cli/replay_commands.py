@@ -89,8 +89,9 @@ COMMANDS = [
          epilog="The paired runtime image (in a product image), with no network, a read-only root and a stage's "
                 "memory limit, for at most 4 hours. The script reads /work (a copy of itself, --inputs, and the "
                 "product's market and shared packages) and writes /reports only; the arguments after -- are its "
-                "own. For native probes, the scenarios of research-round's assets, recovery checks and analysis of "
-                "exported report tables."),
+                "own; write only regular files there (over MCP a link or special file refuses the copy back to the "
+                "workspace). For native probes, the scenarios of research-round's assets, recovery checks and "
+                "analysis of exported report tables."),
     command(replay_precheck, "replay", "precheck", "the declared native precheck of a published candidate", (
         "a precheck trial with its start receipt and execution capture; the new --output directory; the market "
         "exported fresh",

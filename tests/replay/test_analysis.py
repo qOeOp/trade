@@ -72,6 +72,19 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(analysis.analyze(self.root / "probe.py", None, self.root / "oom", None, [])[0]["exit_code"],
                              137)
 
+    def test_a_name_the_script_made_in_reports_is_never_followed(self):
+        secret = self.root / "secret.txt"
+        secret.write_text("SECRET")
+
+        def linking(command, stdout, stderr, timeout):
+            (self.root / "linked" / "analysis.stdout.txt").symlink_to(secret)
+            stdout.write(b"real\n")
+            return 0
+        with seams.use(run=linking):
+            found, _ = analysis.analyze(self.root / "probe.py", None, self.root / "linked", None, [])
+        self.assertEqual((found["stdout_tail"], found["streams_kept"]), ("real\n", ["analysis.stderr.txt"]))
+        self.assertEqual(secret.read_text(), "SECRET")
+
     def test_a_missing_script_or_inputs_is_refused_before_any_container(self):
         with seams.use(run=lambda *a: self.fail("ran")):
             self.assertEqual(refused(analysis.analyze, self.root / "none.py", None, self.root / "o1", None, []).code,
