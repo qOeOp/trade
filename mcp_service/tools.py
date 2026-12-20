@@ -53,7 +53,7 @@ READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("h
 # directory (a long run's native reports are hundreds of MB, read for tens of seconds) and writes a source reviewer's.
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"),
-        ("replay", "analyze"))
+        ("replay", "analyze"), ("replay", "source"))
 WRITES = (("line", "select"), ("line", "targets"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"),
           ("market", "lifecycle"), *LONG)

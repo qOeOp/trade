@@ -264,6 +264,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # The service image (runtime/pairing.py)
     "RUNTIME_UNPAIRED": ("Upgrade to a release whose service image pairs a replay runtime (CI's main build writes it); "
                          "research from this image waits for one.",),
+    "IMAGE_NOT_RECORDED": ("Name the image_ref a trial or registration recorded (research runs, line list --full) or "
+                           "the paired runtime's.",),
     "RUNTIME_NOT_PAIRED": ("In the service image new research runs on the replay runtime this release pairs with: "
                            "rerun without --runtime (a reproduction: without --image, on the run's own image, or "
                            "with --image naming the pair). A registration whose prechecks ran on another runtime "

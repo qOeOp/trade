@@ -59,6 +59,11 @@ def analyze(script: Path, inputs: Path | None, output: Path, runtime: str | None
         raise refuse("USAGE_ERROR", f"--inputs {inputs} is not a directory", missing=(str(inputs),))
     identity = image.resolve(pairing.paired() if pairing.in_image() else runtime)
     pairing.check(identity)
+    return run(identity, script, inputs, output, argv)
+
+
+def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: list[str]) -> tuple[dict, int]:
+    """analyze on a resolved runtime `identity` (replay source reads a recorded one)."""
     output.mkdir()
     work = Path(tempfile.mkdtemp(prefix="analysis-"))  # under the temporary root, which docker-api-mcp mounts from
     with entry._terminate_as_interrupt(), tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
