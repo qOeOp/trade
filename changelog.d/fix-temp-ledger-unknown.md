@@ -1,0 +1,1 @@
+- MCP (fix): a tool call naming a temporary ledger that has ended (stopped, or ended with a restart or upgrade of the services) refuses `TEMP_LEDGER_UNKNOWN`, whose next action is a new `ledger_temp`, in place of `LEDGER_UNKNOWN`, which research-start reads as a new installation and whose repairs are a checkout's (#5825).

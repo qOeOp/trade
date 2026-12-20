@@ -342,6 +342,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "MARKET_IMPORT_UNSET": ("This deployment runs no market-import service beside this one; import with the `market` "
                             "commands on the command line instead.",),
     "TEMP_LEDGER_LIMIT": ("Stop a temporary ledger no longer needed (ledger_temp_stop), then make the new one.",),
+    "TEMP_LEDGER_UNKNOWN": ("Make a new temporary ledger (ledger_temp) and redo on it what this one held: a temporary "
+                            "ledger ends, with everything written to it, at its ledger_temp_stop or when the service "
+                            "that made it restarts, an upgrade of the services included.",),
     "TASK_CANCELLED": ("Submit the call again if it is still wanted.",),
     "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research runs`: a replay is sealed as "
                          "interrupted), then submit again if it is still wanted.",),
