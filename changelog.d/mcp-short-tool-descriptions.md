@@ -1,0 +1,1 @@
+- MCP (changed): a tool's description is its command's help line, what it writes and its notes; the `returns` and `refuses` parts of the command's `--help` contract are left out, since the call's own answer and error result carry them. The tool list an Agent loads shrinks from about 101,000 to 72,000 characters.

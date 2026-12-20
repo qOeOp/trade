@@ -37,7 +37,7 @@ from typing import Any
 
 import jsonschema
 
-from cli.common import RUNNER_USAGE, Command, _count
+from cli.common import RUNNER_EPILOG, RUNNER_USAGE, Command, _count
 from mcp_service import temporary
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -119,15 +119,25 @@ def registry(commands: list[Command], parser: argparse.ArgumentParser) -> dict[s
             schema["properties"]["runner"] = {"type": "array", "items": {"type": "string"},
                                               "description": "the runner arguments, each word one item, as given "
                                                              f"after the command line's {RUNNER_USAGE}"}
-        # The verb's epilog carries the command's contract (writes, returns, refuses) and its notes.
-        description = f"{command.help}.\n{verb.epilog}" + (
-            f"\n\n{TASK_NOTE}" if long else "")
+        description = _description(command, long)
         tools[name] = Tool(name, command.noun, command.verb, description, schema, actions, profiles, writes, long,
                            command.runner)
     missing = {*READ_ONLY, *WRITES} - {(tool.noun, tool.verb) for tool in tools.values()}
     if missing:
         raise RuntimeError(f"no product command for {sorted(missing)}")
     return tools
+
+
+def _description(command: Command, long: bool) -> str:
+    """What an Agent reads to choose the tool: the command's help line, what it writes and its notes. The rest of
+    its --help contract stays out (runner notes stay for the `runner` argument), since every Agent reads a listed
+    tool's description: what it returns is the
+    call's own answer, and how it refuses (cli.main.REFUSES) is the same for every tool and arrives as the call's
+    error result, code, message and next_actions included."""
+    writes = command.contract[0]
+    return "\n\n".join(part for part in (f"{command.help}. Writes {writes}.", command.epilog,
+                                           RUNNER_EPILOG if command.runner else None, TASK_NOTE if long else None)
+                         if part)
 
 
 def _verb_parser(parser: argparse.ArgumentParser, noun: str, verb: str) -> argparse.ArgumentParser:

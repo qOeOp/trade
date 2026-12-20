@@ -67,10 +67,11 @@ class RegistryTests(unittest.TestCase):
                 self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
                 self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
 
-    def test_a_description_states_the_contract_once(self) -> None:
+    def test_a_description_says_what_the_tool_writes_and_not_its_answer(self) -> None:
         for tool in registry().values():
-            for label, count in (("reads", 0), ("writes", 1), ("returns", 1), ("refuses", 1)):  # cli.main._contract
-                self.assertEqual(len(re.findall(rf"(?m)^{label}[: ]", tool.description)), count, (tool.name, label))
+            self.assertIn(". Writes ", tool.description.split("\n")[0], tool.name)
+            for label in ("returns", "refuses"):  # the call's own answer and error result say these
+                self.assertNotRegex(tool.description, rf"(?m)^{label} ", (tool.name, label))
 
     def test_an_unknown_command_in_the_list_is_refused_at_start(self) -> None:
         with patch.object(tools, "READ_ONLY", (*tools.READ_ONLY, ("line", "nonexistent"))):
