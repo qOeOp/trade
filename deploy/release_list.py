@@ -31,6 +31,8 @@ FIELDS = ("version", "revision", "line", *IMAGES, "withdrawn")
 
 def _key(version: str) -> tuple[int, int, int]:
     found = VERSION.fullmatch(version)
+    if found is None:
+        raise ValueError(f"version {version!r} is not X.Y.Z")
     return int(found[1]), int(found[2]), int(found[3])
 
 
@@ -97,13 +99,13 @@ def withdraw(text: str | None, version: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    commands = {"add": (add, 7), "withdraw": (withdraw, 3)}
-    if not argv or argv[0] not in commands or len(argv) != commands[argv[0]][1]:
-        print("\n".join(line.strip() for line in __doc__.strip().splitlines()[-2:]), file=sys.stderr)
+    if not (len(argv) == 7 and argv[0] == "add" or len(argv) == 3 and argv[0] == "withdraw"):
+        print("\n".join(line.strip() for line in (__doc__ or "").strip().splitlines()[-2:]), file=sys.stderr)
         return 2
     path = Path(argv[1])
     try:
-        text = commands[argv[0]][0](path.read_text() if path.exists() else None, *argv[2:])
+        before = path.read_text() if path.exists() else None
+        text = add(before, *argv[2:]) if argv[0] == "add" else withdraw(before, argv[2])
     except ValueError as exc:
         print(f"{path}: {exc}", file=sys.stderr)
         return 1
