@@ -17,6 +17,10 @@ NOUNS = {"ledger": "the research ledger"}
 
 def ledger_sql(args) -> dict:
     """ledger sql: one read statement with the reader account, pinned to an exact version."""
+    if args.line is not None:
+        if args.at is not None:
+            raise refuse("USAGE_ERROR", "--line reads its archive's head: no --at", missing=("--at",))
+        return sql.read_line(research_profile(args), args.line, args.query)
     return sql.read(research_profile(args), args.query, args.at)
 
 
@@ -188,7 +192,9 @@ COMMANDS = [
         "at, ledger_commit, columns, rows (binary values as {bytes: N}); a statement the server refuses is refused "
         "with its error"), LEDGER,
          option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement (its first "
-                              "word), naming no GET_LOCK"), AT),
+                              "word), naming no GET_LOCK"), AT,
+         option("--line", help="an earlier version line (v0.5) to read instead: the head of its archive branch on the "
+                               "ledger's DoltHub copy, which the ledger service fetches; its own schema, unchecked")),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "

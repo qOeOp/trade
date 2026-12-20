@@ -23,6 +23,8 @@ profile directory without profiles (anything else is BOOTSTRAP_REFUSED and nothi
 With --research-origin=local (LOCAL) a writable service makes a new ledger with no remote and no DoltHub key: research
 stays on this computer, which the owner allows (docs/plans/product-distribution-20261208.zh.md §4.5, §12 row 12).
 Nothing is read or published, and every later round backs the ledger up locally instead (keep_backed_up).
+A ledger with a DoltHub origin also fetches, at its rounds until done, the earlier lines' archive branches as read-only
+refs (publish.fetch_archives), which `ledger sql --line` reads.
 
 A bootstrap that fails or is stopped removes what it made (the directories were empty) and raises; one killed midway
 leaves files without service.json, so later starts are BOOTSTRAP_REFUSED (deploy/README.md, First start). With a
@@ -465,6 +467,24 @@ def _publish_if_behind() -> None:
         first_run.log(f"publish retry failed: {type(exc).__name__}: {exc}")
 
 
+def _fetch_archives() -> bool:
+    """Fetch the earlier lines' archive branches (publish.fetch_archives), for `ledger sql --line`; whether that is
+    done for this process. It never raises, as _publish_if_behind: an unreachable DoltHub is tried next round."""
+    try:
+        profile = db.load_profile(LEDGER)
+        if profile.kind is None:
+            return True
+        found = publish.fetch_archives(profile)
+        if found["fetched"]:
+            first_run.log(f"fetched the archives of lines {', '.join(found['fetched'])}")
+        return True
+    except Refusal as exc:
+        first_run.log(f"archive fetch refused: {exc}")
+    except Exception as exc:
+        first_run.log(f"archive fetch failed: {type(exc).__name__}: {exc}")
+    return False
+
+
 def _back_up(name: str, synced: dict, holds: str) -> None:
     """Sync the backup of the database `name` when its head moved since the last sync, so a stop or a seal has a copy
     within PUBLISH_RETRY. `synced` keeps the head synced last. A research ledger is backed up only while it has no
@@ -518,9 +538,11 @@ def keep_backed_up(stop: threading.Event, publishing: bool = True) -> None:
     """Every PUBLISH_RETRY seconds until `stop`: publish the ledger when origin is behind (`publishing`), or back it up
     when it has no remote, to its second location too, then the Paper backup."""
     synced: dict = {}
+    archived = False
     while not stop.wait(PUBLISH_RETRY):
         if publishing:
             _publish_if_behind()
+            archived = archived or _fetch_archives()
             _back_up(LEDGER, synced, "research")
             _back_up_second()
         _back_up(PAPER, synced, "paper")

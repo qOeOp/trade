@@ -23,6 +23,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REPLICA_INVALID": ("Keep the displayed commit; inspect the published commit with its matching product version.",),
     "REPLICA_SYNC_FAILED": ("Keep the displayed commit, check origin connectivity and retry sync; never reset or force it.",),
     # Connections and service (ledger/db.py)
+    "LINE_NOT_FETCHED": ("Name a line `expected` lists. A ledger kept on this computer has no archive branches; one "
+                         "with a DoltHub copy has those its service fetched once DoltHub answered (its log says "
+                         "which).",),
     "LEDGER_UNKNOWN": ("The profiles are the .json files in the profile directory (`~/.local/share/trade/ledgers`, or "
                        "`TRADE_LEDGER_HOME`). Make a ledger with `ledger init`, or start the compose service "
                        "(`deploy/README.md`); make a market with `market init`.",),
