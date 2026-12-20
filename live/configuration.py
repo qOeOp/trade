@@ -10,6 +10,7 @@ import re
 
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, is_leverage
 from engine.live_stop import BRAKE_MAX
+from deploy import live_configuration as installed
 from live import state
 
 
@@ -96,6 +97,9 @@ class Configuration:
     research_ledger: Path  # the reader profile: a run's candidate and evidence are read at the research head
     runtime: str
     market_root: Path  # the market directory, mounted read-only: membership and the contract terms (TERMS_CHANGED)
+    # A release host's control that reads neither of the two above: the workstation sends each run's material
+    # (live.dossier) and its Paper reconciliation, and a first start names the passphrase (live.passphrase).
+    execution_only: bool = False
 
     @property
     def paper_ledger(self) -> Path:
@@ -110,4 +114,5 @@ def parse(value: dict) -> Configuration:
     already checked, as typed values. Its other fields are not read."""
     return Configuration(root=absolute(value["root"]), socket=absolute(value["socket"]),
                          research_ledger=absolute(value["research_ledger"]), runtime=value["runtime"],
-                         market_root=absolute(value["market_root"]))
+                         market_root=absolute(value["market_root"]),
+                         execution_only=value["format"] == installed.EXECUTION)

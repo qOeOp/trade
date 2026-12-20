@@ -37,7 +37,7 @@ from shared import clock
 from crosscheck import rerun
 from shared.errors import Refusal
 from shared.http import UnixConnection
-from live import admission, configuration, daily, runs, state
+from live import admission, configuration, daily, state
 
 
 TMP = "paper-compare-tmp"
@@ -266,7 +266,7 @@ class Reconciliation(Asked):
     def _code(self, image_ref: str, symbols: tuple[str, ...]) -> dict | None:
         found = self._codes.get(image_ref)
         if found is None:
-            found = self._replay_code(image_ref, runs._describe(list(symbols)))
+            found = self._replay_code(image_ref, admission.describe(list(symbols)))
             if found is not None:  # an image that cannot be read now is asked again next time
                 self._codes[image_ref] = found
         return found

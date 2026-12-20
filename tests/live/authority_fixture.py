@@ -20,9 +20,10 @@ sys.exit(main(sys.argv[2:]))
 """
 
 
-def install(test, root, raw=None, *, mock_inventory=True):
+def install(test, root, raw=None, *, mock_inventory=True, kind=CONTROL):
     """`root` is `<release state>/live-root`, as on every release host; `raw` may give the snapshot's runtime and
-    market directory, and the release state's own root and reader always replace what it names."""
+    market directory, and the release state's own root and reader always replace what it names; `kind` is its
+    format, a full control's or an execution-only one's."""
     root = root.resolve()
     if root.name != ROOT:
         raise ValueError(f"an installed custody root is <release state>/{ROOT}")
@@ -30,7 +31,7 @@ def install(test, root, raw=None, *, mock_inventory=True):
         pass
     home = root.parent
     raw = raw or {}
-    raw = {"format": CONTROL, "root": str(root), "research_ledger": str(home / READER),
+    raw = {"format": kind, "root": str(root), "research_ledger": str(home / READER),
            "runtime": raw.get("runtime", "ghcr.io/qoeop/trade-runtime@sha256:" + "b" * 64),
            "market_root": raw.get("market_root", str(home / "unused-market"))}
     durable_json(home / "router/active.json", route_config(WEB))

@@ -1,6 +1,6 @@
 # 远程执行主机走 SSH：实施设计（2026-12-20）
 
-状态：设计，待实施。实施分为第 8 节的几个 PR，每个 PR 都基于 `main`。
+状态：实施中。A、B、C 已合并；D 分两个 PR（D1 远程一侧、D2 本地一侧），同一版本发布。实施分为第 8 节的几个 PR，每个 PR 都基于 `main`。
 
 上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。本文只写怎么做，不改那里已经定的事。所有者的相关原话：
 
@@ -91,7 +91,7 @@ Live 控制的配置快照增加模式（`execution_only`）。只执行模式�
  "history": {state, line, judged_on}}
 ```
 
-远程只执行模式的 `stage` 不读账本，只核对它能核对的：`sha256(source_text) == source_sha256`；`universe` 能被 `read_universe` 读出这些合约；`runtime_digest` 等于远程配置的配对运行时（不等就拒绝 `LIVE_IDENTITY_CHANGED`）；`history.state == "passed"`（否则按原码 `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED`）。然后把整份材料原样写进运行的私有 manifest（`inputs/dossier.json`，与 `strategy.py` 同样只写一次），供事后核对。运行器自己的检查不变：钱包在依据余额的 10% 内（`LIVE_EVIDENCE_BALANCE`）、平仓、账户模式、杠杆、现金底线。
+远程只执行模式的 `stage` 不读账本，只核对它能核对的：`sha256(source_text) == source_sha256`；`universe` 能被 `read_universe` 读出这些合约；`runtime_digest` 等于远程配置的配对运行时（不等就拒绝 `LIVE_IDENTITY_CHANGED`）；`history.state == "passed"`（否则按原码 `LIVE_CANDIDATE_FALSIFIED` / `LIVE_HISTORY_UNDECIDED`）。然后与完整模式同样落盘：源码、成分、manifest 照旧（D1 实施时不另存整份材料：除历史检验的结论外各项都已在 manifest、`strategy.py` 与 `universe.json` 里；结论在这里核对，与完整模式一样不存，没有读它的地方）。运行器自己的检查不变：钱包在依据余额的 10% 内（`LIVE_EVIDENCE_BALANCE`）、平仓、账户模式、杠杆、现金底线。
 
 `review` 在只执行模式下显示 manifest 里的材料，不再去账本核对（远程没有账本）。
 
@@ -105,7 +105,7 @@ POST /api/live/runs/<run_id>/start
  "paper": {"paper_id", "state": "reconciled", "source_sha256"}}
 ```
 
-远程只执行模式：`paper.state == "reconciled"` 且 `paper.source_sha256` 等于 manifest 的，才当作对账通过，并把 `paper` 写进 `launch_requested` 行；然后核口令（第 6 节）；然后照旧检查密钥权限、账户槽、运行器。
+远程只执行模式：`paper.state == "reconciled"` 且 `paper.source_sha256` 等于 manifest 的，才当作对账通过（D1 不把 `paper` 写进 `launch_requested` 行：没有读它的地方，完整模式也不存对账结论）；然后核口令（第 6 节）；然后照旧检查密钥权限、账户槽、运行器。
 
 ### 4.4 远程仍然检查的（账户类）
 
@@ -129,9 +129,11 @@ POST /api/live/runs/<run_id>/start
 - **设置。** 用户本人在远程主机上，用主机管理账户运行 `sudo /opt/trade-exec/passphrase set`，交互输入两次。写 `/var/lib/trade-exec/passphrase.json`：`{"format": 1, "kdf": "scrypt", "n": 2**15, "r": 8, "p": 1, "salt": <16 字节 hex>, "hash": <32 字节 hex>}`，属主是 Live 控制的用户，0600。只存加盐哈希；受限账户读不到这个文件。本地什么都不存。
 - **核对。** 只在只执行模式的 `start` 上核对，用 `hashlib.scrypt` 重算再 `hmac.compare_digest`。口令文件不存在时拒绝 `LIVE_PASSPHRASE_UNSET`（不是放行）。口令跟着这一次启动请求走，不换令牌、不缓存，所以只对这一次有效；请求体里的 `confirm_real_orders`（源码哈希）和 manifest 里的参数在同一次请求里一起核对。
 - **限速。** 每次失败写 `/var/lib/trade-exec/passphrase.jsonl`（时间、run_id，不写口令）。最近 15 分钟内失败 5 次，之后 15 分钟内一律 `LIVE_PASSPHRASE_LOCKED`，正确口令也不放行；记录持久，重启不清零。成功不清空历史，只是不计入。
-- **不需要口令的。** 中断后的自动恢复（`control.restart_interrupted_locked`）、停止、预检（不下单）、`reconcile` 模式（只核对并收尾已有的暴露，不开新仓，见 `live/README.md`）、密钥的保存与删除（远程只执行模式下密钥仍在远程 Live 页面保存，见 8.4 的问题）。
+- **不需要口令的。** 中断后的自动恢复（`control.restart_interrupted_locked`）与手动重启（已启动过的运行再启动，A14）、停止、预检（不下单）、`reconcile` 模式（只核对并收尾已有的暴露，不开新仓，见 `live/README.md`）、通知的测试发送。
+- **密钥不经 SSH。** 按 8.4 所有者的回答，只执行模式下密钥由所有者在远程主机上输入：`sudo /opt/trade-exec/live-key save|remove`，经 `docker exec` 的标准输入交给正在运行的 Live 控制自己的 `live web-command`；控制的套接字拒绝密钥的保存与删除（`LIVE_KEY_ON_HOST`）。
 - **IDE。** 远程 Live 页面每次点启动都弹出口令框，输入框 `autocomplete="off"`，请求发出后立即清空，不写 localStorage、不进日志。MCP 不提供任何 Live 工具（9.1），技能规则继续禁止 Agent 读取或请求口令。
-- **拒绝码** 新增 `LIVE_PASSPHRASE_UNSET`、`LIVE_PASSPHRASE_WRONG`、`LIVE_PASSPHRASE_LOCKED`，加进 `engine/live_errors.py` 的 `REFUSALS` 与 `live/control.py` 的 `MESSAGES`。
+- **拒绝码** 新增 `LIVE_PASSPHRASE_UNSET`、`LIVE_PASSPHRASE_WRONG`、`LIVE_PASSPHRASE_LOCKED`、`LIVE_PASSPHRASE_UNAVAILABLE`、`LIVE_EXECUTION_ONLY`（只执行模式下的研究类读）、`LIVE_KEY_ON_HOST`，加进 `engine/live_errors.py` 的 `REFUSALS` 与 `live/control.py` 的 `MESSAGES`。
+- **D1 的实现取舍。** 口令文件在主机 `/var/lib/trade-exec/passphrase/`（root 0700，`install-exec.sh` 建），以只读挂进控制容器；失败记录在 Live 托管根目录的 `passphrase.jsonl`，在账户锁下读写。只执行模式由主机 `TRADE_LIVE_EXECUTION_ONLY=1` 打开，写成配置快照的格式 `live-execution-v1`（完整模式仍是 `live-control-v2`），所以切换模式要换一个新的控制，旧快照照旧可读。材料比 4.2 的列表多一个 `leverage`：远程核对它等于请求的杠杆，依据只在这个杠杆下成立。
 
 ## 7. 受限的 SSH 账户与主机安装（所有者在主机上执行）
 
@@ -171,21 +173,22 @@ POST /api/live/runs/<run_id>/start
 | B | 第 3 节：网关、执行接口套接字、本地传输、IDE 的 `/api/exec/remote/*`、第 7 节的主机文件与步骤。**Live 在执行接口上只读**：POST 一律 `EXEC_LIVE_READ_ONLY` | 可单独上线：Paper 与 Live 的读走 SSH；Live 的操作仍只在远程 Web（有登录）上 |
 | C | 第 5 节的比较：远程已封存 Paper 运行的记录读回（`GET /api/paper/runs/<id>/records` 分页），本地 `paper compare --remote` 在本地市场上回放比较；本地 `paper serve` 的 `POST /api/paper/remote/runs/<id>/compare` | 可单独上线 |
 | C2 | 第 5 节其余：Paper 启动由本地发源码与成分（先测预热数据）、Live 与回放的每日比较挪本地。Live 启动前的对账由 D 接上 C 的比较（它只为 Live 启动而做） | 可单独上线；每日比较要在 D 的只执行模式之后 |
-| D | 第 4、6 节：Live 只执行模式、`admission.dossier`、本地研究类准入、按钱包余额的回放挪本地、口令，并去掉执行接口上的 Live 只读限制；页面改动与 `ide-confirm-pages` 会话在 PR 描述里对齐 | 12.17 的"三样同时"：Live 操作只在 D 里经 SSH 打开，口令和受限账户此时都已在。D 的发版说明按顺序写主机步骤：设口令、切只执行模式、再在本地选远程 |
+| D1 | 第 4、6 节的远程一侧：Live 只执行模式（`live/dossier.py` 的 `build` 由完整模式与本地共用、`check` 由只执行模式核对）、口令（`live/passphrase.py`、`deploy/remote/exec-passphrase`）、主机上输入密钥（`deploy/remote/live-key`）、只执行模式下拒绝研究类读、不跑每日比较与月度成分补写。执行接口上的 Live 仍只读 | 可单独上线：主机不设 `TRADE_LIVE_EXECUTION_ONLY` 时行为不变 |
+| D2 | 第 4 节的本地一侧：本地服务生成材料（含按钱包余额的回放）与远程 Paper 的对账结论（接 C 的比较）、IDE 拒绝页面自带的 `dossier`/`paper`、月度成分补发、执行接口按路由放宽准备请求到 16 MiB，并去掉执行接口上的 Live 只读限制；页面改动与 `ide-confirm-pages` 会话在 PR 描述里对齐 | 12.17 的"三样同时"：Live 操作只在 D2 里经 SSH 打开，口令和受限账户此时都已在。发版说明按顺序写主机步骤：设口令、在主机上存密钥、切只执行模式、再在本地选远程 |
 | E | 撤掉远程 Web、OAuth、对外入口、研究副本、研究镜像的计划（ceremony audit D1、D2） | 写在 D 合并之后 |
 
 远程主机切到只执行模式，是所有者在主机上改配置的一步（AGENTS.md：主机配置要所有者授权），写进 D 的发版说明，不由发布自动完成。
 
-### 8.4 待所有者回答的事实问题（实施 D 前）
+### 8.4 所有者的回答：密钥在远程主机上输入（2026-12-20）
 
-- 远程 Live 的密钥今天在远程 Web 的 Live 页面保存。撤掉远程 Web 后，保存密钥走 SSH 上的执行接口（密钥经 SSH 加密传到远程，本地不保存）。这不改变"密钥只在远程"的事实，但密钥会经过本地 IDE 进程的内存。设计按这样写；如所有者要求密钥只在远程主机上本人输入，就改为主机上的命令。
+问题是：撤掉远程 Web 后，远程 Live 的密钥经 SSH 上的执行接口保存（会经过本地 IDE 进程的内存），还是只在远程主机上本人输入。所有者的回答：「在远程主机上输入」。所以密钥由所有者在主机上运行的命令保存（第 6 节"密钥不经 SSH"），永远不经过 Agent 所在的电脑；执行接口上没有保存密钥的路。
 
 ### 8.5 设计盲审后的修正（2026-12-20）
 
 不看实现说明的子 Agent 审了本文，以下按它的发现改定，D 照此实施：
 
 - **本地 IDE 自己生成材料。** 本地 `/api/exec/remote/live/*` 的准备与启动，`dossier` 和 `paper` 由本地 IDE 服务调产品代码生成；页面发来的请求体里出现这两个字段就拒绝。否则本地任何脚本都能不经检查发一份"已对账"。
-- **口令也管账户设置。** 只执行模式下保存、删除密钥和改通知设置都要口令（它们是账户设置，AGENTS.md 要用户本人授权）；停止、对账、预检、自动恢复照 9.3 不要口令。
+- **口令也管账户设置。** 只执行模式下改通知设置要口令（它是账户设置，AGENTS.md 要用户本人授权）；密钥按 8.4 只在主机上输入，经 SSH 一律拒绝；停止、对账、预检、自动恢复照 9.3 不要口令。
 - **scrypt** 用 `maxmem=64 MiB`（默认上限下 `n=2**15, r=8` 直接报错）；重算出错一律是 `LIVE_PASSPHRASE_UNAVAILABLE`，不算一次输错。设置时口令至少 12 个字符。
 - **限速在账户锁下读写**，并发连接不能各猜一次。限速可能被本地脚本用来持续锁住用户：接受这个代价（锁住只挡启动，不挡停止），页面写明"连续输错已暂停 15 分钟"。
 - **口令文件**以只读挂进 Live 控制容器，只有失败记录可写。
@@ -195,7 +198,7 @@ POST /api/live/runs/<run_id>/start
 - **市场新鲜度。** 远程拒绝 `market_day` 比当前 UTC 日期早两天以上的材料（`LIVE_MARKET_TERMS`），本地市场目录过旧时不会拿旧成分开仓。
 - **本地谁跑子容器。** 按钱包余额的回放和 Paper 比较在本地由服务镜像的 Live 准入代码经本地 docker-api 跑，和本地 Paper 一样的权限；D 写明挂载与 docker-api 的放行。
 - **主机验收**用 `sshd -T -C user=trade-exec,...` 看实际生效的设置（`install-exec.sh` 已这样查），网关用 `python3 -IS` 运行，忽略 `PYTHON*` 环境变量和用户 site。账户口令设为 `*` 而不是锁定的 `!`：不用 PAM 的 sshd 连密钥登录也会拒绝锁定账户。
-- **撤 Web 之前（E）** 必须先有 8.4 的答案：否则撤掉远程 Web 后没有地方保存密钥。
+- **撤 Web 之前（E）** 必须先有 8.4 的答案：已有（主机上的 `live-key`），撤掉远程 Web 后密钥在主机上保存。
 
 ## 9. 情况矩阵（实施时逐项有测试或主机验收）
 
@@ -220,7 +223,7 @@ POST /api/live/runs/<run_id>/start
 | P2 | 口令错 | `LIVE_PASSPHRASE_WRONG`，记一次失败 |
 | P3 | 15 分钟内第 6 次（含正确口令） | `LIVE_PASSPHRASE_LOCKED` |
 | P4 | 控制重启后 | 失败记录仍在，限速照算 |
-| P5 | 自动恢复、停止、预检、对账、保存密钥 | 不要口令 |
+| P5 | 自动恢复、停止、预检、对账 | 不要口令；保存密钥只在主机上（`live-key`），经 SSH 回 `LIVE_KEY_ON_HOST` |
 | P6 | 同一启动请求断线再发 | 已有 `launch_requested` 时不再核口令也不再启动（`sent_locked` 先于口令） |
 | P7 | 口令出现在日志、生命周期记录、错误信息、浏览器存储 | 都不出现（测试搜全部输出） |
 | P8 | 本地 Live（完整模式）启动 | 不要口令，行为不变 |
@@ -233,7 +236,7 @@ POST /api/live/runs/<run_id>/start
 | A14 | 中断后的自动重启与手动重启 | 不要口令、不再核 `paper` |
 | A15 | 运行中跨月 | 本地补发成分文件；没收到时运行器照旧拒绝新开仓 |
 | A16 | Paper 恢复（resume） | 不读市场目录也能恢复，或明确拒绝 |
-| P9 | 只执行模式下保存、删除密钥，改通知 | 要口令 |
+| P9 | 只执行模式下改通知（测试发送除外） | 要口令 |
 | P10 | 并发的错误口令请求 | 账户锁下逐个记数，不能并发猜 |
 | P11 | scrypt 重算出错 | `LIVE_PASSPHRASE_UNAVAILABLE`，不记失败 |
 | H1 | 发布交接中的请求 | `LIVE_RELEASE_UNAVAILABLE`（现有），经 SSH 原样返回；候选 Web 预热时不抢套接字，旧 Web 停了才接手 |

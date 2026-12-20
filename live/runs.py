@@ -9,8 +9,8 @@ up its containers and network; its directory remains the execution record.
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal
 import hashlib
+import json
 from datetime import UTC, datetime
 import os
 from pathlib import Path
@@ -19,17 +19,15 @@ import secrets
 import shutil
 import threading
 import time
-from typing import Any
 
 from engine.config import Refusal as EngineRefusal, read_universe
 from engine.live_errors import LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
-from shared.errors import Refusal
 from runtime import image
 from live import host as host_runtime
-from live import admission, key, state
+from live import admission, dossier, key, state
 
 
 # The runner's flat events and the states they end a run in; venue_flat is the whole account at Binance only.
@@ -291,97 +289,6 @@ def _credentials(path: Path, binding: str | None = None) -> str:
     return found.binding
 
 
-# The refusals of ledger.strategies.read_runnable that say the reference names no candidate a run can load.
-NOT_RUNNABLE = frozenset({"BAD_REF", "UNKNOWN_CANDIDATE", "SOURCE_SIZE", "ENTRY_CLASS_INVALID", "SOURCE_SYNTAX",
-                          "ENTRY_CLASS_NOT_UNIQUE"})
-
-
-def runnable(reader: db.LedgerConnection, candidate: str) -> dict:
-    """The candidate on the reader's commit whose source loads (ledger.strategies.read_runnable), as Paper takes it;
-    LIVE_SOURCE_MISSING when it is absent there or its source does not load."""
-    try:
-        return strategies.read_runnable(reader, candidate)
-    except Refusal as exc:
-        if exc.code in NOT_RUNNABLE:
-            raise state.fail("LIVE_SOURCE_MISSING", f"{candidate} is no runnable candidate here ({exc.code})") from None
-        raise
-
-
-def _candidate(research: db.LedgerProfile, research_at: str, candidate: str) -> dict:
-    """The candidate at research_at; Live runs its own source and nothing else (no adapted file)."""
-    with db.read_as_of(research, research_at) as reader:
-        return runnable(reader, candidate)
-
-
-def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-              inspection: dict, runner_args: list[str], leverage: str, rescaled=([], "")) -> list[dict]:
-    """The replays at research_at that back running this source live: on exactly Live's instruments, in the bars
-    environment, either a passed sealed run or a completed explore whose audit passed (`replay explore` of the
-    candidate at the wallet's balance) trading only inside the window of a research trial of this source in any
-    environment (a window it already saw: no new exposure, no holdout spent), on an image whose replay code
-    (admission.REPLAY_CODE) equals this execution image's. A sealed run on other replay code still counts through an
-    explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083).
-    `rescaled`: the control's passed replays at a wallet and their image (live.wallet_replay), for a passed sealed run."""
-    from ledger import execution
-    from registration import reproduction
-    with db.read_as_of(research, research_at) as reader:
-        rows = reader.dicts("SELECT t.trial_id, t.purpose, t.execution, t.image_ref, t.starting_balance, t.trade_start, "
-                            "t.trade_end, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
-                            "WHERE t.source_sha256 = %s ORDER BY t.trial_id", (source_sha256,))
-        instruments = admission.instruments(reader, source_sha256)
-        seen = [(row["trade_start"], row["trade_end"]) for row in rows if row["purpose"] == "research"]
-        backing = []
-        for row in rows:
-            if row["execution"] != "bars" or instruments.get(row["trial_id"]) != set(symbols):
-                continue
-            if row["status"] == "passed":
-                images = [row["image_ref"], *(item["image_ref"]
-                                              for item in reproduction.reproductions(reader, row["trial_id"]))]
-            elif (row["purpose"] == "explore"
-                  and any(start <= row["trade_start"] and row["trade_end"] <= end for start, end in seen)
-                  and reproduction.fingerprint_hash(execution.read_capture(reader, row["trial_id"])) is not None):
-                images = [row["image_ref"]]
-            else:
-                continue
-            backing.append((row, images))
-        captures: dict[int, Any] = execution.read_captures(reader, [row["trial_id"] for row, _ in backing], listing=True)
-    described: dict[str, bool] = {}
-
-    def same_code(image_ref: str) -> bool:
-        if image_ref not in described:
-            described[image_ref] = (admission.replay_code(image_ref, runner_args)
-                                  == {name: inspection[name] for name in admission.REPLAY_CODE})
-        return described[image_ref]
-
-    result = []
-    for row, images in backing:
-        traded = admission.leverage(captures.get(row["trial_id"]))
-        if traded is None:  # an unreadable capture or a configuration without a leverage backs nothing
-            continue
-        matching = next((ref for ref in dict.fromkeys(images) if same_code(ref)), None)
-        if matching is not None and leverage == traded:
-            balance = format(Decimal(row["starting_balance"]).normalize(), "f")
-            result.append({"trial_id": row["trial_id"], "starting_balance_usdt": balance, "image_ref": matching})
-        if row["status"] == "passed" and leverage == traded:  # {trial_id, starting_balance_usdt} each (live.wallet_replay.ask)
-            result += [{**item, "image_ref": rescaled[1]} for item in rescaled[0] if item["trial_id"] == row["trial_id"]]
-    return result
-
-
-def _describe(symbols: list[str]) -> list[str]:
-    """The runner arguments of the execution image's --describe probe, which reports its replay code."""
-    return ["--market-root", "/unused", "--market-day", "live", "--symbols", *symbols,
-            "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z"]
-
-
-def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-                    runtime: str, leverage: str) -> list[dict]:
-    """The replays stage would record for this source at `leverage` (_evidence), read ahead so the page can
-    show them before a run is prepared. Read only; preparation still checks again and refuses as before."""
-    describe = _describe(symbols)
-    inspection = image.inspect_runtime(image.resolve(runtime), describe)
-    return _evidence(research, research_at, source_sha256, symbols, inspection, describe, leverage)
-
-
 def _settings(root: Path, run_id: str, environment: str, drawdown_brake: str, duration_seconds: int | None,
               memory: str, leverage: str) -> dict:
     """A run's settings as its manifest records them, as configuration.run_config checked them."""
@@ -424,45 +331,58 @@ def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str,
           environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
           leverage: str, market_root: Path, credential_ref: str, request_id: str,
           rescaled: Callable = lambda *_: []) -> Path:
-    """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
-    research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
-    run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Each attempt writes its
-    own staging directory (a request sent again shares none), which publish_locked renames into runs/ whole. Its reads
-    (ledger, Docker, replays: minutes) take no account lock (#4995); the control checked the request and that no run of
-    `run_id` is published (prepared_locked), and checks again under the lock before publish_locked."""
-    config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
+    """A full control's staging (staged): the candidate's material read at research_at (the run's research commit,
+    kept in its manifest) from the research ledger and the market directory (live.dossier.build), with the membership
+    `universe`; no Paper run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet."""
     if not db.COMMIT_HASH.fullmatch(research_at):
         raise state.fail("LIVE_RESEARCH_COMMIT", "Live requires the exact full research commit")
+    found = dossier.candidate(research, research_at, candidate)
+
+    def material(identity: dict, inspection: dict, describe: list[str]) -> dict:
+        return dossier.build(research, research_at, found, symbols, json.loads(universe), runtime, inspection,
+                             describe, leverage, market_root, rescaled, identity["image_ref"])
+
+    return staged(root, run_id, universe, symbols, credentials, runtime, material, environment=environment,
+                  drawdown_brake=drawdown_brake, duration_seconds=duration_seconds, memory=memory, leverage=leverage,
+                  credential_ref=credential_ref, request_id=request_id)
+
+
+def staged(root: Path, run_id: str, universe: bytes, symbols: list[str], credentials: Path, runtime: str,
+           material: Callable[[dict, dict, list[str]], dict], *, environment: str, drawdown_brake: str,
+           duration_seconds: int | None, memory: str, leverage: str, credential_ref: str, request_id: str) -> Path:
+    """Capture immutable inputs, before any account effect: the membership `universe`, the pinned image, and the
+    run's material (live.dossier) that `material` gives for that image's identity and --describe probe: its source and
+    manifest. Each attempt writes its own staging directory (a
+    request sent again shares none), which publish_locked renames into runs/ whole. Its reads (ledger, Docker,
+    replays: minutes) take no account lock (#4995); the control checked the request and that no run of `run_id` is
+    published (prepared_locked), and checks again under the lock before publish_locked."""
+    config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
     binding = _credentials(credentials)
     staging = state.private_directory(root / "staging") / f"{run_id}.{secrets.token_hex(8)}"
     try:
         for part in (staging, staging / "inputs", staging / "out", staging / "egress"):
             state.private_directory(part)
         state.write_new(staging / "inputs" / "universe.json", universe)
-        found = _candidate(research, research_at, candidate)
         try:
             read_universe(staging / "inputs" / "universe.json", symbols)
         except EngineRefusal as exc:
             raise state.fail("LIVE_UNIVERSE", str(exc)) from None
         identity = image.resolve(runtime, execution=True)
-        describe = _describe(symbols)
+        describe = admission.describe(symbols)
         inspection = image.inspect_runtime(identity, describe)
         image.require_main_build(identity, inspection, execution=True)
-        admission.unfalsified(research, research_at, found["source_sha256"], market_root)
-        # Recorded, possibly none: a run without it may still check the account (and read the wallet a replay must
+        # Its evidence may be none: a run without it may still check the account (and read the wallet a replay must
         # start near), but never starts (launch_locked, engine.live_venue.require_evidence).
-        wallet = (rescaled(found["source_sha256"], symbols), identity["image_ref"])
-        evidence = _evidence(research, research_at, found["source_sha256"], symbols, inspection, describe, leverage, wallet)
-        market = _market_terms(market_root, symbols)
+        found = material(identity, inspection, describe)
         key = hashlib.sha256(run_id.encode()).hexdigest()[:12]
-        manifest = {"format": MANIFEST_FORMAT, "run_id": run_id, "research_at": research_at,
-                    "candidate": {name: found[name] for name in ("strategy_id", "revision")},
-                    "source": {name: found[name] for name in ("source_sha256", "entry_class")},
+        manifest = {"format": MANIFEST_FORMAT, "run_id": run_id, "research_at": found["research_at"],
+                    "candidate": found["candidate"], "source": found["source"],
                     "runtime": identity, "symbols": symbols, "config": config, "credential_binding": binding,
                     "trader_id": f"LIVE-{key}", "account_id": f"BINANCE-LIVE-{key}",
                     "strategy_file": "/inputs/strategy.py", "universe_file": "/inputs/universe.json",
-                    "universe_sha256": hashlib.sha256(universe).hexdigest(), "market": market, "evidence": evidence}
-        state.write_new(staging / "inputs" / "strategy.py", found["source"])
+                    "universe_sha256": hashlib.sha256(universe).hexdigest(), "market": found["market"],
+                    "evidence": found["evidence"]}
+        state.write_new(staging / "inputs" / "strategy.py", found["source_text"].encode())
         state.write_new(staging / "inputs" / "manifest.json", state.encode(manifest))
         state.append(staging / "lifecycle.jsonl", "prepared", run_id, request_id=request_id,
                      credential_ref=credential_ref)
@@ -487,19 +407,6 @@ def publish_locked(root: Path, run_id: str, staging: Path, credentials: Path) ->
         if other.name.partition(".")[0] == run_id:
             clear_staging(other)
     return manifest
-
-
-def _market_terms(market_root: Path, symbols: list[str]) -> dict:
-    """The market's latest market day and each contract's terms there, which the runner compares with exchangeInfo
-    before each entry (TERMS_CHANGED)."""
-    from market import files, instrument
-    try:
-        opened = files.open_market({"root": str(market_root)}, "reader")
-        market_day = files.resolve_day(opened, None)
-        return {"market_day": market_day,
-                "terms": {symbol: instrument.terms(opened, market_day, symbol) for symbol in symbols}}
-    except Refusal as exc:
-        raise state.fail("LIVE_MARKET_TERMS", exc.message) from None
 
 
 def review(research: db.LedgerProfile, manifest: dict) -> dict:

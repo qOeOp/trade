@@ -20,13 +20,13 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, configuration, runs, state
+from live import authority, configuration, dossier, runs, state
 from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
 
 
-MARKET_TERMS = runs._market_terms  # LiveFixture replaces it; test_market_terms_* reads it
+MARKET_TERMS = dossier.market_terms  # LiveFixture replaces it; test_market_terms_* reads it
 MARKET = {"market_day": "2026-11-09", "terms": {"BTCUSDT": {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}}}
 EVIDENCE = [{"trial_id": 7, "starting_balance_usdt": "100", "image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "c" * 64}]
 IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
@@ -38,17 +38,17 @@ class LiveFixture(unittest.TestCase):
 
     def setUp(self):
         if self.PATCH_EVIDENCE:
-            evidence = patch.object(runs, "_evidence", return_value=EVIDENCE)
+            evidence = patch.object(dossier, "evidence", return_value=EVIDENCE)
             evidence.start()
             self.addCleanup(evidence.stop)
         # The closing history verdict: tests/live/test_replay_evidence.py reads it from the ledger.
-        decided = patch.object(runs.admission, "unfalsified")
+        decided = patch.object(runs.admission, "unfalsified", return_value={"line": "line", "judged_on": "2026-12-01"})
         decided.start()
         self.addCleanup(decided.stop)
         patcher = patch.object(runs.key, "require_limits")  # tests/live/test_key.py covers the read.
         self.key_limits = patcher.start()
         self.addCleanup(patcher.stop)
-        market = patch.object(runs, "_market_terms", return_value=MARKET)  # test_market_terms_* covers the read
+        market = patch.object(dossier, "market_terms", return_value=MARKET)  # test_market_terms_* covers the read
         market.start()
         self.addCleanup(market.stop)
         temporary = tempfile.TemporaryDirectory()
@@ -498,7 +498,7 @@ class LiveCustodyTests(LiveFixture):
 
         def check(now):  # serve.maintain_existing itself, on this one run
             with patch.object(serve.time, "monotonic", return_value=now):
-                serve.maintain_existing(SimpleNamespace(root=self.root, market_root=self.root))
+                serve.maintain_existing(SimpleNamespace(root=self.root, market_root=self.root, execution_only=False))
 
         def read(*_):  # #4995: STOP can take the account lock while Binance is read
             with state.existing(self.root, exclusive=True, blocking=False):
@@ -699,7 +699,7 @@ class LiveCustodyTests(LiveFixture):
                                  error=LiveRefusal)
             self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
             self.assertFalse(state.directory(self.root, "unloadable").exists())
-            self.assertEqual(list((self.root / "staging").iterdir()), [])  # a refusal leaves nothing staged
+            self.assertEqual(list((self.root / "staging").glob("*")), [])  # a refusal leaves nothing staged
 
 
     def prepare_patches(self, stack, origin):

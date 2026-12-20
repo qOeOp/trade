@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from deploy.live_configuration import CONTROL
+from deploy.live_configuration import CONTROL, EXECUTION, PASSPHRASE_MOUNT
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, RELEASE_MEMORY_MIB
@@ -314,6 +314,25 @@ class LiveHostBoundaryTests(unittest.TestCase):
             self.live.prepare(B, {**PAIR, "revision": A})
         self.assertEqual(self.live.snapshot(WEB + A)["market_root"], str(moved))
         self.assertEqual(self.live.snapshot(WEB + B)["market_root"], str(self.market))
+
+    def test_a_switch_to_execution_only_reaches_only_a_new_control_with_the_passphrase_read_only(self):
+        self.web.config = dataclasses.replace(self.web.config, live_execution_only=True)
+        self.assertFalse(self.live.current(B), "the owner's full control is not this host's mode")
+        with patch.object(self.live, "checked"):
+            self.live.prepare(B, {**PAIR, "revision": C})
+        self.assertEqual(self.live.snapshot(WEB + C)["format"], EXECUTION)
+        self.assertEqual(self.live.snapshot(WEB + B)["format"], CONTROL, "the old control keeps its inputs")
+        passphrase = self.base / "passphrase"
+        with patch("deploy.live_host.PASSPHRASE_DIR", passphrase):
+            with self.assertRaisesRegex(RuntimeError, "install-exec.sh"):
+                self.live.common(WEB + C)
+            passphrase.mkdir(mode=0o700)
+            mounts = self.live.common(WEB + C)
+        self.assertIn(f"type=bind,src={passphrase},dst={PASSPHRASE_MOUNT},readonly", mounts)
+        self.assertFalse(any(PASSPHRASE_MOUNT in item for item in self.live.common(WEB + B)))
+        # Neither ledger readers nor the market: what it never reads, it cannot read.
+        self.assertFalse(any("ledger-readers" in item or str(self.market) in item for item in mounts))
+        self.assertTrue(any(str(self.market) in item for item in self.live.common(WEB + B)))
 
     def test_a_snapshot_names_only_its_own_states_root_and_reader_in_the_current_format(self):
         for changes in ({"root": str(self.base / "custody")},

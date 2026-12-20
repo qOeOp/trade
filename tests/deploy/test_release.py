@@ -994,6 +994,13 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(installed.exec_socket_dir, Path("/var/lib/trade-exec/run"))
         with self.assertRaisesRegex(RuntimeError, "TRADE_EXEC_SOCKET_DIR"):
             Config.installed(env, compose(base + "TRADE_EXEC_SOCKET_DIR=relative\n"))
+        # Execution only (live/configuration.py) only beside the socket the workstation reaches it through.
+        self.assertFalse(installed.live_execution_only)
+        executing = base + "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\nTRADE_LIVE_EXECUTION_ONLY=1\n"
+        self.assertTrue(Config.installed(env, compose(executing)).live_execution_only)
+        for wrong in ("TRADE_LIVE_EXECUTION_ONLY=1\n", "TRADE_EXEC_SOCKET_DIR=/var/lib/trade-exec/run\nTRADE_LIVE_EXECUTION_ONLY=yes\n"):
+            with self.subTest(env=wrong), self.assertRaisesRegex(RuntimeError, "TRADE_LIVE_EXECUTION_ONLY"):
+                Config.installed(env, compose(base + wrong))
         for config, expected in ((Config(), False), (installed, True)):
             host = DockerHost(config)
             host.docker, host.discard_failed = Mock(return_value=""), Mock()

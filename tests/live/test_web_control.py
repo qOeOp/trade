@@ -17,7 +17,7 @@ from unittest.mock import patch
 from engine.config import RUNTIME_CONTRACT
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
-from live import authority, configuration, control, runs, serve, state
+from live import authority, configuration, control, dossier, runs, serve, state
 from shared.refusals import refuse
 from tests.live.authority_fixture import install, inject_cli
 from tests.live.test_runs import EVIDENCE
@@ -33,7 +33,7 @@ class FootprintTests(unittest.TestCase):
             "class Reached(Exception): pass\n"
             "def reached(*_a, **_k): raise Reached\n"
             "runs._credentials = lambda *_a, **_k: 'binding'\n"
-            "runs._candidate = lambda *_a, **_k: {'source_sha256': '0' * 64}\n"
+            "from live import dossier; dossier.candidate = lambda *_a, **_k: {'source_sha256': '0' * 64}\n"
             "runs.image.resolve = reached\n"
             "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
             "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
@@ -151,6 +151,18 @@ class LiveWebControlTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [self.root / "account.lock"])
         self.assertNotIn("/private", json.dumps(body))
 
+    def test_a_full_control_reads_its_own_research_and_takes_no_material_or_passphrase(self):
+        # A9, P8: material and a passphrase are an execution-only control's (tests/live/test_execution_only.py).
+        body = {"request_id": "prepare-material-one", "run_id": "material", "candidate": "example@1",
+                "symbols": ["BTCUSDT"], "credential_ref": "a" * 32, "config": dict(configuration.DEFAULTS),
+                "dossier": {}}
+        with patch.object(control, "_stage", side_effect=AssertionError("material staged")):
+            self.assertEqual(self.execute("prepare", None, body)[1]["error"]["code"], "LIVE_CONFIG")
+        status, body = self.execute("start", "example", {"request_id": "start-passphrase-one",
+                                                         "confirm_real_orders": "d" * 64, "passphrase": "p", "paper": None})
+        self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"))
+        self.assertFalse(self.config.execution_only)
+
     def test_missing_confirmation_is_not_filled_in_by_control(self):
         with patch.object(control, "_operation", side_effect=AssertionError("missing confirmation dispatched")):
             status, body = self.execute( "start", "example", {"request_id": "start-request-one"})
@@ -176,10 +188,11 @@ class LiveWebControlTests(unittest.TestCase):
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
         stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
         stack.enter_context(patch.object(runs.image, "require_main_build"))
-        stack.enter_context(patch.object(runs, "_evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
-        stack.enter_context(patch.object(runs.admission, "unfalsified"))  # the history verdict: test_replay_evidence reads it
+        stack.enter_context(patch.object(dossier, "evidence", return_value=EVIDENCE))  # test_replay_evidence reads it
+        stack.enter_context(patch.object(runs.admission, "unfalsified", return_value={  # test_replay_evidence reads it
+            "line": "line", "judged_on": "2026-12-01"}))
         stack.enter_context(patch.object(control.reconcile, "require"))  # the Paper run: test_reconcile asks it
-        return stack.enter_context(patch.object(runs, "_market_terms", return_value={"market_day": "c", "terms": {}}))
+        return stack.enter_context(patch.object(dossier, "market_terms", return_value={"market_day": "c", "terms": {}}))
 
     def test_prepare_preflight_start_reuse_original_inputs_through_operator_control(self):
         """Use real custody/protocol functions; only research, image and venue/host IO are fake."""
@@ -440,7 +453,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual((status, refused["error"]["code"]), (400, "LIVE_UNIVERSE"), refused)
         self.assertFalse((self.root / "universes").exists())
         self.assertFalse(state.directory(self.root, "unknown").exists())
-        self.assertEqual(list((self.root / "staging").iterdir()), [])
+        self.assertEqual(list((self.root / "staging").glob("*")), [])
 
     def test_a_browser_names_a_candidate_and_contracts_never_a_path(self):
         base = {"request_id": "prepare-path-one", "run_id": "paths", "candidate": "example@1", "symbols": ["BTCUSDT"],

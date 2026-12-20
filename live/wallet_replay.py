@@ -13,7 +13,7 @@ does (replay.entry.replay_unrecorded).
 Nothing is stored: the control holds each attempt, passed or not, in memory (`WalletReplays`) and the page shows them;
 a restart loses them. Preparation reads the passed ones through the serving control's evidence view (`ask`) and
 records each as the evidence entry {trial_id: the sealed run, starting_balance_usdt: the wallet, image_ref: the
-execution image} (live.runs._evidence), which it accepts only for a sealed run that would back the run itself.
+execution image} (live.dossier.evidence), which it accepts only for a sealed run that would back the run itself.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ LOCK = "wallet-replay.lock"
 MAX_ATTEMPTS = 8  # attempts kept per key, the newest last
 
 # A source hash, the contracts in the run's order and the leverage. No research commit: a sealed run never changes, and
-# preparation checks the run again at its own commit (live.runs._evidence).
+# preparation checks the run again at its own commit (live.dossier.evidence).
 Key = tuple[str, tuple[str, ...], str]
 
 

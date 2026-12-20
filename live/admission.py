@@ -45,15 +45,15 @@ def leverage(capture: object) -> object | None:
         return None
 
 
-def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> None:
+def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> dict:
     """Live runs only a candidate its line's closing history test decided passes the closing rule, read at
     research_at with the test planned on the market directory `market_root` (report.history.require_unfalsified;
     20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged failing, LIVE_HISTORY_UNDECIDED for one
-    it has not decided."""
+    it has not decided. Returns {line, judged_on} of the line that judged it passing."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:
-            closing.require_unfalsified(reader, source_sha256, market(market_root))
+            return closing.require_unfalsified(reader, source_sha256, market(market_root))
         except Refusal as exc:
             if exc.code in ("CANDIDATE_FALSIFIED", "HISTORY_UNDECIDED"):
                 raise state.fail(f"LIVE_{exc.code}", exc.message) from None
@@ -72,3 +72,9 @@ def market(market_root: Path) -> dict:
     """The market profile of the directory Live mounts, named as the replay's inputs need it (registration.seams.Market):
     the closing history test, the daily comparison and the replay at a wallet read it."""
     return {"name": "live", "holds": "market", "root": str(market_root)}
+
+
+def describe(symbols: list[str]) -> list[str]:
+    """The runner arguments of the execution image's --describe probe, which reports its replay code."""
+    return ["--market-root", "/unused", "--market-day", "live", "--symbols", *symbols,
+            "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z"]

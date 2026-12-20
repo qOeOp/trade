@@ -38,11 +38,12 @@ def live_serve(args):
 
 def live_web_command(args):
     from live import authority, control, release
-    from live.serve import MAX_BODY, decode
+    from live.serve import MATERIAL_BODY, MAX_BODY, decode
     if args.action == "history":  # this child, not the serving control, is what the kernel kills on OOM (#4840)
         with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
             Path("/proc/self/oom_score_adj").write_text("1000")
-    body = decode(sys.stdin.buffer.read(MAX_BODY + 1))
+    limit = MATERIAL_BODY if args.action == "prepare" else MAX_BODY  # the socket bounds it by the control's mode
+    body = decode(sys.stdin.buffer.read(limit + 1), limit)
     binding = release.parse_binding(args.release_state, args.release_web)
     try:
         live_scope = authority.from_file(args.configuration, binding)

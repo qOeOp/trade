@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -IS
+"""Save or remove an API key of the host's execution-only Live control, typed on the host (deploy/remote/README.md,
+"Execution over SSH"; the owner, 2026-12-20: 「在远程主机上输入」).
+
+Run by the owner on the host, as root:
+    sudo /opt/trade-exec/live-key save --environment live
+    sudo /opt/trade-exec/live-key remove --environment live --ref <credential_ref>
+The key and secret are read from this terminal and go only on `docker exec`'s stdin to the running Live control's
+own `live web-command` (live/control.py), the command its socket runs: never over SSH or through the workstation, never
+in an argument or the environment. The control refuses a key save or removal on its socket (LIVE_KEY_ON_HOST). It
+prints the control's answer, which never holds the key. Standard library only: the host's own python3 runs it.
+"""
+
+import argparse
+import getpass
+import json
+import re
+import secrets
+import subprocess
+import sys
+
+PREFIX = "trade-release-live-"  # deploy/live_host.py LIVE
+REF = re.compile(r"[0-9a-f]{32}\Z")  # live/credentials.py REF
+
+
+def docker(*args: str, stdin: bytes | None = None) -> bytes:
+    found = subprocess.run(["docker", *args], input=stdin, capture_output=True, check=False)
+    if found.returncode:
+        raise SystemExit(f"live-key: docker {args[0]} failed: {found.stderr.decode(errors='replace').strip()}")
+    return found.stdout
+
+
+def control() -> tuple[str, list[str]]:
+    """The one running Live control and its `live serve` arguments; during a release handover there are two, and
+    the owner tries again once it ends."""
+    names = [name for name in docker("ps", "--filter", f"name=^{PREFIX}", "--format", "{{.Names}}").decode().split()
+             if name.startswith(PREFIX)]
+    if len(names) != 1:
+        raise SystemExit(f"live-key: {len(names)} Live controls run; try again once exactly one does")
+    command = json.loads(docker("inspect", "--format", "{{json .Config.Cmd}}", names[0]))
+    head = ["python", "-m", "cli.main", "live", "serve", "--configuration"]
+    if (not isinstance(command, list) or len(command) != 11 or command[:6] != head
+            or command[7] != "--release-state" or command[9] != "--release-web"
+            or not all(isinstance(item, str) and item for item in command)):
+        raise SystemExit("live-key: the Live control runs an unexpected command")
+    return names[0], command
+
+
+def body(arguments, ask=getpass.getpass) -> tuple[str, str | None, dict]:
+    request = {"request_id": "host-" + secrets.token_hex(12), "environment": arguments.environment}
+    if arguments.action == "remove":
+        if not REF.fullmatch(arguments.ref or ""):
+            raise SystemExit("live-key: name the key to remove with --ref, as the Live page lists it")
+        return "credential_remove", arguments.ref, request
+    key = ask("Binance API key: ")
+    secret = ask("Binance API secret: ")
+    if not key or not secret:
+        raise SystemExit("live-key: nothing saved")
+    return "credential_save", None, {**request, "api_key": key, "api_secret": secret}
+
+
+def main(argv=None, ask=getpass.getpass) -> int:
+    parser = argparse.ArgumentParser(prog="live-key")
+    parser.add_argument("action", choices=("save", "remove"))
+    parser.add_argument("--environment", required=True, choices=("live", "demo"))
+    parser.add_argument("--ref")
+    arguments = parser.parse_args(argv)
+    action, target, request = body(arguments, ask)
+    name, command = control()
+    run = ["exec", "-i", name, "python", "-m", "cli.main", "live", "web-command", "--configuration", command[6],
+           "--action", action, *(("--target", target) if target else ()), "--release-state", command[8],
+           "--release-web", command[10]]
+    answered = json.loads(docker(*run, stdin=json.dumps(request).encode()))
+    print(json.dumps(answered.get("body"), indent=2))
+    return 0 if answered.get("body", {}).get("ok") is True else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
