@@ -29,4 +29,5 @@ test("what the move ends: an unpublished ledger kept for good, a published one's
   const published = text(Ends({ ledger: ledger({ local: false, repository: "owner/research" }), running: ["cs-a", "#7"] }));
   assert.match(published, /branch v0\.9 of owner\/research, whose main the new line's ledger replaces/);
   assert.match(published, /2 Paper runs are stopped and sealed: cs-a, #7/);
+  assert.match(text(Ends({ ledger: ledger(), running: null })), /cannot be read just now/);
 });

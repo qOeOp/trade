@@ -16,7 +16,7 @@ export const lineOf = (version: string) => {
 };
 
 /** What a move to a later line ends, said before it is confirmed: the ledger in use, and Paper's runs. */
-export function Ends({ ledger, running }: { ledger: RunningLedger; running: string[] }) {
+export function Ends({ ledger, running }: { ledger: RunningLedger; running: string[] | null }) {
   return (
     <ul className="grid list-disc gap-2 pl-4">
       <li>
@@ -25,7 +25,8 @@ export function Ends({ ledger, running }: { ledger: RunningLedger; running: stri
           : `It is kept as the branch ${ledger.line} of ${ledger.repository ?? "your DoltHub repository"}, whose main the new line's ledger replaces (a forced push), and as an archive on this computer.`}
         {" "}Research goes on in a new, empty ledger of the new line.
       </li>
-      <li>{running.length === 0 ? "No Paper run is running." : <>{plural(running.length, "Paper run")} {running.length === 1 ? "is" : "are"} stopped and sealed: {running.join(", ")}.</>}</li>
+      <li>{running === null ? "Any Paper run is stopped and sealed (Paper's runs cannot be read just now)."
+        : running.length === 0 ? "No Paper run is running." : <>{plural(running.length, "Paper run")} {running.length === 1 ? "is" : "are"} stopped and sealed: {running.join(", ")}.</>}</li>
     </ul>
   );
 }
@@ -37,8 +38,8 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   const [ledger, setLedger] = useState<RunningLedger | null | "reading">("reading");
   const [refusal, setRefusal] = useState<SetupRefusal | null>(null);
   const [asking, setAsking] = useState(false);
-  const runs = usePaperRuns()?.runs ?? [];
-  const running = runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
+  const runs = usePaperRuns()?.runs ?? null;
+  const running = runs && runs.filter((r) => ACTIVE.has(r.state)).map((r) => r.candidate ?? `#${r.paper_id}`);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const act = async (call: () => Promise<RunningLedger | SetupRefusal>) => {
     setAsking(true);
