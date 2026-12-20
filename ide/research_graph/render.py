@@ -30,9 +30,10 @@ def digest(paths: list[Path]) -> str:
 
 
 def sources() -> list[Path]:
-    """Every file the build reads: src/ and the top-level configuration (no dotfiles)."""
+    """Every file the page is built from: src/, the fonts and the top-level configuration (no dotfiles). scripts/ (the
+    web tests and the rules check) is left out: the build runs it, but the page does not change with it."""
     return [p for p in WEB.rglob("*") if p.is_file() and not p.name.startswith(".")
-            and p.relative_to(WEB).parts[0] not in ("node_modules", "dist")]
+            and p.relative_to(WEB).parts[0] not in ("node_modules", "dist", "scripts")]
 
 
 def stamped(stamp: Path, value: str) -> bool:

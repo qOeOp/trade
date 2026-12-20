@@ -499,7 +499,7 @@ COMMANDS = [
                      "of the graph is the same (`research counts` gives them, and a caller must read them)"),
          AT,
          epilog="Composes the product's readers and adds no rule, so one ledger commit gives one graph; --since "
-                "marks where the scope under study starts. Check, render and compare it with ide/ide.py. Writes nothing."),
+                "marks where the scope under study starts. Render and compare it with ide/ide.py. Writes nothing."),
     command(research_comparison, "research", "comparison", "one version's comparison, as `research graph` gives it", (
         "nothing",
         "comparison: the object `research graph` gives that version, or null when it has none or another refusal "

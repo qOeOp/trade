@@ -4,11 +4,10 @@ The trade IDE: a local page onto the research. Its first view is the research gr
 
 Design rationale and detail once written here: [`docs/plans/ide-readme-rationale-20261214.zh.md`](../docs/plans/ide-readme-rationale-20261214.zh.md).
 
-Draws one research line as a graph. Layout uses the standard library and the service also the product's `shared.http`, checking uses jsonschema;
+Draws one research line as a graph. Layout uses the standard library and the service also the product's `shared.http`;
 building the page needs node and npm:
 
 ```bash
-uv run --frozen python ide/ide.py check GRAPH.json
 uv run --frozen python ide/ide.py serve --ledger=PROFILE [--port=8765] [--dev-assets=URL] ...   # --help lists every option
 node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 ```
@@ -134,7 +133,7 @@ The IDE runs in the product's compose deployment: [`deploy/`](../deploy/README.m
 | Stage | Input → output | Owns | Module |
 |---|---|---|---|
 | Extract | ledger → `graph.json` | what the ledger holds about one line | the product command `research graph` |
-| Contract | `graph.json` → problems | the shape of a graph | `research_graph/contract.py`, `schema/graph.schema.json` |
+| Contract | `graph.json` → problems | the shape of a graph | `schema/graph.schema.json`, checked by the tests (`tests/research_graph/graph_contract.py`) |
 | Layout | `graph.json` → `view.json` | what to draw and where, in research units | `research_graph/layout.py` |
 | Render | `view.json` → page | pixels, colours, labels, interaction | `research_graph/render.py`, `web/` |
 
@@ -214,7 +213,7 @@ on, the file shows as its unified diff against its parent's source, and it stays
 Right-clicking a version anywhere (canvas, trees, table) offers Locate in graph (back to Versions and the lineage),
 Show in details, Open source, Open runs, Copy version name and Copy link (the page's address, with the line and the
 version). Tool-window sides, sizes and the theme are kept in browser storage when it is available. Without
-`--dev-assets`, serve builds the page itself when it starts and the files under `web/` (tests included) differ from
+`--dev-assets`, serve builds the page itself when it starts and the files under `web/` but `scripts/` (the web tests and rules check) differ from
 the ones it was built from (`dist/source.sha256`), reinstalling first when the lockfile differs from the one
 `node_modules` was installed from; a build by hand (`npm run build`) writes neither stamp, so serve builds again. It
 reads the built page once, so a rebuild needs serve restarted. The page needs JavaScript, so it opens in a browser. A

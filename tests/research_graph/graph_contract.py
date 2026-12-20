@@ -1,4 +1,5 @@
-"""The research graph contract: load a graph and check it against schema/graph.schema.json."""
+"""The research graph contract the tests hold `research graph` to: a graph checked against ide/schema/graph.schema.json
+and the cross-references a schema cannot state."""
 from __future__ import annotations
 
 from collections import Counter
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, ValidationError
 
-SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schema"
+SCHEMA_DIR = Path(__file__).resolve().parents[2] / "ide" / "schema"
 GRAPH_FORMAT = "research-graph@4"
 
 
