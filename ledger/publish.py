@@ -200,13 +200,14 @@ def _key_after_start(profile: db.LedgerProfile) -> bool:
         return False
 
 
-def set_remote(profile: db.LedgerProfile, url: str) -> dict:
+def set_remote(profile: db.LedgerProfile, url: str, credentials: Path | None = None) -> dict:
     """Name `url` the database's origin (once; another origin is REMOTE_MISMATCH) and, for DoltHub,
-    install the user's key in the service's Dolt home; `restart_required` says the running service
-    must be restarted to use it."""
+    install the key of the Dolt home `credentials` (the user's own by default) in the service's Dolt home;
+    `restart_required` says the running service must be restarted to use it."""
     _allowed(profile, url)
     key: str | None
-    key, changed = (None, False) if url.startswith("file://") else install_key(Path(profile.service_root), _user_dolt())
+    key, changed = (None, False) if url.startswith("file://") else install_key(Path(profile.service_root),
+                                                                              credentials or _user_dolt())
     conn = server.admin(profile)
     try:
         with conn.cursor() as cursor:
@@ -223,10 +224,10 @@ def set_remote(profile: db.LedgerProfile, url: str) -> dict:
             "restart_required": key is not None and (changed if _managed(profile) else _key_after_start(profile))}
 
 
-def name_and_publish(profile: db.LedgerProfile, url: str) -> tuple[dict, dict]:
+def name_and_publish(profile: db.LedgerProfile, url: str, credentials: Path | None = None) -> tuple[dict, dict]:
     """Name `url` the origin and publish to it; an origin named here that took nothing is forgotten, so a mistyped
     repository or a key without access can be corrected. The results of `publish` and `set_remote`."""
-    named = set_remote(profile, url)
+    named = set_remote(profile, url, credentials)
     try:
         return publish(profile), named
     except Refusal:

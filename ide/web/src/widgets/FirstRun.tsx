@@ -12,7 +12,7 @@ const POLL_MS = 1000;
 const PAPER_GRACE_MS = 60_000;  // compose starts paper once ledger reports healthy, which takes a while
 const UP = "docker compose -f deploy/compose.yaml up -d";
 
-function Failure({ refusal }: { refusal: SetupRefusal }) {
+export function Failure({ refusal }: { refusal: SetupRefusal }) {
   return (
     <div role="alert" className="grid gap-0.5 border-l-2 border-fail pl-2">
       <p className="break-words">{refusal.message}</p>
@@ -51,7 +51,7 @@ function Answers({ repository, keyAdded, local = false, onChange }: { repository
   );
 }
 
-function CopyKey({ text }: { text: string }) {
+export function CopyKey({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => { if (await copyText(text)) { setCopied(true); window.setTimeout(() => setCopied(false), 1500); } };
   return (

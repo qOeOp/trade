@@ -351,6 +351,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                          "bootstraps again.",),
     "SERVICE_CHECK_FAILED": ("Report it to the user with the named item; nothing was changed.",),
     "SERVICE_MANAGED": ("Stop or restart it with `docker compose -p trade-ide stop ledger` or `docker compose -p trade-ide restart ledger`.",),
+    "LEDGER_BUSY": ("Wait until the Paper runs the message names are stopped and sealed and no command writes, then "
+                    "connect again from the IDE's page; nothing was changed.",),
+    "CONNECT_FAILED": ("Report it to the user with the message: the ledger service's log says more; connect again from "
+                       "the IDE's page.",),
     "JUDGMENT_BODY_UNREADABLE": ("Write the judgment text to a UTF-8 file and pass it with --body.",),
     "JUDGMENT_BODY_EMPTY": ("Write the judgment text to the --body file; it holds only blank space now.",),
     # The market directory (market/)

@@ -8,10 +8,11 @@ import { useAgentService } from "../state/agent";
 import { copyFault, readAbout, useAbout, usePaperHealth, usePublicCopy, useReleaseBehind } from "../state/about";
 import { useOverviewService } from "../state/market";
 import { useMarketImport } from "../state/marketImport";
+import { openLedgerPage } from "../state/ledgerPages";
 import { usePaperService } from "../state/paper";
 import { dotClass } from "../theme/roles";
 import { FormButton } from "../ui/Field";
-import { External, PANEL, SCRIM } from "../ui/primitives";
+import { External, PANEL, Pressable, SCRIM } from "../ui/primitives";
 import { Skeleton } from "../ui/Missing";
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono">{children}</span>;
@@ -35,6 +36,7 @@ function Ledger({ about }: { about: About }) {
     <>
       <Row name="Ledger">
         {gap ?? (place?.href ? <External href={place.href}><Mono>{place.name}</Mono></External> : <Mono>{place?.name}</Mono>)}
+        {about.ledger?.running && !about.ledger.remote && !about.refusal && <> · <Pressable onClick={() => openLedgerPage("dolthub")} className="text-fg hover:underline">Connect DoltHub</Pressable></>}
       </Row>
       {about.ledger?.commit && <Row name="Ledger commit"><Mono>{shortSha(about.ledger.commit)}</Mono></Row>}
       {fault && <Row name="Public copy"><Fault tone="fail">{fault.long}</Fault></Row>}

@@ -5,7 +5,8 @@ With no service.json, the service opens a small HTTP port instead of exiting on 
 The bootstrap runs on the main thread, one at a time, so a reload or a second tab changes nothing, and a signal
 reaches its cleanup. A failed one is reported on the page and waited past; one that cannot be retried from there
 (directories that are not empty, a key directory without a key) is only reported. Once the ledger is up a POST
-changes nothing and a GET says so, which is how an open page learns it is done. A POST with `"local": true` starts a
+changes nothing and a GET says so, which is how an open page learns it is done, until the running ledger's page
+(`ledger.running_page`) takes over the same port (OPEN), answering "done" too. A POST with `"local": true` starts a
 ledger kept on this computer only (LOCAL: no repository, no key), as --research-origin=local does without the page.
 
 The DoltHub key is made here only when its directory holds nothing at all, so a directory holding someone's
@@ -232,6 +233,9 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
+OPEN: dict[str, _Server] = {}  # the port of each address served, for the running ledger's page to take over
+
+
 def leave(received, frame) -> None:
     """Out through the bootstrap's cleanup; a second signal must not interrupt that cleanup."""
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -243,7 +247,7 @@ def serve(address: str, origin: str | None, credentials: Path | None, binary: st
           start: Callable[[str, Callable[[str], None]], subprocess.Popen]) -> subprocess.Popen:
     """Wait for a repository and bootstrap it through `start`, until one comes up, and return its running
     server. `address` is how the IDE reaches this port (the only Host answered), `check` what would refuse any
-    attempt. The port stays open answering GETs and the process exits only by a signal."""
+    attempt. The port stays open (OPEN) and the process exits only by a signal."""
     if not ADDRESS.fullmatch(address):
         raise refuse("USAGE_ERROR", f"--setup names {address!r}, not host:port", expected="ledger:8770")
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -268,7 +272,7 @@ def serve(address: str, origin: str | None, credentials: Path | None, binary: st
             page.public_key = key()
     except Refusal as exc:
         page.blocked(exc)
-    http = _Server((listen, int(address.rpartition(":")[2])), _handler(page, address))
+    http = OPEN[address] = _Server((listen, int(address.rpartition(":")[2])), _handler(page, address))
     threading.Thread(target=http.serve_forever, daemon=True).start()
     log(f"waiting for the first start on the IDE's page ({address})")
     while True:
