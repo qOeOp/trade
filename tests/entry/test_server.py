@@ -43,7 +43,7 @@ ENTRY = {"version": "0.9.0", "revision": "a" * 40, "line": "v0.9",
 
 
 def services(version: str, calls: list, delay: float = 0, tools: list | None = None,
-             tasks: list | None = None) -> Server:
+             tasks: list | None = None, min_entry: str | None = None) -> Server:
     """Stand-in services: answer every tool with its name and arguments, after `delay` seconds; task_status with
     `tasks`."""
     async def call_tool(context, params):
@@ -60,7 +60,10 @@ def services(version: str, calls: list, delay: float = 0, tools: list | None = N
             types.Tool(name=tool["name"], description=tool["description"], input_schema=tool["input_schema"],
                        annotations=types.ToolAnnotations(read_only_hint=not tool["writes"]))
             for tool in (TOOLS if tools is None else tools)])
-    return Server("trade-research", version=version, on_call_tool=call_tool, on_list_tools=list_tools)
+    server = Server("trade-research", version=version, on_call_tool=call_tool, on_list_tools=list_tools)
+    if min_entry:
+        server.extensions = {entry.ENTRY_EXTENSION: {"minEntryVersion": min_entry}}
+    return server
 
 
 def down():
@@ -359,6 +362,79 @@ class JoinTests(unittest.TestCase):
         with self.assertRaises(entry.Refused) as raised:
             entry.join_network("/nonexistent/docker.sock", "trade-ide_mcp", "abc123")
         self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
+
+
+class SkillsTests(unittest.TestCase):
+    """The services' skills reach the Agent through the entry as the services serve them (§15.2)."""
+
+    def run_both(self, body):
+        from mcp_service import server as served  # the real services' skills, read directly and through the entry
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        target = served.build(Path(workspace.name))
+        built = entry.Entry("0.9.0", service=lambda: target, join=lambda: None, listed=lambda: [R("0.9.0")],
+                            setup=lambda: False)
+
+        async def session():
+            async with mcp.Client(target) as direct, mcp.Client(entry.build(built)) as through:
+                return await body(direct, through)
+        return anyio.run(session)
+
+    def test_skills_and_their_files_are_forwarded_as_served(self):
+        async def body(direct, through):
+            ask = lambda client, method, params: client.session.send_request(  # noqa: E731
+                entry.Forward(method=method, params=params), entry.ANSWER)
+            listed = await ask(through, "skills/list", {})
+            first = listed["skills"][0]
+            return (through.server_capabilities.extensions, listed, await ask(direct, "skills/list", {}),
+                    await ask(through, "skills/get", {"uri": first["uri"]}), await ask(direct, "skills/get", {"uri": first["uri"]}),
+                    await ask(through, "resources/read", {"uri": first["uri"]}),
+                    await ask(direct, "resources/read", {"uri": first["uri"]}))
+
+        extensions, listed, direct, got, got_direct, read, read_direct = self.run_both(body)
+        self.assertIn(entry.SKILLS, extensions)
+        self.assertTrue(listed["skills"])
+        self.assertEqual((listed, got, read), (direct, got_direct, read_direct))
+
+    def test_an_unserved_skill_is_the_services_error_and_no_services_an_internal_one(self):
+        async def body(direct, through):
+            try:
+                await through.session.send_request(entry.Forward(method="skills/get", params={
+                    "uri": "skill://nope/SKILL.md"}), entry.ANSWER)
+            except mcp.MCPError as error:
+                return error.error.code
+        self.assertEqual(self.run_both(body), -32602)
+        built = entry.Entry("0.9.0", join=down, listed=lambda: [R("0.9.0")], setup=lambda: False)
+
+        async def session():
+            async with mcp.Client(entry.build(built)) as client:
+                try:
+                    await client.session.send_request(types.Request(method="skills/list", params={}), entry.ANSWER)
+                except mcp.MCPError as error:
+                    return error.error.code, error.error.message
+        code, message = anyio.run(session)
+        self.assertEqual(code, entry.INTERNAL_ERROR)
+        self.assertIn("call `status`", message)
+
+    def test_an_entry_older_than_the_services_speak_to_still_forwards_and_status_asks_for_the_update(self):
+        for oldest, asked in (("0.9.1", True), ("0.9.0", False), (None, False)):
+            with self.subTest(oldest=oldest):
+                calls: list = []
+                target = services("0.9.1", calls, min_entry=oldest)
+                built = entry.Entry("0.9.0", service=lambda target=target: target, join=lambda: None,
+                                    listed=lambda: [R("0.9.1")], setup=lambda: False)
+
+                async def session(built=built):
+                    async with mcp.Client(entry.build(built)) as client:
+                        status = await client.call_tool("status", {})
+                        forwarded = await client.call_tool("research_status", {})
+                        return status.structured_content, forwarded.is_error
+                status, error = anyio.run(session)
+                self.assertEqual("plugin_refusal" in status, asked, status)
+                if asked:
+                    self.assertEqual(status["plugin_refusal"]["code"], "PLUGIN_UPDATE")
+                self.assertFalse(error)
+                self.assertEqual(calls, [("research_status", {})])
 
 
 class SetupStartTests(unittest.TestCase):
