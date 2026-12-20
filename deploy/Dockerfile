@@ -96,8 +96,8 @@ ARG TRADE_REPLAY_RUNTIME=
 RUN mkdir -p /etc/trade && printf '%s' "$TRADE_REPLAY_RUNTIME" > /etc/trade/replay-runtime
 
 # The entry image (docs/plans/product-distribution-20261208.zh.md, section 4.2): the MCP server the Agent starts
-# per session with `docker run -i --rm`. Small and quick to start: the MCP group's packages and entry/, no product
-# code. Its tool list and version come from the service image of the same build, so they always match.
+# per session with `docker run -i --rm`. Small and quick to start: the MCP group's packages, entry/ and the setup
+# container's deploy code and Docker CLI (below), no research code. Its tool list and version come from the service image of the same build, so they always match.
 FROM service AS entry-tools
 RUN mkdir /tmp/entry && python -m mcp_service.listing > /tmp/entry/tools.json \
     && python -c 'from shared.version import product_version; print(product_version())' > /tmp/entry/VERSION
