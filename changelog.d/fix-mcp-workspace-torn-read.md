@@ -1,1 +1,1 @@
-- Distribution: a research tool reads a workspace file the Agent just wrote as the host has it, instead of the new bytes cut at the old size on Docker Desktop's file sharing; a file written while it is read is refused `INPUT_CHANGED`.
+- Distribution: a research tool reads a workspace file the Agent just wrote as the host has it, instead of the new bytes cut at the old size on Docker Desktop's file sharing.

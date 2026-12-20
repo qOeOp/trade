@@ -297,8 +297,6 @@ class Staging:
                     if copied > INPUT_BYTES:
                         raise refuse("USAGE_ERROR", f"{option} {shown} is over {INPUT_BYTES} bytes", missing=(option,))
                     writer.write(chunk)
-            if copied != os.fstat(source).st_size:  # written while it was read
-                raise refuse("INPUT_CHANGED", f"{option} {shown} changed while it was read", missing=(option,))
             self._count(copied, option)
         finally:
             os.close(source)

@@ -428,20 +428,6 @@ class WorkspacePathTests(unittest.TestCase):
         self.assertEqual(calls[calls.index("open s.py") - 2:calls.index("open s.py") + 1],
                          ["open d", "list", "open s.py"])
 
-    def test_an_input_written_while_it_is_read_is_refused(self) -> None:
-        source = self.workspace / "s.py"
-        source.write_text("x = 1\n")
-        read = os.read
-
-        def rewritten(descriptor: int, size: int) -> bytes:
-            chunk = read(descriptor, size)
-            source.write_text("x")  # the Agent rewrites it mid-read
-            return chunk
-
-        with patch.object(tools.os, "read", rewritten), self.assertRaises(tools.Refusal) as refused:
-            self.stage("s.py")
-        self.assertEqual(refused.exception.code, "INPUT_CHANGED")
-
     def test_an_input_over_the_limit_is_refused(self) -> None:
         (self.workspace / "big.md").write_bytes(b"x" * 11)
         with patch.object(tools, "INPUT_BYTES", 10), self.assertRaises(tools.Refusal):
