@@ -375,9 +375,10 @@ class ReadingTests(unittest.TestCase):
                 read = run_journal.readings(ROW, lines, 0, summary(stopped_ns=stopped), 0, b"", audited=result)
                 self.assertEqual(read["reasons"], ["AUDIT_NOT_RUN" if passed is None else "AUDIT_FINDINGS"])
         # An audit that raises anything still seals, not passed (engine.audit records no finding for its own defect).
-        for error in (KeyError("audit"), AttributeError("audit")):
-            with self.subTest(error=error), tempfile.TemporaryDirectory() as root, \
-                    mock.patch("engine.audit.audit", side_effect=error):
+        for target, error in (("engine.audit.audit", KeyError("audit")), ("engine.audit.audit", AttributeError("audit")),
+                              ("crosscheck.run_journal.audit_inputs", KeyError("strategy_id"))):
+            with self.subTest(target=target, error=error), tempfile.TemporaryDirectory() as root, \
+                    mock.patch(target, side_effect=error):
                 (Path(root, "out", "reports")).mkdir(parents=True)
                 Path(root, "out", "reports", "orders.csv").write_text("")
                 (Path(root, "inputs")).mkdir()

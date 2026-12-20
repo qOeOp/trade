@@ -366,7 +366,7 @@ def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict |
     with its inputs from audit_inputs (on a live clock: engine.live_fill_changes): {passed, findings, scope,
     fill_account_lag_ns_max, venue_cancels, venue_cancel_lead_ns_max (engine.audit.venue_cancel_lead)}. passed is None
     when a runner that wrote its summary left no reports, took no bar and stopped before any was due (due_bars), or
-    when the audit raised (its own defect or the writer's: it records no finding for one). None without a summary."""
+    when its inputs or the audit raised (their own defect or the writer's, never a finding). None without a summary."""
     from engine import audit as native
     reports = output / "reports"
     if summary is None:
@@ -378,16 +378,16 @@ def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict |
     if not _due(read.started, read.asked or summary["stopped_ns"])[1] and \
             not (read.latest_close is not None and read.latest_close > start):
         return {"passed": None, "findings": [], "scope": "the run stopped before any bar was due or taken"}
-    audited, coverage = audit_inputs(row, output.parent / "inputs", read, summary)
-    with tempfile.TemporaryDirectory(prefix="paper-audit-") as name:
-        run = Path(name) / "reports"
-        shutil.copytree(reports, run)
-        (run / "summary.json").write_text(json.dumps(audited), encoding="utf-8")
-        (Path(name) / native.COVERAGE).write_text(json.dumps(coverage), encoding="utf-8")
-        try:
+    try:  # any exception, from the audit's inputs or the audit, so the run still seals (ledger.paper)
+        audited, coverage = audit_inputs(row, output.parent / "inputs", read, summary)
+        with tempfile.TemporaryDirectory(prefix="paper-audit-") as name:
+            run = Path(name) / "reports"
+            shutil.copytree(reports, run)
+            (run / "summary.json").write_text(json.dumps(audited), encoding="utf-8")
+            (Path(name) / native.COVERAGE).write_text(json.dumps(coverage), encoding="utf-8")
             result = native.audit(run)
-        except Exception as exc:  # any exception, so the run still seals (ledger.paper)
-            return {"passed": None, "findings": [], "scope": f"the audit failed: {type(exc).__name__}: {exc}"}
+    except Exception as exc:
+        return {"passed": None, "findings": [], "scope": f"the audit failed: {type(exc).__name__}: {exc}"}
     return {**{key: result[key] for key in ("passed", "findings", "scope")},
             "fill_account_lag_ns_max": (result.get("native_economics") or {}).get("fill_account_lag_ns_max"),
             "venue_cancels": result.get("venue_cancels"), "venue_cancel_lead_ns_max": result.get("venue_cancel_lead_ns_max")}
