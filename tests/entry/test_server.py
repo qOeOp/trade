@@ -1,5 +1,6 @@
-"""The entry server: lists the research tools before the services run, forwards a call only to services of its own
-version, reads the release list before registration, replay and the history test, and joins the services' network."""
+"""The entry server: lists the research tools the services serve, live, and tells the client when they change;
+forwards a call to services of any release version, refuses retryably while they upgrade, reads the release list
+before registration, replay and the history test, and joins the services' network."""
 
 from __future__ import annotations
 
@@ -19,7 +20,6 @@ from mcp.server.lowlevel import Server
 import mcp_types as types
 
 from entry import server as entry
-from mcp_service import listing
 
 
 TOOLS = [{"name": "research_status", "description": "Research status.", "writes": False,
@@ -28,7 +28,7 @@ TOOLS = [{"name": "research_status", "description": "Research status.", "writes"
           "input_schema": {"type": "object", "properties": {}}}]
 
 
-def services(version: str, calls: list, delay: float = 0) -> Server:
+def services(version: str, calls: list, delay: float = 0, tools: list | None = None) -> Server:
     """Stand-in services: answer every tool with its name and arguments, after `delay` seconds."""
     async def call_tool(context, params):
         calls.append((params.name, dict(params.arguments or {})))
@@ -38,20 +38,27 @@ def services(version: str, calls: list, delay: float = 0) -> Server:
                                     structured_content=value)
 
     async def list_tools(context, params):
-        return types.ListToolsResult(tools=[types.Tool(name=tool["name"], input_schema=tool["input_schema"])
-                                            for tool in TOOLS])
+        return types.ListToolsResult(tools=[
+            types.Tool(name=tool["name"], description=tool["description"], input_schema=tool["input_schema"],
+                       annotations=types.ToolAnnotations(read_only_hint=not tool["writes"]))
+            for tool in (TOOLS if tools is None else tools)])
     return Server("trade-research", version=version, on_call_tool=call_tool, on_list_tools=list_tools)
 
 
+def down():
+    raise entry.Refused(entry.refusal("SERVICES_NOT_READY", "the services' network does not exist yet"))
+
+
 class EntryTests(unittest.TestCase):
-    def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [(0, 9, 0)], join=lambda: None):
+    def entry(self, services_version="0.9.0", *, own="0.9.0", released=lambda: [(0, 9, 0)], join=lambda: None,
+              setup=lambda: False):
         self.calls: list = []
         target = services(services_version, self.calls)
-        return entry.Entry(own, TOOLS, service=lambda: target, join=join, listed=released)
+        return entry.Entry(own, service=lambda: target, join=join, listed=released, setup=setup)
 
-    def run_client(self, built: entry.Entry, body):
+    def run_client(self, built: entry.Entry, body, **options):
         async def session():
-            async with mcp.Client(entry.build(built)) as client:
+            async with mcp.Client(entry.build(built), **options) as client:
                 return await body(client)
         return anyio.run(session)
 
@@ -59,32 +66,91 @@ class EntryTests(unittest.TestCase):
         result = self.run_client(built, lambda client: client.call_tool(name, arguments or {}))
         return result.is_error, json.loads(result.content[0].text)
 
-    def test_it_lists_its_status_and_the_research_tools_before_any_service_answers(self):
-        def unreachable():
-            raise AssertionError("listing reaches no service")
-        built = entry.Entry("0.9.0", TOOLS, service=unreachable, join=unreachable, listed=unreachable)
-        listed = self.run_client(built, lambda client: client.list_tools())
+    def test_it_lists_the_services_tools_as_they_serve_them(self):
+        listed = self.run_client(self.entry(), lambda client: client.list_tools())
         self.assertEqual([tool.name for tool in listed.tools], ["status", "research_status", "registration_add"])
         self.assertEqual([tool.annotations.read_only_hint for tool in listed.tools], [True, True, False])
+        self.assertEqual(listed.tools[1].input_schema, TOOLS[0]["input_schema"])
 
-    def test_a_call_reaches_services_of_its_own_version_with_its_arguments(self):
+    def test_while_the_services_do_not_answer_it_lists_only_its_own_tools_and_research_waits(self):
+        for setup, code, error in ((lambda: True, "UPGRADING", False), (lambda: False, "SERVICES_NOT_READY", True)):
+            with self.subTest(code):
+                built = self.entry(join=down, setup=setup)
+                listed = self.run_client(built, lambda client: client.list_tools())
+                self.assertEqual([tool.name for tool in listed.tools], ["status"])
+                self.assertEqual(self.call(built, "research_status"), (error, mock.ANY))
+                self.assertEqual(self.call(built, "research_status")[1]["code"], code)
+                self.assertEqual(self.call(built, "status")[1]["services_refusal"]["code"], code)
+
+    def test_a_first_listing_waits_only_briefly_for_the_services(self):
+        built = self.entry(join=lambda: time.sleep(3))
+        started = time.monotonic()
+        with mock.patch.object(entry, "LIST_SECONDS_FIRST", 0.3):
+            listed = self.run_client(built, lambda client: client.list_tools())
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertEqual([tool.name for tool in listed.tools], ["status"])
+
+    def test_the_client_hears_when_the_services_come_up_or_change_version(self):
+        """Both ways: on the connection (handshake era) and on a subscriptions/listen stream (2026-07-28)."""
+        current = {"server": None}
+        calls: list = []
+        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [(0, 9, 0)],
+                            join=lambda: None if current["server"] else down(), setup=lambda: False)
+        heard: list = []
+
+        async def handler(message):
+            if isinstance(message, types.ServerNotification) or hasattr(message, "method"):
+                heard.append(getattr(message, "method", None) or type(message).__name__)
+
+        async def legacy(client):
+            first = await client.list_tools()
+            current["server"] = services("0.9.0", calls)
+            await entry.watch_once(built)
+            await anyio.sleep(0.1)
+            second = await client.list_tools()
+            current["server"] = services("0.9.1", calls, tools=TOOLS[:1])
+            await entry.watch_once(built)
+            await entry.watch_once(built)  # nothing changed: no notice
+            await anyio.sleep(0.1)
+            third = await client.list_tools()
+            return [len(first.tools), len(second.tools), len(third.tools)]
+
+        self.assertEqual(self.run_client(built, legacy, mode="legacy", message_handler=handler), [1, 3, 2])
+        self.assertEqual(len(heard), 2, heard)
+
+        current["server"], built.known = None, None
+
+        async def modern(client):
+            events = []
+            async with client.listen(tools_list_changed=True) as subscription:
+                current["server"] = services("0.9.2", calls)
+                await entry.watch_once(built)
+                with anyio.move_on_after(2):
+                    async for event in subscription:
+                        events.append(event)
+                        break
+            return events
+
+        self.assertEqual(len(self.run_client(built, modern, mode="2026-07-28")), 1)
+
+    def test_a_call_reaches_the_services_with_its_arguments(self):
         built = self.entry()
         error, answer = self.call(built, "research_status", {"line": "ema"})
         self.assertFalse(error)
         self.assertEqual(answer, {"tool": "research_status", "arguments": {"line": "ema"}})
 
-    def test_services_of_another_version_run_nothing(self):
-        for services_version, code in (("0.8.5", "UPGRADE_REQUIRED"), ("0.9.1", "RESTART_AGENT"),
-                                       ("main", "SERVICES_VERSION_UNKNOWN"), ("0.9.0.dev0", "SERVICES_VERSION_UNKNOWN"),
-                                       ("", "SERVICES_VERSION_UNKNOWN")):
+    def test_services_of_any_release_version_run_the_call_and_others_nothing(self):
+        for services_version in ("0.8.5", "0.9.1", "0.10.0"):
+            with self.subTest(services_version):
+                self.assertFalse(self.call(self.entry(services_version), "research_status")[0])
+        for services_version in ("main", "0.9.0.dev0", ""):
             with self.subTest(services_version):
                 built = self.entry(services_version)
                 error, answer = self.call(built, "research_status")
-                self.assertTrue(error)
-                self.assertEqual(answer["code"], code)
+                self.assertEqual((error, answer["code"]), (True, "SERVICES_VERSION_UNKNOWN"))
                 self.assertEqual(self.calls, [])
 
-    def test_registration_runs_on_the_newest_release_of_its_line_only(self):
+    def test_registration_runs_on_the_newest_release_of_the_services_line_only(self):
         cases = {"the newest": ([(0, 9, 0), (0, 8, 5)], None), "nothing of its line": ([(0, 8, 9)], "RELEASE_NOT_LISTED"),
                  "a newer patch": ([(0, 9, 1), (0, 9, 0)], "UPGRADE_REQUIRED"),
                  # A new line waits for the user's confirmation (§4.7): research goes on on the old line's newest.
@@ -95,6 +161,9 @@ class EntryTests(unittest.TestCase):
                 error, answer = self.call(self.entry(released=lambda found=found: found), "registration_add")
                 self.assertEqual(answer.get("code"), code)
                 self.assertEqual(error, code is not None)
+        # The services' version decides, not this entry's.
+        self.assertFalse(self.call(self.entry("0.9.1", own="0.9.0", released=lambda: [(0, 9, 1)]),
+                                   "registration_add")[0])
 
         def offline():
             raise OSError("no route to host")
@@ -112,7 +181,8 @@ class EntryTests(unittest.TestCase):
     def test_a_call_the_services_do_not_answer_in_time_is_refused(self):
         self.calls = []
         slow = services("0.9.0", self.calls, delay=5)
-        built = entry.Entry("0.9.0", TOOLS, service=lambda: slow, join=lambda: None, listed=lambda: [(0, 9, 0)])
+        built = entry.Entry("0.9.0", service=lambda: slow, join=lambda: None, listed=lambda: [(0, 9, 0)],
+                            setup=lambda: False)
         with mock.patch.object(entry, "CALL_SECONDS", 0.5):
             error, answer = self.call(built, "research_status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
@@ -120,7 +190,7 @@ class EntryTests(unittest.TestCase):
     def test_a_slow_docker_join_is_bounded_too(self):
         built = self.entry(join=lambda: time.sleep(3))
         started = time.monotonic()
-        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5), mock.patch.object(entry, "LIST_SECONDS_FIRST", 0.3):
             error, answer = self.call(built, "research_status")
             status_error, status = self.call(built, "status")
         self.assertEqual((error, answer["code"]), (True, "SERVICES_FAILED"))
@@ -150,27 +220,38 @@ class EntryTests(unittest.TestCase):
         built.clock = lambda: now[0]
         for at in (0, 300, 600, 601):
             now[0] = at
-            built.newest()
+            built.newest("0.9.0")
         self.assertEqual(len(reads), 2)
 
-    def test_a_refused_join_or_silent_services_refuse_the_call_and_status_says_why(self):
-        def refused():
-            raise entry.Refused(entry.refusal("SERVICES_NOT_READY", "no network yet"))
-        built = self.entry(join=refused)
-        self.assertEqual(self.call(built, "research_status")[1]["code"], "SERVICES_NOT_READY")
-        error, status = self.call(built, "status")
-        self.assertFalse(error)
-        self.assertEqual((status["services"], status["research"]), (None, "waiting"))
-        self.assertEqual(status["services_refusal"]["code"], "SERVICES_NOT_READY")
+    def test_status_reports_the_three_versions_and_the_services_line(self):
         self.assertEqual(self.call(self.entry(released=lambda: [(0, 10, 0), (0, 9, 0)]), "status")[1],
                          {"version": "0.9.0", "services": "0.9.0", "newest_in_line": "0.9.0",
                           "newest_release": "0.10.0", "research": "ready"})
-        older = self.call(self.entry("0.8.5"), "status")[1]
-        self.assertEqual((older["research"], older["services_refusal"]["code"]), ("waiting", "UPGRADE_REQUIRED"))
+        built = self.entry("0.10.1", released=lambda: [(0, 10, 2), (0, 9, 0)])
+        self.call(built, "status")  # the first reads the services' version
+        newer = self.call(built, "status")[1]
+        self.assertEqual((newer["services"], newer["newest_in_line"], newer["research"]), ("0.10.1", "0.10.2", "ready"))
 
-    def test_an_unknown_tool_is_refused(self):
-        error, answer = self.call(self.entry(), "candidate_delete")
-        self.assertEqual((error, answer["code"]), (True, "USAGE_ERROR"))
+    def test_a_tool_the_services_no_longer_have_is_refused_as_gone_and_one_never_listed_as_unknown(self):
+        calls: list = []
+        current = {"server": services("0.9.0", calls)}
+        built = entry.Entry("0.9.0", service=lambda: current["server"], listed=lambda: [(0, 9, 0)],
+                            join=lambda: None, setup=lambda: False)
+        self.run_client(built, lambda client: client.list_tools())
+        current["server"] = services("0.9.1", calls, tools=TOOLS[:1])
+        error, answer = self.call(built, "registration_add")  # the call that finds the change
+        self.assertEqual((error, answer["code"]), (True, "TOOL_GONE"))
+        self.assertEqual(self.call(built, "candidate_delete")[1]["code"], "USAGE_ERROR")
+        self.assertEqual(calls, [])
+
+    def test_a_read_that_finishes_after_a_later_one_is_dropped(self):
+        built, heard = self.entry(), []
+        built.changed = lambda: heard.append(1) or anyio.sleep(0)
+        older, newer = built.begin(), built.begin()
+        now = entry.Listing("0.9.1", ())
+        anyio.run(built.saw, now, newer)
+        anyio.run(built.saw, entry.Listing("0.9.0", ()), older)
+        self.assertEqual((built.known, heard), (now, [1]))
 
 
 class JoinTests(unittest.TestCase):
@@ -298,14 +379,14 @@ class TimeLeftTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_the_version_is_the_given_one_else_the_image_s_file(self):
         with tempfile.TemporaryDirectory() as directory:
-            tools = Path(directory) / "tools.json"
-            self.assertEqual(entry.version_of("v0.8.6", tools), "0.8.6")
+            written = Path(directory) / "VERSION"
+            self.assertEqual(entry.version_of("v0.8.6", written), "0.8.6")
             with self.assertRaisesRegex(ValueError, "not a release version"):
-                entry.version_of(" ", tools)  # blank, and no file
-            (Path(directory) / "VERSION").write_text("0.8.5\n")
-            self.assertEqual(entry.version_of("", tools), "0.8.5")
-            self.assertEqual(entry.version_of("  ", tools), "0.8.5", "a blank TRADE_VERSION names nothing")
-            self.assertEqual(entry.version_of("0.9.0", tools), "0.9.0", "the given one wins")
+                entry.version_of(" ", written)  # blank, and no file
+            written.write_text("0.8.5\n")
+            self.assertEqual(entry.version_of("", written), "0.8.5")
+            self.assertEqual(entry.version_of("  ", written), "0.8.5", "a blank TRADE_VERSION names nothing")
+            self.assertEqual(entry.version_of("0.9.0", written), "0.9.0", "the given one wins")
 
 
 class ListingTests(unittest.TestCase):
@@ -315,17 +396,6 @@ class ListingTests(unittest.TestCase):
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
         self.assertLessEqual(entry.RELEASE_CHECKED, set(tools.registry(COMMANDS, build_parser())))
-
-    def test_the_image_lists_the_services_registry(self):
-        listed = listing.listing()
-        from cli.main import COMMANDS, build_parser
-        from mcp_service import tools
-        from mcp_service import tasks
-        registry = tools.registry(COMMANDS, build_parser())
-        self.assertEqual([tool["name"] for tool in listed], [*registry, *tasks.TOOLS, "skill_read", "market_follow"])
-        self.assertEqual({tool["name"]: tool["writes"] for tool in listed},
-                         {**{name: tool.writes for name, tool in registry.items()},
-                          **{name: writes for name, (_, _, writes) in tasks.TOOLS.items()}, "skill_read": False, "market_follow": True})
 
 
 class IsolationTests(unittest.TestCase):

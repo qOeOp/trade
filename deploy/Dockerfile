@@ -100,10 +100,10 @@ RUN mkdir -p /etc/trade && printf '%s' "$TRADE_REPLAY_RUNTIME" > /etc/trade/repl
 
 # The entry image (docs/plans/product-distribution-20261208.zh.md, section 4.2): the MCP server the Agent starts
 # per session with `docker run -i --rm`. Small and quick to start: the MCP group's packages, entry/ and the setup
-# container's deploy code and Docker CLI (below), no research code. Its tool list and version come from the service image of the same build, so they always match.
-FROM service AS entry-tools
-RUN mkdir /tmp/entry && python -m mcp_service.listing > /tmp/entry/tools.json \
-    && python -c 'from shared.version import product_version; print(product_version())' > /tmp/entry/VERSION
+# container's deploy code and Docker CLI (below), no research code, and no tool list: it reads the services' tools
+# live (section 15.2). Its version is the same build's.
+FROM service AS entry-version
+RUN mkdir /tmp/entry && python -c 'from shared.version import product_version; print(product_version())' > /tmp/entry/VERSION
 
 FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS entry
 COPY --from=uv /uv /usr/local/bin/uv
@@ -112,7 +112,7 @@ COPY --from=lock /lock/pyproject.toml /lock/uv.lock ./
 RUN uv sync --frozen --no-dev --only-group mcp --no-install-project --no-cache --compile-bytecode \
     && rm /usr/local/bin/uv
 COPY entry/ entry/
-COPY --from=entry-tools /tmp/entry/tools.json /tmp/entry/VERSION entry/
+COPY --from=entry-version /tmp/entry/VERSION entry/
 # The setup container runs this image too (deploy/setup.py, §4.2): this version's deploy code and compose.yaml, the
 # Docker CLI and its compose plugin. The release it installs (deploy/setup.py RELEASE) is added when the version is
 # released, since its images' digests are known only once they are built.
