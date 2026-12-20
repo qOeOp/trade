@@ -15,7 +15,7 @@
 import type { IPrimitivePaneView, PrimitiveHoveredItem, Time } from "lightweight-charts";
 import { paneView, Primitive, type Scope } from "./primitive";
 import { ARROW, arrowAt, drawArrow, SMALL, type Rect } from "./arrowMark";
-import { signed } from "../../lib/paperApi";
+import { signed } from "../../lib/format";
 import type { Arrow, TradeBox } from "./tradeBoxes";
 import { spacing } from "./viewAnchor";
 

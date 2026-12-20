@@ -1,7 +1,7 @@
 import { DAY_S, dateTime, dayStart } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { JournalLine } from "../../lib/paperApi";
+import type { JournalLine } from "../../lib/journal";
 import { type Fill, type Held, type PriceLine, type Restart } from "../../model/paper";
 import { useAtom, type Atom } from "../../state/atom";
 import { chartFocus, pickedDay } from "../../state/paperStream";

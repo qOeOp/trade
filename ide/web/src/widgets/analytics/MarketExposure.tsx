@@ -1,6 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { change, MISSING, pct, signedPct } from "../../lib/format";
-import { fixed, signed } from "../../lib/paperApi";
+import { change, MISSING, pct, signedPct, fixed, signed } from "../../lib/format";
 import type { MarketExposure as ExposureRow, PeriodBreakdown } from "../../model/backtest";
 import { pnlClass } from "../../theme/roles";
 import { Section } from "../../ui/Section";

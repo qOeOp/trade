@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChartSkeleton } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
 import { fetchMinutes, type FetchedMinutes } from "../../lib/barsApi";
-import type { JournalLine } from "../../lib/paperApi";
+import type { JournalLine } from "../../lib/journal";
 import { liveChart, liveLevel } from "../../model/liveChart";
 import type { Held, PriceLine } from "../../model/paper";
 import { liveSnapshot } from "../../model/runSnapshot";

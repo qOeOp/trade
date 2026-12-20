@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { CoinChip, CoinMenu, coinGroups, type Coin } from "../../ui/CoinMenu";
 import { Tabs } from "../../ui/Tabs";
-import { symbolOf } from "../../lib/paperApi";
+import { symbolOf } from "../../lib/journal";
 import type { LiveRun } from "../../model/liveTrading";
 import { shownLeg } from "../../model/runSnapshot";
 import { EquityChart } from "../charts/EquityChart";

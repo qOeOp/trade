@@ -4,7 +4,7 @@
 // `GET /api/live/minutes/…`, read from the public klines of the run's own venue when asked), as bar lines of the paper
 // journal's shape so the paper candle chart draws them: a live run records no bars of its own.
 import type { Candle } from "./bars";
-import type { JournalLine } from "./paperApi";
+import type { JournalLine } from "./journal";
 import { liveApi } from "./liveTradingApi";
 import { getJson, type Unread } from "./transport";
 

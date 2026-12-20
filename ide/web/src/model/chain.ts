@@ -6,7 +6,8 @@
 // stands alone and the runs either side of it join as if it were not there. Nothing is stored for the link: a run continues the candidate's valid run before it on the same contracts when it
 // was created after that one stopped. The chain's latest run stands for it; its return compounds across the
 // runs, each run's account picking up where the one before it ended.
-import { amount, type PaperRun } from "../lib/paperApi";
+import type { PaperRun } from "../lib/paperApi";
+import { amount } from "../lib/format";
 import { utcInstant } from "../lib/time";
 import { hasReturn } from "./ending";
 

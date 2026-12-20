@@ -1,8 +1,8 @@
 import { dateTime, utcInstant } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useState, type ReactNode } from "react";
-import { fixed, symbolOf, type Precision } from "../../lib/paperApi";
-import { marketThrough, MISSING, plural } from "../../lib/format";
+import { fixed, marketThrough, MISSING, plural } from "../../lib/format";
+import { symbolOf, type Precision } from "../../lib/journal";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { TextButton } from "../../ui/TextButton";

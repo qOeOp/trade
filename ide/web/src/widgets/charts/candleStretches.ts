@@ -3,7 +3,8 @@
 // at its first candle (stretchCaptions), a lone one's at the legend's head; and the view a set of stretches first shows, the shown stretch
 // over the right FIRST_SHARE of the pane and the end of the one before it over the rest.
 import type { IChartApi, Logical } from "lightweight-charts";
-import type { JournalLine, PaperRun } from "../../lib/paperApi";
+import type { PaperRun } from "../../lib/paperApi";
+import type { JournalLine } from "../../lib/journal";
 import { firstAtOrAfter } from "../../lib/search";
 import { StretchCaptions, type Caption, type CaptionLook } from "./stretchCaptions";
 import { FIRST_SHARE, spacing } from "./viewAnchor";

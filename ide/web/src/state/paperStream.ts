@@ -2,7 +2,8 @@
 // the contract its chart shows (every line but other contracts' bars), with state.json, the readings
 // and the exceptions its strategy raised. The page's links: the time the chart should show and the
 // event to highlight, the Trades window's tab, and the day picked in the calendar.
-import { streamUrl, type JournalLine, type Readings, type PaperState, type RuntimeFailure, type Seal } from "../lib/paperApi";
+import { streamUrl, type Readings, type PaperState, type Seal } from "../lib/paperApi";
+import type { JournalLine, RuntimeFailure } from "../lib/journal";
 import { CATEGORIES, type Category } from "../model/paper";
 import { atom, persistedAtom, useAtom } from "./atom";
 

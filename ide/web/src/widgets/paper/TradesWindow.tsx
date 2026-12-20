@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
 import { Tabs } from "../../ui/Tabs";
 import { TextButton } from "../../ui/TextButton";
-import { precisions } from "../../lib/paperApi";
+import { precisions } from "../../lib/journal";
 import { useAtom } from "../../state/atom";
 import { backtestNote, useBacktest } from "../../state/backtest";
 import { usePaperService } from "../../state/paper";

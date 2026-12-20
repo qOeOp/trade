@@ -6,7 +6,7 @@ import type { TimeZone } from "../../lib/time";
 // "Stale" once no bar has come for STALE.
 import type { ISeriesApi, SeriesType } from "lightweight-charts";
 import { candleOpen } from "../../lib/bars";
-import { symbolOf, type JournalLine } from "../../lib/paperApi";
+import { symbolOf, type JournalLine } from "../../lib/journal";
 import type { Cycle } from "../../model/backtest";
 import type { Fill } from "../../model/paper";
 import { atom } from "../../state/atom";

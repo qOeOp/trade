@@ -12,7 +12,7 @@ async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
     react,
     "ui/Sheet": { Sheet }, "ui/HoldButton": { HoldButton }, "ui/Field": { FormButton: () => null },
     "widgets/live/LiveActionState": { useLiveAction: () => action, LiveActionFailure: () => null },
-    "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null }, "lib/paperApi": { fixed: String },
+    "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null },
     "model/runSnapshot": { liveSnapshot: () => ({ held: [], entries: [], status: { word: "Running" } }) },
     "state/liveTrading": { useLiveTrading: () => ({ view, actions: { stop: (id) => {
       // As the client does, the new request is published as sending before the call returns.

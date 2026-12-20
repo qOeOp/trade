@@ -4,7 +4,7 @@
 import type { Equity } from "../charts/EquityReading";
 import { withDowns } from "../charts/equityResolution";
 import { entryLows, stretchPoints, type Line } from "../charts/equityStretches";
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import type { LiveRun } from "../../model/liveTrading";
 
 /** The line of `equity`; null while no minute is known. */

@@ -60,7 +60,7 @@ import { loader } from "./load.mjs";
     const { RunPaperSheet } = await loader({ stubs: {
       "ui/Sheet": { Sheet: ({ children }) => children },
       "icons/marks": { RoleMark: () => null }, "icons/Icon": { Icon: () => null },
-      "lib/paperApi": { fixed: String, signed: String, amount: Number }, "model/chain": { ACTIVE: new Set(["running"]) },
+      "model/chain": { ACTIVE: new Set(["running"]) },
       "shell/phone/RunCards": { Version: ({ name }) => name },
       "state/researchLines": { useResearchLines: () => index },
       "state/researchReadings": { useLineReadings: () => ({ lines: { l1: { recommended: "a@1" } } }), followReadings: () => {} },

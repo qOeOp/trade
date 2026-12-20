@@ -7,7 +7,8 @@
 // A stream nobody on the page still wants is closed; one that fails is opened again RETRY_MS later while it is
 // still wanted (a chain whose earlier run is never read never joins, #4910).
 import { useEffect, useMemo } from "react";
-import { streamUrl, type JournalLine, type PaperRun } from "../lib/paperApi";
+import { streamUrl, type PaperRun } from "../lib/paperApi";
+import type { JournalLine } from "../lib/journal";
 import type { Piece } from "../model/joined";
 import { atom, useAtom } from "./atom";
 

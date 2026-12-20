@@ -1,8 +1,9 @@
 import { dateTime, type TimeZone } from "../lib/time";
 // What a paper run's journal means on the page: each line's category and description, the fills as
 // chart markers, the positions as spans, the working orders as price lines and the days as returns.
-import { brief, clockSpan, plural } from "../lib/format";
-import { amount, fixed, net, places, symbolOf, type JournalLine, type OpenOrder, type OpenPosition, type Precision } from "../lib/paperApi";
+import { brief, clockSpan, plural, amount, fixed, net, places } from "../lib/format";
+import type { OpenOrder, OpenPosition } from "../lib/paperApi";
+import { symbolOf, type JournalLine, type Precision } from "../lib/journal";
 
 export const CATEGORIES = ["system", "data", "order", "position", "account", "strategy", "lifecycle"] as const;
 export type Category = (typeof CATEGORIES)[number];

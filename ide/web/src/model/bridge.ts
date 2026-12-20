@@ -2,7 +2,8 @@
 // trades before fees (each contract's winning trades, then each one's losing trades, then whatever the
 // closed trades leave of the account's gross) land on the gross; funding, open positions and fees then
 // land on the net. Contracts are in By contract's order (best after fees first); the card sorts each side by size.
-import { amount, symbolOf, type JournalLine } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import { symbolOf, type JournalLine } from "../lib/journal";
 import type { Account } from "./account";
 import { eventMs } from "./paper";
 

@@ -10,7 +10,8 @@
 // reads beside equity is each stretch's own, scaled likewise: the shown stretch's in full, the others'
 // exposure alone, as they draw no more. A day's point sits at the day's start and is the account at its
 // close, as a coarser step's point is (equityResolution.ts).
-import { amount, type PaperRun } from "../../lib/paperApi";
+import type { PaperRun } from "../../lib/paperApi";
+import { amount } from "../../lib/format";
 import { firstAtOrAfter } from "../../lib/search";
 import { dayStart } from "../../lib/time";
 import type { Backtest } from "../../model/backtest";

@@ -6,8 +6,9 @@
 // run: each later run's equity is scaled to start where the one before it ended, so the path never
 // jumps back to the starting balance; the return compounds, the deepest drawdown is the joined path's from
 // the first starting balance, funding adds up and the start is the first run's.
-import { brief, clockSpan } from "../lib/format";
-import { amount, type JournalLine, type Readings, type PaperRun, type RuntimeFailure, type Seal } from "../lib/paperApi";
+import { brief, clockSpan, amount } from "../lib/format";
+import type { Readings, PaperRun, Seal } from "../lib/paperApi";
+import type { JournalLine, RuntimeFailure } from "../lib/journal";
 import { START } from "./chain";
 import { ending } from "./ending";
 

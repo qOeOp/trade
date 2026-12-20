@@ -1,8 +1,7 @@
 import { DAY_S, dateTime } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import type { ReactNode } from "react";
-import { MISSING } from "../../lib/format";
-import { fixed, signed } from "../../lib/paperApi";
+import { MISSING, fixed, signed } from "../../lib/format";
 import type { Reading } from "../../model/equityReadings";
 import { deepestDrawdown } from "../../model/joined";
 import { Tip } from "../../ui/Tip";

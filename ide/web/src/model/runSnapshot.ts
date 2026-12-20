@@ -4,8 +4,9 @@
 // are its native events as they are (live/views.py keeps the last of them, and the older ones an order or position
 // that has not ended still needs): a position's latest event, an order's latest event while it has not ended. Paper's come from the listing (paper/serve.py held()).
 import type { LiveEventRow } from "../lib/liveTradingDto";
-import { plural } from "../lib/format";
-import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/paperApi";
+import { plural, amount, fixed } from "../lib/format";
+import type { Listing, PaperRun } from "../lib/paperApi";
+import { symbolOf } from "../lib/journal";
 import { START } from "./chain";
 import { heldGap } from "./liveHeld";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";

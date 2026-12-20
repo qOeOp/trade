@@ -4,8 +4,7 @@
 // U+2212 minus.
 import { LineStyle, type IPriceLine, type ISeriesApi } from "lightweight-charts";
 import type { Candle } from "../../lib/bars";
-import { signedPct } from "../../lib/format";
-import { fixed, signed } from "../../lib/paperApi";
+import { signedPct, fixed, signed } from "../../lib/format";
 import type { Held, PriceLine } from "../../model/paper";
 import type { seriesColors } from "./chartTheme";
 import type { Level, Part } from "./levels";

@@ -8,9 +8,9 @@ import { dateTime, type TimeZone } from "../../lib/time";
 // and the order's tags (those its title does not already say), an exit's with how far the price ran for
 // and against the trade while it was open.
 import { candleOpen } from "../../lib/bars";
-import { signedPct } from "../../lib/format";
+import { signedPct, amount, fixed } from "../../lib/format";
 import { lastAtOrBefore } from "../../lib/search";
-import { amount, fixed, symbolOf, type JournalLine, type Precision } from "../../lib/paperApi";
+import { symbolOf, type JournalLine, type Precision } from "../../lib/journal";
 import { describe, eventMs, flatSettlement, word, type Fill } from "../../model/paper";
 import type { TradeBox } from "./tradeBoxes";
 

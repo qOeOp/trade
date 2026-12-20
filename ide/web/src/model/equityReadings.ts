@@ -4,7 +4,8 @@
 // close then, summed), both as shares of equity, and an equal-weight buy and hold of the run's contracts
 // from its first minute, in the starting balance. A snapshot is taken as its minute ends, so it carries
 // the fills, settlements and closes up to then.
-import { amount, type JournalLine } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import type { JournalLine } from "../lib/journal";
 import type { Fill } from "./paper";
 
 /** `positions`: a backtest day's, the cycles it held; `basket`: a backtest day's equal-weight basket, in the starting balance. */

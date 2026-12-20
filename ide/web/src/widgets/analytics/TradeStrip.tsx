@@ -1,9 +1,8 @@
-import { plural } from "../../lib/format";
+import { plural, signed } from "../../lib/format";
 import { dateTime, displayDay } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
 import { IconButton } from "../../ui/IconButton";
-import { signed } from "../../lib/paperApi";
 import type { Closed } from "../../model/trades";
 import { pickedTrade, tradesTab } from "../../state/paperStream";
 import { pnlClass } from "../../theme/roles";

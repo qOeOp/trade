@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import type { LiveRun, LiveTradingActions } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
 import { FormButton } from "../../ui/Field";

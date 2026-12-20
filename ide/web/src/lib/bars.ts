@@ -1,6 +1,7 @@
 // One-minute bars from a paper run's journal, gathered into candles of a longer period. Times are UTC
 // seconds at each candle's open, as the chart takes them.
-import { amount, type JournalLine } from "./paperApi";
+import { amount } from "./format";
+import type { JournalLine } from "./journal";
 
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
 

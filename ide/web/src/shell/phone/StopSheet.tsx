@@ -5,7 +5,7 @@ import { Sheet } from "../../ui/Sheet";
 import { useLiveAction, LiveActionFailure } from "../../widgets/live/LiveActionState";
 import { StopEffects } from "../../widgets/live/LiveStop";
 import { Icon } from "../../icons/Icon";
-import { fixed } from "../../lib/paperApi";
+import { fixed } from "../../lib/format";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";

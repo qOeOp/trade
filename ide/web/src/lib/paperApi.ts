@@ -1,7 +1,6 @@
 // The paper daemon (python -m cli.main paper serve) under /api/paper, reached through the page's own
 // server. Its refusals are { code, message }, as the product's are. A POST carries the token the page's
 // server put in the page, without which that server refuses it.
-import { MISSING } from "./format";
 import { serviceApi } from "./transport";
 
 type RunState = "running" | "stopping" | "ended" | "unsealed" | "sealed";
@@ -18,13 +17,6 @@ export type Readings = {
   /** How often the strategy raised so far: the runner rewrites its records at each power of two, so the
    *  true count is below twice this; a sealed run's stream gives the final one. */
   exceptions: number;
-};
-/** One distinct exception the strategy raised (engine/run.py runtime-failure): where, what, how often
- *  and its first traceback. `instrument_id` is "unconstructed" before a strategy exists, "various" for
- *  the record that counts the ones past the first hundred. */
-export type RuntimeFailure = {
-  stage: string; exception_type: string; instrument_id: string; code: string | null; message: string;
-  traceback: string; count: number;
 };
 /** The stored seal.json (crosscheck/run_journal.py readings). Its `status` is the grade it was sealed with; a run's
  *  current verdict is the listing's top-level `status` (model/ending.ts). */
@@ -63,8 +55,6 @@ export type PaperRun = {
 export type PaperMemory = { full: string | null };
 export type Listing = { runs: PaperRun[]; running: number; memory: PaperMemory; starting: string[] };
 
-/** One journal line (engine/paper.py): its kind, wall clock and the kind's own fields. */
-export type JournalLine = { kind: string; wall_ns: number; [field: string]: unknown };
 export type OpenOrder = {
   client_order_id: string; instrument_id: string; side: string; type: string; quantity: string;
   price: string; trigger_price: string; reduce_only: boolean;
@@ -91,56 +81,3 @@ export const streamUrl = (paperId: number, symbol: string | null, resume: Resume
   const query = new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(resume ? { lines: `${resume.lines}`, last: `${resume.last}`, bars: `${resume.bars}` } : {}) });
   return `/api/paper/runs/${paperId}/stream${query.size ? `?${query}` : ""}`;
 };
-
-/** A Nautilus money or quantity text ("99990.12 USDT", "0.010") as a number. */
-export const amount = (value: unknown): number | null => {
-  if (value == null) return null;
-  const n = Number(String(value).split(" ")[0]);
-  return Number.isFinite(n) ? n : null;
-};
-
-/** BTCUSDT-PERP.BINANCE → BTCUSDT. */
-export const symbolOf = (instrument: unknown) => String(instrument ?? "").split("-")[0] ?? "";
-/** A contract's base asset: BTCUSDT → BTC, 1000PEPEUSDT → PEPE, SHIB1000USDT → SHIB. */
-export const baseAsset = (symbol: string) =>
-  symbolOf(symbol).replace(/(USDT|USDC|USD)$/, "").replace(/^(1000000|10000|1000|1M)(?=[A-Z])|(?<=[A-Z])(1000000|10000|1000|1M)$/, "") || symbol;
-
-/** The decimals a journal number prints ("51200.3" → 1; -1 when it is not one): a quantity's is its contract's size precision. */
-export const places = (v: unknown): number => {
-  const m = /^-?\d+(?:\.(\d+))?$/.exec(String(v ?? "").split(" ")[0] ?? "");
-  return m ? m[1]?.length ?? 0 : -1;
-};
-/** A float64 sum of quantities brought back to the `digits` decimals they print: 51200.3 − 30100.1 − 21100.2
- *  is 0, not 3.6e-12, so a closed position reads as flat. */
-export const net = (sum: number, digits: number): number => Number(sum.toFixed(Math.max(digits, 0)));
-/** A contract's price and size decimals, -1 where the journal has not shown one yet. */
-export type Precision = { price: number; size: number };
-/** Each contract's decimals as the journal prints them: bars and accepted orders carry the instrument's
- *  precision (average prices are floats and say nothing; a denied or rejected order may carry any). */
-export function precisions(lines: readonly JournalLine[]): Map<string, Precision> {
-  const out = new Map<string, Precision>();
-  const failed = new Set(lines.filter((l) => l.type === "OrderDenied" || l.type === "OrderRejected").map((l) => l.client_order_id));
-  for (const l of lines) {
-    if ((l.kind !== "bar" && l.kind !== "order") || (l.kind === "order" && failed.has(l.client_order_id))) continue;
-    const symbol = symbolOf(l.instrument_id), p = out.get(symbol) ?? { price: -1, size: -1 };
-    for (const key of l.kind === "bar" ? ["close"] : ["price", "trigger_price", "last_px"]) p.price = Math.max(p.price, places(l[key]));
-    if (l.kind === "order") p.size = Math.max(p.size, places(l.quantity), places(l.last_qty));
-    out.set(symbol, p);
-  }
-  return out;
-}
-/** A number with thousands separators and `digits` decimals (unknown: as few as it needs, up to 8). */
-export const fixed = (value: unknown, digits = -1): string | null => {
-  const n = amount(value);
-  if (n == null) return null;
-  let f = numbers.get(digits);
-  if (!f) numbers.set(digits, (f = new Intl.NumberFormat("en-US", digits < 0 ? { maximumFractionDigits: 8 } : { minimumFractionDigits: digits, maximumFractionDigits: digits })));
-  return f.format(n);
-};
-/** An amount with its sign, a true minus and none on what rounds to zero; a missing one as MISSING. */
-export const signed = (n: number | null, digits = 2) => {
-  if (n == null) return MISSING;
-  const r = digits < 0 ? n : +n.toFixed(digits) || 0;
-  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${fixed(Math.abs(r), digits)}`;
-};
-const numbers = new Map<number, Intl.NumberFormat>();  // one formatter a number of decimals, kept

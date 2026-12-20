@@ -1,7 +1,7 @@
 import type { HeldAlert } from "./liveHeld";
 import type { LiveRequest } from "../lib/liveTradingCommands";
 import type { LiveEnvironment, LiveEventRow, LiveEvidenceReadDto, LiveReviewDto, LiveRunDto } from "../lib/liveTradingDto";
-import type { RuntimeFailure } from "../lib/paperApi";
+import type { RuntimeFailure } from "../lib/journal";
 export type { LiveRequest } from "../lib/liveTradingCommands";
 export type { LiveEnvironment } from "../lib/liveTradingDto";
 export const ENVIRONMENT_NAMES: Record<LiveEnvironment, string> = { live: "Live", demo: "Demo" };

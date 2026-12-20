@@ -1,6 +1,8 @@
 // The run's trading as the Positions window shows it: what it holds with the orders protecting each
 // position, entries still working, and the closed trades with how each ended.
-import { amount, symbolOf, type JournalLine, type OpenOrder, type OpenPosition } from "../lib/paperApi";
+import type { OpenOrder, OpenPosition } from "../lib/paperApi";
+import { amount } from "../lib/format";
+import { symbolOf, type JournalLine } from "../lib/journal";
 import { eventMs, exitOf, last, orderKind, type Exit } from "./paper";
 
 type Working = { id: string; kind: Exit | "entry"; side: string; type: string; quantity: string; price: number | null };
