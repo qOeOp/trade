@@ -72,7 +72,4 @@ with their licence texts beside it.
 
 ## Fetched by the viewer's browser, not shipped
 
-The IDE's optional translation downloads [Transformers.js](https://github.com/huggingface/transformers.js) 4.3.2
-(Apache-2.0) from jsDelivr and the `onnx-community/translategemma-text-4b-it-ONNX` weights from Hugging Face, under
-Google's Gemma Terms of Use. Coin logos load from Binance's static host and remain Binance's (trademarks: §8 of the
-dataset terms).
+Coin logos load from Binance's static host and remain Binance's (trademarks: §8 of the dataset terms).

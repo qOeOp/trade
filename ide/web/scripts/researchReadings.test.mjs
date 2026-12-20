@@ -129,7 +129,6 @@ test("Detail calls every hook whether waiting for the first view or showing a lo
     "state/shell": { useOnMarketPage: () => false, useOnRunsPage: () => false },
     "state/shown": { useShown: () => ({ stage: "backtest", run: null, trial: null }) },
     "ui/Tip": { Tip: pass },
-    "ui/TranslatedCardGroup": { TranslatedCardGroup: pass },
     "widgets/detail/Readings": { Readings: empty },
     "widgets/detail/ReplayTable": { ReplayTable: empty },
     "widgets/detail/StagePerformance": { StagePerformance: empty },

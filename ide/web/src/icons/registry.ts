@@ -47,11 +47,9 @@ import settings from "lucide-static/icons/settings.svg?raw";
 import table from "lucide-static/icons/table.svg?raw";
 import trash from "lucide-static/icons/trash-2.svg?raw";
 import x from "lucide-static/icons/x.svg?raw";
-import languages from "lucide-static/icons/languages.svg?raw";
 import database from "lucide-static/icons/database.svg?raw";
 
 export const ICONS = {
-  translate: { svg: languages },
   check: { svg: check },
   close: { svg: x },
   minus: { svg: minus },

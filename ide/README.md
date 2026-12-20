@@ -222,12 +222,6 @@ new widget type is a renderer in `web/src/widgets/registry.ts` and a tool window
 
 ### Code layout and rules (`web/src`)
 
-The Details panel's Change and hypothesis and Conclusion headings offer on-demand Chinese translation of What changed,
-Hypothesis and Interpretation and decision, displayed beneath their originals. It loads Transformers.js from jsDelivr
-only on click; the pinned `onnx-community/translategemma-text-4b-it-ONNX` q4 model downloads about 3.1 GB from Hugging
-Face and runs in an inline Web Worker with WebGPU (`web/src/lib/translation.worker.ts`). No text is sent to a
-translation service or written to the ledger. Failed requests can be retried.
-
 | Folder | Holds | May import |
 |---|---|---|
 | `theme/` | `tokens.css` (the only colour literals: IntelliJ Islands surfaces, four validated data hues and IntelliJ's Python colours), `base.css`, `code.css` (the source view), `roles.ts` (role names, `v()`, `wash()`, `textClass()`) | nothing |
