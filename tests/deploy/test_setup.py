@@ -35,6 +35,7 @@ class Engine:
         self.calls: list[tuple] = []
         self.containers: dict[str, dict] = {}  # service: state, env file, hash
         self.architecture, self.health, self.hash = "aarch64", "healthy", "h1"
+        self.system = "Ubuntu 24.04 LTS"
 
     def inspect(self, kind: str, ids: list[str]) -> list[dict]:
         return [{"Name": f"/{PROJECT}-{name}-1", "State": {"Status": item["state"]},
@@ -46,7 +47,8 @@ class Engine:
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
         if args[:1] == ("info",):
-            return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": 8 << 30, "NCPU": 4})
+            return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": 8 << 30, "NCPU": 4,
+                               "OperatingSystem": self.system})
         if args[:2] == ("ps", "-aq"):
             return "\n".join(self.containers)
         if args[0] == "compose" and "config" in args:
@@ -139,6 +141,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((values["TRADE_DATA"], values["TRADE_RESEARCH_ORIGIN"], values["TRADE_UID"]),
                          (str(self.data.resolve()), generation.LOCAL, str(os.getuid())))
         self.assertEqual(values["TRADE_SERVICE_IMAGE"], release()["TRADE_SERVICE_IMAGE"])
+        self.assertNotIn("TRADE_BACKUP_MEDIA", values, "not a Mac: the IDE says no disk directory is shared")
         for name in setup.DIRECTORIES:
             self.assertTrue((self.data / name).is_dir(), name)
         self.assertLessEqual({"workspace", "market-scope", "mcp-tmp"}, set(setup.DIRECTORIES),
@@ -152,6 +155,16 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(json.loads((self.data / "deploy" / REVISION / setup.RELEASE).read_text()), release())
         self.assertEqual([step["step"] for step in state["steps"]],
                          ["engine", "disk", "plan", "pull", "start", "ready"])
+
+    def test_a_mac_names_its_disks_as_the_backup_locations_choices_unless_one_is_named(self):
+        self.docker.system = "Docker Desktop"
+        self.prepare()
+        self.assertNotIn("TRADE_BACKUP_MEDIA", read_env(self.env), "Docker Desktop off /Users is no Mac")
+        for named, media in (("", "/Volumes"), ("TRADE_BACKUP_MEDIA=/mnt/disks\n", "/mnt/disks")):
+            with self.subTest(named=named), patch.object(setup.Path, "is_relative_to", return_value=True):
+                self.env.write_text(named)
+                setup.first_env(self.env, self.data, desktop=True)
+                self.assertEqual(read_env(self.env)["TRADE_BACKUP_MEDIA"], media)
 
     def test_a_repository_already_named_is_kept(self):
         self.env.parent.mkdir(parents=True)
