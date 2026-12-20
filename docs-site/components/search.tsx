@@ -13,15 +13,11 @@ import {
 } from 'fumadocs-ui/components/dialog/search';
 import { useDocsSearch } from 'fumadocs-core/search/client';
 import { staticClient } from 'fumadocs-core/search/client/orama-static';
-import { useI18n } from 'fumadocs-ui/contexts/i18n';
-import { useMemo } from 'react';
+
+const client = staticClient({});
 
 export default function DefaultSearchDialog(props: SharedProps) {
-  const { locale } = useI18n();
-  const client = useMemo(() => staticClient({ locale }), [locale]);
-  const { search, setSearch, query } = useDocsSearch({
-    client,
-  });
+  const { search, setSearch, query } = useDocsSearch({ client });
 
   return (
     <SearchDialog search={search} onSearchChange={setSearch} isLoading={query.isLoading} {...props}>

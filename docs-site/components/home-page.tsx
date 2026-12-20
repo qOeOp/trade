@@ -1,17 +1,17 @@
-import type { Locale } from '@/lib/i18n';
+import { absoluteSiteUrl } from '@/lib/metadata';
 import { docsTree } from '@/lib/source';
+import type { Metadata } from 'next';
 import type * as PageTree from 'fumadocs-core/page-tree';
 import { Card, Cards } from 'fumadocs-ui/components/card';
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layouts/docs/page';
 
-export const homeTitle: Record<Locale, string> = {
-  en: 'Research Chain',
-  zh: '研发长链',
-};
+export const homeTitle = '研发长链';
+const homeDescription = '研发长链：候选、登记的假设、比较证据与代码强制的信任边界。';
 
-export const homeDescription: Record<Locale, string> = {
-  en: 'The research chain: candidates, registered hypotheses, comparison evidence and the trust boundaries enforced in code.',
-  zh: '研发长链：候选、登记的假设、比较证据与代码强制的信任边界。',
+export const homeMetadata: Metadata = {
+  title: homeTitle,
+  description: homeDescription,
+  alternates: { canonical: absoluteSiteUrl('/zh') },
 };
 
 type DirectorySection = {
@@ -39,14 +39,14 @@ function directorySections(tree: PageTree.Root): DirectorySection[] {
   return sections;
 }
 
-export function HomePageContent({ locale }: { locale: Locale }) {
-  const tree = docsTree(locale);
+export function HomePageContent() {
+  const tree = docsTree();
   const sections = directorySections(tree);
 
   return (
     <DocsPage toc={[]} tableOfContentPopover={{ enabled: false }}>
-      <DocsTitle>{homeTitle[locale]}</DocsTitle>
-      <DocsDescription>{homeDescription[locale]}</DocsDescription>
+      <DocsTitle>{homeTitle}</DocsTitle>
+      <DocsDescription>{homeDescription}</DocsDescription>
       <DocsBody className="flex flex-col gap-6">
         {sections.map((section, index) => (
           <section key={index} className="flex flex-col gap-3">
@@ -54,7 +54,7 @@ export function HomePageContent({ locale }: { locale: Locale }) {
             <Cards>
               {section.items.map((item) => (
                 <Card key={item.url} href={item.url} title={item.name}>
-                  {item.description && item.description !== homeDescription[locale].replace(/[.。]$/, '')
+                  {item.description && item.description !== homeDescription.replace(/[.。]$/, '')
                     ? item.description
                     : null}
                 </Card>

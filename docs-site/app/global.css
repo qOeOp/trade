@@ -133,11 +133,10 @@ html:lang(zh) body { font-family: "Supply Text", "HarmonyOS Sans SC", ui-monospa
 /* a group's heading: the IDE's island header, 600 in the text colour */
 #nd-sidebar p { margin-top: 18px; margin-bottom: 2px; color: var(--fg); font-size: 13px; font-weight: 600; }
 #nd-sidebar p:first-child { margin-top: 0; }
-/* the sidebar footer: GitHub, language and theme sit loose, without fumadocs' box around them */
+/* the sidebar footer: GitHub and theme sit loose, without fumadocs' box around them */
 aside [class~="bg-fd-secondary/50"][class~="empty:hidden"] {
   width: max-content; align-self: flex-end; gap: 0.375rem; padding: 0; border: 0; border-radius: 0; background: transparent;
 }
-.docs-site-controls { margin-inline-start: 0; }
 
 /* Keyboard hints: the IDE's Kbd, one hairline chip for the whole chord. */
 [data-search-full] > div:last-child {
@@ -174,7 +173,6 @@ aside [class~="bg-fd-secondary/50"][class~="empty:hidden"] {
   font-size: 14px;
   line-height: 1.75;
 }
-html:lang(en) #nd-page .prose { line-height: 1.65; }
 #nd-page .prose :where(h2):not(:where([class~="not-prose"], [class~="not-prose"] *)) { margin-top: 2.5em; font-size: 18px; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
 #nd-page .prose :where(h3):not(:where([class~="not-prose"], [class~="not-prose"] *)) { margin-top: 2em; font-size: 15px; line-height: 1.45; font-weight: 600; }
 #nd-page .prose :where(h4):not(:where([class~="not-prose"], [class~="not-prose"] *)) { font-size: 14px; font-weight: 600; }
@@ -225,7 +223,7 @@ html:lang(en) #nd-page .prose { line-height: 1.65; }
 /* ---------- Header ---------- */
 /* the header: solid, on a hairline, no blur */
 #nd-nav > nav { border-color: var(--line); background: var(--island); backdrop-filter: none; }
-/* the theme switch: the same segmented track as the language switch */
+/* the theme switch: a segmented track */
 [data-theme-toggle] { gap: 2px; padding: 2px; border: 0; border-radius: var(--radius-card); background: var(--frame); }
 [data-theme-toggle] > * { width: 24px; height: 24px; padding: 5px; border-radius: var(--radius-control) !important; color: var(--fg-muted); }
 [data-theme-toggle] > [class~="bg-fd-accent"] { background: var(--island); color: var(--fg); box-shadow: var(--shadow-raised); }
@@ -237,9 +235,6 @@ html:lang(en) #nd-page .prose { line-height: 1.65; }
 }
 .rd-badge-kind { border: 1px solid var(--line-strong); color: var(--fg-muted); }
 .rd-ref-head { scroll-margin-top: 6rem; margin-bottom: 0.25rem; }
-
-/* Untranslated English placeholder pages. */
-.rd-translation-note { font-size: 12px; color: var(--fg-muted); border-left: 2px solid var(--line-strong); padding-left: 0.75rem; }
 
 .rd-example { margin: 0.5rem 0 0.75rem; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--island-alt); }
 .rd-example > p { margin: 0; }

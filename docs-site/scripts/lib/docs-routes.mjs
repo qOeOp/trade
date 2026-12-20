@@ -1,9 +1,6 @@
 export const basePath = '/trade';
+export const docsRoot = `${basePath}/zh/docs/`;
 
-export function docsRoute(locale, slug) {
-  return `${basePath}/${locale}/docs/${slug === 'index' ? '' : `${slug}/`}`;
-}
-
-export function parentNavigationRoute(locale) {
-  return `${basePath}/${locale}/docs/`;
+export function docsRoute(slug) {
+  return `${docsRoot}${slug === 'index' ? '' : `${slug}/`}`;
 }

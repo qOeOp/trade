@@ -1,25 +1,16 @@
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import type { MDXComponents } from 'mdx/types';
-import type { ComponentType } from 'react';
-import type { Locale } from '@/lib/i18n';
 import { Mermaid } from './mdx/mermaid';
 import { Ref } from './mdx/ref';
 import { ArchitectureOverview } from './mdx/architecture-overview';
 
-/** The page's locale reaches every component that has one; MDX sources never write it. */
-function withLang<P extends { lang: Locale }>(Component: ComponentType<P>, lang: Locale) {
-  return function Localized(props: Omit<P, 'lang'>) {
-    return <Component {...(props as P)} lang={lang} />;
-  };
-}
-
-export function getMDXComponents(lang: Locale, components?: MDXComponents) {
+export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
-    ArchitectureOverview: withLang(ArchitectureOverview, lang),
+    ArchitectureOverview,
     Mermaid,
-    Ref: withLang(Ref, lang),
+    Ref,
     Step,
     Steps,
     ...components,

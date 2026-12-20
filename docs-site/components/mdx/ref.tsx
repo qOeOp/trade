@@ -4,7 +4,6 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import index from '@/lib/generated/rd-index.json';
-import type { Locale } from '@/lib/i18n';
 
 type Entry = {
   kind: 'capability' | 'table' | 'node';
@@ -17,12 +16,9 @@ type Entry = {
   where?: string;
 };
 
-const data = index as Record<Locale, Record<string, Entry>>;
+const data = index as Record<string, Entry>;
 
-const KIND_LABEL: Record<Locale, Record<Entry['kind'], string>> = {
-  zh: { capability: '能力', table: '表', node: '节' },
-  en: { capability: 'capability', table: 'table', node: 'section' },
-};
+const KIND_LABEL: Record<Entry['kind'], string> = { capability: '能力', table: '表', node: '节' };
 
 /** Backtick-quoted identifiers in preview text render as inline code. */
 function withInlineCode(text: string): ReactNode[] {
@@ -38,10 +34,10 @@ function withInlineCode(text: string): ReactNode[] {
 }
 
 /** Cross-reference: a link to the definition with a hover preview (no focus trap, so it never re-opens itself).
- * Every id has an entry in its page's locale: building the index fails on a dangling ref. */
-export function Ref({ id, lang, children }: { id: string; lang: Locale; children?: ReactNode }) {
-  const entry = data[lang][id];
-  const href = `/${lang}/docs/${entry.slug}/#${entry.anchor}`;
+ * Every id has an entry: building the index fails on a dangling ref. */
+export function Ref({ id, children }: { id: string; children?: ReactNode }) {
+  const entry = data[id];
+  const href = `/zh/docs/${entry.slug}/#${entry.anchor}`;
   return (
     <PreviewCard.Root>
       <PreviewCard.Trigger
@@ -55,14 +51,14 @@ export function Ref({ id, lang, children }: { id: string; lang: Locale; children
         <PreviewCard.Positioner side="bottom" align="start" sideOffset={6} className="z-50">
           <PreviewCard.Popup className="rd-ref-popup w-[min(32rem,92vw)] p-3 text-[13px] text-fd-popover-foreground">
             <div className="mb-1 flex items-center gap-2 text-xs text-fd-muted-foreground">
-              <span className="rd-badge rd-badge-kind">{KIND_LABEL[lang][entry.kind]}</span>
+              <span className="rd-badge rd-badge-kind">{KIND_LABEL[entry.kind]}</span>
               <span className={entry.where ? '' : 'font-mono'}>{entry.where ?? id}</span>
-              {entry.owner ? <span>{lang === 'zh' ? '定义于' : 'defined in'} {entry.owner}</span> : null}
+              {entry.owner ? <span>定义于 {entry.owner}</span> : null}
             </div>
             <div className="font-semibold text-fd-foreground">{entry.title}</div>
             {entry.body ? <p className="mt-1 line-clamp-6 leading-relaxed text-fd-muted-foreground">{withInlineCode(entry.body)}</p> : null}
             <Link href={href} className="mt-2 inline-block text-xs text-fd-primary no-underline outline-none hover:underline">
-              {lang === 'zh' ? '跳转到定义 →' : 'Go to definition →'}
+              跳转到定义 →
             </Link>
           </PreviewCard.Popup>
         </PreviewCard.Positioner>
