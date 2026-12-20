@@ -305,7 +305,8 @@ class SetupTests(unittest.TestCase):
 
     def test_a_later_release_goes_on_from_an_earlier_update_that_did_not_finish(self):
         """N to N+1 failed after writing the env file and the N+1 ledger keeps restarting; N+2 is out. Its session
-        must move forward, not refuse LEDGER_STOPPED for a ledger only that update stopped."""
+        must move forward, not refuse LEDGER_STOPPED for a ledger only that update stopped, and still run its own
+        checks of the ledger, on the installed release's images."""
         self.prepare()
         self.docker.hash = "h2"
         middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
@@ -317,11 +318,27 @@ class SetupTests(unittest.TestCase):
             self.docker.containers["ledger"]["state"] = "restarting"
             self.docker.health = "healthy"
             cutover.reset_mock()
+            seen = []
+            cutover.return_value.assess.side_effect = lambda running: seen.append(
+                (running["ledger"]["state"], read_env(self.env)["TRADE_SERVICE_IMAGE"])) or ({}, "same")
             code, state = self.prepare(latest, task="t3")
         self.assertEqual((code, state["message"]), (0, "update"))
-        cutover.assert_not_called()
+        self.assertEqual(seen, [("running", release()["TRADE_SERVICE_IMAGE"])], "its own checks, on the installed")
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
         self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], latest["TRADE_SERVICE_IMAGE"])
+
+    def test_a_later_release_refuses_what_its_own_checks_refuse_after_an_unfinished_update(self):
+        self.prepare()
+        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"
+            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.health = "healthy"
+            cutover.return_value.assess.side_effect = RuntimeError("the ledger's schema generation changes")
+            _, state = self.prepare(release("0.8.7", "3" * 40), task="t3")
+        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
     def test_an_update_never_moves_back_a_newer_unfinished_one(self):
         self.prepare()

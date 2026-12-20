@@ -178,7 +178,10 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     if all(named.get(key) == before[key] for key in KEYS[3:]):
         return None
     for path in sorted((data / "deploy").glob(f"*/{RELEASE}")):
-        found = release_of(path)
+        try:
+            found = release_of(path)
+        except Refused:  # a damaged release directory is not the one the env file names
+            continue
         if found["line"] == before["line"] and all(named.get(key) == found[key] for key in KEYS[3:]):
             return found
     return None
@@ -247,16 +250,22 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise Refused("UPDATE_UNFINISHED", f"an update to version {stopped['version']}, newer than this session's "
                                            f"{release['version']}, did not finish; prepare from a session of "
                                            f"{stopped['version']} or later")
-    # An update within this line that stopped after it wrote the env file (its checks had passed then), say on a
-    # ledger that did not start on its definition: this one, the same release or a later one, goes on from there
-    # rather than check a ledger that update stopped.
-    resumed_update = stopped is not None
+    # An update of this very release that stopped after it wrote the env file (its checks had passed then), say on a
+    # ledger that did not start on its definition: it goes on from there rather than check a ledger it stopped.
+    resumed_update = stopped is not None and stopped == release
     if how == "update":
         idle(docker, running)
     if how == "update" and not resumed_update:
-        assert before is not None  # direction() names an update only from an installed release
-        if running.get("ledger", {}).get("state") not in (None, "running") and not check:
-            # Stopped on the installed definition: start it there as it is, so its line can be read.
+        assert before is not None  # an update has an installed release
+        if stopped is not None and not check:
+            # An earlier release's update stopped partway: its checks were its own, not this release's. The env file
+            # goes back to the installed images, so the ledger is read as installed before this release's checks.
+            progress.step("unfinished", version=stopped["version"], restored=before["version"])
+            write_env(env, {key: before[key] for key in KEYS[3:]})
+        state = running.get(LEDGER_SERVICE, {}).get("state")
+        if not check and (state not in (None, "running") or (stopped is not None and state is not None)):
+            # Stopped, or perhaps on the unfinished release's images: start it on the installed definition as it is
+            # (compose leaves one already there alone), so its line can be read.
             progress.step("start", services=[LEDGER_SERVICE], definition=before["version"])
             docker(*compose(env, data / "deploy" / "current" / "compose.yaml"), *PROFILE,
                    "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), LEDGER_SERVICE, check=False)
@@ -276,8 +285,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             if placed == "cutover":
                 raise Refused("CONFIRM_IN_IDE", f"the ledger in use is of an earlier line than {release['line']}; "
                                                 "moving to it is the user's to confirm in the IDE")
+    ledger = running.get(LEDGER_SERVICE, {}).get("state")
     progress.step("plan", action=how, installed=None if before is None else before["version"],
-                  version=release["version"], **({"resumed": True} if resumed_update else {}))
+                  version=release["version"], **({"resumed": True} if resumed_update else {}),
+                  **({"ledger": f"{ledger}: started on the installed version first"}
+                     if check and how == "update" and ledger not in (None, "running") else {}))
     if check:
         return how
     if how == "first":
