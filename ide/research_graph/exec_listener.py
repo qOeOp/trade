@@ -14,7 +14,6 @@ from contextlib import suppress
 
 import http.client
 from http.server import BaseHTTPRequestHandler
-import json
 import os
 import re
 from pathlib import Path
@@ -24,13 +23,15 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from shared.http import UnixConnection, body_length
+from shared.http import UnixConnection, encode, send_json
 
 from . import live_proxy
 
-MAX_BODY = live_proxy.MAX_BODY
 DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413: the gateway's request limit
 PAPER = "/api/paper/"
+EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is required."),
+        "size": ("EXEC_REQUEST", "The request is too large."),
+        "incomplete": ("EXEC_REQUEST", "The request body is incomplete.")}
 STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM's event stream
 
 
@@ -52,14 +53,7 @@ def handler(live_socket: Path | None, paper: str | None):
             return "exec"
 
         def answer(self, status: int, value: dict) -> None:
-            data = json.dumps(value, ensure_ascii=False).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Connection", "close")
-            self.close_connection = True
-            self.end_headers()
-            self.wfile.write(data)
+            send_json(self, status, encode(value), close=True)
 
         def route(self) -> tuple[str, http.client.HTTPConnection] | None:
             if live_proxy.matches(self.path):
@@ -83,22 +77,16 @@ def handler(live_socket: Path | None, paper: str | None):
             # The body is read before any refusal but its size's: an answer that leaves it unread closes the
             # socket on a client still writing it, which then sees a broken pipe instead of the answer.
             try:
-                length = body_length(self)
-            except ValueError:
-                self.answer(400, _failure("EXEC_REQUEST", "One explicit, valid content length is required."))
-                return
-            if length > MAX_BODY:
-                self.answer(413, _failure("EXEC_REQUEST", "The request is too large."))
-                # then read and dropped (to the gateway's limit), so a client still writing it reads the answer
-                # instead of a broken pipe; one that sends none closes, or the read times out
-                left = min(length, DISCARDED)
-                with suppress(OSError):
-                    while left and (part := self.rfile.read(min(left, 65536))):
-                        left -= len(part)
-                return
-            body = self.rfile.read(length) if length else None
-            if body is not None and len(body) != length:
-                self.answer(400, _failure("EXEC_REQUEST", "The request body is incomplete."))
+                body = live_proxy.read_body(self)
+            except live_proxy.Refused as refused:
+                self.answer(refused.status, _failure(*refused.words(EXEC)))
+                if refused.status == 413:
+                    # then read and dropped (to the gateway's limit), so a client still writing it reads the answer
+                    # instead of a broken pipe; one that sends none closes, or the read times out
+                    left = min(int(refused.detail), DISCARDED)
+                    with suppress(OSError):
+                        while left and (part := self.rfile.read(min(left, 65536))):
+                            left -= len(part)
                 return
             if self.command not in ("GET", "POST"):
                 self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))

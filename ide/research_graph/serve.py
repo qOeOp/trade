@@ -96,12 +96,17 @@ from .product import COMMIT, Product, ProductError, _failure, mirror_head
 HEARTBEAT = 15.0
 FORWARDED_HEADERS = ("Content-Type", "Accept", "Sec-Fetch-Site", "Sec-Fetch-Mode")
 PAPER = "/api/paper/"
-PAPER_BODY = 64 * 1024
 JSON = "application/json; charset=utf-8"
 GZIP_FROM = 1024  # below this an answer gains little from compressing
 PAPER_TOKEN = "X-Trade-Paper-Token"
 OVERVIEW = "/api/overview/"
 SETUP = "/api/setup/"
+# A Paper or setup action's refusals by live_proxy.admit, in this service's words.
+ACTION = {"method": ("METHOD_NOT_ALLOWED", "only GET and POST are forwarded"),
+          "origin": ("FORBIDDEN", "actions come from the page itself"),
+          "length": ("BAD_REQUEST", "{}"), "size": ("TOO_LARGE", "{} bytes"),
+          "unframed": ("LENGTH_REQUIRED", "an action names its content length"),
+          "incomplete": ("BAD_REQUEST", "the request body is incomplete")}
 # What an execution-plane Web (the release host) refuses: the graph, every read behind it and the Market page's held
 # contracts; it mounts no market directory.
 RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars",
@@ -182,12 +187,12 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
     page, assets = (b"", {}) if dev_assets else (dressed(_page()), render.built_assets())
     zipped_page = gzip.compress(page, 6, mtime=0)
     page_tag = f'"{hashlib.sha256(page).hexdigest()[:32]}'
-    # Each forwarded prefix: its service, the largest body it takes and the code of its absence.
-    targets = {prefix: (urlsplit(url), limit, code) for prefix, url, limit, code in (
-        (PAPER, paper, PAPER_BODY, "PAPER_UNAVAILABLE"),
-        (OVERVIEW, overview, 0, "OVERVIEW_UNAVAILABLE"),
-        (SETUP, setup, PAPER_BODY, "SETUP_UNAVAILABLE"),
-        (DEV, dev_assets, 0, "DEV_ASSETS_UNAVAILABLE")) if url}
+    # Each forwarded prefix: its service and the code of its absence.
+    targets = {prefix: (urlsplit(url), code) for prefix, url, code in (
+        (PAPER, paper, "PAPER_UNAVAILABLE"),
+        (OVERVIEW, overview, "OVERVIEW_UNAVAILABLE"),
+        (SETUP, setup, "SETUP_UNAVAILABLE"),
+        (DEV, dev_assets, "DEV_ASSETS_UNAVAILABLE")) if url}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -222,7 +227,7 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
 
         def show_dev_page(self) -> None:
             """The dev server's page as it is now, with this service's metas; never kept."""
-            target, _, absent = targets[DEV]
+            target, absent = targets[DEV]
             upstream = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=60)
             try:
                 upstream.request("GET", "/", headers={"Host": target.netloc, "Accept": "text/html"})
@@ -241,7 +246,7 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
         def tunnel(self) -> None:
             """Vite's hot-update WebSocket: the upgrade sent on with the dev server's Host, then bytes both ways
             until either side closes. Vite checks the Origin and the token its client carries in the query."""
-            target, _, absent = targets[DEV]
+            target, absent = targets[DEV]
             try:
                 upstream = socket.create_connection((target.hostname or "127.0.0.1", target.port or 80), timeout=10)
             except OSError as exc:
@@ -315,24 +320,16 @@ def handler(hub: Hub, hosts: frozenset[str], paper: str | None = None,
             if prefix not in targets:
                 self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
                 return
-            target, limit, absent = targets[prefix]
-            if prefix in (PAPER, SETUP) and self.command != "GET" and (
-                    self.headers.get("Sec-Fetch-Site") != "same-origin"
-                    or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, "").encode(), token.encode())):
-                # A same-origin page may still hold the previous release's nonce. Only this
-                # pre-forward rejection can renew it; upstream refusals must never be retried.
-                self.refuse(403, _failure("FORBIDDEN", "actions come from the page itself"),
-                            renew=self.headers.get("Sec-Fetch-Site") == "same-origin")
-                return
-            try:
-                length = body_length(self)
-            except ValueError as exc:
-                self.refuse(400, _failure("BAD_REQUEST", str(exc)))
-                return
-            if length > limit:
-                self.refuse(413, _failure("TOO_LARGE", f"{length} bytes"))
-                return
-            body = self.rfile.read(length) if length else None
+            target, absent = targets[prefix]
+            body = None  # the overview and the dev server take GETs only, whose length do_GET checked
+            if prefix in (PAPER, SETUP):
+                try:
+                    body = live_proxy.admit(self, token, PAPER_TOKEN)
+                except live_proxy.Refused as refused:
+                    # A same-origin page may still hold the previous release's nonce. Only this
+                    # pre-forward rejection can renew it; upstream refusals must never be retried.
+                    self.refuse(refused.status, _failure(*refused.words(ACTION)), renew=refused.renew)
+                    return
             headers = {name: value for name in FORWARDED_HEADERS if (value := self.headers.get(name))}
             headers["Host"] = target.netloc
             upstream = http.client.HTTPConnection(target.hostname or "127.0.0.1", target.port, timeout=900)

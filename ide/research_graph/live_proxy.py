@@ -49,36 +49,57 @@ class Unconfirmed(Exception):
     """No whole JSON object came back: the request may still have been accepted."""
 
 
-def admit(handler: Any, token: str, token_header: str, refuse) -> tuple[bool, bytes | None]:
-    """The page's checks of an action: GET or POST only, a POST from this page (same-origin and the page token), one
-    valid content length within MAX_BODY. (True, body) when admitted, (False, None) after `refuse(status, code,
-    message, renew=...)` answered."""
+class Refused(Exception):
+    """A request the page's checks refuse: its status, which check (a key of LIVE: method, origin, length, size,
+    unframed, incomplete), what of the request it names, and whether a same-origin page is sent the current token."""
+
+    def __init__(self, status: int, reason: str, detail: str = "", renew: bool = False):
+        super().__init__(reason)
+        self.status, self.reason, self.detail, self.renew = status, reason, detail, renew
+
+    def words(self, table: dict[str, tuple[str, str]]) -> tuple[str, str]:
+        """The refusal's code and message by `table`, the message given the detail at `{}`."""
+        code, message = table[self.reason]
+        return code, message.format(self.detail)
+
+
+LIVE = {"method": ("LIVE_METHOD", "Live accepts only GET and POST."),
+        "origin": ("FORBIDDEN", "Live actions must come from this page."),
+        "length": ("LIVE_REQUEST", "Live requires one explicit, valid content length."),
+        "size": ("LIVE_REQUEST", "The Live request is too large."),
+        "unframed": ("LIVE_REQUEST", "A Live action requires a content length."),
+        "incomplete": ("LIVE_REQUEST", "The Live request body is incomplete.")}
+
+
+def read_body(handler: Any, limit: int = MAX_BODY) -> bytes | None:
+    """The request's body, None when it has none: one valid content length (shared.http.body_length) of at most
+    `limit` bytes, all of them sent; Refused otherwise (length, size, incomplete)."""
+    try:
+        length = body_length(handler)
+    except ValueError as exc:
+        raise Refused(400, "length", str(exc)) from None
+    if length > limit:
+        raise Refused(413, "size", str(length))
+    body = handler.rfile.read(length) if length else None
+    if body is not None and len(body) != length:
+        raise Refused(400, "incomplete")
+    return body
+
+
+def admit(handler: Any, token: str, token_header: str) -> bytes | None:
+    """The page's checks of an action, the one admission of every forwarded action (Live, remote execution, Paper,
+    setup): GET or POST only, a POST from this page (same-origin and the page token), read_body, and a POST that
+    names its content length. The body, or Refused."""
     if handler.command not in {"GET", "POST"}:
-        refuse(405, "LIVE_METHOD", "Live accepts only GET and POST.")
-        return False, None
+        raise Refused(405, "method")
     if handler.command == "POST" and (
             handler.headers.get("Sec-Fetch-Site") != "same-origin"
             or not secrets.compare_digest(handler.headers.get(token_header, "").encode(), token.encode())):
-        refuse(403, "FORBIDDEN", "Live actions must come from this page.",
-               renew=handler.headers.get("Sec-Fetch-Site") == "same-origin")
-        return False, None
-    declared = (handler.headers.get("Content-Length") or "").strip()
-    try:
-        length = body_length(handler)
-    except ValueError:
-        refuse(400, "LIVE_REQUEST", "Live requires one explicit, valid content length.")
-        return False, None
-    if length > MAX_BODY:
-        refuse(413, "LIVE_REQUEST", "The Live request is too large.")
-        return False, None
-    if handler.command == "POST" and not declared:
-        refuse(411, "LIVE_REQUEST", "A Live action requires a content length.")
-        return False, None
-    body = handler.rfile.read(length) if length else None
-    if body is not None and len(body) != length:
-        refuse(400, "LIVE_REQUEST", "The Live request body is incomplete.")
-        return False, None
-    return True, body
+        raise Refused(403, "origin", renew=handler.headers.get("Sec-Fetch-Site") == "same-origin")
+    body = read_body(handler)
+    if handler.command == "POST" and not (handler.headers.get("Content-Length") or "").strip():
+        raise Refused(411, "unframed")
+    return body
 
 
 def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: bytes | None, host: str) -> tuple[int, dict]:
@@ -112,8 +133,10 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
     if not router_peer(handler.client_address[0], router):
         refuse(403, "LIVE_ACCESS", "Live requests must pass through the configured login proxy.")
         return
-    admitted, body = admit(handler, token, token_header, refuse)
-    if not admitted:
+    try:
+        body = admit(handler, token, token_header)
+    except Refused as refused:
+        refuse(refused.status, *refused.words(LIVE), renew=refused.renew)
         return
     try:
         status, value = relay(UnixConnection(path, 900), handler.command, handler.path, body, "live-control")

@@ -1,0 +1,1 @@
+- IDE: a Paper or setup action passes the same admission as a Live one: PUT, PATCH and DELETE are refused (405), a POST must name its content length (411) and a body shorter than its length is refused (400) instead of being forwarded cut short. The release host's execution socket answers `no-store` and `nosniff` like every other JSON answer.
