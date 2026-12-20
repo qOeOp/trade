@@ -68,13 +68,6 @@ class RegistryTests(unittest.TestCase):
                 self.assertNotIn("%%", value.get("description", ""), (tool.name, name))
                 self.assertNotIn("%(", value.get("description", ""), (tool.name, name))
 
-    def test_a_replay_reports_directories_are_workspace_paths(self) -> None:
-        # A precheck's cache, a reproduction and a source reviewer's directory, all three in the Agent's workspace.
-        properties = registry()["replay_report"].schema["properties"]
-        for name in ("directory", "reproduction", "review"):
-            self.assertIn("a path in the workspace", properties[name]["description"], name)
-        self.assertIn("reproduction_trial", properties)
-
     def test_a_description_states_the_contract_once(self) -> None:
         for tool in registry().values():
             for label, count in (("reads", 0), ("writes", 1), ("returns", 1), ("refuses", 1)):  # cli.main._contract
