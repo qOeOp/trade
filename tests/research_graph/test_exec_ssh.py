@@ -1,0 +1,294 @@
+"""Execution over SSH (docs/plans/remote-execution-ssh-20261220.zh.md §3, matrix T1-T4, B1): the workstation's
+`ssh` client, the host's forced-command gateway and the execution interface's socket, each refusing what it must,
+and the three together carrying one request end to end. `ssh` itself is replaced by running the gateway as sshd's
+forced command would."""
+
+import json
+from pathlib import Path
+import re
+import socketserver
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests.research_graph.test_serve import FakeProduct, ask, serve, started
+from research_graph import exec_listener, exec_remote
+from shared.http import UnixConnection
+
+GATEWAY = Path(__file__).resolve().parents[2] / "deploy" / "remote" / "exec-gateway"
+
+
+def service(test, path, status=200, payload=b'{"ok":true,"data":{}}'):
+    """A Unix-socket HTTP service recording each request it answers."""
+    seen = []
+
+    class Handler(serve.BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            seen.append((self.command, self.path, body, self.headers.get("Host")))
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *args):
+            pass
+
+    started(test, Handler, str(path), socketserver.ThreadingUnixStreamServer)
+    return seen
+
+
+def gateway(socket_path, frame: bytes) -> tuple[int, dict]:
+    done = subprocess.run([sys.executable, "-IS", str(GATEWAY), str(socket_path)], input=frame,
+                          capture_output=True, timeout=30, check=True)
+    lines = done.stdout.split(b"\n")
+    assert len(lines) == 2 and lines[1] == b"", done.stdout
+    value = json.loads(lines[0])
+    return value["status"], value["body"]
+
+
+class Sockets(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="exec-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+
+class GatewayTests(Sockets):
+    def test_one_request_line_is_forwarded_and_its_answer_framed(self):
+        seen = service(self, self.directory / "api.sock", 202, b'{"ok":true,"data":{"n":1}}')
+        frame = json.dumps({"method": "POST", "path": "/api/paper/runs", "body": {"op_id": "x"}}).encode() + b"\n"
+        self.assertEqual(gateway(self.directory / "api.sock", frame), (202, {"ok": True, "data": {"n": 1}}))
+        self.assertEqual(seen, [("POST", "/api/paper/runs", b'{"op_id": "x"}', "exec-api")])
+
+    def test_malformed_requests_reach_nothing(self):
+        seen = service(self, self.directory / "api.sock")
+        frames = [
+            b"not json\n",
+            b'{"method":"GET","path":"/api/live","body":null}\n{"method":"GET","path":"/api/live","body":null}\n',
+            b'{"method":"GET","path":"/api/live","body":null,"extra":1}',
+            b'{"method":"GET","method":"POST","path":"/api/live","body":null}',
+            b'{"method":"PUT","path":"/api/live","body":{}}',
+            b'{"method":"GET","path":"/api/setup","body":null}',
+            b'{"method":"GET","path":"/api/live/../setup","body":null}',
+            b'{"method":"GET","path":"/api/live/./x","body":null}',
+            b'{"method":"GET","path":"/api/live\\r\\nHost: x","body":null}',
+            b'{"method":"GET","path":"/api/live","body":{}}',
+            b'{"method":"POST","path":"/api/live","body":null}',
+            b'{"method":"POST","path":"/api/live","body":[1]}',
+            b'{"method":"GET","path":"/api/live","body":NaN}',
+            b"[]",
+            b"",
+        ]
+        for frame in frames:
+            with self.subTest(frame=frame):
+                status, body = gateway(self.directory / "api.sock", frame)
+                self.assertEqual(status, 400)
+                self.assertEqual(body["error"]["code"], "EXEC_REQUEST")
+        status, body = gateway(self.directory / "api.sock", b" " * (32 * 1024 * 1024 + 1))
+        self.assertEqual((status, body["error"]["code"]), (413, "EXEC_REQUEST"))
+        self.assertEqual(seen, [])
+
+    def test_absent_interface_and_unconfirmed_answers_are_not_retried(self):
+        frame = b'{"method":"GET","path":"/api/live","body":null}'
+        status, body = gateway(self.directory / "absent.sock", frame)
+        self.assertEqual((status, body["error"]["code"]), (503, "EXEC_UNAVAILABLE"))
+        seen = service(self, self.directory / "api.sock", 200, b"<html>")
+        status, body = gateway(self.directory / "api.sock", frame)
+        self.assertEqual((status, body["error"]["code"]), (502, "EXEC_RESPONSE_UNKNOWN"))
+        self.assertEqual(len(seen), 1)
+
+
+class ListenerTests(Sockets):
+    def setUp(self):
+        super().setUp()
+        self.live = service(self, self.directory / "live.sock")
+        paper = []
+
+        class Paper(serve.BaseHTTPRequestHandler):
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                paper.append((self.command, self.path, body, self.headers.get("Host")))
+                payload = b'{"ok":true,"runs":[]}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            do_GET = do_POST = answer
+
+            def log_message(self, *args):
+                pass
+
+        self.paper = paper
+        upstream = started(self, Paper)
+        url = f"http://127.0.0.1:{upstream.server_address[1]}"
+        self.path = self.directory / "api.sock"
+        server = exec_listener.serve_in_background(self.path, self.directory / "live.sock", url)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def call(self, method, path, body=None):
+        connection = UnixConnection(self.path, 5)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body=body, headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+
+    def test_socket_is_group_only(self):
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o660)
+
+    def test_live_is_read_only_until_the_passphrase_ships(self):
+        """B1: a Live action over SSH would have no human step: the Web's sign-in is not on this socket."""
+        for path in ("/api/live/runs/example/start", "/api/live/credentials", "/api/live/notify"):
+            with self.subTest(path=path):
+                status, body = self.call("POST", path, b'{"request_id":"abcdefgh"}')
+                self.assertEqual((status, body["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
+        self.assertEqual(self.live, [])
+        self.assertEqual(self.call("GET", "/api/live")[0], 200)
+        self.assertEqual(self.live, [("GET", "/api/live", b"", "live-control")])
+
+    def test_paper_reads_and_actions_are_forwarded_with_the_routers_host(self):
+        self.assertEqual(self.call("POST", "/api/paper/runs", b'{"op_id":"x"}')[0], 200)
+        self.assertEqual(self.paper[0][:3], ("POST", "/api/paper/runs", b'{"op_id":"x"}'))
+        self.assertTrue(self.paper[0][3].startswith("127.0.0.1:"))
+
+    def test_other_paths_and_methods_reach_nothing(self):
+        self.assertEqual(self.call("GET", "/api/setup")[0], 404)
+        self.assertEqual(self.call("GET", "/")[0], 404)
+        self.assertEqual(self.call("PUT", "/api/paper/runs", b"{}")[0], 405)
+        connection = UnixConnection(self.path, 5)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", "/api/paper/runs")
+        connection.putheader("Content-Length", str(exec_listener.MAX_BODY + 1))
+        connection.endheaders()
+        self.assertEqual(connection.getresponse().status, 413)
+        self.assertEqual((self.live, self.paper), ([], []))
+
+    def test_a_socket_left_behind_is_replaced_and_nothing_else_is(self):
+        other = self.directory / "file"
+        other.write_text("keep")
+        with self.assertRaises(RuntimeError):
+            exec_listener.bind(other, None, None)
+        self.assertEqual(other.read_text(), "keep")
+
+
+def registered(directory: Path, **value) -> Path:
+    remote = directory / "remote"
+    remote.mkdir()
+    (remote / "host.json").write_text(json.dumps({"host": "exec.example", "port": 22, "user": "trade-exec", **value}))
+    (remote / "known_hosts").write_text("exec.example ssh-ed25519 AAAA\n")
+    (remote / "id_ed25519").write_text("key")
+    return remote
+
+
+class Done:
+    def __init__(self, returncode=0, stdout=b"", stderr=b""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+class ClientTests(Sockets):
+    def test_ssh_uses_only_the_registered_key_and_host_key(self):
+        remote = exec_remote.Remote.load(registered(self.directory))
+        command = remote.command()
+        self.assertEqual(command[:4], ["ssh", "-F", "/dev/null", "-T"])
+        for option in ("StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes",
+                       "ControlMaster=no", "ClearAllForwardings=yes", "UpdateHostKeys=no",
+                       f"UserKnownHostsFile={remote.known_hosts}", f"IdentityFile={remote.key}"):
+            self.assertIn(option, command)
+        self.assertEqual(command[-3:], ["--", "exec.example", "trade-exec-request"])
+
+    def test_registration_must_be_whole(self):
+        for value in ({"host": "-oProxyCommand=x"}, {"port": 0}, {"port": "22"}, {"user": "root;x"}, {"extra": 1}):
+            with self.subTest(value=value), tempfile.TemporaryDirectory(dir="/tmp") as scratch:
+                with self.assertRaises(exec_remote.RemoteRefusal) as refused:
+                    exec_remote.Remote.load(registered(Path(scratch), **value))
+                self.assertEqual(refused.exception.code, "EXEC_REMOTE_UNCONFIGURED")
+        with self.assertRaises(exec_remote.RemoteRefusal):
+            exec_remote.Remote.load(self.directory / "absent")
+
+    def test_host_key_mismatch_and_unconfirmed_answers(self):
+        """T1, T4: nothing from ssh's own error output reaches the page."""
+        remote = exec_remote.Remote.load(registered(self.directory))
+        cases = [
+            (Done(255, b"", b"@@@ WARNING\nHost key verification failed.\n"), "EXEC_REMOTE_HOST_KEY"),
+            (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_RESPONSE_UNKNOWN"),
+            (Done(0, b'{"status":200,"body":{"ok":true}}'), "EXEC_RESPONSE_UNKNOWN"),  # no line end: cut short
+            (Done(0, b'{"status":200,"body":{"ok":true}}\n{}\n'), "EXEC_RESPONSE_UNKNOWN"),
+            (Done(0, b'{"status":200,"body":{"data":1}}\n'), "EXEC_RESPONSE_UNKNOWN"),
+            (Done(0, b'{"status":99,"body":{"ok":true}}\n'), "EXEC_RESPONSE_UNKNOWN"),
+        ]
+        for done, code in cases:
+            with self.subTest(done=done.stdout + done.stderr):
+                with self.assertRaises(exec_remote.RemoteRefusal) as refused:
+                    exec_remote.send(remote, "GET", "/api/live", None, run=lambda *a, **k: done)
+                self.assertEqual(refused.exception.code, code)
+                self.assertNotIn("exec.example", json.dumps(refused.exception.body()))
+
+        def timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired("ssh", 1)
+        with self.assertRaises(exec_remote.RemoteRefusal) as refused:
+            exec_remote.send(remote, "GET", "/api/live", None, run=timeout)
+        self.assertEqual(refused.exception.code, "EXEC_RESPONSE_UNKNOWN")
+
+
+class EndToEndTests(Sockets):
+    """The page's request through the workstation IDE, ssh (the gateway as its forced command), the gateway and the
+    execution interface to the Live control and back."""
+
+    def setUp(self):
+        super().setUp()
+        self.live = service(self, self.directory / "live.sock", 200, b'{"ok":true,"data":{"runs":[]}}')
+        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock", None)
+        self.addCleanup(listener.server_close)
+        self.addCleanup(listener.shutdown)
+        self.remote = registered(self.directory)
+        self.sent = []
+        real = subprocess.run
+
+        def forced(command, *, input, **kwargs):
+            self.sent.append(command)
+            done = real([sys.executable, "-IS", str(GATEWAY), str(self.directory / "api.sock")],
+                                  input=input, capture_output=True, timeout=30)
+            return Done(done.returncode, done.stdout, done.stderr)
+
+        run = patch.object(exec_remote.subprocess, "run", side_effect=forced)
+        run.start()
+        self.addCleanup(run.stop)
+        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
+            self.server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
+                                                      remote=self.remote))
+
+    def token(self):
+        page = ask(self, self.server, "GET", "/").read().decode()
+        return re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
+
+    def test_a_read_reaches_the_remote_live_control(self):
+        result = ask(self, self.server, "GET", "/api/exec/remote/live")
+        self.assertEqual((result.status, json.loads(result.read())), (200, {"ok": True, "data": {"runs": []}}))
+        self.assertEqual(self.live, [("GET", "/api/live", b"", "live-control")])
+
+    def test_an_action_needs_the_page_and_live_actions_stop_at_the_host(self):
+        body = b'{"request_id":"abcdefgh","confirm_real_orders":"x"}'
+        refused = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/start", body)
+        self.assertEqual(refused.status, 403)
+        self.assertEqual(self.sent, [])
+        result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/start", body,
+                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: self.token()})
+        self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
+        self.assertEqual(self.live, [])
+
+    def test_no_registration_answers_unconfigured(self):
+        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
+            server = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"})))
+        result = ask(self, server, "GET", "/api/exec/remote/paper/runs")
+        self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (503, "EXEC_REMOTE_UNCONFIGURED"))
+        self.assertEqual(self.sent, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
