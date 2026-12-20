@@ -16,9 +16,8 @@ ARGUMENT = {"type": "string", "pattern": "^temp-[0-9a-f]{8}$",
 
 
 def root(name: str) -> Path:
-    """The root of the temporary ledger `name` in this service's temporary directory; LEDGER_UNKNOWN unless it is one
-    ledger_temp made and has not removed. TEMP_LEDGER_UNKNOWN otherwise, never LEDGER_UNKNOWN: that one is a new
-    installation to research-start, and its repairs are a checkout's."""
+    """The root of the temporary ledger `name` in this service's temporary directory; TEMP_LEDGER_UNKNOWN unless it is
+    one ledger_temp made and has not removed (never LEDGER_UNKNOWN, which research-start reads as a new installation)."""
     found = Path(tempfile.gettempdir()) / f"ledger-{name.removeprefix('temp-')}"
     if not NAME.match(name) or not (found / f"{name}.json").is_file():
         raise refuse("TEMP_LEDGER_UNKNOWN", f"{name} is no temporary ledger of this service", missing=("ledger",),
