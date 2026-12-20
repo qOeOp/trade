@@ -342,6 +342,51 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
         self.assertEqual(self.ups(), [])
 
+    def test_an_update_sh_deployment_is_adopted_on_its_line_once_its_owner_moved_its_env_file(self):
+        self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
+        _, state = self.prepare()
+        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        self.assertIn(f"`mv deploy/.env {self.data.resolve()}/deploy/.env`", state["message"])
+        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh`", state["message"])
+        # The owner moved it and updated once: deploy/update.py's definition, its containers made from ENV.
+        old = self.data / "deploy" / "a"
+        old.mkdir(parents=True)
+        (old / "compose.yaml").write_text("services: {}\n")
+        (self.data / "deploy" / "current").symlink_to("a")
+        self.env.write_text(f"TRADE_DATA={self.data.resolve()}\nTRADE_RESEARCH_ORIGIN=local\n")
+        self.docker.containers["ledger"]["env"] = str(self.env.resolve())
+        for name, change, code in (
+                ("unhealthy", lambda cutover: setattr(self.docker, "health", "unhealthy"), "LEDGER_UNCHECKED"),
+                ("pending", lambda cutover: setattr(cutover.pending, "return_value", {"line": "v0.8"}),
+                 "LEDGER_UNCHECKED"),
+                ("across lines", lambda cutover: setattr(cutover.assess, "return_value", ({}, "cutover")),
+                 "ADOPT_ACROSS_LINES")):
+            with self.subTest(name), patch.object(setup, "Cutover") as cutover:
+                cutover.return_value.pending.return_value = None
+                cutover.return_value.assess.return_value = ({}, "same")
+                change(cutover.return_value)
+                _, state = self.prepare(task=f"t-{len(name)}")
+                self.docker.health = "healthy"
+                self.assertEqual(state["code"], code, state)
+                cutover.return_value.begin.assert_not_called()
+                self.assertEqual(self.ups(), [], "adoption never cuts over or moves what it cannot read")
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "same")
+            _, state = self.prepare(task="t-adopt")
+        self.assertEqual(state["message"], "adopt", state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+        self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "local", "the owner's values are kept")
+        self.assertEqual(self.prepare(task="t-again")[1]["message"], "same")
+
+    def test_an_adopted_env_file_must_name_this_data_directory(self):
+        (self.data / "deploy" / "a").mkdir(parents=True)
+        (self.data / "deploy" / "current").symlink_to("a")
+        self.env.write_text("TRADE_DATA=/Users/me/elsewhere\n")
+        _, state = self.prepare()
+        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        self.assertEqual(self.ups(), [])
+
     def test_a_move_waits_while_paper_or_a_replay_works(self):
         self.prepare()
         with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):

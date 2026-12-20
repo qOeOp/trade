@@ -395,3 +395,19 @@ Each restart takes seconds; what it interrupts decides when to make it:
 - **market-import**: an import under way stops; the next round imports it again, since a file takes its place only
   once it is whole, and an abandoned temporary file is removed at the next import.
 - **ide**: the page reconnects by itself.
+
+### Handing a workstation to the setup container
+
+From 0.9.0 the plugin's setup container keeps a deployment on the newest release (deploy/setup.py). It takes over a
+`deploy/update.sh` deployment only when the containers were made from `$TRADE_DATA/deploy/.env`, the env file it reads,
+and only on the release's own line. Moving to a new line stays an update the owner runs with `deploy/update.sh`. The
+env file is the owner's to move, and no Agent reads or moves it. Once the deployment runs the release's line, the owner
+runs these two commands in the checkout:
+
+```bash
+mv deploy/.env "$TRADE_DATA/deploy/.env"
+TRADE_ENV="$TRADE_DATA/deploy/.env" deploy/update.sh
+```
+
+The plugin's `prepare` then adopts it: it reads the ledger's line with the release's own code, refuses a ledger of an
+earlier line (`ADOPT_ACROSS_LINES`), and from then on `deploy/update.sh` refuses that deployment.

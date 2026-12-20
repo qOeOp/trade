@@ -11,7 +11,9 @@ line). So this code and its compose.yaml are the release's own and an update rea
   `images.env` and RELEASE beside it, and `current` naming the last one; every compose call names it, the env file
   `$TRADE_DATA/deploy/.env` (ENV) and the project `trade-ide`.
 - One manager: a project whose containers were made from another env file (a workstation's `deploy/.env`, which
-  `deploy/update.sh` moves) is refused, never taken over.
+  `deploy/update.sh` moves) is refused, never taken over. A `deploy/update.sh` deployment whose env file its owner
+  moved to ENV (HANDOVER) is adopted (§12.15, the owner's first preparation): only on the release's line, read from
+  its ledger by this release's own checks; adoption never cuts over. deploy/update.sh refuses it from then on.
 - Forward only: a release older than the installed one is refused. A later line ends the ledger in use and Paper's
   runs, so it moves only once the user confirmed this very release on the IDE's page (§4.4, CONFIRMED; refused with
   the page's link until then) and no Paper run is open (the idle check below), as a new data generation (`deploy.update.Cutover`, resumed from its journal); the
@@ -148,15 +150,18 @@ def engine(docker: Docker) -> dict:
             "desktop": info.get("OperatingSystem") == "Docker Desktop"}
 
 
+def handover(data: Path) -> str:
+    """The owner's two commands that hand a deploy/update.sh deployment of `data` to the setup container: its env file
+    moved to ENV (the owner's step: no Agent reads or moves it), then one update that remakes the containers from it."""
+    return (f"to hand a deploy/update.sh deployment of {data} to the setup container, its owner runs, in its checkout, "
+            f"`mv deploy/.env {data}/deploy/.env` and then `TRADE_ENV={data}/deploy/.env deploy/update.sh`, then "
+            "prepares again")
+
+
 def installed(data: Path) -> dict | None:
-    """The release `current` names, None before a first install; one installed by another manager has none."""
-    current = data / "deploy" / "current"
-    if not current.exists():
-        return None
-    path = current / RELEASE
-    if not path.exists():
-        raise Refused("NOT_MANAGED_HERE", f"{current} was installed by deploy/update.sh, which still updates it")
-    return release_of(path)
+    """The release `current` names, None before a first install or for one deploy/update.sh installed (no RELEASE)."""
+    path = data / "deploy" / "current" / RELEASE
+    return release_of(path) if path.exists() else None
 
 
 def manager(docker: Docker, env: Path) -> dict[str, dict]:
@@ -167,7 +172,8 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
                     - {str(env.resolve())})
     if others:
         raise Refused("NOT_MANAGED_HERE", f"the {PROJECT} services here were started from {', '.join(others) or 'no env file'}, "
-                                          f"not {env}; that deployment is updated where it was installed")
+                                          f"not {env}; that deployment is updated where it was installed; "
+                                          f"{handover(env.parent.parent)}")
     return services(docker)
 
 
@@ -268,7 +274,8 @@ def first_env(env: Path, data: Path, desktop: bool) -> None:
 
 
 def prepare(docker: Docker, data: Path, release: dict, definition: str, progress: Progress, check: bool) -> str:
-    """Install or update to `release`; what it did ("first", "update", "same"), or with `check` what it would do."""
+    """Install, adopt or update to `release`; what it did ("first", "adopt", "update", "same"), or with `check` what
+    it would do."""
     env = data / "deploy" / ".env"
     machine = engine(docker)
     progress.step("engine", **machine)
@@ -279,7 +286,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # release, then failed), which this session resumes when it is this release and moves on from like an installed
     # one otherwise: forward only, within its line, after this release's own ledger checks.
     finished = installed(data)
-    before = finished or attempted(data)
+    adopting = finished is None and (data / "deploy" / "current").exists()  # deploy/update.sh's, its env file moved
+    before = finished or (None if adopting else attempted(data))
     made: list[Cutover] = []
 
     def cutover_of() -> Cutover:  # one for the session: its checks keep what it read for the move
@@ -304,10 +312,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         raise
     if how == "same" and not (data / "deploy" / "current").exists():
         how = "first"  # this very release's first install, resumed
-    if before is None and (running or (data / "dolt" / "service.json").exists()):
+    if adopting:
+        how = "adopt"
+    elif before is None and (running or (data / "dolt" / "service.json").exists()):
         # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
         raise Refused("NOT_MANAGED_HERE", f"{data} holds {PROJECT} containers or a ledger, but "
-                                          f"{data / 'deploy' / 'current'} names no release")
+                                          f"{data / 'deploy' / 'current'} names no release; {handover(data)}")
     values = {key: release[key] for key in KEYS[3:]}
     if how == "same":
         assert before is not None  # direction() names "same" only from a release
@@ -327,7 +337,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             raise Refused("UPDATE_UNFINISHED", f"{'; '.join(found)}: an update from a newer session"
                                                f"{f' (version {newer['version']})' if newer else ''} did not finish; "
                                                "nothing moves back: a later release moves it on")
-    if how == "update" and not check:
+    if how in ("update", "adopt") and not check:
         # The images first, before the checks, so the move follows them closely; nothing is written yet.
         progress.step("pull", images=sorted(values.values()))
         for image in values.values():
@@ -343,8 +353,28 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
     # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
-    if how == "update" or (how == "first" and running):  # a first install resumed may meet services already moved
+    if how in ("update", "adopt") or (how == "first" and running):  # a resumed first install may meet moved services
         idle(docker, running)
+    if how == "adopt" and (read_env(env).get("TRADE_DATA") if env.exists() else None) != str(data):
+        raise Refused("NOT_MANAGED_HERE", f"{env} does not name {data} as TRADE_DATA; {handover(data)}")
+    if how == "adopt" and not check:
+        # Adoption reads the ledger with this release's own code first, as it stands: never a cutover (deploy/update.sh
+        # moves a line under the owner's own authority), and nothing an earlier update left unfinished.
+        if not ready(docker, running):
+            raise Refused("LEDGER_UNCHECKED", "the ledger does not run healthy, and adoption reads its line first: "
+                                              "start it with deploy/update.sh, then prepare again")
+        try:
+            with redirect_stdout(sys.stderr):
+                if cutover_of().pending() is not None:
+                    raise RuntimeError("a data generation cutover deploy/update.sh began is pending: finish it with "
+                                       "deploy/update.sh, then prepare again")
+                _, placed = cutover_of().assess(running)
+        except RuntimeError as refused:
+            raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
+        if placed == "cutover":
+            raise Refused("ADOPT_ACROSS_LINES", f"the ledger is of an earlier line than {release['line']}: the setup "
+                                                "container adopts a deployment of the release's own line only; move it "
+                                                f"to {release['line']} with deploy/update.sh, then prepare again")
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
     if how == "update" and pending is None:  # a pending cutover goes on from its journal, as on a workstation
