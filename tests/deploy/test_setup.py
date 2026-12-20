@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -162,8 +163,11 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("TRADE_BACKUP_MEDIA", read_env(self.env), "Docker Desktop off /Users is no Mac")
         for named, media in (("", "/Volumes"), ("TRADE_BACKUP_MEDIA=/mnt/disks\n", "/mnt/disks")):
             with self.subTest(named=named), patch.object(setup.Path, "is_relative_to", return_value=True):
+                shutil.rmtree(self.data / "deploy")
+                self.docker.containers.clear()
+                self.env.parent.mkdir(parents=True)
                 self.env.write_text(named)
-                setup.first_env(self.env, self.data, desktop=True)
+                self.assertEqual(self.prepare(task=f"mac-{len(named)}")[1]["message"], "first")
                 self.assertEqual(read_env(self.env)["TRADE_BACKUP_MEDIA"], media)
 
     def test_a_repository_already_named_is_kept(self):
