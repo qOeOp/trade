@@ -18,6 +18,11 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   which moves them (deploy/setup.py); a running task is waited for. Forward only, and never across a line, which
   `status` leaves to the user's confirmation in the IDE (CONFIRM_IN_IDE). An unreadable list moves nothing.
 
+- the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
+  are forwarded as they serve them, so this entry declares that extension too;
+- the services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`,
+  `minEntryVersion`): an older entry still forwards, and `status` asks for the plugin's update.
+
 Its own tool, `status`, reports the three versions.
 """
 
@@ -47,7 +52,9 @@ from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.server import NotificationOptions
 from mcp.server.stdio import stdio_server
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
+from mcp.shared.exceptions import MCPError
 import mcp_types as types
+from pydantic import TypeAdapter
 
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
@@ -57,6 +64,9 @@ RELEASES = "https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json" 
 RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
 # A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
 RELEASE_KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
+SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
+ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
+INTERNAL_ERROR = -32603
 SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
@@ -274,9 +284,10 @@ def start_setup(socket_path: str, release: Release, task: str) -> None:
 
 @dataclass(frozen=True)
 class Listing:
-    """What one read of the services found: their version and their tools."""
+    """What one read of the services found: their version, their tools and the oldest entry they speak to."""
     version: str
     tools: tuple[types.Tool, ...]
+    min_entry: str | None = None
 
     def names(self) -> set[str]:
         return {tool.name for tool in self.tools}
@@ -353,6 +364,8 @@ class Entry:
 async def _read(client: mcp.Client) -> Listing:
     """The services' version and all their tools, over a connected client."""
     info = client.server_info
+    declared = (client.server_capabilities.extensions or {}).get(ENTRY_EXTENSION, {}) \
+        if client.server_capabilities else {}
     tools: list[types.Tool] = []
     cursor = None
     while True:
@@ -360,7 +373,7 @@ async def _read(client: mcp.Client) -> Listing:
         tools.extend(page.tools)
         cursor = page.next_cursor
         if not cursor:
-            return Listing(info.version if info else "", tuple(tools))
+            return Listing(info.version if info else "", tuple(tools), declared.get("minEntryVersion"))
 
 
 async def _listing(entry: Entry) -> Listing:
@@ -477,6 +490,14 @@ async def _status(entry: Entry) -> dict:
     answer["research"] = "ready" if answer["services"] and unknown is None else "waiting"
     if unknown or found["services_refusal"]:
         answer["services_refusal"] = unknown or found["services_refusal"]
+    oldest = entry.known.min_entry if entry.known and answer["services"] else None
+    with suppress(ValueError):  # a declaration that names no version asks nothing
+        if oldest and parse(entry.version) < parse(oldest):
+            answer["plugin_refusal"] = refusal(
+                "PLUGIN_UPDATE", f"this plugin's entry {entry.version} is older than the {oldest} the services "
+                                 f"{answer['services']} speak to: research still runs, some tools may refuse",
+                "Ask the user to update the atelier plugin (`/plugin update atelier@atelier`), then start a new "
+                "session.")
     if found["release_refusal"]:
         answer["release_refusal"] = found["release_refusal"]
     elif answer["newest_release"] and answer["newest_in_line"] and \
@@ -570,6 +591,41 @@ async def watch(entry: Entry, seconds: float = WATCH_SECONDS) -> None:
         await anyio.sleep(seconds)
 
 
+class SkillParams(types.RequestParams):
+    uri: str
+
+
+# The Skills extension's methods and resources/read, forwarded as the services answer them (their own result
+# shapes, which this does not read): what each takes.
+FORWARDED: dict[str, type[types.RequestParams]] = {
+    "skills/list": types.PaginatedRequestParams, "skills/get": SkillParams,
+    "resources/list": types.PaginatedRequestParams, "resources/read": types.ReadResourceRequestParams}
+ANSWER = TypeAdapter(dict[str, Any])
+
+
+class Forward(types.Request[dict[str, Any], str]):
+    """A request with its params as given: types.Request drops the fields its own params model does not name."""
+    method: str
+
+
+async def _relay(entry: Entry, method: str, params: dict) -> dict[str, Any]:
+    """One request forwarded to the services and their answer, their errors as they gave them."""
+    try:
+        with anyio.fail_after(CALL_SECONDS):
+            await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
+            async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+                # A plain dict result: the extension's shapes are the services' (typed results are pydantic models).
+                return await client.session.send_request(  # type: ignore[type-var]
+                    Forward(method=method, params=params), ANSWER)
+    except Exception as error:  # noqa: BLE001 - services that do not answer now, said as such
+        found: BaseException = error
+        while isinstance(found, BaseExceptionGroup) and len(found.exceptions) == 1:  # the client's task group's
+            found = found.exceptions[0]
+        if isinstance(found, MCPError):  # the services' own answer, as they gave it
+            raise found from None
+        raise MCPError(INTERNAL_ERROR, f"the services do not answer {method} now ({found}); call `status`") from None
+
+
 def _answer(value: dict, error: bool) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(value, ensure_ascii=False))],
                                 structured_content=value, is_error=error)
@@ -579,7 +635,8 @@ STATUS = types.Tool(name="status", description=(
     "This plugin's version, the local services' version, the newest release of their version line and of any line "
     "(a newer line waits for the user's confirmation in the IDE: `upgrade_refusal` CONFIRM_IN_IDE), and whether "
     "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
-    "newest release of their line by themselves once none of their tasks runs."),
+    "newest release of their line by themselves once none of their tasks runs. `plugin_refusal` PLUGIN_UPDATE: the "
+    "services speak to a newer plugin; research still runs."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 OWN = (STATUS,)
@@ -641,8 +698,15 @@ def build(entry: Entry) -> Server:
                                    "Call `status`; read the result with the matching read tool before repeating a "
                                    "write."), True)
 
-    return Server("trade-research", version=entry.version, instructions=INSTRUCTIONS,
-                  on_list_tools=list_tools, on_call_tool=call_tool, on_subscriptions_listen=ListenHandler(bus))
+    server = Server("trade-research", version=entry.version, instructions=INSTRUCTIONS,
+                    on_list_tools=list_tools, on_call_tool=call_tool, on_subscriptions_listen=ListenHandler(bus))
+    for method, kind in FORWARDED.items():
+        async def relay(context, params, method=method) -> dict[str, Any]:
+            return await _relay(entry, method, params.model_dump(mode="json", by_alias=True, exclude_none=True,
+                                                                 exclude={"meta"}))
+        server.add_request_handler(method, kind, relay)
+    server.extensions = {SKILLS: {}}
+    return server
 
 
 def options(server: Server):
