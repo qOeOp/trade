@@ -332,6 +332,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                      "if needed.",),
     "TASK_RUNNING": ("Call task_status for its progress, and task_result once it has finished.",),
     "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),
+    "MARKET_IMPORT_UNREADABLE": ("Read it again in a minute; if it stays, restart market-import, which rewrites it each round.",),
     "MARKET_IMPORT_UNSET": ("This deployment runs no market-import service beside this one; import with the `market` "
                             "commands on the command line instead.",),
     "TEMP_LEDGER_LIMIT": ("Stop a temporary ledger no longer needed (ledger_temp_stop), then make the new one.",),
