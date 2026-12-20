@@ -91,6 +91,53 @@ def _tracked(cursor) -> list[str]:
         cursor, "SELECT name FROM dolt_remote_branches") if name.startswith(prefix))
 
 
+# Each earlier line's ledger is the branch of its line on origin (archive). A service of a public ledger fetches those
+# branches read-only (fetch_archives) as refs/remotes/lines/<line>, never origin's: a ledger tracks origin's `main`
+# alone, which publish checks. Reading one (ledger sql --line) informs hypotheses only; nothing is written from it.
+ARCHIVES = "lines"
+
+
+def earlier_lines() -> list[str]:
+    """The lines before this code's: v0.1 to the minor before, before 1.0; from 1.0, v1 to the major before."""
+    found = re.fullmatch(r"v0\.([0-9]+)|v([1-9][0-9]*)", LINE)
+    assert found is not None
+    return [f"v0.{minor}" for minor in range(1, int(found[1]))] if found[1] else [f"v{major}" for major in
+                                                                                  range(1, int(found[2]))]
+
+
+def archive_ref(line: str) -> str:
+    return f"remotes/{ARCHIVES}/{line}"
+
+
+def fetch_archives(profile: db.LedgerProfile) -> dict:
+    """Fetch each earlier line's branch of a DoltHub origin not fetched yet, one at a time (one missing fails its own
+    fetch only); an archived line is never rewritten, so one fetched is never fetched again. `fetched` are those this
+    call fetched, `missing` those origin does not hold; without a DoltHub origin it fetches nothing."""
+    fetched, missing = [], []
+    conn = server.admin(profile)
+    try:
+        with conn.cursor() as cursor:
+            url = server.origin(cursor)
+            if url is None or not DOLTHUB.fullmatch(url):
+                return {"remote": url, "fetched": [], "missing": []}
+            held = {name for (name,) in server.cursor_rows(cursor, "SELECT name FROM dolt_remote_branches")}
+            for earlier in earlier_lines():
+                if archive_ref(earlier) in held:
+                    continue
+                try:
+                    cursor.execute("CALL DOLT_FETCH(%s, %s)", (server.REMOTE,
+                                                              f"refs/heads/{earlier}:refs/{archive_ref(earlier)}"))
+                    cursor.fetchall()
+                    fetched.append(earlier)
+                except pymysql.MySQLError as exc:
+                    if not any(text in str(exc.args[1] if len(exc.args) > 1 else exc) for text in UNPUBLISHED):
+                        raise
+                    missing.append(earlier)
+    finally:
+        conn.close()
+    return {"remote": url, "fetched": fetched, "missing": missing}
+
+
 def where(profile: db.LedgerProfile) -> dict:
     """Where the database publishes, read with its reader account and no schema check (a deployment asks this of a
     ledger another version made): its origin's URL (None without one), the branches of origin it tracks (a published

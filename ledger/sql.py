@@ -62,6 +62,34 @@ def check(query: str) -> str:
     return word
 
 
+def read_line(profile: db.LedgerProfile, line: str, query: str) -> dict:
+    """The rows of one checked read statement on an earlier line's ledger, at the head of its archive branch the
+    service fetched (ledger.publish.fetch_archives): LINE_NOT_FETCHED without one. Its schema is that line's own, so
+    no schema version is checked: the rows inform a hypothesis, and nothing reads them as this line's records."""
+    from ledger import publish
+    check(query)
+    if line not in publish.earlier_lines():
+        raise refuse("LINE_NOT_FETCHED", f"{line!r} is not a line before {publish.LINE}",
+                     expected=", ".join(publish.earlier_lines()) or "none")
+    with db.connect(profile, "reader") as conn:
+        found = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (publish.archive_ref(line),))
+        if not found:
+            raise refuse("LINE_NOT_FETCHED", f"the ledger service holds no archive of line {line}: it fetches the "
+                         "earlier lines' branches of a DoltHub origin at its rounds", missing=(line,))
+        (commit,), = found
+        if not publish.COMMIT.fullmatch(commit):
+            raise ValueError(f"{commit!r} is not a Dolt commit")
+        conn.rows(f"USE `{profile.database}/{commit}`")
+        with conn.raw.cursor() as cursor:
+            try:
+                cursor.execute(query.strip().rstrip(";"))
+            except pymysql.MySQLError as exc:
+                raise db.sql_error(exc, statement=True) from exc
+            columns = [column[0] for column in cursor.description or ()]
+            rows = [list(row) for row in cursor.fetchall()]
+    return {"line": line, "ledger_commit": commit, "columns": columns, "rows": rows}
+
+
 def read(profile: db.LedgerProfile, query: str, at: str | None = None) -> dict:
     """The rows of one checked read statement at `at` (default: the research branch head)."""
     word = check(query)
