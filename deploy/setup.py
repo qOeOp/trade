@@ -242,7 +242,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         for image in values.values():
             docker("pull", "--quiet", image)
     target = data / "deploy" / release["revision"]
-    stopped = unfinished(data, env, before) if how == "update" else None
+    stopped = unfinished(data, env, before) if how == "update" and before is not None else None
     if stopped is not None and version_key(stopped["version"]) > version_key(release["version"]):
         raise Refused("UPDATE_UNFINISHED", f"an update to version {stopped['version']}, newer than this session's "
                                            f"{release['version']}, did not finish; prepare from a session of "
@@ -254,6 +254,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if how == "update":
         idle(docker, running)
     if how == "update" and not resumed_update:
+        assert before is not None  # direction() names an update only from an installed release
         if running.get("ledger", {}).get("state") not in (None, "running") and not check:
             # Stopped on the installed definition: start it there as it is, so its line can be read.
             progress.step("start", services=[LEDGER_SERVICE], definition=before["version"])
