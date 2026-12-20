@@ -96,4 +96,5 @@
 - [提议新路线时排除未关闭路线的机制族（2026-12-19，不定）](new-starts-exclude-open-line-families-20261219.zh.md)
 - [紧缩夏普序列相关因子改用 Bartlett 权重（#5521，2026-12-19，不通过）](serial-factor-bartlett-experiment-20261219.zh.md)
 - [紧缩夏普序列相关因子只在 q ≤ 0 时改用 Bartlett 权重（#5521，2026-12-19，按补丁后的规则 A 通过）](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)
+- [关线推荐三臂实验：现行、现行加紧缩夏普门槛、机构式（2026-12-19，两种模拟器结构都无法校准，不定）](dsr-closing-gate-experiment-20261219.zh.md)
 - [唯一的否决年只看回撤（2026-12-16，不通过）](veto-year-drawdown-only-20261216.zh.md)
