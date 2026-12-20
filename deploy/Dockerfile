@@ -53,8 +53,9 @@ RUN python3 -c 'import tomllib; v = tomllib.load(open("pyproject.toml", "rb"))["
 FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS product
 
 ARG TARGETARCH
-# ssh reaches the remote execution host's trade-exec account (shared/exec_ssh.py): the IDE and Paper send through it.
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps openssh-client \
+# ssh reaches the remote execution host's trade-exec account (shared/exec_ssh.py): the IDE and Paper send through it;
+# libnss-wrapper names the service's TRADE_UID for it, which has no passwd entry here.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps openssh-client libnss-wrapper \
     && rm -rf /var/lib/apt/lists/*
 # The archive is mounted, not copied: a copied one stays in the image as its own layer after the extraction.
 RUN --mount=type=bind,from=dolt-download,source=/dolt.tar.gz,target=/tmp/dolt.tar.gz \

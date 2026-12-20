@@ -4,6 +4,7 @@ and the three together carrying one request end to end. `ssh` itself is replaced
 forced command would."""
 
 import json
+import os
 from pathlib import Path
 import re
 import socketserver
@@ -15,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.research_graph.test_serve import FakeProduct, ask, serve, started
-from research_graph import exec_listener, exec_remote
+from research_graph import exec_listener
 from shared import exec_ssh
 from shared.http import UnixConnection
 
@@ -241,6 +242,7 @@ class ClientTests(Sockets):
             (Done(255, b"", b"@@@ WARNING\nHost key verification failed.\n"), "EXEC_REMOTE_HOST_KEY"),
             (Done(255, b"", b"ssh: connect to host exec.example port 22: Connection refused"), "EXEC_REMOTE_UNAVAILABLE"),
             (Done(255, b"", b"trade-exec@exec.example: Permission denied (publickey)."), "EXEC_REMOTE_UNAVAILABLE"),
+            (Done(255, b"", b"No user exists for uid 1000\n"), "EXEC_REMOTE_UNAVAILABLE"),
             (Done(255, b"", b"Connection to exec.example closed by remote host."), "EXEC_RESPONSE_UNKNOWN"),
             (Done(0, b'{"status":200,"body":{"ok":true}}'), "EXEC_RESPONSE_UNKNOWN"),  # no line end: cut short
             (Done(0, b'{"status":200,"body":{"ok":true}}\n{}\n'), "EXEC_RESPONSE_UNKNOWN"),
@@ -259,6 +261,28 @@ class ClientTests(Sockets):
         with self.assertRaises(exec_ssh.RemoteRefusal) as refused:
             exec_ssh.send(remote, "GET", "/api/live", None, run=timeout)
         self.assertEqual(refused.exception.code, "EXEC_RESPONSE_UNKNOWN")
+
+
+    def test_a_service_uid_without_a_passwd_entry_is_named_for_ssh_alone(self):
+        """ssh exits without a passwd entry for its uid; the service containers run as TRADE_UID, which has none."""
+        remote = exec_ssh.Remote.load(registered(self.directory))
+        seen = []
+
+        def run(command, **kwargs):
+            env = kwargs["env"]
+            seen.append({name: env.get(name) for name in ("LD_PRELOAD", "NSS_WRAPPER_PASSWD", "HOME")})
+            if env.get("NSS_WRAPPER_PASSWD"):
+                seen.append(Path(env["NSS_WRAPPER_PASSWD"]).read_text())
+            return Done(0, b'{"status":200,"body":{}}\n')
+        exec_ssh.send(remote, "GET", "/api/paper/runs", None, run=run)
+        self.assertIsNone(seen[0]["LD_PRELOAD"], "a uid the image knows is used as it is")
+        with patch.object(exec_ssh.pwd, "getpwuid", side_effect=KeyError):
+            exec_ssh.send(remote, "GET", "/api/paper/runs", None, run=run)
+        named, passwd = seen[1], seen[2]
+        self.assertEqual(named["LD_PRELOAD"], "libnss_wrapper.so")
+        self.assertTrue(passwd.startswith(f"trade:x:{os.getuid()}:{os.getgid()}:trade:{named['HOME']}:"))
+        self.assertFalse(Path(named["HOME"]).exists(), "its files go with the request")
+        self.assertNotIn("LD_PRELOAD", os.environ)
 
 
 class EndToEndTests(Sockets):

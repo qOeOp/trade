@@ -13,9 +13,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import pwd
 import re
 import subprocess
+import tempfile
 
 MAX_RESPONSE = 4 * 1024 * 1024 + 1024  # the execution interface's answer (ide/research_graph/live_proxy.py) and its frame
 SECONDS = 960  # the gateway waits up to 900 seconds for a Live preparation
@@ -25,7 +28,7 @@ USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}\Z")
 HOST_KEY_FAILED = b"Host key verification failed"
 # What `ssh` prints when it never reached the forced command: nothing of the request was sent.
 NOT_SENT = (b"Permission denied", b"Connection refused", b"Could not resolve hostname", b"No route to host",
-            b"Connection timed out", b"Network is unreachable")
+            b"Connection timed out", b"Network is unreachable", b"No user exists for uid")
 
 
 class RemoteRefusal(Exception):
@@ -76,12 +79,29 @@ class Remote:
                 "-p", str(self.port), "-l", self.user, "--", self.host, "trade-exec-request"]
 
 
+def _named(directory: str) -> dict[str, str]:
+    """`ssh` exits unless its uid has a passwd entry; a service container runs as TRADE_UID, which has none, so
+    nss_wrapper (the image's libnss-wrapper) names it for this ssh alone, with `directory` as its home."""
+    try:
+        pwd.getpwuid(os.getuid())
+        return {}
+    except KeyError:
+        pass
+    passwd, group = Path(directory) / "passwd", Path(directory) / "group"
+    passwd.write_text(f"trade:x:{os.getuid()}:{os.getgid()}:trade:{directory}:/usr/sbin/nologin\n")
+    group.write_text(f"trade:x:{os.getgid()}:\n")
+    return {"LD_PRELOAD": "libnss_wrapper.so", "NSS_WRAPPER_PASSWD": str(passwd), "NSS_WRAPPER_GROUP": str(group),
+            "HOME": directory}
+
+
 def send(remote: Remote, method: str, path: str, body: dict | None, run=None) -> tuple[int, dict]:
     """The remote's answer to one request: its HTTP status and JSON object. RemoteRefusal when none arrived whole;
     after the connection was made the request may have been accepted, so the page checks its request ID."""
     frame = json.dumps({"method": method, "path": path, "body": body}, separators=(",", ":")).encode() + b"\n"
     try:
-        done = (run or subprocess.run)(remote.command(), input=frame, capture_output=True, timeout=SECONDS, check=False)
+        with tempfile.TemporaryDirectory(prefix="trade-exec-ssh-") as home:
+            done = (run or subprocess.run)(remote.command(), input=frame, capture_output=True, timeout=SECONDS,
+                                           check=False, env={**os.environ, **_named(home)})
     except subprocess.TimeoutExpired:
         raise RemoteRefusal(502, "EXEC_RESPONSE_UNKNOWN", "The remote host did not answer in time. "
                                                          "Check the original request.") from None
