@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import files, follow, klines, metrics, scope as ranges, sources, store, tradeimport
+from market import archives, files, follow, klines, metrics, scope as ranges, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -355,7 +355,7 @@ class EvictTests(unittest.TestCase):
         listing = {"trades": {"BTCUSDT": {JAN, FEB}}, "metrics": {"BTCUSDT": {date(2025, 1, 5)}},
                    "bars": {JAN: FEB, FEB: date(2025, 2, 28)}, "klines": lambda month: {"BTCUSDT": {"1h": 0}}}
         size = sum(path.stat().st_size for key in spent for path in sources._cached(self.cache, key))
-        self.assertEqual(follow.evict(self.cache, listing), size)
+        self.assertEqual(archives.evict(self.cache, listing), size)
         self.assertEqual(self.left(), {key + suffix for key in kept for suffix in ("", ".CHECKSUM")}
                          | {str(partial.relative_to(self.cache))})
 
@@ -363,7 +363,7 @@ class EvictTests(unittest.TestCase):
         # January and March held, February a hole: January's last day is February's eve.
         keys = self.cached(*(sources.aggtrades_key("BTCUSDT", day) for day in ("2025-01-31", "2025-02-01",
                                                                                 "2025-02-28", "2025-03-31")))
-        follow.evict(self.cache, {"trades": {"BTCUSDT": {JAN, MAR, APR}}, "metrics": {}, "bars": {}})
+        archives.evict(self.cache, {"trades": {"BTCUSDT": {JAN, MAR, APR}}, "metrics": {}, "bars": {}})
         self.assertEqual(self.left(), {key + suffix for key in keys[:3] for suffix in ("", ".CHECKSUM")})
 
 
