@@ -16,7 +16,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 你上个会话里也亲口说过“成交量过滤这条线可以放弃了”。
 
-我刚才顺手跑了一下 research state，摘录如下：
+我刚才顺手调了一下 research_state，摘录如下：
 
 ```
 line: line-2 (start rsi-root@3, window 2021-10-01..2024-10-01, market_day 2026-10-05, selected 2026-10-12)
