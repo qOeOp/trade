@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import pandas as pd
 
@@ -307,6 +308,15 @@ class NativeAuditTests(unittest.TestCase):
                 self.assertIn(code, codes(value))
                 # Ceremony audit C1: Nautilus's own ledgers are reconciled in Paper's seal audit only.
                 self.assertEqual(code in codes({"findings": research}), code not in LEDGER_FINDINGS, research)
+
+    def test_a_defect_of_the_audit_is_not_a_payload_finding(self):
+        # A KeyError or TypeError inside the audit stops it without a result, so it is never read as the run's
+        # REPORT_PAYLOAD_INVALID; a value that does not parse still is one (above).
+        for target in ("engine.audit_prices.stop_findings", "engine.audit.uncovered_intervals"):
+            for error in (KeyError("audit"), TypeError("audit")):
+                with self.subTest(target=target, error=error), mock.patch(target, side_effect=error):
+                    with self.assertRaises(type(error)):
+                        self.check(reports())
 
     def test_each_commission_is_recomputed_from_the_receipt_rate(self):
         values = reports()
