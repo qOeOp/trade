@@ -23,7 +23,6 @@ import { ReplayTable } from "./ReplayTable";
 import { measureLabel } from "../../model/measures";
 import { StagePerformance } from "./StagePerformance";
 import { controlVersion, perDay, withInterval } from "./versus";
-import { TranslatedCardGroup } from "../../ui/TranslatedCardGroup";
 import { MarketDetails } from "../market/MarketDetails";
 import { LiveRunDetails } from "../live/LiveRunDetails";
 import { executionPlane, VERSION_ELSEWHERE } from "../../lib/plane";
@@ -34,6 +33,9 @@ const OUTCOME: Record<string, [string, string]> = {
 const VERDICT: Record<string, [string, string]> = { passed: ["Passed", "text-meets-fg"], failed: ["Failed", "text-fail-fg"] };
 /** A review check's status; any other (no opportunity, unresolved) reads faint, as written. */
 const CHECK: Record<string, [string, string]> = { passed: ["passed", "text-meets-fg"], failed: ["failed", "text-fail-fg"] };
+/** A prose card, open when it has text, as the ledger wrote it. */
+const prose = (title: string, text: string | null | undefined, loading: boolean) =>
+  <Section title={title} open={loading || !!text?.trim()}>{loading ? <SkeletonLines /> : <Prose text={text} />}</Section>;
 const percent = { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
 /** A mean daily log difference as the daily percent it compounds to, signed: +0.012%. */
 const daily = (log: number) => Math.expm1(log).toLocaleString("en-US", { style: "percent", minimumFractionDigits: 3, maximumFractionDigits: 3, signDisplay: "exceptZero" }).replace("-", "\u2212");
@@ -63,9 +65,9 @@ function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; ve
     <div className="@container space-y-3 px-2 pb-3 text-dense">
       <Header c={c} loading={loading}><Readings c={c} loading={loading} /></Header>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 @3xl:grid-cols-[repeat(2,minmax(0,1fr))]">
-      <TranslatedCardGroup title="Change and hypothesis" loading={loading} sections={[
-        { title: "What changed", text: c.change }, { title: "Hypothesis", text: c.hypothesis },
-      ]} className={SIDE}>
+      <CardGroup title="Change and hypothesis" className={SIDE}>
+      {prose("What changed", c.change, loading)}
+      {prose("Hypothesis", c.hypothesis, loading)}
       {!!c.predictions?.length && (
         <Section title="Predictions" aside={loading ? <Skeleton className="w-4" /> : `${c.predictions.length}`}>
           <table className="w-full"><tbody>
@@ -93,15 +95,16 @@ function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; ve
           </tbody></table>
         </Section>
       )}
-      </TranslatedCardGroup>
-      <TranslatedCardGroup title="Conclusion" loading={loading} sections={[{ title: "Interpretation and decision", text: c.interpretation }]} className="@3xl:col-start-1">
+      </CardGroup>
+      <CardGroup title="Conclusion" className="@3xl:col-start-1">
+      {prose("Interpretation and decision", c.interpretation, loading)}
       <Section title="Registration" open={false}>
         <KeyValues items={[
           ["Registration", loading ? <Skeleton className="w-20" /> : c.registration ? <Token value={c.registration} /> : null],
           ["Duties", loading ? <Skeleton className="w-28" /> : (c.duties ?? []).join(" ") || null],
         ]} />
       </Section>
-      </TranslatedCardGroup>
+      </CardGroup>
       <div className={`${SIDE} @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1`}>
       <StagePerformance />
       <CardGroup title="Evidence">
