@@ -147,7 +147,7 @@ COMMANDS = [
          option("--request-only", action="store_true", help="persist the final STOP request and return; "
                 "the daemon completes cancellation and sealing")),
     command(paper_seal, "paper", "seal", "seal an ended paper run into the Paper database", (
-        "the run's seal and its files (the journal by UTC day, summary, logs, seal.json) in one commit, then "
+        "the run's seal and its files (the journal by UTC day, native order events, logs, seal.json) in one commit, then "
         "removes the containers and network; an existing seal stands and is returned (write_status replayed)",
         "paper_id, files {path: sha256}, seal (status complete or invalid, reasons, returns, drawdown, "
         "funding, fills, orders, gaps, limitations), ledger_commit, write_status"), PAPER, PAPER_ID,

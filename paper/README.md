@@ -64,8 +64,8 @@ interrupted before its summary, other than by a kill at its memory limit, when i
 `PAPER_RECOVERY` source or a held one cuts, and which `resume` needs), and seals every other end (a runner refused before its node ran
 journals the refusal and writes no summary; a declared run whose containers never ran is an orphan): a signal that
 ended a flat source without the recovery protocol is an ordinary end, and so is `HELD_FLAT`. The seal stores the run's
-files (`paper_file`): the journal by UTC day, the summary, the egress and runner logs and `seal.json`, whose readings
-add the funding the Sandbox does not settle (`docs/plans/stored-fields.zh.md`). Runs are admitted by memory, not by
+files (`paper_file`): the journal by UTC day, the native order events, the runtime failures, the launches, the egress
+and runner logs and `seal.json`, whose readings (taken from the summary on disk, which is not stored) add the funding the Sandbox does not settle (`docs/plans/stored-fields.zh.md`). Runs are admitted by memory, not by
 count, against what the host has (`docs/plans/paper-admission-by-memory.zh.md`,
 `docs/plans/derived-host-limits-20261208.zh.md`), one per source at a time.
 
@@ -216,7 +216,7 @@ gives (klines, markPriceKlines, fundingRate, futures/data), paced and stopping a
 what REST added (`preliminary`), and the page labels it preliminary; the comparison on the archive stays the one that
 counts, so replay again once the market covers the run.
 
-A seal stores the exact journal bytes as `events/native.jsonl.gz`, including any interrupted final line, plus
-current and actually-used recovery originals. Verification hashes the decompressed byte prefix; parsed UI
-events are not recovery originals. Details, storage review and bounded native evidence are in
+A seal stores the exact journal bytes as `events/native.jsonl.gz`, including any interrupted final line; it stores
+no recovery original, since a sealed run is never resumed (#5806). Verification hashes the decompressed byte prefix;
+parsed UI events are not recovery originals. Details, storage review and bounded native evidence are in
 `docs/plans/paper-native-recovery.zh.md`.

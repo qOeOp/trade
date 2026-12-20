@@ -56,7 +56,7 @@ CREATE TABLE paper_seal (
   FOREIGN KEY (paper_id) REFERENCES paper_run (paper_id)
 );
 
--- The sealed run's files: its journal by UTC day, summary, logs and seal.json (the readings computed
+-- The sealed run's files: its journal by UTC day, native order events, logs and seal.json (the readings computed
 -- once at sealing).
 CREATE TABLE paper_file (
   paper_id BIGINT NOT NULL,

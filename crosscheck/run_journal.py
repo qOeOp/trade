@@ -736,8 +736,10 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
             start_failed: bool = False, oom_killed: bool = False, asked: dict[tuple, list] | None = None,
             ) -> dict[str, bytes]:
     """The capture bundle's files from a run's directories: the journal by UTC day (gzip without a
-    timestamp, so the same journal always gives the same bytes), the summary, the logs and seal.json, whose funding
-    is the settlements Binance published (published_settlements, with the answers `asked` already holds)."""
+    timestamp, so the same journal always gives the same bytes), the native order events, the logs and seal.json,
+    whose readings take the summary on disk and whose funding is the settlements Binance published
+    (published_settlements, with the answers `asked` already holds). Nothing else the run left is kept: no reader
+    takes back its summary, native csv reports or recovery originals, and a sealed run is never resumed (#5806)."""
     journal = output / "events.jsonl"
     # The journal by UTC day, or whole (a recovery manifest binds an exact byte cut, including any interrupted tail:
     # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks.
@@ -767,8 +769,6 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         files["events/native.jsonl.gz"] = whole.finish()
     for day, compressed in sorted(days.items()):
         files[f"events/{day}.jsonl.gz"] = compressed.finish()
-    if summary_bytes:
-        files["summary.json"] = summary_bytes
     failures = _read(output / "runtime_failures.jsonl")
     if failures:
         files["runtime_failures.jsonl"] = _tail(failures)  # type: ignore[assignment]
@@ -779,19 +779,10 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
     launches = _read(output / "launches.jsonl")
     if launches:
         files["launches.jsonl"] = launches
-    recovery = output / "recovery"
-    if recovery.is_dir() and not recovery.is_symlink():
-        originals = [*recovery.glob("*.rdb"), recovery / "current.json", recovery / "dirty",
-                     *recovery.glob("used/*/cache.rdb"), *recovery.glob("used/*/manifest.json"),
-                     *recovery.glob("attempts/*.json"), *recovery.glob("attempts/*.jsonl")]
-        for path in originals:
-            if path.is_file() and not path.is_symlink():
-                files[f"recovery/{path.relative_to(recovery).as_posix()}"] = path.read_bytes()
     reports = output / "reports"
-    if reports.is_dir() and not reports.is_symlink():
-        for path in sorted(reports.iterdir()):
-            if path.is_file() and not path.is_symlink():
-                files[f"reports/{path.name}"] = path.read_bytes()
+    order_events = None if reports.is_symlink() else _read(reports / "order_events.jsonl.gz")
+    if order_events is not None:
+        files["reports/order_events.jsonl.gz"] = order_events
     stopped = (summary or {}).get("stopped_ns") or (read.last["wall_ns"] if read.last else None)
     path_and_funding = equity_path(read, settlements(read, published_settlements(read, stopped, asked)))
     seal = readings(row, read, unreadable, summary, exit_code, egress, start_failed, oom_killed,

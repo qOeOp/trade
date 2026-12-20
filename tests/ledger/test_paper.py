@@ -400,13 +400,17 @@ class ReadingTests(unittest.TestCase):
             (root / "events.jsonl").write_bytes(raw)
             (root / "recovery/current.json").write_bytes(b'{}')
             (root / "recovery/cache.rdb").write_bytes(b'native original')
+            (root / "reports").mkdir()
+            for report in ("account.csv", "fills.csv", "orders.csv", "positions.csv", "order_events.jsonl.gz"):
+                (root / "reports" / report).write_bytes(report.encode())
             with mock.patch.object(run_journal, "_Gzip", wraps=run_journal._Gzip) as compress:
                 files = run_journal.capture(ROW, root, root / "missing", None, 1)
             journals = {key: value for key, value in files.items() if key.startswith("events/")}
             self.assertEqual(list(journals), ["events/native.jsonl.gz"])
             self.assertEqual(compress.call_count, 1, "CF-24: no per-day journal is encoded only to be dropped")
             self.assertEqual(journals["events/native.jsonl.gz"], gzip.compress(raw, mtime=0))
-            self.assertEqual(files["recovery/cache.rdb"], b'native original')
+            self.assertEqual(sorted(files), ["events/native.jsonl.gz", "reports/order_events.jsonl.gz", "seal.json"],
+                             "#5806: no recovery original or native csv report is sealed; only order events are read")
             self.assertEqual(json.loads(files["seal.json"])["unreadable_journal_lines"], 1)
 
     def test_the_capture_keeps_the_journal_by_utc_day_with_the_same_bytes_each_time(self):
@@ -423,7 +427,8 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertEqual(read.call_count, 1, "#4734: one pass over the journal takes every reading of the seal")
         self.assertEqual(sorted(first), ["events/2026-10-25.jsonl.gz", "events/2026-10-26.jsonl.gz", "runner.log",
-                                         "seal.json", "summary.json"])
+                                         "seal.json"], "#5806: the summary on disk is read, not sealed")
+        self.assertEqual(json.loads(first["seal.json"])["stop_reason"], "SIGTERM", "the seal still reads the summary on disk")
         kept = [json.loads(raw) for name in sorted(first) if name.startswith("events/")
                 for raw in gzip.decompress(first[name]).splitlines()]
         self.assertEqual(kept, lines)

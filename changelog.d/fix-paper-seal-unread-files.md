@@ -1,0 +1,1 @@
+- Paper: a seal no longer stores the run's summary, native csv reports (account, fills, orders, positions) or recovery originals, which nothing read back; its readings still take the summary on disk, and runs sealed earlier keep their files.
