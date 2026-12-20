@@ -640,8 +640,7 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("user.creds", json.loads(named.read_text(encoding="utf-8")) if named.exists() else {})
         self.assertEqual(refused(publish.publish, profile).code, "REMOTE_UNSET")
 
-    def test_a_ledger_with_no_remote_is_backed_up_in_the_service_s_rounds(self):
-        self.start(origin=service.LOCAL, credentials=self.root / "no-key")
+    def backed_up_in_the_rounds(self):
         profile = db.load_profile("research")
         target = admin.backup_path(profile)
         assert target is not None
@@ -653,20 +652,20 @@ class RunTests(unittest.TestCase):
 
         service._back_up(service.LEDGER, synced, "research")
         self.assertEqual(admin.backup_head(target), head())
-        strategies.publish_candidate(profile, source("local"), "local", "Fixture", "a commit on this computer only")
+        strategies.publish_candidate(profile, source("moved"), "moved", "Fixture", "a commit after the last sync")
         service._back_up(service.LEDGER, synced, "research")
         self.assertEqual(admin.backup_head(target), head(), "the moved head is copied")
 
-    def test_a_ledger_with_a_remote_is_not_backed_up_in_the_rounds(self):
+    def test_a_ledger_with_no_remote_is_backed_up_in_the_service_s_rounds(self):
+        self.start(origin=service.LOCAL, credentials=self.root / "no-key")
+        self.backed_up_in_the_rounds()
+
+    def test_a_ledger_with_a_remote_is_backed_up_in_the_service_s_rounds_too(self):
+        """#5805: `ledger review` checks the local backup of a published ledger as of any other."""
         self.start()
-        profile = db.load_profile("research")
-        with patch.object(admin, "sync_backup") as syncing, patch.object(service.first_run, "log") as logged:
-            service._back_up(service.LEDGER, {}, "research")
-        syncing.assert_not_called()
-        self.assertEqual(logged.call_args_list, [], "it returned before syncing, not on a failure")
-        target = admin.backup_path(profile)
-        assert target is not None
-        self.assertFalse(target.exists(), "its public copy is its backup")
+        with db.connect(db.load_profile("research"), "reader") as branch:
+            self.assertIsNotNone(publish.state(branch)["remote"])
+        self.backed_up_in_the_rounds()
 
     def test_a_mirror_cannot_start_local(self):
         caught = refused(service.start, self.service_root, self.data, self.backups, None, service.LOCAL, self.port,

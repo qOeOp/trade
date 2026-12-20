@@ -23,7 +23,8 @@ the IDE, which forwards `/api/setup/` to it, can ask the running ledger:
   research writer or Paper's controller), as an update is; the key checked with DoltHub; the key installed in the
   service's Dolt home and the server restarted, since Dolt reads the key only when it starts; then the repository
   named its origin and the ledger published to it, the origin removed again when that publish fails (so a mistyped
-  repository can be corrected). From then on the service's rounds publish it and no longer back it up locally.
+  repository can be corrected). From then on the service's rounds publish it, still back it up locally, and no longer
+  sync its second location.
 
 These are the user's own confirmations: no MCP tool reaches this port with a "confirmed" argument (§4.4). The page,
 not this port, says what connecting means: a public repository, the complete source and results published for good,

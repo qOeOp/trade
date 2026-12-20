@@ -148,7 +148,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 关线：结束一条研究线并存总结。已关的线不删也不压缩：它们是多重检验的分母。
 
 - 关线前，关线历史回测的每一段都要有运行（`line history`），否则 `HISTORY_INCOMPLETE`。
-- 同一总结再关是重放；关线之后同步备份，同步失败不撤销关线，`ledger review` 报告落后的备份（BACKUP_BEHIND）。
+- 同一总结再关是重放；关线之后同步备份，同步失败不撤销关线，账本服务的下一轮补同步；补上之前 `ledger review` 报告落后的备份（BACKUP_BEHIND）。
 
 ### `judgment` [#def-table-judgment]
 

@@ -1,0 +1,1 @@
+- The ledger service's 5-minute round now syncs the research ledger's local backup whether or not the ledger has a DoltHub remote; `ledger review` no longer reports BACKUP_BEHIND on a published ledger between line closes (#5805).
