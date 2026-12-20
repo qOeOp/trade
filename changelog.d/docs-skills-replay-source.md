@@ -1,1 +1,1 @@
-- Skills (docs): research-round reads an older line image's Nautilus stubs, and the replay code before Live, with `replay_source`.
+- Skills (docs): research-round's source review reads the Nautilus stubs of a line registered on an older image with `replay_source`; before Live, a replay runs on the paired runtime and Live's launch page shows which replays back the run.
