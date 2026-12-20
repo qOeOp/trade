@@ -42,8 +42,9 @@ PROJECT = "trade-ide"
 LEDGER = f"{PROJECT}-ledger-1"
 PAPER = f"{PROJECT}-paper-1"  # the Paper controller
 NETWORK = f"{PROJECT}_default"
-SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api")
-VERSIONED = ("ide", "ledger", "market-import", "paper")  # docker-api moves with its pin, not the revision
+SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api", "mcp")
+VERSIONED = ("ide", "ledger", "market-import", "paper", "mcp")  # docker-api moves with its pin, not the revision
+PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml); a workstation running it has it moved too
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
 REVISION_LABEL = "org.opencontainers.image.revision"
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
@@ -142,8 +143,10 @@ def report(running: dict[str, dict], admitted: str, ancestor, steps: dict[str, s
     return lines
 
 
-def compose(env: Path, definition: Path) -> list[str]:
-    return ["compose", "-p", PROJECT, "--env-file", str(env.resolve()), "-f", str(definition.resolve())]
+def compose(env: Path, definition: Path, mcp: bool = False) -> list[str]:
+    """A compose command of the deployment; with `mcp`, one that moves mcp with the default profile's services."""
+    return ["compose", "-p", PROJECT, "--env-file", str(env.resolve()), "-f", str(definition.resolve()),
+            *(PROFILE if mcp else ())]
 
 
 def hashes(docker: Docker, base: list[str]) -> dict[str, str]:
@@ -501,7 +504,9 @@ class Cutover:
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) starts again to publish first.
-            self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
+            # mcp is named only where the command has its profile: where it was never created there is none to stop.
+            self.docker(*base, "stop", *(service for service in SERVICES
+                                         if service != "ledger" and (service != "mcp" or PROFILE[0] in base)))
             state = services(self.docker).get("ledger", {}).get("state")
             if state is not None and state != "running" and not local:
                 self.healthy()
@@ -582,6 +587,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         raise RuntimeError(f"Paper is not idle ({', '.join(busy)}); update once it is")
     architecture = architecture_of(args.arch)
     running = services(docker)
+    mcp = "mcp" in running  # created here once (README.md here, mcp): every update moves it from then on
     with tempfile.TemporaryDirectory() as state:
         source, branch = channel_source(Path(state) / "source", args.channel)
         # As the release host holds (deploy/source.py choose): while the channel withholds the version this
@@ -634,9 +640,9 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             write_env(env, values)
             definition = Path(state) / "compose.yaml"
             definition.write_text(text)
-            steps = plan(hashes(docker, compose(env, definition)), running)
+            steps = plan(hashes(docker, compose(env, definition, mcp)), running)
             print("\n".join(report(running, sha, lambda before, _after: ancestors.get(before, False), steps)))
-            references = kept_references(docker, compose(env, definition), values)
+            references = kept_references(docker, compose(env, definition, mcp), values)
             for line in clean(docker, references, datetime.now(UTC), remove=False):
                 print(f"would remove {line}")
             if comparing:
@@ -661,7 +667,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     write_file(target / "compose.yaml", text)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_env(args.env, values)
-    base = compose(args.env, target / "compose.yaml")
+    base = compose(args.env, target / "compose.yaml", mcp)
     if journal is not None:
         cutover.run(journal, base)
         running = services(docker)
