@@ -88,6 +88,16 @@ class Unpulled(Engine):
         return super().__call__(*args, check=check)
 
 
+class Dead(Engine):
+    """A ledger that exits again whatever starts it."""
+
+    def __call__(self, *args: str, check: bool = True) -> str:
+        out = super().__call__(*args, check=check)
+        if args[0] == "compose" and "up" in args and "ledger" in self.containers:
+            self.containers["ledger"]["state"] = "exited"
+        return out
+
+
 class SetupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -150,11 +160,26 @@ class SetupTests(unittest.TestCase):
         cutover.assert_not_called()
         self.assertEqual(len(self.ups()), 2)
 
-    def test_an_update_needs_the_ledger_running_to_compare_its_line(self):
+    def test_an_update_starts_a_stopped_ledger_on_the_installed_definition_to_compare_its_line(self):
         self.prepare()
         self.docker.containers["ledger"]["state"] = "exited"
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            code, state = self.prepare(release("0.8.6", NEWER), task="t2")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        first = self.ups()[1]
+        self.assertIn(str((self.data / "deploy" / REVISION / "compose.yaml").resolve()), first)
+        self.assertEqual(first[-1], "ledger")
+        cutover.return_value.assess.assert_called_once()
+
+    def test_an_update_whose_ledger_does_not_start_on_the_installed_definition_says_so(self):
+        self.prepare()
+        self.docker = Dead(self.env)
+        self.docker.containers = {"ledger": {"state": "exited", "env": str(self.env.resolve()), "hash": "h1"}}
         _, state = self.prepare(release("0.8.6", NEWER), task="t2")
         self.assertEqual(state["code"], "LEDGER_STOPPED")
+        self.assertIn("its log says why", state["message"])
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
     def test_a_first_install_that_failed_after_writing_its_release_is_resumed(self):
         self.docker = Stale(self.env)
@@ -277,6 +302,38 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((code, state["message"]), (0, "update"))
         cutover.assert_not_called()  # its line was compared before the env file moved
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_a_later_release_goes_on_from_an_earlier_update_that_did_not_finish(self):
+        """N to N+1 failed after writing the env file and the N+1 ledger keeps restarting; N+2 is out. Its session
+        must move forward, not refuse LEDGER_STOPPED for a ledger only that update stopped."""
+        self.prepare()
+        self.docker.hash = "h2"
+        middle = release("0.8.6", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "b" * 64)
+        latest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"
+            self.assertEqual(self.prepare(middle, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.containers["ledger"]["state"] = "restarting"
+            self.docker.health = "healthy"
+            cutover.reset_mock()
+            code, state = self.prepare(latest, task="t3")
+        self.assertEqual((code, state["message"]), (0, "update"))
+        cutover.assert_not_called()
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), "3" * 40)
+        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], latest["TRADE_SERVICE_IMAGE"])
+
+    def test_an_update_never_moves_back_a_newer_unfinished_one(self):
+        self.prepare()
+        newest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.health = "unhealthy"
+            self.assertEqual(self.prepare(newest, task="t2")[1]["code"], "SERVICES_FAILED")
+            self.docker.health = "healthy"
+            _, state = self.prepare(release("0.8.6", NEWER), task="t3")
+        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+        self.assertEqual(read_env(self.env)["TRADE_SERVICE_IMAGE"], newest["TRADE_SERVICE_IMAGE"])
 
     def test_an_update_whose_ledger_line_cannot_be_read_is_refused(self):
         self.prepare()
