@@ -64,8 +64,9 @@ class EntryTests(unittest.TestCase):
             raise AssertionError("listing reaches no service")
         built = entry.Entry("0.9.0", TOOLS, service=unreachable, join=unreachable, listed=unreachable)
         listed = self.run_client(built, lambda client: client.list_tools())
-        self.assertEqual([tool.name for tool in listed.tools], ["status", "research_status", "registration_add"])
-        self.assertEqual([tool.annotations.read_only_hint for tool in listed.tools], [True, True, False])
+        self.assertEqual([tool.name for tool in listed.tools], ["status", "prepare", "check_environment",
+                                                                "prepare_status", "research_status", "registration_add"])
+        self.assertEqual([tool.annotations.read_only_hint for tool in listed.tools], [True, False, True, True, True, False])
 
     def test_a_call_reaches_services_of_its_own_version_with_its_arguments(self):
         built = self.entry()

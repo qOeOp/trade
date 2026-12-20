@@ -12,7 +12,8 @@ lists the research tools before the services run (`tools.json`, made at image bu
   the release list is read here, since the service image reads no network, once per ten minutes. Until the plugin
   repository exists the list is this repository's GitHub releases.
 
-Its own tool, `status`, reports the three versions. Setup and upgrade are the setup container's (§4.2), not here.
+Its own tools: `status` reports the three versions; `prepare`, `check_environment` and `prepare_status` start the
+setup container and read its progress (entry/setup.py). Setup and upgrade themselves are the setup container's (§4.2).
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ import mcp
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 import mcp_types as types
+
+from entry.setup import Setup, SetupRefused
 
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
@@ -154,6 +157,7 @@ class Entry:
     join: Callable[[], None] = join_network
     listed: Callable[[], list[tuple[int, int, int]]] = releases
     clock: Callable[[], float] = time.monotonic
+    setup: Setup | None = None  # the setup tools' reach; None lists them but refuses their calls
     _release: tuple[float, list[tuple[int, int, int]]] | None = field(default=None, init=False)
 
     def released(self) -> list[tuple[int, int, int]]:
@@ -309,11 +313,49 @@ STATUS = types.Tool(name="status", description=(
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 
 
+EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
+PREPARE = types.Tool(name="prepare", description=(
+    "Set up the local services, or bring them to this plugin's version within its version line, in a background "
+    "setup container; returns a task id at once (read it with `prepare_status`). Starting it is the user's ask to "
+    "start researching on this computer. Only one setup runs at a time: while one runs, this returns its task id. A "
+    "move to a new version line, or anything that ends the ledger in use, is refused here and confirmed by the user in "
+    "the IDE."), input_schema=EMPTY,
+    annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True))
+CHECK_ENVIRONMENT = types.Tool(name="check_environment", description=(
+    "Check Docker, the engine's CPU and memory, the disk and what is installed, and say what `prepare` would do, "
+    "changing nothing; returns a task id at once (read it with `prepare_status`)."), input_schema=EMPTY,
+    annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
+PREPARE_STATUS = types.Tool(name="prepare_status", description=(
+    "The progress of a `prepare` or `check_environment` task: its steps, then done (with what it did), refused or "
+    "failed (code and message), or interrupted when the setup container ended mid-task."),
+    input_schema={"type": "object", "properties": {"task": {"type": "string", "description": "the task id"}},
+                  "required": ["task"], "additionalProperties": False},
+    annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False))
+SETUP_TOOLS = {tool.name: tool for tool in (PREPARE, CHECK_ENVIRONMENT, PREPARE_STATUS)}
+
+
+async def _setup_call(entry: Entry, name: str, arguments: dict) -> types.CallToolResult:
+    if entry.setup is None:
+        return _answer(refusal("SETUP_UNAVAILABLE", "this entry container has no setup reach",
+                               "Restart the Agent with the plugin's data directory and Docker connection set."), True)
+    setup = entry.setup
+    try:
+        if name == PREPARE_STATUS.name:
+            value = await anyio.to_thread.run_sync(setup.status, str(arguments.get("task", "")),
+                                                   abandon_on_cancel=True)
+        else:
+            value = await anyio.to_thread.run_sync(setup.start, "prepare" if name == PREPARE.name else "check",
+                                                   abandon_on_cancel=True)
+    except SetupRefused as refused:
+        return _answer(refusal(refused.code, str(refused), refused.action), True)
+    return _answer(value, False)
+
+
 def build(entry: Entry) -> Server:
     research = {tool["name"]: tool for tool in entry.tools}
 
     async def list_tools(context, params) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=[STATUS, *(
+        return types.ListToolsResult(tools=[STATUS, *SETUP_TOOLS.values(), *(
             types.Tool(name=tool["name"], description=tool["description"], input_schema=tool["input_schema"],
                        annotations=types.ToolAnnotations(read_only_hint=not tool["writes"], destructive_hint=False,
                                                          open_world_hint=False))
@@ -334,6 +376,13 @@ def build(entry: Entry) -> Server:
             except TimeoutError:
                 return _answer(refusal("SERVICES_FAILED", f"status did not finish within {CALL_SECONDS} s",
                                        "Call `status` again; Docker or the network may be slow."), True)
+        if params.name in SETUP_TOOLS:
+            try:
+                with anyio.fail_after(CALL_SECONDS):
+                    return await _setup_call(entry, params.name, dict(params.arguments or {}))
+            except TimeoutError:
+                return _answer(refusal("SERVICES_FAILED", f"{params.name} did not answer within {CALL_SECONDS} s",
+                                       "Call `prepare_status` or the tool again; Docker may be slow."), True)
         if params.name not in research:
             return _answer(refusal("USAGE_ERROR", f"no tool {params.name}", "Call one of the listed tools."), True)
         try:
@@ -368,13 +417,15 @@ def main(argv: list[str] | None = None) -> int:
                              "which the image build writes)")
     parser.add_argument("--docker-socket", default=os.environ.get("TRADE_DOCKER_SOCKET", SOCKET),
                         help=f"the Docker connection (default: TRADE_DOCKER_SOCKET or {SOCKET})")
+    parser.add_argument("--data", default=os.environ.get("TRADE_DATA", ""),
+                        help="the data directory, mounted read-only at its own path (default: TRADE_DATA)")
     args = parser.parse_args(argv)
     try:
         args.version = version_of(args.version, args.tools)
     except ValueError as exc:
         parser.error(f"{exc}: give --version or TRADE_VERSION, or the VERSION file beside the tools")
     entry = Entry(args.version, json.loads(args.tools.read_text()),
-                  join=lambda: join_network(args.docker_socket))
+                  join=lambda: join_network(args.docker_socket), setup=Setup(args.docker_socket, args.data or None))
     server = build(entry)
 
     async def serve() -> None:
