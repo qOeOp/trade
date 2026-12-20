@@ -24,8 +24,8 @@ plugin holds only this skill.
 4. **Research tools missing.** When the status tool reports `research: ready` but no research tools are listed
    beside it (an Agent that started while they were down and does not reread its tool list), ask the user to restart
    the session; the new session lists them.
-5. **Research skills.** Once the status tool says research is ready, read the research skills with `skill_read`; if
-   they still don't appear, ask the user to restart the session.
+5. **Research skills missing.** Skills the services serve after the session started are not announced. When the
+   session lists none of them and the status tool says research is ready, read them with `skill_read`.
 
 ## Rules
 
