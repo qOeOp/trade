@@ -227,7 +227,10 @@ def main(argv: list[str] | None = None) -> int:
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
     os.environ[ledger_server.OWNER] = str(os.getpid())  # a temporary ledger's Dolt service ends with this one
     if args.sweep_temporary:  # before any call or task runs
-        print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
+        try:
+            print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
+        except OSError as failed:  # a leftover it cannot read is no reason not to serve
+            print(f"sweep of {tempfile.gettempdir()} stopped: {failed}", file=sys.stderr)
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())

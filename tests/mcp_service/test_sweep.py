@@ -45,6 +45,7 @@ class SweepTests(unittest.TestCase):
         outside = Path(elsewhere.name)
         (outside / "file").write_text("x")
         os.symlink(outside, self.root / "mcp-call-link")
+        os.symlink(self.root / "nowhere", self.root / day / f"1-2-q1-x{current}-fdangling")
         self.assertEqual(sweep.sweep(self.root, NOW), {"calls": 2, "scratch": 3, "kept": 1, "cache": 2})
         self.assertEqual([path for path in gone if path.exists()], [])
         self.assertEqual([path for path in kept if not path.exists()], [])

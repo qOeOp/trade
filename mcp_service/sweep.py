@@ -16,15 +16,16 @@ Only names these produce are touched: HOME is the same directory, and what else 
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import time
 from pathlib import Path
 
 CALLS = ("mcp-call-", "ledger-")  # tools.py's private directories; ledger/control.py temp's roots
-# The research commands' own temporary directories, each removed by its command when it ends.
-SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "evidence-note-",
-           "dolt-version-", "backup-head-")
+# The temporary directories of the commands that run in this TMPDIR (the long tasks and the reads: a write's is its
+# call's private one), each removed by its command when it ends.
+SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "dolt-version-")
 KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis when a container started
 KEPT_DAYS = 7
 CACHE_DAYS = 30
@@ -40,10 +41,10 @@ def sweep(root: Path, now: float | None = None) -> dict[str, int]:
         if path.is_symlink() or not path.is_dir():
             continue
         kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith(SCRATCH)
-                else "kept" if path.name.startswith(KEPT) and now - path.stat().st_mtime > KEPT_DAYS * DAY else None)
+                else "kept" if path.name.startswith(KEPT) and now - path.lstat().st_mtime > KEPT_DAYS * DAY else None)
         if kind:
             shutil.rmtree(path, ignore_errors=True)
-            removed[kind] += 1
+            removed[kind] += not path.exists()
     from market import export  # only here: the service itself never exports
 
     cache = root / export.default_cache().name
@@ -52,12 +53,12 @@ def sweep(root: Path, now: float | None = None) -> dict[str, int]:
         for day in [day for day in cache.iterdir() if day.is_dir() and not day.is_symlink()]:
             for entry in day.iterdir():
                 made = EXPORTER.search(entry.name)
-                if made is None or made.group(1) != current or now - entry.stat().st_mtime > CACHE_DAYS * DAY:
+                if made is None or made.group(1) != current or now - entry.lstat().st_mtime > CACHE_DAYS * DAY:
                     if entry.is_dir() and not entry.is_symlink():
                         shutil.rmtree(entry, ignore_errors=True)
                     else:
                         entry.unlink(missing_ok=True)
-                    removed["cache"] += 1
+                    removed["cache"] += not os.path.lexists(entry)
             if not any(day.iterdir()):
                 day.rmdir()
     return removed
