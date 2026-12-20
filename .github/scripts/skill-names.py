@@ -388,7 +388,7 @@ def rule_three(files: Iterable[Path]) -> list[str]:
 
 # Rule 4
 
-ENTRY = re.compile(r"SKILL\.md")
+ENTRY = re.compile(r"(?:([\w-]+)/)?SKILL\.md")  # a SKILL.md under another skill's directory points across
 
 
 def rule_four(paths: Iterable[Path]) -> list[str]:
@@ -405,15 +405,15 @@ def rule_four(paths: Iterable[Path]) -> list[str]:
         skill = source.parts[2]
         own = re.compile(rf"(?<![\w/.:-]){re.escape(skill)}(?![\w/-])")
         for number, line in enumerate(text.splitlines(), 1):
-            for match in ENTRY.finditer(line):
-                findings.append(f"{source}:{number}: {match.group(0)}: names its own skill's entry")
+            findings.extend(f"{source}:{number}: {match.group(0)}: names its own skill's entry"
+                            for match in ENTRY.finditer(line) if match.group(1) in (None, skill))
             if source.suffix in {".md", ".json"} and own.search(line):
                 findings.append(f"{source}:{number}: {skill}: names its own skill")
             if source in pages:
                 for page, other in pages.items():
-                    name = re.escape(page.name)
-                    near = rf"(?<![\w-]){name}" if other == skill else rf"{re.escape(other)}\b[^.;]*?(?<![\w-]){name}"
-                    if page != source and re.search(near, line):
+                    named = re.search(rf"(?<![\w-]){re.escape(page.name)}", line)
+                    # another skill's file counts where that skill is named on the same line, a sibling's anywhere
+                    if page != source and named and (other == skill or re.search(rf"(?<![\w-]){re.escape(other)}(?![\w-])", line)):
                         edges.setdefault(source, {}).setdefault(page, number)
     state: dict[Path, int] = {}
 

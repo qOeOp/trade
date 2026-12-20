@@ -145,7 +145,7 @@ class RepositoryTests(unittest.TestCase):
 
     def test_a_skill_file_that_points_back_to_its_entry_or_in_a_cycle_is_refused(self):
         self.commit({".agents/skills/x/SKILL.md": "Run [a](references/a.md); then `y`.\n",
-                     ".agents/skills/x/references/a.md": "Then [b](b.md), y's [c](../../y/references/c.md).\n",
+                     ".agents/skills/x/references/a.md": "Then [b](b.md), y's [c](../../y/references/c.md), [y](../../y/SKILL.md).\n",
                      ".agents/skills/x/references/b.md": "Ends here; `.agents/skills/x/assets/run.py` runs.\n",
                      ".agents/skills/x/assets/run.py": "# reads references/b.md\n",
                      ".agents/skills/y/SKILL.md": "See [c](references/c.md).\n",
@@ -154,7 +154,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.commit({".agents/skills/x/references/b.md": "As the gate in SKILL.md says, back to a.md.\n",
                      ".agents/skills/x/assets/run.py": "# see SKILL.md\n",
-                     ".agents/skills/y/references/c.md": "Return to x's a.md; `y` decides.\n"})
+                     ".agents/skills/y/references/c.md": "Return to a.md in x; `y` decides.\n"})
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(sorted(line.split(": ")[0:2] for line in result.stdout.splitlines()),
