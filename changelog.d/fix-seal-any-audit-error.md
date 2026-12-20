@@ -1,0 +1,1 @@
+- Paper (fix): a Paper or Live seal whose in-process audit raises any exception (an `AttributeError`, say, not only the `KeyError` or `TypeError` of #5795) records `AUDIT_NOT_RUN` and still seals; before, the run was left unsealed.
