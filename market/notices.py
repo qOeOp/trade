@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import html
+import http.client
 import json
 import os
 import re
@@ -85,7 +86,7 @@ def fetch_notice(code: str) -> bytes:
             if answer.status != 200:
                 raise refuse("SOURCE_UNREACHABLE", f"announcement {code} answered {answer.status}", missing=(code,))
             return answer.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise refuse("SOURCE_UNREACHABLE", f"announcement {code} could not be read: {exc}", missing=(code,)) from exc
 
 
@@ -105,81 +106,87 @@ def read_notices(codes: list[str]) -> dict[str, Notice]:
 
 
 # A service without internet (the MCP service) asks the market-import service, which reaches Binance, for the
-# notices it needs: read_notices adds the codes it lacks to a request file (REQUESTS) and reads each CMS API response
-# market-import fetched into a cache (CACHE, serve), so the clocks still come only from the CMS API. The cache is
-# read-only where it is read: the requester cannot write a response. Both are the service's settings, never a caller's.
+# notices it needs, and reads the CMS API responses market-import fetched, so the clocks still come only from the CMS
+# API. The request file (REQUESTS) maps each code to an attempt; market-import answers each attempt once in the cache
+# (CACHE, serve), read-only where it is read: binance-<code>-<attempt>.json, the response, or .refused.json, the
+# refusal. A refusal is reported once and the next read asks again; a response older than FRESH_S is fetched again,
+# as the CMS API is read afresh for each bundle without the cache. Both are the service's settings, never a caller's.
 CACHE = "TRADE_NOTICE_CACHE"
 REQUESTS = "TRADE_NOTICE_REQUESTS"
 REQUEST_POLL = 5
+FRESH_S = 24 * 3600
 
 
-def _fetched(cache: Path, code: str) -> Path:
-    return cache / f"binance-{code}.json"
+def _answer(cache: Path, code: str, attempt: int, refused: bool = False) -> Path:
+    return cache / f"binance-{code}-{attempt}.{'refused.' if refused else ''}json"
 
 
-def _refused(cache: Path, code: str) -> Path:
-    return cache / f"binance-{code}.refused.json"
-
-
-def _requested(path: Path) -> list[str]:
+def _requested(path: Path) -> dict[str, int]:
     try:
-        codes = json.loads(path.read_text(encoding="utf-8"))["codes"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
-    return [code for code in codes if isinstance(code, str) and CODE.fullmatch(code)] if isinstance(codes, list) else []
+        codes = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {code: attempt for code, attempt in codes.items() if CODE.fullmatch(code) and type(attempt) is int
+            and attempt >= 0} if isinstance(codes, dict) else {}
 
 
 def _cached(cache: Path, codes: list[str]) -> dict[str, Notice]:
-    """read_notices from the cache: a code market-import refused since it was last requested is that refusal; the
-    codes not fetched yet are requested again (a refused one fetched anew) and NOTICE_PENDING, all of them named."""
-    found: dict[str, Notice] = {}
-    pending = []
+    """read_notices from the cache: every code without a fresh response of its attempt is asked for (again, after a
+    refusal), then the first refusal of an attempt is raised, else NOTICE_PENDING, naming all of them."""
     for code in codes:
         if not CODE.fullmatch(code):
             raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
                          missing=(code,))
-        try:
-            found[code] = parse_notice(code, _fetched(cache, code).read_bytes())
-        except FileNotFoundError:
-            pending.append(code)
-    if not pending:
-        return found
     requests = Path(os.environ[REQUESTS])
     asked = _requested(requests)
-    for code in pending:
-        refused = _refused(cache, code)
-        if code in asked and refused.is_file() and refused.stat().st_mtime >= requests.stat().st_mtime:
-            answer = json.loads(refused.read_text(encoding="utf-8"))
-            raise refuse(answer["code"], f"market-import could not fetch it: {answer['message']}", missing=(code,))
-    atomic_write(requests, json.dumps({"codes": sorted({*asked, *pending})}).encode("utf-8"))
+    found: dict[str, Notice] = {}
+    pending, refusals = [], []
+    for code in codes:
+        attempt = asked.get(code)
+        response = None if attempt is None else _answer(cache, code, attempt)
+        try:
+            if response is not None and time.time() - response.stat().st_mtime < FRESH_S:
+                found[code] = parse_notice(code, response.read_bytes())
+                continue
+        except FileNotFoundError:
+            pass
+        pending.append(code)
+        refused = None if attempt is None else _answer(cache, code, attempt, refused=True)
+        if refused is not None and refused.is_file():
+            refusals.append(json.loads(refused.read_text(encoding="utf-8")))
+        if attempt is None or refused is not None and refused.is_file() or response is not None and response.exists():
+            asked[code] = 0 if attempt is None else attempt + 1
+    if not pending:
+        return found
+    atomic_write(requests, json.dumps(asked, sort_keys=True).encode("utf-8"))
+    if refusals:
+        raise refuse(refusals[0]["code"], f"market-import could not fetch it (asked again): {refusals[0]['message']}",
+                     missing=tuple(pending))
     raise refuse("NOTICE_PENDING", f"{len(pending)} announcements are not fetched yet: market-import fetches them, "
                  f"{PACE_S} s apart", missing=tuple(pending))
 
 
-def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.sleep) -> None:
-    """market-import's side, until `stopped`: every REQUEST_POLL seconds, fetch each requested announcement that is
-    neither fetched nor refused since the request file last changed, PACE_S seconds apart, into `cache`: the CMS API
-    response once it parses as that announcement, else the refusal."""
+def serve(requests: Path, cache: Path, *, stopped=lambda: False, sleep=time.sleep, log=print) -> None:
+    """market-import's side, until `stopped`: every REQUEST_POLL seconds, answer each requested attempt not answered
+    yet, PACE_S seconds apart, from the CMS API into `cache` (the response once it parses as that announcement, else
+    the refusal), and remove the code's earlier attempts. Nothing a fetch raises stops it."""
     while not stopped():
-        try:
-            written = requests.stat().st_mtime
-        except OSError:
-            written = None
-        for code in _requested(requests) if written is not None else ():
-            refused = _refused(cache, code)
-            if _fetched(cache, code).exists() or (refused.exists() and refused.stat().st_mtime >= written):
+        for code, attempt in _requested(requests).items():
+            response, refused = _answer(cache, code, attempt), _answer(cache, code, attempt, refused=True)
+            if response.exists() or refused.exists():
                 continue
             try:
                 raw = fetch_notice(code)
                 parse_notice(code, raw)
+                atomic_write(response, raw)
             except Refusal as exc:
-                answer = {"code": exc.code, "message": exc.message}
-                with contextlib.suppress(OSError):  # a full disk: asked again at the next poll
-                    atomic_write(refused, json.dumps(answer).encode("utf-8"))
-            else:
                 with contextlib.suppress(OSError):
-                    atomic_write(_fetched(cache, code), raw)
-                    refused.unlink(missing_ok=True)
+                    atomic_write(refused, json.dumps({"code": exc.code, "message": exc.message}).encode("utf-8"))
+            except Exception as exc:  # a full disk, or what urllib raises past fetch_notice: asked again next poll
+                log(f"notice {code} not fetched: {type(exc).__name__}: {exc}")
+            for earlier in cache.glob(f"binance-{code}-*.json"):
+                if earlier.name.split("-")[2].split(".")[0] != str(attempt):
+                    earlier.unlink(missing_ok=True)
             sleep(PACE_S)
         sleep(REQUEST_POLL)
 
