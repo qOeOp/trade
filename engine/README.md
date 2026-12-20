@@ -299,7 +299,7 @@ the breach's code; Live refuses at once and takes the STOP path.
   `close_position`, `market_exit`) reached through `super()` or a strategy class would reach the venue past them.
   The same holds for a data command (`subscribe_*`, `unsubscribe_*`, `request_*`), which `Subscriptions`, the
   warm-up and Paper refuse or record before the source. So a source is refused at load (`ORDER_RULE` for an order
-  command, `SUBSCRIPTION_OUTSIDE_CONTRACT` for a data command; `engine.load.bypass_findings`) when it uses a strategy class
+  command, `SUBSCRIPTION_OUTSIDE_CONTRACT` for a data command; `engine.source_check.bypass_findings`) when it uses a strategy class
   (native `Strategy`, a source class extending it, an alias of one, a classmethod's `cls`) other than as a base,
   class check, `super()` argument, class pattern, `is` operand, annotation, text or reader of another attribute;
   uses `super()` in a strategy class or a class it extends other than to read another attribute at once; defines
@@ -621,7 +621,7 @@ When the contract changes, the source must accept both constructors, and the ref
 checkout of the reference commit, whose `replay explore` passes that runner its own arguments. Inspect orders, fills, positions, fees, funding
 adjustments, account rows, returns and per-coin diagnostics, plus each run's audit. A clean exit is
 not parity. Brackets, OTO children and other order lists, whose native handling changed between
-Nautilus releases, are refused (`FORBIDDEN_ORDER_APIS` in `engine/load.py` and `engine/order_rules.py`), so no
+Nautilus releases, are refused (`FORBIDDEN_ORDER_APIS` in `engine/source_check.py` and `engine/order_rules.py`), so no
 run reaches them.
 
 ## History

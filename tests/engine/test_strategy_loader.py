@@ -22,7 +22,8 @@ import dataclasses
 from engine import strategy as strategy_runtime
 from engine.config import Refusal
 from engine.config import runtime_source_metadata
-from engine.load import RUNTIME_CONTRACT, _runner_name, load_strategy, source_findings, strategy_metadata
+from engine.load import RUNTIME_CONTRACT, load_strategy, strategy_metadata
+from engine.source_check import _runner_name, source_findings
 from engine import run
 from engine.strategy import STRATEGIES
 from engine.run import StrategyInputs, effective_configuration, execution_metadata, parse_configuration

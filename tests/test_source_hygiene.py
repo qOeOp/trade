@@ -20,7 +20,7 @@ MAX_LINES = 800
 # Product modules over MAX_LINES, each capped at its length. A module that shrinks lowers its cap, and one under
 # MAX_LINES leaves the list; never raise a cap or add one: split instead.
 OVERSIZED = {
-    "engine/audit.py": 1077,
+    "engine/audit.py": 1069,
     "engine/run.py": 889,
 }
 # Runtime dependencies no product module imports by name: nautilus_trader.analysis imports plotly when loaded, and

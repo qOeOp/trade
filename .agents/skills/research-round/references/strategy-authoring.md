@@ -23,7 +23,7 @@ header template, the entry class, the two hooks and a sizing helper.
 - One independent strategy is one complete UTF-8 Python file holding every trading rule: signal,
   entries, exits, sizing and order lifecycle.
 - Import only computation modules of the standard library (`math`, `decimal`, `collections`,
-  `statistics`, `datetime` and the rest of `SOURCE_STDLIB` in `engine/load.py`) and the strategy API
+  `statistics`, `datetime` and the rest of `SOURCE_STDLIB` in `engine/source_check.py`) and the strategy API
   of `nautilus_trader` (`common`, `config`, `core`, `indicators`, `model`, `trading`); no relative
   imports. The source runs in the runner's process, so the loader refuses (`SOURCE_REACH`, with
   each finding's line) anything reaching past what the engine delivers.

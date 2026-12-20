@@ -75,7 +75,7 @@ def unnamed_recovery(source: bytes) -> list[str]:
     """The names of RECOVERY_NAMES the source never writes, as an identifier or a string. The runner's verdict
     (engine.paper_session.declares_recovery) needs the class loaded, which only the runtime image may do. A source
     missing any of these names fails it short of building the name from pieces: the source check refuses getattr,
-    setattr, vars, exec and dunders (engine.load.source_findings). A source naming all three may still fail it, which
+    setattr, vars, exec and dunders (engine.source_check.source_findings). A source naming all three may still fail it, which
     its run's `started` line says (`recovery_declared`)."""
     named: set[str] = set()
     for node in ast.walk(ast.parse(source)):
