@@ -305,6 +305,26 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
+    def test_a_cutover_goes_on_after_an_interruption_with_the_confirmation_archived(self):
+        self.prepare()
+        journal = {"line": "v0.9", "archive": "a", "phase": "archived"}
+        self.docker.health = "unhealthy"  # the new line's ledger as an interrupted cutover left it
+        self.docker.calls.clear()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = journal
+            self.prepare(release("0.9.0", NEWER), task="t2")
+        self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
+        self.assertFalse([call for call in self.docker.calls if "up" in call and any(REVISION in arg for arg in call)],
+                         "the earlier line's ledger never starts again over the new generation")
+        # The cutover ended (no journal, its confirmation archived), then a later step failed before `current` moved.
+        self.docker.health = "healthy"
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "same")  # the ledger is of the release's line now
+            _, state = self.prepare(release("0.9.0", NEWER), task="t3")
+        self.assertEqual(state["message"], "update", state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
     def test_a_later_line_is_never_moved_to_on_a_ledger_that_cannot_be_read(self):
         self.prepare()
         (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))

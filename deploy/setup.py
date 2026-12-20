@@ -14,7 +14,7 @@ line). So this code and its compose.yaml are the release's own and an update rea
   `deploy/update.sh` moves) is refused, never taken over.
 - Forward only: a release older than the installed one is refused. A later line ends the ledger in use and Paper's
   runs, so it moves only once the user confirmed this very release on the IDE's page (§4.4, CONFIRMED; refused with
-  the page's link until then), as a new data generation (`deploy.update.Cutover`, resumed from its journal); the
+  the page's link until then) and no Paper run is open (the idle check below), as a new data generation (`deploy.update.Cutover`, resumed from its journal); the
   ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
 - Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
 - A first install starts every service, with the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local,
@@ -284,7 +284,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         pending = cutover_of().pending() if finished and finished["line"] != release["line"] else None
     except RuntimeError as refused:
         raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
-    agreed = pending is not None or confirmed(data, release, before)
+    # Its own release file is written only after the cutover's checks passed on a confirmation (or for a release of
+    # the installed line): a cutover that ended before `current` moved (its archive took the confirmation) goes on.
+    began = data / "deploy" / release["revision"] / RELEASE
+    agreed = (pending is not None or confirmed(data, release, before)
+              or (finished is not None and began.exists() and release_of(began) == release))
     try:
         how = direction(before, release, finished is not None, agreed)
     except Refused as refused:
@@ -336,7 +340,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         idle(docker, running)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
-    if how == "update":
+    if how == "update" and pending is None:  # a pending cutover goes on from its journal, as on a workstation
         assert before is not None  # an update has an installed release
         named = stopped or before
         if resumed_update or (LEDGER_SERVICE not in running and not (data / "dolt" / "service.json").exists()):
@@ -361,7 +365,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 progress.step("ledger", state=running.get(LEDGER_SERVICE, {}).get("state"),
                               note=f"does not start healthy on version {named['version']}'s definition; moving forward "
                                    f"to {release['version']} without reading its line")
-        if not check and not unread and pending is None:
+        if not check and not unread:
             # The ledger's own line, read by the version's own code: the version check above only compared releases.
             cutover = cutover_of()
             try:
