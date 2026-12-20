@@ -323,8 +323,17 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RUNTIME_DIGEST_AMBIGUOUS": ("Pass the image by digest (`<image>@sha256:<digest>`).",),
     "RUNTIME_MISMATCH": ("Pull the image by digest again; report the image if the probe still disagrees.",),
     # The MCP service (mcp_service/)
-    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again; a long command is not a tool yet.",),
-    "TOOL_FAILED": ("Report it to the user with the message; nothing was written.",),
+    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again.",),
+    "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
+                    "matching read tool (`research runs` for a replay).",),
+    "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted), or "
+                     "forgot an old finished task: read what was recorded with `research runs`, then submit again "
+                     "if needed.",),
+    "TASK_RUNNING": ("Call task_status for its progress, and task_result once it has finished.",),
+    "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),
+    "TASK_CANCELLED": ("Submit the call again if it is still wanted.",),
+    "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research runs`: a replay is sealed as "
+                         "interrupted), then submit again if it is still wanted.",),
     # The command line (cli/)
     "USAGE_ERROR": ("Rerun with the declared options; for the command line, its usage and options are listed under "
                     "`expected`, and `python -m cli.main <noun> <verb> --help` adds its contract.",),
