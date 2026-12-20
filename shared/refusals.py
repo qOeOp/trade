@@ -3,7 +3,7 @@
 The repairs are the commands that supply what is missing; none is a way around a check; the raise site's
 message says what was refused. Every code a product package raises is listed here; a test walks the literal
 codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
-itself, such as `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
+itself, such as the running ledger page's CONNECT_FAILED, `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
 FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
 such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE. Nor the LiveRefusal codes live/
 raises (LIVE_CONFIG, LIVE_ACCOUNT_RESPONSE, ...): engine/live_errors.REFUSALS lists them. Each code listed is one a
@@ -353,6 +353,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                          "bootstraps again.",),
     "SERVICE_CHECK_FAILED": ("Report it to the user with the named item; nothing was changed.",),
     "SERVICE_MANAGED": ("Stop or restart it with `docker compose -p trade-ide stop ledger` or `docker compose -p trade-ide restart ledger`.",),
+    "LEDGER_BUSY": ("Wait until the Paper runs the message names are stopped and sealed and no command writes, then "
+                    "connect again from the IDE's page; nothing was changed.",),
     "JUDGMENT_BODY_UNREADABLE": ("Write the judgment text to a UTF-8 file and pass it with --body.",),
     "JUDGMENT_BODY_EMPTY": ("Write the judgment text to the --body file; it holds only blank space now.",),
     # The market directory (market/)

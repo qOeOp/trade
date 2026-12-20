@@ -64,3 +64,45 @@ export function stepLine(step: string | null): string {
   const text = (step ?? "starting").replace("https://doltremoteapi.dolthub.com/", "");
   return `${text[0]!.toUpperCase()}${text.slice(1)}…`;
 }
+
+/** What the running ledger's page answers (`ledger.running_page`) once the first start is done. */
+export type Connect = { state: "idle" | "running" | "done" | "failed"; step: string | null; refusal: SetupRefusal | null };
+export type RunningLedger = {
+  state: "done";
+  /** No remote: the research is on this computer only. */
+  local: boolean;
+  repository: string | null;
+  public_key: string | null;
+  connect: Connect;
+  /** Why the ledger could not be read just now (its server restarting, say). */
+  refusal: SetupRefusal | null;
+};
+const isRunning = (value: unknown): value is RunningLedger => typeof (value as RunningLedger | null)?.connect === "object";
+
+/** The running ledger's page, or null when none answers (no setup port behind this page, or the ledger is down). */
+export async function readLedger(): Promise<RunningLedger | null> {
+  try {
+    const response = await pageFetch(URL, { cache: "no-store" });
+    const body: unknown = response.ok ? await response.json() : null;
+    return isRunning(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+async function post(path: string, body: object): Promise<RunningLedger | SetupRefusal> {
+  try {
+    const response = await pageFetch(`${URL}${path}`, {
+      method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const answer = await response.json() as RunningLedger | SetupRefusal;
+    return isRunning(answer) || "code" in answer ? answer : { code: "SETUP_UNAVAILABLE", message: `${response.status}` };
+  } catch (error) {
+    return { code: "SETUP_UNAVAILABLE", message: String(error) };
+  }
+}
+
+/** Makes the DoltHub key (only into an empty key directory) and answers with its public half. */
+export const makeKey = () => post("key", {});
+/** Connects the ledger kept here to `repository`: checked idle, restarted with the key, published. */
+export const connectDoltHub = (repository: string) => post("connect", { repository });

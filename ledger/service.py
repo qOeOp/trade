@@ -44,7 +44,8 @@ Every start of a writable service (not a mirror, which makes its own) also makes
 (ledger/paper.sql, an isolated profile) when the service lacks it: Paper's execution records never enter the
 research ledger.
 With --setup, a first start that lacks or fails on the repository or the key waits on the IDE's page instead of
-exiting (`ledger.first_run`); a later start is unchanged.
+exiting (`ledger.first_run`), and once the server runs the same port answers the running ledger's pages
+(`ledger.running_page`: connecting a ledger kept here to DoltHub, which restarts the server in place).
 
 While it serves, `run` publishes the ledger every PUBLISH_RETRY seconds when origin is behind it: commands that
 change the ledger only commit locally, so these rounds (and `ledger publish`) are what publishes, and the public copy
@@ -69,7 +70,7 @@ import threading
 import pymysql
 
 from deploy.generation import order
-from ledger import admin, db, first_run, publish, server
+from ledger import admin, db, first_run, publish, running_page, server
 from shared import paths, profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -514,10 +515,19 @@ def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path
     else:
         process, _ = start(service_root, data_dir, backup_root, credentials, origin, port, readers=readers,
                           controllers=controllers, researchers=researchers)
+    binary = server.binary(None)
+    running = running_page.Running(process, lambda: start(
+        service_root, data_dir, backup_root, credentials, None, port, binary, readers=readers, controllers=controllers,
+        researchers=researchers)[0])
     try:
-        return serve("run", process)
+        if setup is not None:
+            running_page.serve(setup, running_page.Page(
+                Path(service_root).absolute(), None if credentials is None else Path(credentials), binary, running,
+                LEDGER, PAPER), LISTEN)
+        return serve("run", running)
     except BaseException:
-        server.stop(process)
+        if running.process is not None:
+            server.stop(running.process)
         raise
 
 
@@ -528,10 +538,11 @@ def leave_on_signal() -> None:
         signal.signal(signum, first_run.leave)
 
 
-def serve(action: str, process: subprocess.Popen, publishing: bool = True,
+def serve(action: str, process: subprocess.Popen | running_page.Running, publishing: bool = True,
           *work: Callable[[threading.Event], None]) -> tuple[dict, int]:
-    """Wait on the server with SIGTERM and SIGINT passed to it, keep_backed_up (`publishing`) and each of `work`
-    running beside it until it exits; a signalled exit is a clean one."""
+    """Wait on the server (one a connection to DoltHub restarts in place, `running_page.Running`) with SIGTERM and
+    SIGINT passed to it, keep_backed_up (`publishing`) and each of `work` running beside it until it exits; a
+    signalled exit is a clean one."""
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda received, frame: process.send_signal(received))
     stop = threading.Event()

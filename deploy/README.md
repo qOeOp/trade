@@ -78,6 +78,12 @@ the private half never leaves the service. Pressing **Set up public ledger** pub
 then finishes by itself. If you interrupted it, or it gave up after 6 hours, the services it had started keep waiting:
 finish on the page, then run `up -d` again to start paper.
 
+A ledger kept on this computer can be connected to DoltHub later, while it runs: **Connect DoltHub** in the About
+panel (or the address `http://127.0.0.1:8765/?confirm=dolthub`) says what that publishes for good, makes the key in
+the empty `$D/dolthub`, and once you have added it to your account and named an empty repository, restarts the ledger
+with it (refused while a Paper run is not sealed or a command writes) and publishes the whole ledger. Only the page
+does this, and only you press it.
+
 One repository holds the ledger: its `main` is always the ledger in use, and the local `main` is pushed as `main`.
 A ledger belongs to a version line, `v0.<minor>` before 1.0, `v<major>` from 1.0 (the line is raised exactly when the
 previous version's ledger can no longer be used; patch versions keep `main`), named by the tag `line/<line>` on its

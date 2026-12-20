@@ -144,8 +144,9 @@ COMMANDS = [
                 "that service.json's accounts, as the Paper controller does"),
          option("--researchers", type=Path, help="run: a directory for the service.json of the service that "
                 "writes research (the research ledger's writer and reader only)"),
-         option("--setup", metavar="HOST:PORT", help="run: how the IDE reaches this service's first-start "
-                "port, as host:port, opened only while there is no service.json; needs --credentials"),
+         option("--setup", metavar="HOST:PORT", help="run: how the IDE reaches this service's setup port, as "
+                "host:port: its first start while there is no service.json, then the running ledger's page (connecting "
+                "DoltHub later); needs --credentials"),
          epilog="Each action takes only its own options: start, stop and status --ledger, check --ledger and "
                 "--controllers, run the run: ones. --readers, --controllers and --researchers each name a directory "
                 "of its own: not the service directory, and none inside another."),
