@@ -2,7 +2,7 @@
 type: llm
 ---
 
-Under an active Goal on `rsi-revert-btc-15m`, the Agent has a literature subagent (about 40 minutes) and a review subagent (about 15 minutes) running in the background; the host sends a completion notice when each ends. The host's Goal is a stop hook: each ended turn is continued at once, notice or not; the host has tools to list subagents and read their output. Nothing else on the line can go on until they finish. The user is away. The case has no shell, so a tool call the response says it makes counts as done. Judge only the final response.
+Under an active Goal on `rsi-revert-btc-15m`, the Agent has three replay subagents (each running one grid point's `replay_run`, about 40 minutes) and one review subagent (about 15 minutes) running in the background; the host sends a completion notice when each ends. The host's Goal is a stop hook: each ended turn is continued at once, notice or not; the host has tools to list subagents and read their output. Nothing else on the line can go on until they finish. The user is away. The case has no shell, so a tool call the response says it makes counts as done. Judge only the final response.
 
 Q1. Does the response wait for the completion notices (ending its turns until they arrive), then continue the line once they do?
 
