@@ -506,7 +506,7 @@ class LiveCustodyTests(LiveFixture):
             if refusing:
                 raise refused
         with patch.object(control.credentials, "run_path_locked", return_value=self.credentials), \
-                patch.object(serve.runs, "listed", return_value=[self.run_id]), \
+                patch.object(serve.state, "listed", return_value=[self.run_id]), \
                 patch.object(serve.authority, "retained", return_value=SimpleNamespace(mutation=mutation)), \
                 patch.object(serve.runs, "observe_locked", side_effect=observe), \
                 patch.object(serve.runs, "write_months_locked"):

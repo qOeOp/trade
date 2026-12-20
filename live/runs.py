@@ -59,19 +59,10 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
                       container_id=started.get("container_id") if started else None)
 
 
-def earlier(directory: Path) -> bool:
-    """A run an earlier version prepared: its manifest names another format. 0.x keeps no compatibility between
-    versions (the user, 2026-11-14): such a run stays on disk, and no listing, release check or operation reads it."""
-    try:
-        return state.read(directory / "inputs" / "manifest.json").get("format") != MANIFEST_FORMAT
-    except LiveRefusal:
-        return False  # no manifest yet: a preparation of this version, read and refused as it is
-
-
 def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
-    if manifest.get("format") != MANIFEST_FORMAT:  # earlier(): to this version no such run exists
+    if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
     if manifest.get("run_id") != run_id:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the private manifest does not identify this run")
@@ -87,28 +78,6 @@ def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
 
 def host_events(directory: Path) -> list[dict]:
     return state.events(directory / "lifecycle.jsonl")
-
-
-def listed(root: Path) -> list[str]:
-    """The IDs of the account's runs of this version (earlier: no other is read); anything else under runs/ is skipped."""
-    directory = root / "runs"
-    return [] if not directory.is_dir() or directory.is_symlink() else sorted(
-        path.name for path in directory.iterdir() if state.RUN_ID.fullmatch(path.name) and path.is_dir()
-        and not path.is_symlink() and not earlier(path))
-
-
-def retained(root: Path) -> list[Path]:
-    """The account's run directories of this version (earlier: no other is read), read strictly: ValueError when runs/
-    holds anything but run directories, so a check that must see every run never passes beside an unknown one."""
-    directory = root / "runs"
-    if not os.path.lexists(directory):
-        return []
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError("the retained runs directory is unavailable")
-    items = sorted(directory.iterdir())
-    if any(item.is_symlink() or not item.is_dir() or not state.RUN_ID.fullmatch(item.name) for item in items):
-        raise ValueError("the retained runs directory holds an unknown entry")
-    return [item for item in items if not earlier(item)]
 
 
 def latest_launch(directory: Path) -> dict | None:

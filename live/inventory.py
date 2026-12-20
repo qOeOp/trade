@@ -36,7 +36,7 @@ def _exited(found: dict) -> bool:
 
 
 def _verified(root: Path, run_id: str, role: str, found: dict) -> None:
-    if runs.earlier(state.directory(root, run_id)):
+    if state.earlier(state.directory(root, run_id)):
         if not _exited(found):  # an earlier version's run is never read, and one still running is never idle
             raise _unavailable()
         return

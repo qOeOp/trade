@@ -217,7 +217,7 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
         availability()
         result["credentials"] = credentials.listing_locked(root)
         try:
-            retained = runs.retained(root)
+            retained = state.retained(root)
         except ValueError:
             raise state.fail("LIVE_RECORD_UNAVAILABLE", "the retained runs directory is unavailable") from None
         result["runs"] = [run_view(config, path.name, review=False) for path in retained]
@@ -323,7 +323,7 @@ def _credential_ref(request_id: str) -> str:
 def _require_unused(root: Path, request_id: str, action: str, target: dict) -> None:
     """A request ID names one operation: the effect rows it already made (a preparation or launch row, or a saved
     version) must be this action's on this target, else LIVE_REQUEST_CONFLICT."""
-    made_rows = ((run_id, row) for run_id in runs.listed(root) for row in runs.host_events(root / "runs" / run_id))
+    made_rows = ((run_id, row) for run_id in state.listed(root) for row in runs.host_events(root / "runs" / run_id))
     for run_id, row in made_rows:
         if row.get("request_id") != request_id:
             continue

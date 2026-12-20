@@ -130,7 +130,7 @@ def idle_locked(root: Path) -> str:
                or not isinstance(row.get("run_id"), str) or not state.RUN_ID.fullmatch(row["run_id"])
                for row in account):
             return "unavailable"
-        retained = runs.retained(root)
+        retained = state.retained(root)
         active = runs.active_run(root)
         if active is not None and active not in {item.name for item in retained}:
             return "unavailable"

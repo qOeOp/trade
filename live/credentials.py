@@ -109,11 +109,11 @@ UNRESOLVED = "an active or unresolved execution still requires its credentials"
 
 
 def _runs(root: Path, environment: str | None = None) -> list[tuple[str, Path, dict, list[dict], str]]:
-    """Each retained run of this version with its prepared credential reference (runs.earlier: no other is read); of
+    """Each retained run of this version with its prepared credential reference (state.earlier: no other is read); of
     `environment` only when given."""
     result = []
     try:
-        for item in runs.retained(root):
+        for item in state.retained(root):
             run_dir, manifest = runs.read_manifest(root, item.name)
             events = runs.host_events(run_dir)
             prepared = [row for row in events if row.get("event") == "prepared"]
@@ -135,7 +135,7 @@ def _in_use(root: Path, item: tuple[str, Path, dict, list[dict], str], active: s
     launches = [row for row in rows if row.get("event") == "launch_requested"]
     if not launches:
         return (os.path.lexists(directory / "out" / "armed.json")
-                or bool(state.events(directory / "out" / "events.jsonl")))
+                or any(state.journal(directory / "out" / "events.jsonl")))  # as release.idle_locked (#5455)
     recycled = runs.recycled(directory)
     if recycled and recycled.get("state") in runs.ENDED:
         return False  # Original cleanup verified all retained runners before recording this fact.
