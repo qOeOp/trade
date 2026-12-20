@@ -384,7 +384,7 @@ class SetupStartTests(unittest.TestCase):
                 return creates.pop(0)
             return {f"/containers/{entry.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
-                    f"/containers/{entry.SETUP}/json": (200, json.dumps({"State": {"Status": held}})),
+                    f"/containers/{entry.SETUP}/json": (200, json.dumps({"Id": "old", "State": {"Status": held}})),
                     "/containers/c1/archive": archived, "/containers/c1/start": (204, "")}[route]
         with mock.patch.object(entry, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
             entry.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1")
@@ -414,7 +414,7 @@ class SetupStartTests(unittest.TestCase):
         # One that never started (a session that ended between create and start) would hold the name for good.
         seen, _ = self.start(created=taken, held="created")
         self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-5:],
-                         [("GET", f"/containers/{entry.SETUP}/json"), ("DELETE", f"/containers/{entry.SETUP}"),
+                         [("GET", f"/containers/{entry.SETUP}/json"), ("DELETE", "/containers/old"),
                           ("POST", "/containers/create"), ("PUT", "/containers/c1/archive"),
                           ("POST", "/containers/c1/start")])
         with self.assertRaises(RuntimeError):

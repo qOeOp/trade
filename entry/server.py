@@ -254,7 +254,7 @@ def start_setup(socket_path: str, release: Release, task: str) -> None:
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
         if held.get("State", {}).get("Status") != "created":  # running or ended: that session's upgrade
             return
-        call("DELETE", f"/containers/{SETUP}?force=1", ok=(204, 404))
+        call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
     archive = io.BytesIO()
@@ -399,7 +399,8 @@ async def _release_refusal(entry: Entry, services: str) -> dict | None:
         return refusal("RELEASE_NOT_LISTED", str(error), "Ask the user to set up the services from a listed release.")
     except Withdrawn as error:
         return refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
-                       "Tell the user; they move the services to a release that is not withdrawn.")
+                       "The services move to a newer release of their line by themselves when one is listed; otherwise tell "
+                       "the user.")
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                        "Check the network, then call the tool again; research waits for the list.")
@@ -432,7 +433,8 @@ async def _newest(entry: Entry, version: str) -> tuple[str | None, str | None, d
                                    "Ask the user to set up the services from a listed release.")
     except Withdrawn as error:
         return None, None, refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
-                                   "Tell the user; they move the services to a release that is not withdrawn.")
+                                   "The services move to a newer release of their line by themselves when one is listed; otherwise tell "
+                       "the user.")
     except Exception as error:  # noqa: BLE001
         return None, None, refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                                    "Check the network, then call `status` again.")
