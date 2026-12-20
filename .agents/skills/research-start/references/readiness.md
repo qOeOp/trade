@@ -81,8 +81,9 @@ not a substitute for the disposition.
   it `skipped` are archive gaps no import fills); no tool reads a later round or the range itself
   yet, so report a gap by `market_coverage` and say the import's state is unread. Other contracts
   and kinds, and months before its range, you add with `market_follow`: at once for what the line
-  already uses, a new contract or kind only with a chosen line's start. A call replaces the range,
-  so it repeats what `market_coverage` shows the range keeps. Bars of a month the market holds take
+  already uses, a new contract or kind only with a chosen line's start. A call replaces the range and no tool reads it:
+  name every contract and kind `market_coverage` shows and only widen, never narrow what the user
+  authorized. Bars of a month the market holds take
   no added contract (`MONTH_EXISTS`), so name the contracts `market_coverage` holds.
 
 ## Inferred quotes and low activity
