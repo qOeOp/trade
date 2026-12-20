@@ -967,6 +967,29 @@ class ScopeFileTests(unittest.TestCase):
         self.assertEqual(unhealthy, ["the scope file is unreadable (USAGE_ERROR)"])
 
 
+    def test_a_range_file_mended_while_waiting_is_not_called_unreadable_in_the_round_it_starts(self):
+        clock = [at(FEB)]
+        with tempfile.TemporaryDirectory() as temp:
+            status, scope_path = Path(temp) / "status.json", Path(temp) / "scope.json"
+            scope_path.write_text("{")
+            running = []
+
+            def sleep(seconds):
+                clock[0] += timedelta(seconds=seconds)
+                if clock[0] >= at(FEB, 2) and not running:
+                    self.assertEqual(json.loads(status.read_text())["scope_refusal"]["code"], "USAGE_ERROR")
+                    scope_path.write_text(json.dumps(ranges.scope_record(scope())))
+
+            def round_(profile, scoped, cache, memory, now):
+                running.append(json.loads(status.read_text()))
+                return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
+
+            with patch.object(follow, "round_apart", side_effect=lambda *a: (round_(*a[:5]), a[3])):
+                follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
+                              clock=lambda: clock[0], sleep=sleep, rounds=1)
+        self.assertIn("running_since", running[0])
+        self.assertNotIn("scope_refusal", running[0], "the round running on the mended file says nothing is wrong")
+
 class LongRoundScopeTests(unittest.TestCase):
     def test_a_range_written_during_a_round_longer_than_its_next_round_starts_the_next(self):
         clock = [at(FEB)]
