@@ -28,8 +28,9 @@ Five services on one Docker engine:
   and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
   the open interest and ratios of any other contract a manual import added, from its last day (with
   `--metrics-pool`, also of each newest month's universe members, from that month). The
-  range is `TRADE_MARKET_ARGS` in `.env` (below) and the directory does not record it; unset, the service refuses and
-  keeps restarting, and the rest of the deployment runs. Same image. It is the only
+  range is the one mcp's `market_follow` tool last wrote to `$TRADE_DATA/market-scope/scope.json` (mounted read-only;
+  each change starts a round within a minute), else `TRADE_MARKET_ARGS` in `.env` (below); with neither the service
+  waits, healthy, and the rest of the deployment runs. Same image. It is the only
   writer of the market directory `$TRADE_DATA/market`, mounted read-write. Its market profile is the
   compose config `market`, mounted at `/run/trade/market-import.json`. It reaches `data.binance.vision` and `fapi.binance.com` for bars. Its archive cache
   (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `trade-market-import` volume.
@@ -56,7 +57,7 @@ user the services run as:
 ```bash
 printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(id -u)" "$(id -g)" \
   "$HOME/.local/share/trade" "--bars-from 2020-01" > deploy/.env
-D="$HOME/.local/share/trade"; mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/paper-tmp"
+D="$HOME/.local/share/trade"; mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/market-scope" "$D/paper-tmp"
 uv run --frozen python -m deploy.images --env deploy/.env   # names the images: see Image versions
 docker compose -f deploy/compose.yaml up -d   # waits for the first start: open http://127.0.0.1:8765/
 ```
@@ -105,7 +106,7 @@ The other first-start refusals are in [Troubleshooting](../docs/operator/trouble
 ### What the market range costs
 
 `TRADE_MARKET_ARGS` holds the options of `market follow`. It starts downloading 5 minutes after `up`, so change it
-first if you want another range. The `.env` above imports the bars and funding of every eligible contract since
+first if you want another range; a range an Agent sets with mcp's `market_follow` tool takes its place. The `.env` above imports the bars and funding of every eligible contract since
 2020-01, so the monthly universe and the report's equal-weight basket hold every contract the universe rule
 describes, delisted ones included. Its first import takes 10 to 15 hours. `--bar-symbols A B C` narrows the bars to a
 list for a quick start, and narrows the universe and the basket with it: a list chosen today is the survivors, so

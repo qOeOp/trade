@@ -10,7 +10,7 @@ import json
 import sys
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import skills, tasks, tools
+from mcp_service import market, skills, tasks, tools
 
 
 def listing() -> list[dict]:
@@ -19,7 +19,9 @@ def listing() -> list[dict]:
               for tool in tools.registry(COMMANDS, build_parser()).values()),
             *({"name": name, "description": description, "input_schema": schema, "writes": writes}
               for name, (description, schema, writes) in tasks.TOOLS.items()),
-            {"name": "skill_read", "description": description, "input_schema": schema, "writes": writes}]
+            {"name": "skill_read", "description": description, "input_schema": schema, "writes": writes},
+            *({"name": tool.name, "description": tool.description, "input_schema": tool.schema, "writes": True}
+              for tool in [market.tool(build_parser())])]
 
 
 def main() -> int:

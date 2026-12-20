@@ -21,7 +21,9 @@ from mcp.shared.exceptions import MCPError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from cli.main import COMMANDS, build_parser
-from mcp_service import skills as served_skills, tasks as long_tasks, tools
+from market import scope as ranges
+from mcp_service import market as market_import, skills as served_skills, tasks as long_tasks, tools
+from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
 
@@ -33,7 +35,8 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "taken from the workspace); a large result is written to the workspace and the answer names its file. "
                 "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
                 "call answers a task_id at once, task_status shows its progress and task_result its result. "
-                "The research skills are served too: as MCP skills, and by skill_read.")
+                "The research skills are served too: as MCP skills, and by skill_read. "
+                "market_follow sets the range the market-import service keeps imported.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
 ENTRY_EXTENSION = "io.github.qoeop/entry"
@@ -42,8 +45,10 @@ INVALID_PARAMS = -32602
 
 
 def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_tasks.Tasks | None = None,
-          skills: served_skills.Skills | None = None) -> Server:
-    registry = tools.registry(COMMANDS, build_parser())
+          skills: served_skills.Skills | None = None, market: market_import.Market | None = None) -> Server:
+    product = build_parser()
+    registry = tools.registry(COMMANDS, product)
+    follower = market_import.tool(product)
     calls = anyio.CapacityLimiter(CALLS)
     tasks = tasks or long_tasks.Tasks(workspace, service)
     skills = skills or served_skills.Skills(served_skills.load())
@@ -58,7 +63,29 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(writes))
               for name, (description, schema, writes) in long_tasks.TOOLS.items()),
             types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
-                       annotations=annotations(False))])
+                       annotations=annotations(False)),
+            types.Tool(name=follower.name, description=follower.description, input_schema=follower.schema,
+                       annotations=annotations(True))])
+
+    def follow_market(arguments: dict[str, Any]) -> tuple[Any, bool]:
+        if market is None:
+            return refuse("MARKET_IMPORT_UNSET", "this service is not given market-import's scope and status "
+                          "files").as_dict(), True
+        try:
+            scope = market.range_of(follower, arguments)
+        except jsonschema.ValidationError as invalid:
+            return refuse("USAGE_ERROR", f"{follower.name}: {invalid.message}",
+                          expected=", ".join(follower.schema["properties"])).as_dict(), True
+        except Refusal as refusal:
+            return refusal.as_dict(), True
+        # A call of the range a running watch waits for joins that watch, so repeated calls take no more tasks.
+        same = market.watching.get(json.dumps(ranges.scope_record(scope)))
+        if same is not None and (found := tasks.status(same)[0]).get("state") == "running":
+            return found, False
+        answer, error = tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped))
+        if not error:  # a later range ends every earlier watch
+            market.watching = {json.dumps(ranges.scope_record(scope)): answer["task_id"]}
+        return answer, error
 
     def follow(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
@@ -84,9 +111,11 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = skill_read(arguments)
         elif params.name in long_tasks.TOOLS:
             answer, error = follow(params.name, arguments)
+        elif params.name == follower.name:
+            answer, error = follow_market(arguments)
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}",
-                            expected=", ".join([*registry, *long_tasks.TOOLS, "skill_read"])).as_dict()
+                            expected=", ".join([*registry, *long_tasks.TOOLS, "skill_read", follower.name])).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
@@ -144,24 +173,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
                         help="a Host header name the service answers (any port), e.g. its compose service name; "
                              "loopback names are always allowed")
+    parser.add_argument("--market-scope", type=Path, metavar="FILE",
+                        help="the scope file market-import reads (its --scope-file), which market_follow writes")
+    parser.add_argument("--market-status", type=Path, metavar="FILE",
+                        help="market-import's status file (its --status), which market_follow's task reads")
     args = parser.parse_args(argv)
+    if (args.market_scope is None) != (args.market_status is None):
+        parser.error("--market-scope and --market-status go together")
     if not args.workspace.is_dir():
         parser.error(f"--workspace {args.workspace} is not a directory")
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
+    market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
+                                                                         build_parser())
     try:  # uvicorn returns on SIGTERM or SIGINT; the running commands then end as their own interrupt ends them
-        uvicorn.run(app(args.workspace.absolute(), args.host, args.allowed_host, service, tasks), host=args.host,
-                    port=args.port, log_level="warning")
+        uvicorn.run(app(args.workspace.absolute(), args.host, args.allowed_host, service, tasks, market),
+                    host=args.host, port=args.port, log_level="warning")
     finally:
         tasks.stop()
     return 0
 
 
 def app(workspace: Path, host: str, allowed_hosts: list[str], service: dict[str, str] | None = None,
-        tasks: long_tasks.Tasks | None = None) -> Any:
+        tasks: long_tasks.Tasks | None = None, market: market_import.Market | None = None) -> Any:
     """The HTTP application at /mcp: answers only a Host of loopback or `allowed_hosts` (any port), and no Origin."""
     allowed = ["127.0.0.1", "localhost", "[::1]", *allowed_hosts]
-    return build(workspace, service, tasks).streamable_http_app(
+    return build(workspace, service, tasks, market=market).streamable_http_app(
         host=host, json_response=True, stateless_http=True,
         transport_security=TransportSecuritySettings(allowed_hosts=[*allowed, *(f"{name}:*" for name in allowed)],
                                                      allowed_origins=[]))

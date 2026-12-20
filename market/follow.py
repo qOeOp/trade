@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from market import files, klines, metrics, sources, store, tradeimport, universe
+from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
 from shared import clock
 from shared.files import atomic_write
 from shared.errors import Refusal
@@ -48,17 +49,6 @@ HOURLY = timedelta(hours=1)
 NAP = 300  # seconds per sleep; the wall clock is read after each, since host sleep pauses the Docker VM
 START_DELAY = 300  # seconds before the first round, so a crash loop never holds the import lock back to back
 STALE = timedelta(hours=26)  # a status older than this is a stuck command
-
-
-@dataclass(frozen=True)
-class Scope:
-    """The deployment's range. `bar_symbols` None is every eligible contract."""
-    symbols: list[str]  # the contracts of metrics from metrics_from and aggTrades
-    bars_from: date
-    metrics_from: date
-    trades_from: date
-    bar_symbols: list[str] | None = None
-    metrics_pool: bool = False  # also the metrics of the newest month's universe members, from that month on
 
 
 @dataclass
@@ -738,27 +728,39 @@ def _left(path: Path, now: datetime) -> dict:
                                  else {})}
 
 
-def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=print, report=print,
-           clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
+def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *, scope_file: Path | None = None,
+           log=print, report=print, clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one
     JSON line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
     marks the last status running (running_since), which the IDE shows, and runs in a process of its own
     (round_apart). Stops last until the process restarts. A restart keeps what _left() keeps of the last process's
-    status, so a crash loop ages into check()'s stuck round instead of reading as a fresh first round for ever."""
-    store._scope(scope.bar_symbols)
-    if scope.symbols:
-        store._scope(scope.symbols)
+    status, so a crash loop ages into check()'s stuck round instead of reading as a fresh first round for ever.
+
+    A `scope_file` (ScopeFile) replaces `scope`, read every SCOPE_POLL seconds between rounds: a change starts a round
+    at once. Without a range it waits, its status saying so (waiting_for: scope) and kept fresh: healthy, not stuck."""
+    file = ScopeFile(scope_file, scope)
     memory = Memory()
     done = 0
     started = clock()
     status = _left(status_path, started)
     until = started + timedelta(seconds=START_DELAY)
+    waited, nap = None, NAP if scope_file is None else SCOPE_POLL  # when the waiting status was last written
     while rounds is None or done < rounds:
-        while (now := clock()) < until:
-            sleep(min(NAP, (until - now).total_seconds()))
-        write_status(status_path, {**status, "at": status.get("at", now.isoformat()),
+        while (now := clock()) < until or file.scope is None:
+            if file.changed():
+                memory, until = Memory(), max(now, started + timedelta(seconds=START_DELAY))
+                continue  # the round's `at` is read after the file, so a writer's watch finds it (mcp_service.market)
+            if file.scope is None and (waited is None or now - waited >= timedelta(seconds=NAP)):
+                waited, status = now, {"at": now.isoformat(), "kinds": {}, "waiting_for": "scope", **file.noted()}
+                write_status(status_path, status)
+            sleep(nap if file.scope is None else min(nap, (until - now).total_seconds()))
+        if file.changed():  # written during the last round: this round takes it, its `at` read after the file
+            memory, now = Memory(), clock()
+        write_status(status_path, {**{key: value for key, value in status.items() if key != "waiting_for"},
+                                   "at": status.get("at", now.isoformat()),
                                    "running_since": status.get("running_since", now.isoformat())})
-        status, memory = round_apart(profile, scope, cache, memory, now, log)
+        status, memory = round_apart(profile, file.scope, cache, memory, now, log)
+        status = {**status, "scope": scope_record(file.scope), **file.noted()}
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))
         done += 1
@@ -768,9 +770,9 @@ def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=p
 
 def check(path: Path | None = None, now: datetime | None = None, out=print) -> int:
     """The healthcheck: 0 when the latest status is fresh, nothing is stopped, lagging or unknown (skipped months are
-    not). A status is fresh while it is younger than STALE, or while the round that started after it (running_since)
-    is; a round running longer is stuck. When unhealthy it prints why on one line, which Docker keeps in the
-    container's health log."""
+    not), nor is a scope file unreadable. A status is fresh while it is younger than STALE, or while the round that
+    started after it (running_since) is; a round running longer is stuck. When unhealthy it prints why on one line,
+    which Docker keeps in the container's health log."""
     try:
         status = json.loads((path or default_status()).read_text(encoding="utf-8"))
         now = now or datetime.now(UTC)
@@ -782,6 +784,7 @@ def check(path: Path | None = None, now: datetime | None = None, out=print) -> i
                        entry.get("refusal"), dict) and isinstance(entry["refusal"].get("code"), str) else "")
                    for kind, entries in status.get("kinds", {}).items() for scope, entry in entries.items()
                    if entry["state"] not in ("caught_up", "waiting")]
+        failing += [f"the scope file is unreadable ({status['scope_refusal']['code']})"] if "scope_refusal" in status else []
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         out(f"status unreadable ({type(exc).__name__})")
         return 1
