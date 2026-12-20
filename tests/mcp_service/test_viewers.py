@@ -41,6 +41,11 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(Refusal):
             viewers.search({"pattern": "("})
 
+    def test_a_slow_pattern_is_stopped_and_stalls_nothing_else(self) -> None:
+        with patch.object(tools, "TIMEOUT_SECONDS", 2), self.assertRaises(Refusal) as refused:
+            viewers.search({"pattern": r"(\w|\w)*;", "path": "engine/run.py"})
+        self.assertEqual(refused.exception.code, "TOOL_TIMEOUT")
+
 
 class RunFilesTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -72,6 +77,9 @@ class RunFilesTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(Refusal) as refused:
                 viewers.files({"directory": "replay-run-abc_1", "path": path})
             self.assertEqual(refused.exception.code, "USAGE_ERROR")
+        os.mkfifo(self.tmp / "replay-run-abc_1" / "pipe")  # a stage can make one: the read must not wait on it
+        with self.assertRaises(Refusal):
+            viewers.files({"directory": "replay-run-abc_1", "path": "pipe"})
         os.symlink(self.tmp / "ledger-0123abcd", self.tmp / "replay-run-planted")
         for directory, code in (("replay-run-planted", "DIRECTORY_NOT_FOUND"), ("replay-run-none", "DIRECTORY_NOT_FOUND"),
                                 ("ledger-0123abcd", "USAGE_ERROR")):

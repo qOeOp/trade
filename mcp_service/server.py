@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +124,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
                           expected="the tool's input schema").as_dict(), True
         except Refusal as refusal:
             return refusal.as_dict(), True
+        except (OSError, subprocess.CalledProcessError) as failed:  # a file gone or unreadable, git failing
+            return refuse("TOOL_FAILED", f"{name}: {failed}").as_dict(), True
 
     def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:

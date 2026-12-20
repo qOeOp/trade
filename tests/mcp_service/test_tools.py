@@ -230,7 +230,9 @@ class WorkspacePathTests(unittest.TestCase):
     def test_a_failed_replay_keeps_its_output_in_the_workspace_and_a_failed_write_does_not(self) -> None:
         kept = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
                 "if a.startswith('--output=')).removeprefix('--output=')); target.mkdir(); "
-                "(target / 'stage.stderr').write_text('why'); "
+                "(target / 'stage.stderr').write_text('why'); import os; os.mkfifo(target / 'pipe'); "
+                "os.symlink('/etc/passwd', target / 'link'); (target / 'shut').write_text('x'); "
+                "os.chmod(target / 'shut', 0); "
                 "print(json.dumps({'code': 'RUN_FAILED', 'message': f'replay directory kept: {target}'})); sys.exit(1)")
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", kept, *line]):
             answer, error = tools.call(registry()["replay_run"], {"candidate": "c", "registration": 1, "output": "run"},
@@ -238,6 +240,7 @@ class WorkspacePathTests(unittest.TestCase):
             self.assertEqual((answer["code"], error), ("RUN_FAILED", True))
             self.assertEqual(answer["message"], f"replay directory kept: {self.workspace / 'run'}")
             self.assertEqual((self.workspace / "run" / "stage.stderr").read_text(), "why")
+            self.assertFalse((self.workspace / "run" / "link").exists() or (self.workspace / "run" / "pipe").exists())
             answer, error = tools.call(registry()["candidate_export"], {"candidate": "c", "output": "export"},
                                        self.workspace)
             self.assertTrue(error)

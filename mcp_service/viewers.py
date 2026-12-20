@@ -2,9 +2,13 @@
 
 A source review checks every native call against the pinned image, and the skills cite engine files; over MCP the
 Agent has no checkout. source_read and source_search serve this service's own product tree, which carries the replay
-inputs of the runtime image it pairs with (.github/scripts/replay-pair.py), and the installed `nautilus_trader`
-package of its uv.lock, whose `.pyi` stubs hold the compiled signatures. Of the product tree only git-tracked files
-are served, so nothing a checkout keeps beside them (an env file, a virtual environment) can be read.
+inputs of the runtime image it pairs new registrations with (.github/scripts/replay-pair.py), and the installed
+`nautilus_trader` package of its uv.lock, whose `.pyi` stubs hold the compiled signatures. A line registered on an
+older pair keeps that image (replay/entry.py), whose files may differ. Of the product tree only git-tracked regular
+files are served, so nothing a checkout keeps beside them (an env file, a virtual environment) can be read.
+
+A search runs in a process of its own under the short tools' time limit: a pattern Python matches slowly holds the
+interpreter's lock, and in the service's own process would stall every other call.
 
 A replay that fails after its container started keeps its working directory in this service's temporary directory
 for diagnosis and names it on stderr ("replay directory kept for diagnosis: …"), which task_status shows; run_files
@@ -15,10 +19,12 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import json
 import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -42,11 +48,12 @@ _window = {"offset": {"type": "integer", "minimum": 1, "description": "the first
            "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LINES,
                      "description": f"at most this many lines (default {LINES})"}}
 _source = ("a file of the product (a git-tracked path such as engine/run.py) or of the Nautilus package, "
-           "under nautilus_trader/ (such as nautilus_trader/model/orders.pyi)")
+           "under nautilus_trader/ (such as nautilus_trader/trading/__init__.pyi)")
 TOOLS = {
-    "source_read": (f"Read {_source}: the source the paired replay runtime runs and the Nautilus it calls (its "
-                    "`.pyi` stubs hold the compiled signatures). Answers the lines asked for and the file's line "
-                    "count.",
+    "source_read": (f"Read {_source}: this service's product at its version, whose replay inputs are those of the "
+                    "runtime new registrations pair with (a line registered on an older pair keeps that image), and "
+                    "the Nautilus it calls (its `.pyi` stubs hold the compiled signatures). Answers the lines asked "
+                    "for and the file's line count.",
                     {"type": "object", "properties": {"path": {"type": "string", "description": _source}, **_window},
                      "required": ["path"], "additionalProperties": False}),
     "source_search": ("Search the product's git-tracked files and the Nautilus package (`.pyi` stubs included) "
@@ -72,7 +79,8 @@ TOOLS = {
 def tracked() -> frozenset[str]:
     """The product's git-tracked files that exist here."""
     listed = subprocess.run(["git", "ls-files", "-z"], cwd=tools.ROOT, capture_output=True, check=True).stdout
-    return frozenset(name for name in listed.decode().split("\0") if name and (tools.ROOT / name).is_file())
+    return frozenset(name for name in listed.decode().split("\0")
+                     if name and (tools.ROOT / name).is_file() and not (tools.ROOT / name).is_symlink())
 
 
 @functools.cache
@@ -114,10 +122,19 @@ def read(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def search(arguments: dict[str, Any]) -> dict[str, Any]:
+    """source_search, in a process of its own (_search there) stopped after the short tools' time limit."""
     try:
-        pattern = re.compile(arguments["pattern"])
+        re.compile(arguments["pattern"])
     except re.error as invalid:
         raise refuse("USAGE_ERROR", f"pattern: {invalid}", missing=("pattern",)) from None
+    done = tools._run([sys.executable, "-m", "mcp_service.viewers", json.dumps(arguments)], None, tools.TIMEOUT_SECONDS)
+    if done.returncode != 0:
+        raise refuse("TOOL_FAILED", f"source_search exited {done.returncode}: {done.stderr[-2000:]}")
+    return json.loads(done.stdout)
+
+
+def _search(arguments: dict[str, Any]) -> dict[str, Any]:
+    pattern = re.compile(arguments["pattern"])
     under = arguments.get("path", "").strip("/")
     matches: list[dict[str, Any]] = []
     for name in sorted(tracked() | package()):
@@ -163,7 +180,8 @@ def files(arguments: dict[str, Any]) -> dict[str, Any]:
             for part in parts[:-1]:
                 parent = _opened(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent), parent,
                                  root)
-            descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+            # Non-blocking: a stage may have left a FIFO, which a plain open would wait on.
+            descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         except OSError:
             raise refuse("USAGE_ERROR", f"{arguments['path']} is no file in {arguments['directory']}",
                          missing=("path",)) from None
@@ -196,3 +214,7 @@ def _listing(root: int) -> dict[str, Any]:
                     return {"files": found, "truncated": True}
                 found.append({"path": os.path.normpath(os.path.join(top, name)), "bytes": info.st_size})
     return {"files": found, "truncated": False}
+
+
+if __name__ == "__main__":  # search's own process
+    print(json.dumps(_search(json.loads(sys.argv[1]))))
