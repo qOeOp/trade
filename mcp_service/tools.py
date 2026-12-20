@@ -292,9 +292,10 @@ class Staging:
         finally:
             os.close(source)
 
-    def copy_out(self, workspace: Path) -> None:
+    def copy_out(self, workspace: Path, kept: bool = False) -> None:
         """Copy what each --output made (the staged path and what the command put beside it) into the workspace,
-        refusing PATH_EXISTS before copying anything when a name is taken."""
+        refusing PATH_EXISTS before copying anything when a name is taken. `kept` (a failed command's output, kept for
+        diagnosis) skips what is no regular file or directory instead of refusing it."""
         root = Path(os.path.realpath(workspace))
         for staged, wanted in self.outputs:
             made = sorted(os.listdir(staged.parent))
@@ -313,7 +314,7 @@ class Staging:
                                                 "copied there", missing=("--output",),
                                  expected="a path that does not exist yet")
                 for name in made:
-                    self._copy_out(staged.parent / name, parent, name)
+                    self._copy_out(staged.parent / name, parent, name, kept)
 
     def _measure(self, made: Path, depth: int) -> None:
         """Count what a command made against the call's limits before any of it is copied, so a copy that would pass
@@ -328,22 +329,32 @@ class Staging:
                 else:
                     self._count(entry.stat(follow_symlinks=False).st_size, "--output")
 
-    def _copy_out(self, source: Path, parent: int, name: str) -> None:
+    def _copy_out(self, source: Path, parent: int, name: str, kept: bool = False) -> None:
         info = source.lstat()
         if stat.S_ISDIR(info.st_mode):
             os.mkdir(name, 0o755, dir_fd=parent)
             directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             try:
                 for entry in sorted(os.listdir(source)):
-                    self._copy_out(source / entry, directory, entry)
+                    self._copy_out(source / entry, directory, entry, kept)
             finally:
                 os.close(directory)
         elif stat.S_ISREG(info.st_mode):
-            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
-            with os.fdopen(descriptor, "wb") as writer, open(source, "rb") as reader:
-                while chunk := reader.read(1 << 20):
-                    writer.write(chunk)
-        else:
+            # Opened without following a link or waiting on a FIFO: a stage still running could swap one in.
+            try:
+                source_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                if kept:  # what a failed stage left unreadable is left out, as a link or a FIFO is
+                    return
+                raise
+            with os.fdopen(source_fd, "rb") as reader:
+                if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
+                    raise refuse("TOOL_FAILED", f"{name} changed while the output was copied")
+                descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
+                with os.fdopen(descriptor, "wb") as writer:
+                    while chunk := reader.read(1 << 20):
+                        writer.write(chunk)
+        elif not kept:
             raise refuse("TOOL_FAILED", f"the command made {name}, which is no regular file or directory")
 
     def rename(self, printed: Any) -> Any:
@@ -438,6 +449,9 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         try:
             if not error:
                 staging.copy_out(workspace)
+            elif tool.long:  # a failed replay keeps its --output for diagnosis (replay/entry.py), which its refusal names
+                with contextlib.suppress(Refusal, OSError):  # the answer stays the command's refusal
+                    staging.copy_out(workspace, kept=True)
             return _inline(tool.name, staging.rename(printed), workspace), error
         except Refusal as refusal:
             return refusal.as_dict(), True
