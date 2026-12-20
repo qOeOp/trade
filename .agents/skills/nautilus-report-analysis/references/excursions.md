@@ -18,6 +18,6 @@ signal that never moved or from a stop that cut a move short. It is descriptive 
   it to the signal. A large MFE that ended at the stop is gains given back, not a tight stop.
   Record the analysis as `search_exposure`.
 - A stop, target or threshold set or changed from these distributions is a fitted parameter: count
-  it in that judgment's `Evaluated variants: K`. Its development-window replay is conditional
+  it in that judgment's `--variants K`. Its development-window replay is conditional
   evidence like any other development choice; out-of-sample testing follows research-round's
   validation.

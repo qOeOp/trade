@@ -25,8 +25,8 @@ no more than below, and replay, recompute or `research_history` nothing of it.
   with the same contracts and inputs, is decided. It is registered again only for a named reason
   since: a changed universe rule, a fixed replay defect its result depended on (`CHANGELOG.md`), or
   inputs or months newly available. A decided change excludes only itself, not its direction. A
-  re-test or fusion first records those earlier trials as a search_exposure judgment (`Evaluated variants:
-  K`, K those trials), so `research_status` counts them.
+  re-test or fusion first records those earlier trials as a search_exposure judgment (`--variants K`, K
+  those trials), so `research_status` counts them.
 
 Before the line's first registration, write a priority judgment on it whose body begins `Earlier
 generations.`: lines and `ledger_commit` read, lines unread (`LINE_NOT_FETCHED`), old lines skipped and why, and by mechanism family,

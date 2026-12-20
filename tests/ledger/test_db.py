@@ -149,11 +149,11 @@ class LedgerBaseTests(unittest.TestCase):
         tables = {name for name, _ in self.service.sql(profile, "SHOW FULL TABLES")}
         created = {statement.split()[2] for statement in db._statements(db.SCHEMA.read_text(encoding="utf-8"))
                    if statement.startswith("CREATE TABLE")}
-        self.assertLessEqual({"trial", "run", "run_reading", "research_registration", "line_close"}, created)
+        self.assertLessEqual({"trial", "run", "research_registration", "line_close"}, created)
         self.assertLessEqual(created, tables)
         triggers = {name for (name,) in self.service.sql(profile, "SELECT trigger_name FROM "
                                                                   "information_schema.triggers")}
-        self.assertLessEqual({"trial_created", "run_sealed", "run_reading_recomputed"}, triggers)
+        self.assertLessEqual({"trial_created", "run_sealed"}, triggers)
         self.assertNotIn(("trial_capture", "created_at"), set(self.service.sql(profile, (
             "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()"))),
             "#4690: no stored column without a reader")
@@ -291,7 +291,7 @@ class LedgerBaseTests(unittest.TestCase):
                           "CALL DOLT_RESET('--hard', 'HEAD~1')", "CALL DOLT_TAG('x')", "CALL DOLT_BRANCH('x')",
                           "CALL DOLT_CHECKOUT('-b', 'y')", "ALTER TABLE run ADD COLUMN x INT",
                           "DELETE FROM dolt_branch_control",
-                          "UPDATE run_reading SET product_commit = REPEAT('e', 40)"):  # a reading is a commitment (#5523)
+                          "UPDATE run SET product_commit = REPEAT('e', 40)"):  # a reading is a commitment (#5523)
             with self.subTest(statement=statement):
                 self.assertEqual(refused(lambda: writer.rows(statement)).code, "LEDGER_PERMISSION")
         reader = db.connect(self.profile, "reader")
@@ -364,11 +364,14 @@ class LedgerBaseTests(unittest.TestCase):
     def test_run_rows_keep_reports_and_open_positions_consistent(self):
         with db.connect(self.profile, "writer") as writer:
 
-            def run(failure_reasons, fingerprints, cycle_closed=None, open_unrealized=None):
+            def run(failure_reasons, fingerprints, cycle_closed=None, open_unrealized=None,
+                    report=lambda reasons: None if reasons else "{}"):
                 def insert(conn, op):
                     trial_id = trial_insert(conn, op)
-                    conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, %s, %s)",
-                              (trial_id, failure_reasons, fingerprints, op))
+                    reading = report(failure_reasons)
+                    conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+                              "VALUES (%s, %s, %s, %s, %s, %s)", (trial_id, failure_reasons, fingerprints, reading,
+                                                                  None if reading is None else "f" * 40, op))
                     conn.rows("INSERT INTO run_cycle (trial_id, seq, instrument_id, side, ts_opened_ns, ts_closed_ns, "
                               "realized_pnl, commissions, funding, open_unrealized) VALUES (%s, 1, 'A', 'long', 1, %s, "
                               "0, 0, 0, %s)", (trial_id, cycle_closed, open_unrealized))
@@ -379,7 +382,8 @@ class LedgerBaseTests(unittest.TestCase):
             passed = run(None, '{"orders": 1}', cycle_closed=None, open_unrealized="1.5")
             invalid = run('["A1"]', None, cycle_closed=2)
             for arguments in (('["A1"]', '{"orders": 1}'), (None, None), ('{"code": "A1"}', None),
-                              (None, '{"orders": 1}', 2, "1.5")):
+                              (None, '{"orders": 1}', 2, "1.5"), (None, '{"orders": 1}', None, None, lambda _: None),
+                              ('["A1"]', None, 3, None, lambda _: "{}")):  # a passed run, and only one, holds a reading
                 with self.subTest(arguments=arguments):
                     self.assertEqual(refused(lambda: run(*arguments)).code, "DOLT_SQL_ERROR")
         statuses = dict(self.service.sql(self.profile, "SELECT trial_id, status FROM run WHERE trial_id IN (%s, %s)",

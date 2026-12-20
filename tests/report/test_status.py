@@ -171,6 +171,14 @@ class TrialCountTests(unittest.TestCase):
         pinned = status.research_state(world.profile, at=first["ledger_commit"], history=True)
         self.assertEqual(pinned["judgment_history"]["total"], 1)
         self.assertIsNone(pinned["judgment_history"]["entries"][0]["superseded_by"])
+        judgments.add_judgment(world.profile, "search_exposure", world.line["line"], db.head_commit(world.conn),
+                               "a stop grid", variants=3)
+        judgments.add_judgment(world.profile, "priority", world.line["line"], db.head_commit(world.conn),
+                               "the bottleneck, chosen by the Agent", decision="approach_change")
+        shown = status.research_state(world.profile, history=True)
+        self.assertEqual(shown["search_exposures"][-1]["variants"], 3, "the state shows a judgment's stored fields")
+        self.assertEqual([entry["decision"] for entry in shown["judgment_history"]["entries"][:2]],
+                         ["approach_change", None])
 
     def test_reproductions_and_trials_stopped_before_the_strategy_are_not_counted(self):
         world = self.world
@@ -488,8 +496,8 @@ class ComparisonTableTests(unittest.TestCase):
                                         "development_sharpe": max(sharpes) if rose else sharpes[0],
                                         "runs_without_narrowing": 0 if rose else 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
-                               "Change of approach. The fixture's bottleneck, chosen by the Agent.",
-                               subjects=[{"trial_id": ids[1]}])
+                               "The fixture's bottleneck, chosen by the Agent.",
+                               subjects=[{"trial_id": ids[1]}], decision="approach_change")
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["approach_changed_through"], found["gap"]["runs_without_narrowing"]), (ids[1], 0),
                          "a change of approach answers the runs it names")
@@ -832,12 +840,11 @@ class SizingRetuneTests(unittest.TestCase):
 
         def sealed(trial_id: int, path: list[tuple[int, int]]) -> None:
             def insert(conn, op):
-                conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, NULL, '{}', %s)",
-                          (trial_id, op))
                 # a reading of no fills, so the next registration needs no control run (its cycles are this test's)
-                conn.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
+                conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+                          "VALUES (%s, NULL, '{}', %s, %s, %s)",
                           (trial_id, json.dumps({"activity": {"real_fills": {"passed": False, "code": "NO_FILLS",
-                                                                             "count": 0}}}), "f" * 40))
+                                                                             "count": 0}}}), "f" * 40, op))
                 for seq, (at, held) in enumerate(path):
                     conn.rows("INSERT INTO run_cycle (trial_id, seq, instrument_id, side, ts_opened_ns, ts_closed_ns, "
                               "realized_pnl, commissions, funding) VALUES (%s, %s, 'BTCUSDT-PERP.BINANCE', 'long', %s, "

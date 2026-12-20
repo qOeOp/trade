@@ -160,7 +160,7 @@ class ConnectTests(RunningLedger):
         self.assertTrue(answer["local"])
         conn = server.connect_root(config, database="paper")
         with conn.cursor() as cursor:
-            cursor.execute("INSERT INTO paper_source (source, entry_class, op_id) VALUES ('x', 'X', 'op-source')")
+            cursor.execute("INSERT INTO paper_source (source, entry_class) VALUES ('x', 'X')")
             cursor.execute("INSERT INTO paper_run (source_sha256, image_ref, symbols, market_day, config, op_id) "
                            "VALUES (SHA2('x', 256), 'image', '[]', '2026-01-01', '{}', 'op-run')")
             cursor.execute("CALL DOLT_COMMIT('-Am', 'an unsealed run')")

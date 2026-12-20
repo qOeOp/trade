@@ -349,12 +349,13 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
 
     def insert(c, op_id):
         _run_trial(c, trial_id, require_new=True)
-        c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, %s, %s, %s)",
+        c.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, report, product_commit, op_id) "
+               "VALUES (%s, %s, %s, %s, %s, %s)",
                (trial_id, db.canonical_json(reasons) if reasons else None,
-                db.canonical_json(fingerprints) if fingerprints is not None else None, op_id))
+                db.canonical_json(fingerprints) if fingerprints is not None else None,
+                db.canonical_json(report) if status == "passed" else None, revision if status == "passed" else None,
+                op_id))
         if status == "passed":
-            c.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
-                   (trial_id, db.canonical_json(report), revision))
             if daily:
                 c.many("INSERT INTO run_return (trial_id, ts_event_ns, native_return, mean_gross_notional) "
                        "VALUES (%s, %s, %s, %s)", [(trial_id, ts, value, mean) for ts, value, mean in daily])

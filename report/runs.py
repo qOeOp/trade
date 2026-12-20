@@ -47,6 +47,13 @@ def dedupe(*groups) -> list[str]:
     return list(dict.fromkeys(item for group in groups for item in (group or ()) if item))
 
 
+def sealed_limitations(facts: Mapping) -> list[str]:
+    """A sealed run's limitations (`facts` of measures.run_facts): the runner's, from its captured native summary,
+    and its reading's own."""
+    summary = problems.json_object(problems.sealed(facts["capture"], problems.SUMMARY))
+    return dedupe(metrics.runner_limitations(summary), (facts["sealed"] or {}).get("limitations"))
+
+
 def _row(run: Mapping, trial: Mapping) -> dict:
     return {"trial_id": run["trial_id"], "status": run["status"],
             "source_sha256": trial["source_sha256"], "image_digest": trial["image_digest"],
@@ -143,7 +150,7 @@ def report_of(conn: db.LedgerConnection, trial_id: int) -> dict:
                       dev_quarters=splits.dev_quarters(facts), basket=measures.basket_path(facts["returns"], market),
                       drawdown=(sealed or {}).get("drawdown"), capital=(sealed or {}).get("capital"),
                       cost_basis=cost_basis(facts))
-    output["limitations"] = dedupe((sealed or {}).get("limitations"), value.get("limitations"))
+    output["limitations"] = dedupe(sealed_limitations(facts), value.get("limitations"))
     return availability.mask(output, dict(value))
 
 
@@ -535,5 +542,5 @@ def directory_report(directory: Path, account: bool = False) -> dict:
                       capital=sealed["capital"], cost_basis=cost_basis(facts))
     if account:
         output["account"] = reports.account
-    output["limitations"] = dedupe(sealed["limitations"], [UNVERIFIED])
+    output["limitations"] = dedupe(metrics.runner_limitations(reports.summary), sealed["limitations"], [UNVERIFIED])
     return availability.mask(output, value)

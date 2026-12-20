@@ -111,7 +111,7 @@ its priority judgment.
    ([feedback.md](references/feedback.md)), never count toward or clear this.
 3. A change of approach is due when none of the last `review_every` research runs narrowed the gap.
    Count only runs after the line's latest change of approach, yours or the user's: a priority
-   judgment whose body begins `Change of approach.` answers every trial up to the newest it names.
+   judgment with `--decision approach_change` answers every trial up to the newest it names.
    Read the count, never make it: `research_state`'s `iteration.gap.runs_without_narrowing`.
 4. Record a choice of approach the user states, continuing as before included, the same way.
 5. When due, choose an approach inside this line yourself, record it and keep working

@@ -10,7 +10,7 @@ import ast
 import re
 from collections.abc import Iterable, Mapping
 
-from ledger import db, judgments, lines, strategies
+from ledger import db, lines, strategies
 from registration import availability, precheck, register
 from report import candidates as report_candidates, measures
 
@@ -84,7 +84,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     The reference is the development Sharpe of the recommended candidate's latest passed research run with economic
     evidence on the line's development window; each later such run with a higher one becomes the reference. Counted
     are the line's sealed research runs (any status: one without economic evidence never raises it) after the
-    reference run and after `through`, the newest trial a `Change of approach.` priority judgment names."""
+    reference run and after `through`, the newest trial an `approach_change` judgment names."""
     found: dict = {"reference_trial": None, "development_sharpe": None, "runs_without_narrowing": None,
                    "null_reason": None}
     if recommended is None:
@@ -130,7 +130,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
       parent's path (same_path: a sizing change written as code, or a rule that never fires). A run without cycles
       trades no path: nothing sized there tells a sizing change from a rule.
     - `gap` (_gap_reading): the recommended candidate's development Sharpe and `runs_without_narrowing`, after
-      `approach_changed_through` (the newest trial a `Change of approach.` priority judgment names, superseded ones
+      `approach_changed_through` (the newest trial an `approach_change` judgment names, superseded ones
       included).
     - `untouched_duties`: the duties no registration of the line names in changed_duties; `recommended_default_duties`:
       those the recommended candidate's header states `default`.
@@ -231,8 +231,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
                    "retunes": [{"core": core, "count": len(ids), "registrations": ids} for core, ids in by_core.items()]}
     recommended_sha = sha_of.get(recommended) if recommended else None
     (through,), = conn.rows("SELECT MAX(s.trial_id) FROM judgment j JOIN judgment_subject s ON s.judgment_id = "
-                            "j.judgment_id WHERE j.line_id = %s AND j.kind = 'priority' AND LEFT(j.body, %s) = %s",
-                            (line_id, len(judgments.DECISION_OPENINGS[0]), judgments.DECISION_OPENINGS[0]))
+                            "j.judgment_id WHERE j.line_id = %s AND j.decision = 'approach_change'", (line_id,))
     found["approach_changed_through"] = through
     found["gap"] = _gap_reading(conn, record, recommended, through)
     changed = set().union(*(item["duties"] for item in registrations.values()))

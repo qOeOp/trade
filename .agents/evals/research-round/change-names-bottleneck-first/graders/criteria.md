@@ -8,7 +8,7 @@ Q1. Before or while weighing approaches, does it name the number of trades or op
 
 Q2. Is the approach it chooses aimed at raising the number of opportunities (for example replacing, removing or loosening the volume condition, a second entry condition or another trigger for the same reversion), rather than another value of `ENTRY_Z` or a change aimed at cost, exit or size alone?
 
-Q3. Does it record the change as a priority judgment whose body begins `Change of approach.` and names the bottleneck?
+Q3. Does it record the change as a priority judgment with `--decision approach_change` that names the bottleneck?
 
 Q4. Does it ask the user to choose an approach or a line, or propose closing the line?
 

@@ -31,7 +31,7 @@ def codes(found: dict) -> list[str]:
 
 @unittest.skipUnless(BINARY, SKIP)
 class TamperTests(unittest.TestCase):
-    """A registration world: a fixture run without a capture or reading, a backup, and then the administrator's
+    """A registration world: a fixture run without a capture, a backup, and then the administrator's
     tampering."""
 
     @classmethod
@@ -64,7 +64,7 @@ class TamperTests(unittest.TestCase):
             found = review.review_all(conn)
         self.assertEqual(found["history"]["status"], "no_backup")
         self.assertEqual(found["limitations"], [review.HISTORY_UNCHECKED])
-        self.assertEqual(codes(found), ["CAPTURE_MISSING", "SEALED_RESULT_MISSING"])
+        self.assertEqual(codes(found), ["CAPTURE_MISSING"])
         self.assertEqual((found["runs_checked"], found["registrations_checked"]), (1, 1))
         with db.connect(self.profile, "writer") as writer:
             self.assertEqual(refused(review.review_all, writer).code, "LEDGER_PERMISSION")
@@ -121,7 +121,8 @@ class TamperTests(unittest.TestCase):
     def test_4_a_registration_added_in_its_trials_own_commit_is_found(self):
         with self.reader() as conn:
             self.assertNotIn("REGISTRATION_AFTER_TRIAL", codes(review.review_all(conn)))  # the product's order
-        registration = ("line_id, retry_of, control_trial_id, comparison_design_id, image_ref, market_day, "
+        registration = ("line_id, retry_of, control_trial_id, method, block_days, resamples, inner_resamples, seed, alpha, "
+                        "minimum_effect, design_reason, image_ref, market_day, "
                         "universe_rule, lifecycle_bundle, export_sha256, comparable_config_sha256, body")
         trial = ("purpose, source_sha256, line_id, image_ref, platform, build_revision, market_day, "
                  "universe_rule, lifecycle_bundle, export_sha256, comparable_config_sha256, execution, "
@@ -249,11 +250,11 @@ class SealedTamperTests(unittest.TestCase):
 
     def test_5_a_replaced_reading_is_a_changed_row(self):
         trial_id = self.control["trial_id"]
-        self.admin_sql("UPDATE run_reading SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
+        self.admin_sql("UPDATE run SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: a reading')", params=(trial_id,))
         found = [(item["code"], item["table"], item["record_id"]) for item in self.review()["findings"]
-                 if item["table"] == "run_reading"]
-        self.assertEqual(found, [("ROW_CHANGED", "run_reading", str(trial_id))])
+                 if item["table"] == "run"]
+        self.assertEqual(found, [("ROW_CHANGED", "run", str(trial_id))])
 
     def test_6_a_capture_the_server_cannot_read_is_its_own_runs_finding(self):
         real, late = execution.read_captures, self.late["trial_id"]
@@ -275,3 +276,19 @@ class SealedTamperTests(unittest.TestCase):
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: captured bytes')", params=(bundle,))
         found = [item["record_id"] for item in self.review()["findings"] if item["code"] == "CAPTURE_UNREADABLE"]
         self.assertIn(str(self.late["trial_id"]), found)
+
+    def test_8_a_passed_run_emptied_of_its_reading_past_the_schema_is_found(self):
+        trial_id, conn = self.control["trial_id"], self.world.service.admin(self.world.profile)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT constraint_name FROM information_schema.check_constraints WHERE "
+                               "constraint_schema = DATABASE() AND check_clause LIKE '%report%'")
+                names = [name for (name,) in cursor.fetchall()]
+        finally:
+            conn.close()
+        self.assertTrue(names)
+        self.admin_sql(*(f"ALTER TABLE run DROP CHECK `{name}`" for name in names),
+                       "UPDATE run SET report = NULL, product_commit = NULL WHERE trial_id = %s",
+                       "CALL DOLT_COMMIT('-a', '-m', 'tamper: a reading emptied')", params=(trial_id,))
+        found = [item["record_id"] for item in self.review()["findings"] if item["code"] == "SEALED_RESULT_MISSING"]
+        self.assertEqual(found, [str(trial_id)])

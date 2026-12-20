@@ -13,7 +13,6 @@ import dataclasses
 import multiprocessing
 
 from ledger import db, lines, sealed_runs
-from ledger.judgments import DECISION_OPENINGS
 from ledger.trials import RUN_PURPOSES
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -28,18 +27,9 @@ MEASURE_KEYS = {"annual_return": "annual_return", "mark_max_drawdown": "max_draw
                 "plan_win_rate": "plan_win_rate"}
 EVENT_KINDS = {"recommendation": "recommendation", "priority": "priority", "interpretation": "interpretation",
                "search_exposure": "other"}
-# A priority judgment recording a decision made for the user opens with one of these exactly (`judgment add` refuses
-# any other near miss); its event takes the kind beside it, so a reader never parses the judgment's prose.
-DECISION_KINDS = dict(zip(DECISION_OPENINGS, ("approach_change", "line_decision"), strict=True))
-
-
-def _event_kind(kind: str, body: str) -> str:
-    """A judgment's event kind: a priority opening with a decision opening is that decision."""
-    if kind == "priority":
-        found = next((event for opening, event in DECISION_KINDS.items() if body.startswith(opening)), None)
-        if found:
-            return found
-    return EVENT_KINDS.get(kind, "other")
+def _event_kind(kind: str, decision: str | None) -> str:
+    """A judgment's event kind: a priority's stored decision, else its kind's event."""
+    return decision or EVENT_KINDS.get(kind, "other")
 
 
 def _iso(value) -> str | None:
@@ -302,11 +292,11 @@ def research_graph(profile, line: str | None = None, at: str | None = None, *, s
 # Tables by how a row added between two commits can reach one line's graph (unchanged_since). A table not named here
 # means the graph changed: a new table, or one a change of this module started reading, can only cost a draw.
 _UNREAD = frozenset({"ledger_head"})
-# A registration's grid points and comparison design are read only through a trial that names it, and the trial is
-# added after them: added rows of these reach nothing by themselves. A registration itself is also read by its line's
-# gates (register.require_line_records reads retry_of), so _changed looks at it.
-_BY_REGISTRATION = ("registration_grid_point", "comparison_design")
-_BY_TRIAL = ("run", "run_cycle", "run_return", "run_reading", "trial_capture", "trial_file", "trial_instrument")
+# A registration's grid points are read only through a trial that names it, and the trial is added after them: added
+# rows of these reach nothing by themselves. A registration itself is also read by its line's gates
+# (register.require_line_records reads retry_of), so _changed looks at it.
+_BY_REGISTRATION = ("registration_grid_point",)
+_BY_TRIAL = ("run", "run_cycle", "run_return", "trial_capture", "trial_file", "trial_instrument")
 
 
 def unchanged_since(profile, line: str, since: str, at: str | None = None) -> dict:
@@ -443,8 +433,8 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         records = precheck.review_records(conn)
         attempts = dict(conn.rows("SELECT trial_id, research_registration_id FROM trial WHERE research_registration_id "
                                   "IS NOT NULL"))
-        judged = conn.dicts("SELECT judgment_id, kind, body, created_at, supersedes FROM judgment WHERE line_id = %s "
-                            "ORDER BY judgment_id", (record["line_id"],))
+        judged = conn.dicts("SELECT judgment_id, kind, body, decision, created_at, supersedes FROM judgment WHERE "
+                            "line_id = %s ORDER BY judgment_id", (record["line_id"],))
         subjects = status.line_subjects(conn, record["line_id"])
         replaced = {row["supersedes"] for row in judged if row["supersedes"] is not None}
         since_at = None
@@ -575,7 +565,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
     for row in judged:
         recommended = next((f"{s['strategy_id']}@{s['revision']}" for s in subjects.get(row["judgment_id"], [])
                             if s["role"] == "recommended" and s["strategy_id"] is not None), None)
-        events.append({"at": _iso(row["created_at"]), "kind": _event_kind(row["kind"], row["body"]),
+        events.append({"at": _iso(row["created_at"]), "kind": _event_kind(row["kind"], row["decision"]),
                        "ref": f"judgment {row['judgment_id']}", "text": row["body"].split("\n", 1)[0][:300],
                        "recommends": recommended if recommended in keys else None})
     events.append({"at": _iso(record["created_at"]), "kind": "line_change", "ref": line,
