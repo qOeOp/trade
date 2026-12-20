@@ -100,6 +100,9 @@ class Configuration:
     # A release host's control that reads neither of the two above: the workstation sends each run's material
     # (live.dossier) and its Paper reconciliation, and a first start names the passphrase (live.passphrase).
     execution_only: bool = False
+    # A workstation's research-only control (deploy.live_configuration.ADMISSION): the research reads and a run's
+    # material (live.dossier) for the IDE's remote Live; no account action, no run.
+    admission_only: bool = False
 
     @property
     def paper_ledger(self) -> Path:
@@ -115,4 +118,5 @@ def parse(value: dict) -> Configuration:
     return Configuration(root=absolute(value["root"]), socket=absolute(value["socket"]),
                          research_ledger=absolute(value["research_ledger"]), runtime=value["runtime"],
                          market_root=absolute(value["market_root"]),
-                         execution_only=value["format"] == installed.EXECUTION)
+                         execution_only=value["format"] == installed.EXECUTION,
+                         admission_only=value["format"] == installed.ADMISSION)

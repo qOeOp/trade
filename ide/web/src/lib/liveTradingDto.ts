@@ -95,6 +95,8 @@ type LiveCompareDto = {
 };
 export type LiveHomeDto = {
   availability: "ready"; write_enabled: boolean; write_reason: string | null;
+  /** The remote host's Live control only executes: a first start and a notification change name its passphrase. */
+  execution_only?: boolean;
   credentials: Record<LiveEnvironment, LiveCredentialDto[]>; runs: LiveRunDto[];
   /** A run's settings as the page starts them: no duration runs until stopped; the brake can only be tighter; the
    *  leverage is the user's to change, and must equal each contract's at Binance. */

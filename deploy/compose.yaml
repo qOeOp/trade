@@ -50,10 +50,14 @@ services:
       - trade-market-import:/run/trade/market-import:ro
       # The remote execution host python3 -m deploy.exec_register registered, if any (README.md, Remote execution).
       - ${TRADE_DATA}/remote:/run/trade/remote:ro
+      # live's socket, which it reaches by TRADE_GID (group_add): remote Live's research reads and a run's material.
+      - trade-live-socket:/run/trade/live-socket:ro
+    group_add: ["${TRADE_GID}"]
     restart: unless-stopped
     # It starts without the ledger: on a deployment's first start the page is where the ledger gets set up.
     command: ["--paper=http://paper:8767", "--market-import=/run/trade/market-import/market-import/status.json",
-              "--setup=http://ledger:8770", "--remote=/run/trade/remote"]
+              "--setup=http://ledger:8770", "--remote=/run/trade/remote",
+              "--live-admission=/run/trade/live-socket/live/control.sock"]
     logging: *logging
 
   # The Dolt service of the research ledger. On first start it bootstraps from the DoltHub repository
@@ -313,8 +317,70 @@ services:
     restart: unless-stopped
     logging: *logging
 
+
+  # This computer's Live control, research only (deploy/live_configuration.py ADMISSION;
+  # docs/plans/remote-execution-ssh-20261220.zh.md §4): for remote Live, the candidate reads, replays at a wallet,
+  # the closing history test, Paper reconciliation and a run's material the IDE sends the remote host. It takes no
+  # account action and holds no exchange key: no key file or variable is mounted, and it reads the research and Paper
+  # databases with the reader accounts and the market read-only. Its replays and comparisons reach Docker through
+  # docker-api-live alone. Its socket is TRADE_GID's (0660), on a volume the IDE mounts read-only.
+  live:
+    <<: *product
+    command: ["python", "-m", "cli.main", "live", "serve", "--configuration", "/run/trade/live/configuration.json"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    configs:
+      - source: live-configuration
+        target: /run/trade/live/configuration.json
+      - source: ide-research
+        target: /run/trade/live/profiles/research.json
+      - source: live-paper
+        target: /run/trade/live/profiles/paper.json
+    environment:
+      TRADE_DOLT_HOST: ledger
+      DOCKER_HOST: tcp://docker-api-live:2375
+      HOME: /tmp
+      TMPDIR: ${TRADE_DATA}/live-admission/tmp
+    volumes:
+      - trade-ledger-readers:/run/trade/ledger-readers:ro
+      - ${TRADE_DATA}/market:${TRADE_DATA}/market:ro
+      - ${TRADE_DATA}/live-admission:${TRADE_DATA}/live-admission
+      # /tmp's mode (1777) on a new volume, which TRADE_UID can then write: its socket's directory, made 0700.
+      - trade-live-socket:/tmp
+    networks: [default, docker-api-live]
+    depends_on:
+      ledger:
+        condition: service_healthy
+      docker-api-live:
+        condition: service_started
+
+  # live's way to Docker: docker-api's rules (Paper's container names and runtime images), mounting from live's own
+  # directory alone, so live gets none of paper's directories.
+  docker-api-live:
+    image: *docker-api-image
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 128
+    command:
+      - --image=ghcr.io/qoeop/trade-runtime
+      - --user=${TRADE_UID}:${TRADE_GID}
+      - --mount-root=${TRADE_DATA}/live-admission
+    volumes:
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - ${TRADE_DATA}/live-admission:${TRADE_DATA}/live-admission:ro
+    networks: [docker-api-live]
+    restart: unless-stopped
+    logging: *logging
+
 networks:
   docker-api:
+    internal: true
+  docker-api-live:
     internal: true
   # mcp's own way to Docker; nothing else joins it.
   docker-api-mcp:
@@ -339,6 +405,15 @@ configs:
   market:
     content: |
       {"name": "market", "holds": "market", "kind": null, "root": "${TRADE_DATA}/market"}
+  live-paper:
+    content: |
+      {"name": "paper", "holds": "paper", "kind": null, "database": "paper",
+       "service": "/run/trade/ledger-readers"}
+  live-configuration:
+    content: |
+      {"format": "live-admission-v1", "root": "${TRADE_DATA}/live-admission/root",
+       "research_ledger": "/run/trade/live/profiles/research.json", "market_root": "${TRADE_DATA}/market",
+       "runtime": "${TRADE_RUNTIME_IMAGE:?run deploy/images.py, README.md here}", "socket": "/tmp/live/control.sock"}
 
 volumes:
   trade-dolt-data:
@@ -346,3 +421,4 @@ volumes:
   trade-ledger-researchers:
   trade-paper-controller:
   trade-market-import:
+  trade-live-socket:

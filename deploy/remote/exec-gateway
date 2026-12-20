@@ -18,7 +18,7 @@ import sys
 # The socket is the forced command's own argument (deploy/remote/trade-exec.sshd.conf), which no client can change.
 SOCKET = sys.argv[1] if len(sys.argv) == 2 else "/var/lib/trade-exec/run/api.sock"
 # Generous, since this file rarely changes on the host: the execution interface, released with each version, keeps
-# each route's own limits (64 KiB today; the plan's PR D raises a Live preparation's, whose source is up to 8 MiB).
+# each route's own limits (64 KiB, and 16 MiB for a Live preparation, whose material's source is up to 8 MiB).
 MAX_REQUEST = 32 * 1024 * 1024
 MAX_RESPONSE = 32 * 1024 * 1024
 READ_SECONDS = 60

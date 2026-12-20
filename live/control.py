@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 import hashlib
+import json
 from pathlib import Path
 import re
 import time
@@ -57,6 +58,7 @@ MESSAGES = {
     "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate on these contracts at this leverage to replay at the wallet.",
     "LIVE_EXECUTION_ONLY": "This Live control only executes: the workstation reads the research ledger and market for it.",
     "LIVE_KEY_ON_HOST": "Save or remove this host's API keys on the host itself: sudo /opt/trade-exec/live-key.",
+    "LIVE_ADMISSION_ONLY": "This computer's Live control only reads research for the remote host; it takes no account action.",
     "LIVE_PASSPHRASE_UNSET": "Set the start passphrase on the host first: sudo /opt/trade-exec/exec-passphrase.",
     "LIVE_PASSPHRASE_WRONG": "The start passphrase is wrong. Nothing was started or changed.",
     "LIVE_PASSPHRASE_LOCKED": "Too many wrong passphrases: starts are paused for 15 minutes. Stop still works.",
@@ -218,6 +220,8 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
               "execution_only": config.execution_only, "runtime": config.runtime,
               "defaults": dict(configuration.DEFAULTS),
               "credentials": {environment: [] for environment in configuration.ENVIRONMENTS}, "runs": [], "notify": notify.view(config.root)}
+    if config.admission_only:  # no account, key or run here (execute)
+        return {**result, "write_enabled": False, "write_reason": "LIVE_ADMISSION_ONLY"}
     def availability() -> None:
         try:
             authority.retained(config, binding).admit_locked(config.root)
@@ -236,6 +240,27 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
             raise state.fail("LIVE_RECORD_UNAVAILABLE", "the retained runs directory is unavailable") from None
         result["runs"] = [run_view(config, path.name, review=False) for path in retained]
     return result
+
+
+def material(config: configuration.Configuration, ref: str, symbols: list[str], leverage: str) -> dict:
+    """The material (live.dossier.build) of a run of `ref` at the research head on `symbols` at `leverage`, for the
+    IDE to send an execution-only control: what a full control's preparation reads (runs.stage), on this control's
+    execution image, which must be the remote's (its dossier.check refuses another, LIVE_IDENTITY_CHANGED), with the
+    replays at a wallet this control holds (wallet_replay.ask)."""
+    from runtime import image
+    if not is_leverage(leverage):
+        raise configuration.fail()
+    research = _profile(config)
+    with db.read_as_of(research) as reader:
+        research_at = reader.resolved_commit
+    found = dossier.candidate(research, research_at, ref)
+    universe = json.loads(_universe(config, symbols))
+    identity = image.resolve(config.runtime, execution=True)
+    describe = admission.describe(symbols)
+    inspection = image.inspect_runtime(identity, describe)
+    image.require_main_build(identity, inspection, execution=True)
+    return dossier.build(research, research_at, found, symbols, universe, config.runtime, inspection, describe,
+                         leverage, config.market_root, _rescaled(config, ref, leverage), identity["image_ref"])
 
 
 def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
@@ -455,6 +480,8 @@ def check_key_locked(root: Path, run_id: str, now: float, code: str | None) -> N
 def execute(config: configuration.Configuration, action: str, target: str | None, body: dict, *,
             binding: release.Binding | None = None) -> tuple[int, dict]:
     """Called only by `live web-command` for the paired Web, never a general command-line proxy."""
+    if config.admission_only and action not in ("history", "material"):  # it holds no account, key, run or chat
+        return 403, error("LIVE_ADMISSION_ONLY", body.get("request_id") if isinstance(body, dict) else None)
     if action in notify.ACTIONS:
         # Notification settings are not account operations: no request ID or journal. The release admission (as for
         # maintenance) is checked before any Telegram call and again, under the account lock, around each settings
@@ -475,9 +502,16 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
             return (503 if code == "LIVE_RELEASE_UNAVAILABLE" else 502 if code == "LIVE_NOTIFY_TELEGRAM"
                     else 400 if isinstance(exc, LiveRefusal) else 500), error(code)
-    if action == "history":  # a read, not an operation: no request ID, account lock or release admission
+    if action in ("history", "material"):  # reads, not operations: no request ID, account lock or release admission
         try:
-            return 200, {"ok": True, "data": history_view(config, configuration.text(target, configuration.CANDIDATE))}
+            ref = configuration.text(target, configuration.CANDIDATE)
+            if action == "history":
+                return 200, {"ok": True, "data": history_view(config, ref)}
+            if not config.admission_only:  # only for the IDE's remote Live (live.serve MATERIAL)
+                raise configuration.fail()
+            configuration.fields(body, {"symbols", "leverage"})
+            return 200, {"ok": True, "data": material(config, ref, configuration.symbols(body["symbols"]),
+                                                      body["leverage"])}
         except Exception as exc:
             code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
             return read_status(code), error(code)

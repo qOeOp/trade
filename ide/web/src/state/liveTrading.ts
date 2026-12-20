@@ -5,6 +5,7 @@ import { liveHomePresentation } from "../model/liveTradingMap";
 import { brakeFraction, durationSeconds } from "../model/liveSettings";
 import { liveApi, LiveApiError } from "../lib/liveTradingApi";
 import { createLiveCommands, newLiveRunId, type LiveRequest } from "../lib/liveTradingCommands";
+import { askPassphrase } from "../lib/livePassphrase";
 import { polled } from "../lib/polled";
 import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 
@@ -45,13 +46,24 @@ const writes: LiveTradingActions = {
         leverage: input.values.leverage },
     }));
   },
-  preflight: (id) => perRun("preflight", id), start: (id, source) => perRun("start", id, { confirm_real_orders: source }),
+  preflight: (id) => perRun("preflight", id),
+  start: async (id, source) => {
+    // A restart needs none, but the page cannot tell one from a first start: the host does not read it then.
+    const passphrase = home?.execution_only ? await askPassphrase("Start this run with real orders?") : undefined;
+    if (passphrase === null) return;
+    return perRun("start", id, { confirm_real_orders: source, ...(passphrase === undefined ? {} : { passphrase }) });
+  },
   stop: async (id) => { await perRun("stop", id); }, reconcile: async (id) => { await perRun("reconcile", id); },
   resend: (id) => client.resend(id),
 };
 // Notification settings are not account operations: no request ID, so a plain call and a fresh read.
 const notifyCall = (path: string, body: Record<string, unknown>) => async (): Promise<string | null> => {
-  try { await liveApi(path, { body }); return null; }
+  try {
+    // The remote host's execution-only control takes a notification change (not a test message) with its passphrase.
+    const passphrase = home?.execution_only && path !== "/notify/test" ? await askPassphrase("Change this host's notifications?") : undefined;
+    if (passphrase === null) return "Cancelled: nothing was sent.";
+    await liveApi(path, { body: passphrase === undefined ? body : { ...body, passphrase } }); return null;
+  }
   catch (error) { const failed = safeError(error); if (failed.code === "AUTH_REQUIRED") sessionRequired.set(true); return `${failed.code} · ${failed.message}`; }
   finally { await readLiveHome(); }
 };

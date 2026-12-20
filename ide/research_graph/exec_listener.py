@@ -4,8 +4,11 @@
 not by browser headers: no page reaches it. Only GET and POST under /api/live and /api/paper are forwarded, to the
 same Live control socket and Paper router the Web forwards to; nothing is retried and no answer is changed.
 
-Live is read-only here until its start passphrase and local research admission ship (the plan's §8, PR D): today a
-Live action's only human step on this host is the Web's sign-in, which this socket does not have.
+A Live action is forwarded only while the Live control says, in its listing read just before, that it only executes
+(TRADE_LIVE_EXECUTION_ONLY): that control asks a first start for the host's passphrase and checks the material the
+workstation sends. Any other Live control's only human step is the Web's sign-in, which this socket does not have,
+so its actions answer EXEC_LIVE_READ_ONLY. A preparation's body carries that material: it may be up to MATERIAL_BODY,
+and at most LARGE of them are read at once.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from shared.http import UnixConnection, encode, send_json
 from . import live_proxy
 
 DISCARDED = 32 * 1024 * 1024  # the most of a too large body read before its 413: the gateway's request limit
+PREPARE = "/api/live/runs"  # a Live preparation, whose body carries the run's material (live.dossier)
+MATERIAL_BODY = 16 * 1024 * 1024  # live.serve.MATERIAL_BODY: its source of up to 8 MiB, and the rest of the material
+LARGE = threading.BoundedSemaphore(2)  # preparations read at once: each holds up to MATERIAL_BODY here and upstream
 PAPER = "/api/paper/"
 EXEC = {"length": ("EXEC_REQUEST", "One explicit, valid content length is required."),
         "size": ("EXEC_REQUEST", "The request is too large."),
@@ -37,6 +43,25 @@ STREAM = re.compile(r"/api/paper/runs/[0-9]+/stream\Z")  # paper/serve.py STREAM
 
 def _failure(code: str, message: str) -> dict:
     return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def _execution_only(live_socket: Path) -> bool:
+    """Whether the Live control's listing says it only executes (live.control.listing)."""
+    try:
+        status, value = live_proxy.relay(UnixConnection(live_socket, 60), "GET", "/api/live", None, "live-control")
+    except live_proxy.Unconfirmed:
+        return False  # its write is refused: nothing is sent to a control whose mode is not known
+    data = value.get("data")
+    return status == 200 and isinstance(data, dict) and data.get("execution_only") is True
+
+
+def _drain(handler: BaseHTTPRequestHandler, length: int) -> None:
+    """Read and drop up to `length` bytes (at most the gateway's limit) of a body an answer refused, so a client still
+    writing it reads the answer instead of a broken pipe; one that sends none closes, or the read times out."""
+    left = max(0, min(length, DISCARDED))
+    with suppress(OSError):
+        while left and (part := handler.rfile.read(min(left, 65536))):
+            left -= len(part)
 
 
 def handler(live_socket: Path | None, paper: str | None):
@@ -57,12 +82,13 @@ def handler(live_socket: Path | None, paper: str | None):
 
         def route(self) -> tuple[str, http.client.HTTPConnection] | None:
             if live_proxy.matches(self.path):
-                if self.command != "GET":
-                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "Live actions are not taken over SSH yet; "
-                                                                     "use the host's Live page."))
-                    return None
                 if live_socket is None:
                     self.answer(503, _failure("LIVE_NOT_CONFIGURED", "This host has no Live control."))
+                    return None
+                if self.command != "GET" and not _execution_only(live_socket):
+                    self.answer(403, _failure("EXEC_LIVE_READ_ONLY", "This host's Live control did not confirm that "
+                                                                     "it asks for the start passphrase, so it takes "
+                                                                     "no action over SSH."))
                     return None
                 return "live", UnixConnection(live_socket, 900)
             if self.path.startswith(PAPER):
@@ -76,17 +102,26 @@ def handler(live_socket: Path | None, paper: str | None):
         def handle_any(self) -> None:
             # The body is read before any refusal but its size's: an answer that leaves it unread closes the
             # socket on a client still writing it, which then sees a broken pipe instead of the answer.
+            large = self.command == "POST" and urlsplit(self.path).path == PREPARE
+            if large and not LARGE.acquire(blocking=False):
+                self.answer(503, _failure("EXEC_BUSY", "Other preparations are being sent; send this one again "
+                                                       "with the same request ID."))
+                with suppress(ValueError):
+                    _drain(self, int(self.headers.get("Content-Length") or 0))
+                return
             try:
-                body = live_proxy.read_body(self)
+                self.handle_read(large)
+            finally:
+                if large:
+                    LARGE.release()
+
+        def handle_read(self, large: bool) -> None:
+            try:
+                body = live_proxy.read_body(self, MATERIAL_BODY if large else live_proxy.MAX_BODY)
             except live_proxy.Refused as refused:
                 self.answer(refused.status, _failure(*refused.words(EXEC)))
                 if refused.status == 413:
-                    # then read and dropped (to the gateway's limit), so a client still writing it reads the answer
-                    # instead of a broken pipe; one that sends none closes, or the read times out
-                    left = min(int(refused.detail), DISCARDED)
-                    with suppress(OSError):
-                        while left and (part := self.rfile.read(min(left, 65536))):
-                            left -= len(part)
+                    _drain(self, int(refused.detail))
                 return
             if self.command not in ("GET", "POST"):
                 self.answer(405, _failure("EXEC_METHOD", "Only GET and POST are served here."))

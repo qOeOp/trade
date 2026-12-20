@@ -48,7 +48,10 @@ export function createLiveCommands({ api = liveApi, onRequest, onDrop = () => {}
         answered = NO_REPLY.has(failed.code) ? { ...request, outcome: "no_reply", code: failed.code }
           : { ...request, outcome: "refused", code: failed.code, message: failed.message };
       }
-      if (answered.outcome === "no_reply") unanswered.set(id, sent); else unanswered.delete(id);
+      // A passphrase goes with its one request: Send again asks for none, as Live answers a repeat of a request ID it
+      // took without checking one, and one it did not take refuses its absence.
+      const { passphrase: _typed, ...kept } = sent.body;
+      if (answered.outcome === "no_reply") unanswered.set(id, { ...sent, body: kept }); else unanswered.delete(id);
       // A later click of the same command that Live did settles an earlier one that had no reply; its body is dropped.
       if (answered.outcome === "effect_recorded") for (const [other, { request: earlier }] of unanswered)
         if (operationKey(earlier.action, earlier.target) === key) { unanswered.delete(other); onDrop(other); }

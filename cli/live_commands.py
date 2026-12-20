@@ -39,9 +39,8 @@ def live_serve(args):
 def live_web_command(args):
     from live import authority, control, release
     from live.serve import MATERIAL_BODY, MAX_BODY, decode
-    if args.action == "history":  # this child, not the serving control, is what the kernel kills on OOM (#4840)
-        with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
-            Path("/proc/self/oom_score_adj").write_text("1000")
+    if args.action in ("history", "material"):  # reads
+        _killed_first()
     limit = MATERIAL_BODY if args.action == "prepare" else MAX_BODY  # the socket bounds it by the control's mode
     body = decode(sys.stdin.buffer.read(limit + 1), limit)
     binding = release.parse_binding(args.release_state, args.release_web)
@@ -94,15 +93,23 @@ def live_compare_daily(args):
     return daily.run(args.root, args.market_root, args.today)
 
 
+def _killed_first() -> None:
+    """A replay or comparison child, not the control that asked for it, is what the kernel kills on OOM (#4840)."""
+    with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
+        Path("/proc/self/oom_score_adj").write_text("1000")
+
+
 def live_wallet_replay(args):
     from live import wallet_replay
+    _killed_first()
     return wallet_replay.replay_one(args.root, args.research_ledger, args.market_root, args.research_at, args.trial_id,
-                                    args.balance, args.runtime)
+                                    args.balance, args.runtime, args.stages)
 
 
 def live_paper_compare(args):
     from live import reconcile
     from paper import compare
+    _killed_first()
     return reconcile.compare_one(args.root, args.paper_ledger, args.market_root, args.paper_id,
                                  compare=compare.compare, held_since=compare.held_since)
 
@@ -121,10 +128,11 @@ COMMANDS = [
         "{status, body}: the HTTP status and safe operator result with request ID; never credential or bot token values"), CONFIGURATION, *RELEASE,
          option("--action", required=True, choices=("prepare", "preflight", "start", "stop", "reconcile",
                                                     "credential_save", "credential_remove", "notify_save",
-                                                    "notify_test", "notify_remove", "history"),
-                help="the operator command to execute; history reads a candidate's closing history test"),
+                                                    "notify_test", "notify_remove", "history", "material"),
+                help="the operator command to execute; history reads a candidate's closing history test, "
+                     "material a run's research material (a workstation's research-only control)"),
          option("--target", help="the run ID the action applies to; the credential reference for "
-                                 "credential_remove; the candidate for history")),
+                                 "credential_remove; the candidate for history and material")),
     command(live_release_inspect, "live", "release-inspect", "inspect custody while the paired release host holds the account lock",
          (
         "none: no lock acquisition or creation, credential reads, venue connections, state repair or trading",
@@ -219,5 +227,7 @@ COMMANDS = [
          MARKET_ROOT, option("--research-at", required=True, help="the research commit the run is read at"),
          option("--trial-id", required=True, type=int, help="the sealed research run"),
          option("--balance", required=True, help="the starting balance in USDT, the wallet's: positive, to the cent"),
-         option("--runtime", required=True, help="the execution image")),
+         option("--runtime", required=True, help="the execution image"),
+         option("--stages", help="the name its stage containers are named after (default: the root's, "
+                                 "trade-live-wallet-<key>)")),
 ]

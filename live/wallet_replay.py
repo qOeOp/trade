@@ -82,10 +82,11 @@ def runner_argv(stored: dict, starting_balance: str) -> tuple[dict, list[str]]:
 
 
 def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at: str, trial_id: int,
-               starting_balance: str, runtime: str) -> dict:
+               starting_balance: str, runtime: str, name: str | None = None) -> dict:
     """live wallet-replay: {trial_id, starting_balance_usdt, status (passed | invalid), problems, market_day,
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
-    `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
+    `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after; its stage containers are
+    named after `name` (default stage_name)."""
     from ledger import sealed_runs, strategies
     from crosscheck import rerun
     from replay import entry, seams
@@ -95,7 +96,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a replay, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "wallet-") as attempt:
-        name = stage_name(root)
+        name = name or stage_name(root)
         for stage in ("native", "audit"):  # under the lock only a killed attempt of this root left them (#4998)
             seams.current.stop(f"{name}-{stage}")
         with db.read_as_of(profile, research_at) as reader:
@@ -127,14 +128,18 @@ def stage_name(root: Path) -> str:
     return f"trade-live-wallet-{state.root_key(root)}"
 
 
-def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:
+def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str, *,
+           local: bool = False) -> dict:
     """Run `live wallet-replay` in a child container of this control's image (daily.launch_argv) and read its result;
-    outside a container (the control run by hand) it replays nothing."""
+    outside a container (the control run by hand) it replays nothing. `local`: a workstation's research-only
+    control's, as a process of its own container (daily.local_child), its stages named as Paper's containers, which
+    its docker-api admits (deploy/compose.yaml docker-api-live)."""
     argv = ["live", "wallet-replay", "--root", str(config.root), "--research-ledger", str(config.research_ledger),
             "--market-root", str(config.market_root), "--research-at", research_at, "--trial-id", str(trial_id),
             "--balance", starting_balance, "--runtime", config.runtime]
     try:
-        done = daily.child("trade-live-wallet", argv)
+        done = (daily.local_child([*argv, "--stages", f"trade-paper-live-wallet-{state.root_key(config.root)}"])
+                if local else daily.child("trade-live-wallet", argv))
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"the replay ran longer than {daily.CONTAINER_SECONDS // 3600} hours and was stopped") from None
     if done is None:

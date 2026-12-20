@@ -52,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--exec-socket", type=Path,
                          help="Unix socket of this host's execution interface, for the trade-exec SSH account's forced "
                               "command (deploy/remote/exec-gateway): Paper and Live only (the release host)")
+    command.add_argument("--live-admission", type=Path,
+                         help="socket of this computer's research-only Live control (deploy/compose.yaml live): "
+                              "remote Live's candidate reads and a run's material (the workstation)")
     command.add_argument("--dev-assets", help="URL of a Vite dev server of ide/web on loopback (npm run dev): the page and "
                                              "its modules come from it, with hot updates; serve must be on loopback too")
     args = parser.parse_args(argv)
@@ -67,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         paper=args.paper, market_import=Path(args.market_import) if args.market_import else None,
         overview=args.overview, research=args.research, setup=args.setup, live_socket=args.live_socket,
         live_router=args.live_router, version=version, dev_assets=args.dev_assets, execution=args.execution_plane,
-        remote=args.remote, exec_socket=args.exec_socket))
+        remote=args.remote, exec_socket=args.exec_socket, admission=args.live_admission))
     return 0
 
 

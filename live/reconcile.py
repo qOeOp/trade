@@ -144,13 +144,14 @@ def failure(done: subprocess.CompletedProcess) -> str:
     return f"the container exited with status {done.returncode}"
 
 
-def launch(config: configuration.Configuration, paper_id: int) -> dict:
+def launch(config: configuration.Configuration, paper_id: int, *, local: bool = False) -> dict:
     """Run `live paper-compare` of one run in a comparison container (daily.child) and read its result; outside a
-    container (the control run by hand) it compares nothing. ComparisonFailed when the container ends without one."""
+    container (the control run by hand) it compares nothing. ComparisonFailed when the container ends without one.
+    `local`: a workstation's research-only control's, as a process of its own container (daily.local_child)."""
+    argv = ["live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
+            "--market-root", str(config.market_root), "--paper-id", str(paper_id)]
     try:
-        done = daily.child("trade-live-paper", [
-            "live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
-            "--market-root", str(config.market_root), "--paper-id", str(paper_id)])
+        done = daily.local_child(argv) if local else daily.child("trade-live-paper", argv)
     except subprocess.TimeoutExpired:
         raise ComparisonFailed(f"the comparison container ran longer than {daily.CONTAINER_SECONDS // 3600} hours") \
             from None
@@ -294,8 +295,9 @@ class Reconciliation(Asked):
                               "reason": f"the comparison failed: {exc}"}
                 result = {**result, "at": time.monotonic_ns()}
                 self._compared[row["paper_id"]] = result
-            if result["reason"] is None:
-                return {"state": "reconciled", "paper_id": row["paper_id"], "reasons": []}
+            if result["reason"] is None:  # with the replay code it was held against: what an execution-only
+                # control holds the run against at a first start (control._paper_reconciled)
+                return {"state": "reconciled", "paper_id": row["paper_id"], "reasons": [], "replay_code": live}
             failed = failed or result.get("failed", False)
             waiting = waiting or (result["retry"] and not result.get("failed"))
             reasons.append(f"Paper run {row['paper_id']}: {result['reason']}")

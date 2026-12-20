@@ -45,6 +45,30 @@ def service(test, path, status=200, payload=b'{"ok":true,"data":{}}'):
     return seen
 
 
+def answering(test, path, answers):
+    """A Unix-socket HTTP service answering each path from `answers` (else 404), recording each request."""
+    seen = []
+
+    class Handler(serve.BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            seen.append((self.command, self.path, json.loads(body) if body else None))
+            status, value = answers.get(self.path, (404, {"ok": False, "error": {"code": "NOT_FOUND", "message": "x"}}))
+            payload = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *args):
+            pass
+
+    started(test, Handler, str(path), socketserver.ThreadingUnixStreamServer)
+    return seen
+
+
 def gateway(socket_path, frame: bytes) -> tuple[int, dict]:
     done = subprocess.run([sys.executable, "-IS", str(GATEWAY), str(socket_path)], input=frame,
                           capture_output=True, timeout=30, check=True)
@@ -145,15 +169,46 @@ class ListenerTests(Sockets):
     def test_socket_is_group_only(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o660)
 
-    def test_live_is_read_only_until_the_passphrase_ships(self):
+    def test_live_is_read_only_beside_a_control_that_asks_no_passphrase(self):
         """B1: a Live action over SSH would have no human step: the Web's sign-in is not on this socket."""
         for path in ("/api/live/runs/example/start", "/api/live/credentials", "/api/live/notify"):
             with self.subTest(path=path):
                 status, body = self.call("POST", path, b'{"request_id":"abcdefgh"}')
                 self.assertEqual((status, body["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
-        self.assertEqual(self.live, [])
-        self.assertEqual(self.call("GET", "/api/live")[0], 200)
-        self.assertEqual(self.live, [("GET", "/api/live", b"", "live-control")])
+        self.assertEqual({seen[:2] for seen in self.live}, {("GET", "/api/live")}, "only its listing, asked each time")
+
+    def test_live_actions_are_forwarded_beside_an_execution_only_control(self):
+        """A preparation may carry its material, the others stay small; at most two are read at once."""
+        seen = answering(self, self.directory / "exec-live.sock", {
+            "/api/live": (200, {"ok": True, "data": {"execution_only": True}}),
+            "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
+        path = self.directory / "writes.sock"
+        server = exec_listener.serve_in_background(path, self.directory / "exec-live.sock", None)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def call(route, body):
+            connection = UnixConnection(path, 30)
+            self.addCleanup(connection.close)
+            connection.request("POST", route, body=body, headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        self.assertEqual(call("/api/live/runs/r/start", b'{"request_id":"abcdefgh"}')[0], 200)
+        self.assertEqual(call("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')[0], 200)
+        self.assertEqual(call("/api/live/runs/r/start", b'{"x":"' + b"x" * live_proxy.MAX_BODY + b'"}')[0], 413)
+        self.assertEqual(call("/api/live/runs", b"x" * (exec_listener.MATERIAL_BODY + 1))[0], 413)
+        writes = lambda: [found[1] for found in seen if found[0] == "POST"]
+        self.assertEqual(writes(), ["/api/live/runs/r/start", "/api/live/runs"])
+        for _ in range(2):
+            exec_listener.LARGE.acquire()
+        try:  # a large body still being written reads the answer, not a broken pipe
+            status, body = call("/api/live/runs", b'{"dossier":"' + b"x" * (8 * 1024 * 1024) + b'"}')
+        finally:
+            for _ in range(2):
+                exec_listener.LARGE.release()
+        self.assertEqual((status, body["error"]["code"]), (503, "EXEC_BUSY"))
+        self.assertEqual(len(writes()), 2)
+        self.assertEqual(call("/api/live/runs", b"{}")[0], 200, "a refused one holds no slot")
 
     def test_paper_reads_and_actions_are_forwarded_with_the_routers_host(self):
         self.assertEqual(self.call("POST", "/api/paper/runs", b'{"op_id":"x"}')[0], 200)
@@ -359,14 +414,14 @@ class EndToEndTests(Sockets):
         self.assertEqual(self.paper, ["/api/paper/runs"])
 
     def test_an_action_needs_the_page_and_live_actions_stop_at_the_host(self):
-        body = b'{"request_id":"abcdefgh","confirm_real_orders":"x"}'
-        refused = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/start", body)
+        body = b'{"request_id":"abcdefgh"}'
+        refused = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body)
         self.assertEqual(refused.status, 403)
         self.assertEqual(self.sent, [])
-        result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/start", body,
+        result = ask(self, self.server, "POST", "/api/exec/remote/live/runs/r/stop", body,
                      **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: self.token()})
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (403, "EXEC_LIVE_READ_ONLY"))
-        self.assertEqual(self.live, [])
+        self.assertEqual([seen[:2] for seen in self.live], [("GET", "/api/live")], "only its listing")
 
     def test_no_registration_answers_unconfigured(self):
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
@@ -374,6 +429,110 @@ class EndToEndTests(Sockets):
         result = ask(self, server, "GET", "/api/exec/remote/paper/runs")
         self.assertEqual((result.status, json.loads(result.read())["error"]["code"]), (503, "EXEC_REMOTE_UNCONFIGURED"))
         self.assertEqual(self.sent, [])
+
+RUN = {"candidate": {"strategy_id": "s", "revision": 2}, "source": {"source_sha256": "a" * 64}, "symbols": ["BTCUSDT"]}
+RECONCILED = {"state": "reconciled", "paper_id": 7, "source_sha256": "a" * 64, "replay_code": {"commit": "c"}}
+PREPARE = {"request_id": "abcdefgh", "run_id": "r", "candidate": "s@2", "symbols": ["BTCUSDT"],
+           "credential_ref": "k", "config": {"environment": "demo", "leverage": "3"}}
+
+
+class RemoteLiveTests(Sockets):
+    """D2 (docs/plans/remote-execution-ssh-20261220.zh.md §4): the workstation adds the research checks this
+    computer's research-only Live control reads, and the page cannot."""
+
+    def setUp(self):
+        super().setUp()
+        self.host = answering(self, self.directory / "live.sock", {
+            "/api/live": (200, {"ok": True, "data": {"execution_only": True}}),
+            "/api/live/runs/r": (200, {"ok": True, "data": RUN}),
+            "/api/live/runs": (200, {"ok": True, "data": {}}), "/api/live/runs/r/start": (200, {"ok": True, "data": {}})})
+        self.local = answering(self, self.directory / "admission.sock", {
+            "/api/live/candidates/s/2/material/3/BTCUSDT": (200, {"ok": True, "data": {"format": "m"}}),
+            "/api/live/candidates/s/2/paper/BTCUSDT": (200, {"ok": True, "data": RECONCILED}),
+            "/api/live/candidates/s/2": (200, {"ok": True, "data": {"candidate": "s@2"}})})
+        listener = exec_listener.serve_in_background(self.directory / "api.sock", self.directory / "live.sock", None)
+        self.addCleanup(listener.server_close)
+        self.addCleanup(listener.shutdown)
+        real = subprocess.run
+
+        def forced(command, *, input, **kwargs):
+            done = real([sys.executable, "-IS", str(GATEWAY), str(self.directory / "api.sock")],
+                        input=input, capture_output=True, timeout=30)
+            return Done(done.returncode, done.stdout, done.stderr)
+
+        run = patch.object(exec_ssh.subprocess, "run", side_effect=forced)
+        run.start()
+        self.addCleanup(run.stop)
+        self.server = self.page(self.directory / "admission.sock")
+
+    def page(self, admission):
+        with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
+            return started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
+                                               serve.Options(remote=registered(Path(tempfile.mkdtemp(
+                                                   dir=self.directory))), admission=admission)))
+
+    def post(self, path, body, server=None):
+        server = server or self.server
+        page = ask(self, server, "GET", "/").read().decode()
+        token = re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
+        self.assertIn('name="trade-live" content="remote"', page)
+        result = ask(self, server, "POST", path, json.dumps(body).encode(),
+                     **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
+        return result.status, json.loads(result.read())
+
+    def test_a_preparation_carries_the_material_this_computer_read(self):
+        self.assertEqual(self.post("/api/exec/remote/live/runs", PREPARE)[0], 200)
+        self.assertEqual(self.local, [("GET", "/api/live/candidates/s/2/material/3/BTCUSDT", None)])
+        self.assertEqual(self.host[-1], ("POST", "/api/live/runs", {**PREPARE, "dossier": {"format": "m"}}))
+
+    def test_a_start_carries_the_reconciled_paper_run_and_the_passphrase(self):
+        body = {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64, "passphrase": "p"}
+        self.assertEqual(self.post("/api/exec/remote/live/runs/r/start", body)[0], 200)
+        paper = {"paper_id": 7, "state": "reconciled", "source_sha256": "a" * 64, "symbols": ["BTCUSDT"],
+                 "replay_code": {"commit": "c"}}
+        self.assertEqual(self.host[-1], ("POST", "/api/live/runs/r/start", {**body, "paper": paper}))
+
+    def test_a_first_start_without_a_reconciled_paper_run_is_refused_here(self):
+        """Before the passphrase reaches the host."""
+        RUN["source"] = {"source_sha256": "b" * 64}
+        self.addCleanup(RUN.__setitem__, "source", {"source_sha256": "a" * 64})
+        status, value = self.post("/api/exec/remote/live/runs/r/start",
+                                  {"request_id": "abcdefgh", "confirm_real_orders": "b" * 64, "passphrase": "p"})
+        self.assertEqual((status, value["error"]["code"]), (400, "LIVE_PAPER_UNRECONCILED"))
+        self.assertEqual([seen[:2] for seen in self.host], [("GET", "/api/live/runs/r")])
+
+    def test_a_restart_reads_nothing_here_and_names_no_paper_run(self):
+        RUN["host"] = {"mode": "reconcile", "started": True}  # its latest launch reconciled it
+        self.addCleanup(RUN.pop, "host")
+        self.assertEqual(self.post("/api/exec/remote/live/runs/r/start",
+                                   {"request_id": "abcdefgh", "confirm_real_orders": "a" * 64})[0], 200)
+        self.assertEqual(self.local, [])
+        self.assertEqual((self.host[-1][2]["paper"], self.host[-1][2]["passphrase"]), (None, None))
+
+    def test_the_page_cannot_send_research_checks(self):
+        for path, body in (("/api/exec/remote/live/runs", {**PREPARE, "dossier": {}}),
+                           ("/api/exec/remote/live/runs/r/start", {"request_id": "abcdefgh", "paper": None})):
+            with self.subTest(path=path):
+                status, value = self.post(path, body)
+                self.assertEqual((status, value["error"]["code"]), (400, "EXEC_REQUEST"))
+        self.assertEqual((self.host, self.local), ([], []))
+
+    def test_candidate_reads_stay_on_this_computer(self):
+        result = ask(self, self.server, "GET", "/api/exec/remote/live/candidates/s/2")
+        self.assertEqual((result.status, json.loads(result.read())["data"]), (200, {"candidate": "s@2"}))
+        self.assertEqual((self.host, len(self.local)), ([], 1))
+
+    def test_no_local_control_sends_nothing(self):
+        for admission in (None, self.directory / "absent.sock"):
+            with self.subTest(admission=admission):
+                status, value = self.post("/api/exec/remote/live/runs", PREPARE, self.page(admission))
+                self.assertEqual((status, value["error"]["code"]), (503, "EXEC_ADMISSION_UNAVAILABLE"))
+        self.assertEqual([seen for seen in self.host if seen[0] == "POST"], [])
+
+    def test_the_local_controls_refusal_reaches_the_page_and_nothing_the_host(self):
+        status, value = self.post("/api/exec/remote/live/runs", {**PREPARE, "config": {"leverage": "4"}})
+        self.assertEqual((status, value["error"]["code"]), (404, "NOT_FOUND"))
+        self.assertEqual(self.host, [])
 
 
 if __name__ == "__main__":

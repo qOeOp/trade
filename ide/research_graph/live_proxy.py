@@ -102,14 +102,15 @@ def admit(handler: Any, token: str, token_header: str) -> bytes | None:
     return body
 
 
-def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: bytes | None, host: str) -> tuple[int, dict]:
-    """One request to `upstream` and its answer, a JSON object of at most MAX_RESPONSE bytes; Unconfirmed otherwise.
+def relay(upstream: http.client.HTTPConnection, method: str, path: str, body: bytes | None, host: str,
+          limit: int = MAX_RESPONSE) -> tuple[int, dict]:
+    """One request to `upstream` and its answer, a JSON object of at most `limit` bytes; Unconfirmed otherwise.
     Never retried; the connection is closed."""
     try:
         upstream.request(method, path, body=body, headers={"Host": host, "Content-Type": "application/json"})
         response = upstream.getresponse()
-        data = response.read(MAX_RESPONSE + 1)
-        if len(data) > MAX_RESPONSE:
+        data = response.read(limit + 1)
+        if len(data) > limit:
             raise ValueError
         value = json.loads(data)
         if not isinstance(value, dict):

@@ -118,6 +118,20 @@ class Local(_Scope):
         return installed.local_snapshot(self.file)
 
 
+@dataclass(frozen=True)
+class Admission(_Scope):
+    """A workstation's research-only control (deploy/compose.yaml `live`): its snapshot is its own, and it admits no
+    effect at all (control.execute refuses every account action, LIVE_ADMISSION_ONLY, before asking)."""
+
+    file: Path
+
+    def _snapshot(self) -> dict:
+        return installed.admission_snapshot(self.file)
+
+    def _admit(self, *, maintenance: bool) -> None:
+        raise unavailable()
+
+
 def _release_snapshot(binding: release.Binding) -> dict:
     file = path(binding)
     return installed.snapshot(file, file.parent / "socket/control.sock")
@@ -156,8 +170,10 @@ def _installed(config: configuration.Configuration | None, binding: release.Bind
     return Authority(*_load(lambda: _release_snapshot(binding), config), binding)
 
 
-def from_file(file: Path, binding: release.Binding | None) -> Authority | Local:
+def from_file(file: Path, binding: release.Binding | None) -> Authority | Local | Admission:
     if binding is None:
+        if installed.read_object(file).get("format") == installed.ADMISSION:
+            return Admission(*_load(lambda: installed.admission_snapshot(file), None), file)
         return local(file, None)
     return _bound(file, binding)
 
