@@ -86,7 +86,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   above leaves it unable to continue; poor results are no stop (research-round). Then `line_select` your top-ranked start from a source that
   has never run, never another open line (it may be another session's); with none, design the starts
   ([new-starts.md](references/new-starts.md)) and pick the top one yourself, named, not a placeholder.
-  Select the line and write this judgment first; the line's Goal (below) is needed only before its first registration. Before any registration write a priority judgment on the new line with `--decision
+  Select the line and write this judgment first, then establish the line's Goal (below). Before any registration write a priority judgment on the new line with `--decision
   line_decision` whose body gives the old line and its stop (or the user's switch), the starts weighed, the pick
   and why, and that the user delegated it (date and scope, never a quote), with the start as
   subject. Tell the user once, asking nothing about closing the old line or choosing another, and
