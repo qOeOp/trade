@@ -46,7 +46,7 @@ from . import generation
 from .images import ARCHITECTURES, write_env, write_file
 from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
 
-RELEASE = "release.json"  # passed to the container (--release), and kept in each `$TRADE_DATA/deploy/<revision>/`
+RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -79,10 +79,18 @@ class Refused(RuntimeError):
 
 
 def release_of(path: Path) -> dict:
-    """The release passed in, checked: anything else would name what this code cannot vouch for."""
+    """The release a file holds, checked (release_in)."""
     try:
-        value = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
+        return release_in(path.read_text(), str(path))
+    except OSError as exc:
+        raise Refused("RELEASE_UNREADABLE", f"{path} is not a release: {exc}") from exc
+
+
+def release_in(text: str, path: str) -> dict:
+    """The release `text` holds, checked: anything else would name what this code cannot vouch for."""
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
         raise Refused("RELEASE_UNREADABLE", f"{path} is not a release: {exc}") from exc
     if not isinstance(value, dict) or set(value) != set(KEYS):
         raise Refused("RELEASE_UNREADABLE", f"{path} names {sorted(value) if isinstance(value, dict) else value}, "
@@ -494,15 +502,16 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
     parser.add_argument("--task", required=True, type=task_id, help="the task id its progress file is named by")
     here = Path(__file__).resolve().parent
-    parser.add_argument("--release", type=Path, required=True, help="the release to install: a release list entry "
-                        "without `withdrawn` (deploy/release-list.md)")
+    parser.add_argument("--release", required=True, help="the release to install, as JSON: a release list entry "
+                        "without `withdrawn` (deploy/release-list.md); an argument, since the container's root is "
+                        "read-only")
     parser.add_argument("--definition", type=Path, default=here / "compose.yaml", help="its compose.yaml")
     args = parser.parse_args(argv)
     data = args.data.resolve()
     if not data.is_dir():
         raise SystemExit(f"{data} is not a directory")
     try:
-        release = release_of(args.release)
+        release = release_in(args.release, "--release")
     except Refused as refused:  # the entry container reads the file: it says why too
         unreadable = Progress(data, args.task, args.action, "unknown")
         unreadable.end("refused", refused.code, str(refused))

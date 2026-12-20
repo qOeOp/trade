@@ -27,13 +27,12 @@ IDE_CONTAINER, IDE_PORT = "trade-ide-ide-1", "8765"  # the IDE's container and t
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
-KIND, PREPARE = "trade.setup", "prepare"  # the setup container's label: `prepare`'s stays for it to read
+KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
 
 
-def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None = None,
+def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
             seconds: float = JOIN_SECONDS, raw: bool = False) -> tuple[int, Any]:
-    """One Docker API request over its Unix socket: the status and the body (bytes with `raw`, else text). A bytes
-    body is a tar archive."""
+    """One Docker API request over its Unix socket: the status and the body (bytes with `raw`, else text)."""
     class Connection(http.client.HTTPConnection):
         def connect(self):
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -42,11 +41,8 @@ def _docker(socket_path: str, method: str, path: str, body: dict | bytes | None 
 
     connection = Connection("docker")
     try:
-        if isinstance(body, bytes):
-            connection.request(method, path, body, {"Content-Type": "application/x-tar"})
-        else:
-            connection.request(method, path, None if body is None else json.dumps(body),
-                               {"Content-Type": "application/json"} if body is not None else {})
+        connection.request(method, path, None if body is None else json.dumps(body),
+                           {"Content-Type": "application/json"} if body is not None else {})
         response = connection.getresponse()
         answered = response.read()
         return response.status, answered if raw else answered.decode(errors="replace")
@@ -66,7 +62,7 @@ def setup_running(socket_path: str) -> bool:
 
 def _caller(socket_path: str) -> Callable[..., str]:
     """A Docker API step that raises RuntimeError on any answer but those it accepts."""
-    def call(method: str, path: str, body: dict | bytes | None = None, ok: tuple[int, ...] = (200,),
+    def call(method: str, path: str, body: dict | None = None, ok: tuple[int, ...] = (200,),
              seconds: float = JOIN_SECONDS) -> str:
         status, text = _docker(socket_path, method, path, body, seconds)
         if status not in ok:
@@ -114,12 +110,13 @@ def ide_port(socket_path: str) -> str:
 
 
 def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path, str] | None = None,
-                kept: bool = False) -> None:
+                kept: bool = False, action: str = "prepare") -> None:
     """Start `release`'s service image as the setup container (§4.2, deploy/setup.py), as .github/scripts/
     fresh-setup.sh does: in the background under its fixed name, as the data directory's owner, with the Docker
-    connection's group, the data directory at its own path, the release passed as a file. `home`, the data directory
+    connection's group, the data directory at its own path, the release as an argument; with no capabilities, no new
+    privileges and a read-only root but for a tmpfs /tmp. `action`: deploy/setup.py's, prepare or check. `home`, the data directory
     and its owner (uid:gid), else both read from the running services: the env file compose names, mcp's user. `kept`:
-    the container stays once it ends, for `prepare` to read (finished_setup). A name already taken by a running
+    the container stays once it ends, for the entry's tool to read (finished_setup). A name already taken by a running
     setup (another session's start) is that session's; one that never started or ended is removed. RuntimeError
     when Docker refuses a step."""
     call = _caller(socket_path)
@@ -135,10 +132,13 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
                   seconds=PULL_SECONDS)
     if '"error"' in pulled:
         raise RuntimeError(f"the pull of {image} failed: {pulled[-300:]}")
-    command = ["-m", "deploy.setup", "prepare", "--data", str(data), "--task", task, "--release", "/tmp/release.json"]
+    command = ["-m", "deploy.setup", action, "--data", str(data), "--task", task, "--release",
+               json.dumps(release.release)]
     definition = {"Image": image, "User": user, "Entrypoint": ["python"], "Cmd": command, "Env": ["HOME=/tmp"],
-                  "Labels": {KIND: PREPARE if kept else "upgrade"},
+                  "Labels": {KIND: action if kept else "upgrade"},
                   "HostConfig": {"AutoRemove": not kept, "GroupAdd": [str(os.stat(socket_path).st_gid)],
+                                 "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": True,
+                                 "Tmpfs": {"/tmp": ""},
                                  "Binds": [f"{host}:/var/run/docker.sock"],
                                  # a mount, not a bind: a data directory that does not exist is refused, not made by
                                  # dockerd as root
@@ -148,19 +148,12 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
         ended = held.get("State", {}).get("Status")
         if ended not in ("created", "exited", "dead") or (  # running: that session's
-                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) == PREPARE):
-            return  # `prepare`'s outcome, unread: it stays until `prepare` reads it (finished_setup)
+                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT):
+            return  # an entry tool's outcome, unread: it stays until that tool reads it (finished_setup)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w") as tar:
-        text = json.dumps(release.release).encode()
-        info = tarfile.TarInfo("release.json")
-        info.size, info.mode = len(text), 0o644
-        tar.addfile(info, io.BytesIO(text))
     try:
-        call("PUT", f"/containers/{container}/archive?path=/tmp", archive.getvalue())
         call("POST", f"/containers/{container}/start", ok=(204,))
     except Exception:
         with suppress(Exception):  # a container never started would hold the name from every later upgrade
@@ -169,15 +162,16 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
 
 
 def finished_setup(socket_path: str) -> dict | None:
-    """The setup container `prepare` started (start_setup `kept`): {"state": "running"} while it runs; once it ended,
-    the task state it printed last (deploy/setup.py Progress.end), read from its log, and the container removed; None
-    when there is none of `prepare`'s."""
+    """The setup container an entry tool started (start_setup `kept`): {"state": "running", "action": ...} while it
+    runs; once it ended, the task state it printed last (deploy/setup.py Progress.end), read from its log, and the
+    container removed; None when there is none kept."""
     call = _caller(socket_path)
     held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
-    if (held.get("Config", {}).get("Labels") or {}).get(KIND) != PREPARE:
+    action = (held.get("Config", {}).get("Labels") or {}).get(KIND)
+    if action not in KEPT:
         return None
     if held["State"].get("Running"):
-        return {"state": "running"}
+        return {"state": "running", "action": action}
     status, log = _docker(socket_path, "GET", f"/containers/{held['Id']}/logs?stdout=1", raw=True)
     lines = stdout_lines(log) if status == 200 else []
     found = next((value for value in map(_json, reversed(lines))  # the task's state, never a step's (Progress.end)

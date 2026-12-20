@@ -49,12 +49,14 @@ finish() {
 trap finish EXIT
 
 # What an entry container does (deploy/setup.py, §4.2): the setup container in the background under its fixed name,
-# as the data directory's owner, with the Docker socket's group, the data directory at its own path.
+# as the data directory's owner, with the Docker socket's group, the data directory at its own path, no capabilities,
+# no new privileges and a read-only root but for a tmpfs /tmp (entry/docker_api.py start_setup).
 setup() {
   local task="$1" action="${2:-prepare}"
   docker run -d --name trade-setup --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
-    -v /var/run/docker.sock:/var/run/docker.sock -v "$D:$D" -v "$release:/tmp/release.json:ro" \
-    --entrypoint python "$service_image" -m deploy.setup "$action" --data "$D" --task "$task" --release /tmp/release.json \
+    --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+    -v /var/run/docker.sock:/var/run/docker.sock --mount "type=bind,source=$D,target=$D" \
+    --entrypoint python "$service_image" -m deploy.setup "$action" --data "$D" --task "$task" --release "$(cat "$release")" \
     >/dev/null
   test "$(docker wait trade-setup)" = 0 || { echo "fresh-setup: the setup container failed ($task)" >&2; exit 1; }
   docker rm trade-setup >/dev/null
