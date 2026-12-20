@@ -29,13 +29,14 @@ function normalizedPathname(href, parentRoute) {
   }
 }
 
-export function containsNavigationHref(markup, route, parentRoute = route) {
-  if (!markup) return false;
+/** Normalized paths of every visible link in the markup, parsed once. */
+export function navigationHrefs(markup, parentRoute) {
+  const hrefs = new Set();
+  if (!markup) return hrefs;
   const root = parseFragment(markup);
-  let found = false;
 
   function visit(node, inert = false) {
-    if (found || node.nodeName === '#comment') return;
+    if (node.nodeName === '#comment') return;
     const attributes = new Map((node.attrs ?? []).map(({ name, value }) => [name, value]));
     const classes = new Set((attributes.get('class') ?? '').split(/\s+/).filter(Boolean));
     const style = attributes.get('style') ?? '';
@@ -67,19 +68,15 @@ export function containsNavigationHref(markup, route, parentRoute = route) {
       attributes.get('aria-disabled') === 'true' ||
       cssHidden;
     if (['script', 'style', 'template'].includes(node.tagName)) return;
-    if (
-      !blocked &&
-      node.tagName === 'a' &&
-      normalizedPathname(attributes.get('href'), parentRoute) === normalizedPathname(route, parentRoute)
-    ) {
-      found = true;
-      return;
+    if (!blocked && node.tagName === 'a') {
+      const path = normalizedPathname(attributes.get('href'), parentRoute);
+      if (path) hrefs.add(path);
     }
     for (const child of node.childNodes ?? []) visit(child, blocked);
   }
 
   visit(root);
-  return found;
+  return hrefs;
 }
 
 export function internalDocumentRoutes(markup, currentRoute, basePath) {
