@@ -52,6 +52,12 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   let body;
   if (ledger === "reading") body = <p className="text-fg-muted">Reading the ledger…</p>;
   else if (ledger === null) body = <p className="text-fg-muted">The ledger service does not answer this page. Reload it once the ledger runs.</p>;
+  else if (ledger.refusal) body = (
+    <>
+      <p className="text-fg-muted">The ledger cannot be read just now, so this page cannot say what the move ends. Reload it once the ledger answers.</p>
+      <Failure refusal={ledger.refusal} />
+    </>
+  );
   else if (ledger.cutover) body = (
     <>
       <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while nothing runs; until then research goes on on line {ledger.line}.</p>

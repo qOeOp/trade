@@ -3,7 +3,7 @@
 // as an archive for good when it is not published; Paper's runs) and only then writes the confirmation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { text, walk } from "./harness.mjs";
+import { hooks, text, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
@@ -30,4 +30,18 @@ test("what the move ends: an unpublished ledger kept for good, a published one's
   assert.match(published, /branch v0\.9 of owner\/research, whose main the new line's ledger replaces/);
   assert.match(published, /2 Paper runs are stopped and sealed: cs-a, #7/);
   assert.match(text(Ends({ ledger: ledger(), running: null })), /cannot be read just now/);
+});
+
+test("a ledger that cannot be read offers no move and claims nothing about it", async () => {
+  const runner = hooks({ effects: "every" }), asked = [];
+  const refused = ledger({ local: false, repository: null, refusal: { code: "LEDGER_UNAVAILABLE", message: "restarting" } });
+  const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(asked),
+    react: runner.react, "lib/setupApi": { readLedger: async () => refused, confirmCutover: async () => null, withdrawCutover: async () => null } } });
+  const props = { version: "0.10.0", close() {} };
+  runner.render(ConfirmCutover, props);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const tree = runner.settle(ConfirmCutover, props);
+  assert.match(text(tree), /cannot be read just now/);
+  assert.doesNotMatch(text(tree), /forced push|Move to version/);
+  assert.equal(walk(tree).filter((node) => node.type?.name === "FormButton").length, 1, "only Close");
 });
