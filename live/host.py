@@ -6,7 +6,6 @@ retain the lock, decide lifecycle actions and write the original receipts.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,8 +49,7 @@ def checked(*argv: str) -> str:
 
 
 def resource_names(root: Path, run_id: str) -> dict[str, str]:
-    key = hashlib.sha256(str(root).encode()).hexdigest()[:10]
-    base = f"trade-live-{key}-{run_id}"
+    base = f"trade-live-{state.root_key(root)}-{run_id}"  # a Live root is absolute (configuration.absolute)
     return {"network": base, "egress": base + "-egress"}
 
 
