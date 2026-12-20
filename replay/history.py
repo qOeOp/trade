@@ -23,9 +23,10 @@ run's in the correction alone (_corrected).
 Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
 `reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
-run one after another, so a segment starts while the limits of those running and its own fit in the Docker
-engine's memory, less what its running containers held when the test began and `MARGIN`, and the first always
-starts. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
+run one after another, so a segment starts while the limits of those running, in this test and in every other
+line history on the host (_Reservations, #5662), and its own fit in the Docker engine's memory, less what its
+containers held when it was last read with no segment running on the host and `MARGIN`; it waits otherwise, and
+starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
 one segment over the same inputs; their mounts are read-only), and each seals through replay.entry.seal, whose
@@ -46,11 +47,13 @@ from datetime import date, timedelta
 import fcntl
 import json
 import math
+from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
 import time
+import uuid
 
 from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
@@ -66,6 +69,7 @@ from shared.refusals import refuse
 # Docker's own memory beside its containers' (the engine, the VM kernel on Docker Desktop), kept free of replays.
 MARGIN = 2**30
 HEARTBEAT = 600.0  # seconds without a progress line at most while segments run
+POLL = 10.0  # seconds between looks at the host's reservations while a segment waits for room in them
 
 
 def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
@@ -407,6 +411,65 @@ def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
         yield
 
 
+class _Reservations:
+    """The memory limits of the segments every line history on this host runs (#5662: tests of different lines run
+    in separate processes on one Docker engine). Each running segment holds one file, `segment-<token>` in the
+    ledger service's lock directory, holding its limit and flocked by its holder, so it goes with the process that
+    held it; one more lock, `segments`, makes each look and each new file one step. That lock's file keeps what the
+    engine had and its containers held when last read with no reservation held (`memory`): read later, the
+    containers of running segments, already counted by their limits, would count twice."""
+
+    def __init__(self, ledger: db.LedgerProfile):
+        self.folder = ledger.service_root / "locks"
+        self.folder.mkdir(exist_ok=True)
+
+    def take(self, need: int, memory: Callable[[], tuple[int, int]]) -> object | None:
+        """A held reservation of `need` bytes (release it with `release`) while those held on the host and `need`
+        fit in the engine's memory less what its other containers hold and MARGIN, or while none is held; None
+        otherwise, and nothing is held."""
+        with open(self.folder / "segments", "a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            held = self.held()
+            lock.seek(0)
+            read = lock.read().split()
+            if held and len(read) == 2:
+                total, other = map(int, read)
+            else:
+                total, other = memory()
+                lock.seek(0)
+                lock.truncate()
+                lock.write(f"{total} {other}")
+                lock.flush()
+            if held and held + need > total - other - MARGIN:
+                return None
+            handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            handle.write(str(need))
+            handle.flush()
+            return handle
+
+    def held(self) -> int:
+        """The bytes the running segments' reservations hold; a file whose holder ended is removed."""
+        held = 0
+        for path in self.folder.glob("segment-*"):
+            try:
+                with open(path) as reserved:
+                    try:
+                        fcntl.flock(reserved.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        held += int(reserved.read())
+                    else:
+                        path.unlink(missing_ok=True)
+            except FileNotFoundError:  # released while listed
+                continue
+        return held
+
+    @staticmethod
+    def release(handle) -> None:
+        with contextlib.closing(handle):
+            Path(handle.name).unlink(missing_ok=True)
+
+
 def _outcome(future: Future) -> str:
     """What an ended segment attempt gave, for its progress line."""
     error = future.exception()
@@ -482,8 +545,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
     ran = []
     if chosen:
         _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay", began)
-        total, held = (memory or engine_memory)()
-        room, stages = total - held - MARGIN, _Stages(seams.current.run)
+        stages = _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
         # Segments to start: in order, but those of one export key together from the first of them, so an export
         # is held while its segments run, not from the first participant's segment to the last one's.
@@ -491,6 +553,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
         queue = sorted(range(len(chosen)), key=lambda index: (
             index if planned[index] is None else first[planned[index]], index))
         running: dict[Future, int] = {}  # running attempts' segments
+        reserved: dict[Future, object] = {}  # their reservations
+        reservations, waited = _Reservations(ledger), None  # since when the next segment waits for room on the host
         since: dict[int, float] = {}  # when each segment's latest attempt started
         exports = _Exports(Counter(key for key in planned if key is not None))
 
@@ -500,24 +564,40 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
         with (entry._terminate_as_interrupt(), contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
               ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
             cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
+            cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
             try:
                 while queue or running:
-                    while (queue and not failed() and (
-                            not running or sum(needs[index] for index in running.values()) + needs[queue[0]] <= room)):
-                        index = queue.pop(0)
+                    while queue and not failed():
+                        handle = reservations.take(needs[queue[0]], memory or engine_memory)
+                        if handle is None:
+                            if waited is None:
+                                waited = time.monotonic()
+                                _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
+                                          f"room in the host's reservations", began)
+                            break
+                        index, waited = queue.pop(0), None
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
                                               planned[index], exports, stages, needs[index])
                         slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
+                        reserved[attempt] = handle
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
-                    if not running:
+                    if not running and (waited is None or failed()):
                         break
-                    ended = wait(running, timeout=HEARTBEAT, return_when=FIRST_COMPLETED).done
-                    if not ended:
+                    if running:
+                        ended = wait(running, timeout=HEARTBEAT if waited is None else POLL,
+                                     return_when=FIRST_COMPLETED).done
+                    else:  # wait() returns at once on no futures
+                        time.sleep(POLL)
+                        ended = set()
+                    if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
+                        if waited is not None:  # the next line while it still waits, HEARTBEAT later
+                            waited = time.monotonic()
                         names = ", ".join(f"{chosen[index]['label']} of {chosen[index]['trial_id']} for "
                                           f"{_clock(since[index])}" for index in running.values())
                         _progress(f"{len(running)} running ({names}), {len(queue)} queued", began)
                     for future in ended:
                         index, error = running.pop(future), future.exception()
+                        reservations.release(reserved.pop(future))
                         # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
                         # killed attempt has no run, so a later call would not see it as invalid).
                         if (isinstance(error, Refusal) and error.code == "STAGE_MEMORY_LIMIT"

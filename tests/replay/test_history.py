@@ -15,6 +15,7 @@ import re
 import signal
 import statistics
 import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -1167,6 +1168,43 @@ class ConcurrentHistoryTests(unittest.TestCase):
             row["returns"] = world.conn.rows("SELECT ts_event_ns, native_return FROM run_return WHERE trial_id = %s "
                                              "ORDER BY ts_event_ns", (row.pop("trial_id"),))
         return rows
+
+    def test_segments_wait_for_what_other_processes_reserve(self):
+        """#5662: a line history in another process holds memory; a segment starts only once its reservation is
+        gone, and a reservation whose holder ended (unlocked) counts for nothing and is removed."""
+        world = self.world("history-host", returns=([0.002, -0.001],))
+        folder = world.profile.service_root / "locks"
+        folder.mkdir(exist_ok=True)
+        (folder / "segment-ended").write_text(str(100 * STAGE_MEMORY_BYTES))
+        holder = subprocess.Popen([sys.executable, "-c", (
+            "import fcntl, sys\n"
+            "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
+            "handle.write('1'); handle.flush(); print('held', flush=True); sys.stdin.read()"),
+            str(folder / "segment-other")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.enterContext(holder)  # closes its pipes and waits for it
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        record: list[int] = []
+        waits, progress = threading.Event(), history._progress
+
+        def watched(line, began):
+            if "waits for room" in line:
+                waits.set()
+            progress(line, began)
+        done: list[dict] = []
+        with (patch.object(history, "POLL", 0.05, create=True), patch.object(history, "_progress", watched),
+              replay_seams.use(run=self.at_once(record))):
+            test = threading.Thread(target=lambda: done.append(history.run_history(
+                world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))))
+            test.start()
+            self.assertTrue(waits.wait(30), "the first segment waits for the other process's reservation")
+            self.assertEqual(record, [], "no stage started while the other process held memory")
+            holder.kill()
+            holder.wait()
+            test.join(120)
+        self.assertFalse(test.is_alive())
+        self.assertEqual((len(done[0]["ran"]), max(record)), (3, 1), "then every segment, one at a time")
+        self.assertEqual(list(folder.glob("segment-*")), [], "the ended holders' files are removed, and the test's own")
 
     def test_concurrent_segments_seal_what_serial_ones_do(self):
         found = {}
