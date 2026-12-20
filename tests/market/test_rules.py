@@ -15,7 +15,7 @@ from unittest import mock
 import numpy as np
 import pyarrow as pa
 
-from market import coverage, export, instrument, lifecycle, read, series, sources, store, universe
+from market import coverage, instrument, lifecycle, read, series, sources, store, universe, writers
 from shared import clock
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, serving
 from tests.helpers import assert_refused, tempdir
@@ -494,13 +494,13 @@ class UniverseTests(unittest.TestCase):
 
 class NativeTests(unittest.TestCase):
     def test_native_names_number_episodes_and_spell_non_ascii_coins(self):
-        self.assertEqual(export.native_symbol("BTCUSDT"), "BTCUSDT-PERP.BINANCE")
-        self.assertEqual(export.native_symbol("1000PEPEUSDT", 2), "1000PEPEUSDT-E2-PERP.BINANCE")
-        self.assertEqual(export.native_symbol("币安人生USDT"), "XE5B881E5AE89E4BABAE7949FUSDT-PERP.BINANCE")
+        self.assertEqual(lifecycle.native_symbol("BTCUSDT"), "BTCUSDT-PERP.BINANCE")
+        self.assertEqual(lifecycle.native_symbol("1000PEPEUSDT", 2), "1000PEPEUSDT-E2-PERP.BINANCE")
+        self.assertEqual(lifecycle.native_symbol("币安人生USDT"), "XE5B881E5AE89E4BABAE7949FUSDT-PERP.BINANCE")
         for name in ("BTC-USDT", "BTC/USDT", "BTC_USDT"):
-            assert_refused(self, "SYMBOL_SHAPE", export.native_symbol, name)
-        assert_refused(self, "SYMBOL_SHAPE", export.native_symbol, "ETHBTC")
-        assert_refused(self, "EPISODE_INDEX", export.native_symbol, "BTCUSDT", 0)
+            assert_refused(self, "SYMBOL_SHAPE", lifecycle.native_symbol, name)
+        assert_refused(self, "SYMBOL_SHAPE", lifecycle.native_symbol, "ETHBTC")
+        assert_refused(self, "EPISODE_INDEX", lifecycle.native_symbol, "BTCUSDT", 0)
 
     def test_episodes_split_a_reused_ticker_and_drop_half_minutes(self):
         def status(iid, action, at):
@@ -513,12 +513,12 @@ class NativeTests(unittest.TestCase):
                "mark": bars([(T0 + i * MINUTE, 1, 1, 1, 1, 0) for i in range(30)]),
                "funding": [(T0 + 5 * MINUTE, Decimal("0.0001")),
                                                      (T0 + 25 * MINUTE, Decimal("0.0002"))]}
-        pieces = export.split_episodes("AIAUSDT", episodes, raw, T0 * 1_000_000, (T0 + DAY) * 1_000_000)
+        pieces = lifecycle.split_episodes("AIAUSDT", episodes, raw, T0 * 1_000_000, (T0 + DAY) * 1_000_000)
         self.assertEqual([(piece["index"], piece["catalog_dir"], len(piece["last"]["ts_open"]), len(piece["funding"]))
                           for piece in pieces], [(1, "episode-1", 10, 1), (2, "episode-2", 10, 1)])
-        single = export.split_episodes("AIAUSDT", None, raw, 0, 1)
+        single = lifecycle.split_episodes("AIAUSDT", None, raw, 0, 1)
         self.assertEqual((single[0]["catalog_dir"], single[0]["instrument_id"]), ("", "AIAUSDT-PERP.BINANCE"))
-        assert_refused(self, "EPISODE_SHAPE", export.split_episodes, "AIAUSDT",
+        assert_refused(self, "EPISODE_SHAPE", lifecycle.split_episodes, "AIAUSDT",
                        [{**episodes[0], "instrument_id": second}], raw, 0, 1)
 
 
@@ -534,26 +534,26 @@ class WriterTests(unittest.TestCase):
         backwards = bars([(T0 + MINUTE, 100, 100, 100, 100, 1), (T0, 100, 100, 100, 100, 1)])
         fine = bars([(T0, 1_000_000_000, 1_000_000_000, 1_000_000_000, 1_000_000_000, 10_000)])
         bar_type = f"{iid}-1-MINUTE-LAST-EXTERNAL"
-        assert_refused(self, "SERIES_UNSORTED", export.write_bars, catalog, bar_type, backwards, MINUTE, 2, 3)
-        assert_refused(self, "EXPORT_INEXACT", export.write_bars, catalog, bar_type,
+        assert_refused(self, "SERIES_UNSORTED", writers.write_bars, catalog, bar_type, backwards, MINUTE, 2, 3)
+        assert_refused(self, "EXPORT_INEXACT", writers.write_bars, catalog, bar_type,
                        bars([(T0, 123_456_789, 123_456_789, 123_456_789, 123_456_789, 1)]), MINUTE, 2, 3)
-        self.assertEqual(export.write_bars(catalog, bar_type, fine, MINUTE, 2, 3), 1)
+        self.assertEqual(writers.write_bars(catalog, bar_type, fine, MINUTE, 2, 3), 1)
         # a volume finer than the size step is written at the instrument's size precision, which Nautilus's matching
         # engine requires of every bar (#5613); half up
         finer = f"{iid}-5-MINUTE-LAST-EXTERNAL"
-        export.write_bars(catalog, finer, bars([(T0, *[1_000_000_000] * 4, 12_345), (T0 + MINUTE, *[1_000_000_000] * 4, 15_000)]),
+        writers.write_bars(catalog, finer, bars([(T0, *[1_000_000_000] * 4, 12_345), (T0 + MINUTE, *[1_000_000_000] * 4, 15_000)]),
                           MINUTE, 2, 0)
         self.assertEqual([(str(bar.volume), bar.volume.precision) for bar in catalog.query_bars([finer])], [("1", 0), ("2", 0)])
-        assert_refused(self, "SERIES_UNSORTED", export.write_marks, catalog, iid, backwards, MINUTE, 8)
-        assert_refused(self, "EXPORT_INEXACT", export.write_marks, catalog, iid, bars([(T0, 1, 1, 1, 123_456_789, 0)]),
+        assert_refused(self, "SERIES_UNSORTED", writers.write_marks, catalog, iid, backwards, MINUTE, 8)
+        assert_refused(self, "EXPORT_INEXACT", writers.write_marks, catalog, iid, bars([(T0, 1, 1, 1, 123_456_789, 0)]),
                        MINUTE, 2)
-        assert_refused(self, "SERIES_UNSORTED", export.write_funding, self.root, str(iid),
+        assert_refused(self, "SERIES_UNSORTED", writers.write_funding, self.root, str(iid),
                        [(T0, Decimal("0.0001")), (T0, Decimal("0.0001"))])
-        assert_refused(self, "SERIES_UNSORTED", export.write_metrics, self.root, str(iid),
+        assert_refused(self, "SERIES_UNSORTED", writers.write_metrics, self.root, str(iid),
                        [(T0, Decimal("1"), None, None, None)] * 2)
-        assert_refused(self, "FUNDING_RATE_SHAPE", export.write_funding, self.root, str(iid), [(T0, "x")])
-        assert_refused(self, "FUNDING_RATE_SHAPE", export.write_funding, self.root, str(iid), [(T0, Decimal("NaN"))])
-        self.assertEqual(export.write_funding(self.root, str(iid), []), 0)
+        assert_refused(self, "FUNDING_RATE_SHAPE", writers.write_funding, self.root, str(iid), [(T0, "x")])
+        assert_refused(self, "FUNDING_RATE_SHAPE", writers.write_funding, self.root, str(iid), [(T0, Decimal("NaN"))])
+        self.assertEqual(writers.write_funding(self.root, str(iid), []), 0)
 
     def test_instruments_take_terms_widen_precision_only_and_settle_in_usdt(self):
         terms = {"symbol": "BTCUSDT", "observed_at": 1, "terms_source": "exchange_info", "price_increment": "0.10",
@@ -597,15 +597,15 @@ class WriterTests(unittest.TestCase):
                  "size_increment": "1", "min_quantity": "1", "max_quantity": "1000", "min_notional": "5",
                  "min_price": "0.0001000", "max_price": "200"}
         history = np.array([17_573_000, 17_612_000, 17_539_000, 17_591_000])  # 0.17573 ... at scale 8
-        places, grid = export.needed_decimals(history, 8), export.on_grid(history, terms["price_increment"], 8)
+        places, grid = writers.needed_decimals(history, 8), writers.on_grid(history, terms["price_increment"], 8)
         self.assertEqual((places, grid), (5, False))
-        precision = export.price_precision(terms["price_increment"], places, grid)
+        precision = writers.price_precision(terms["price_increment"], places, grid)
         made, record = instrument.build_instrument("XUSDT", terms, precision, "XUSDT-PERP.BINANCE", on_grid=grid)
         self.assertEqual((str(made.price_increment), made.price_precision, record["price_precision_widened"]),
                          ("0.00001", 5, True))
         on_tick = np.array([17_570_000, 17_610_000])
-        self.assertEqual(export.price_precision(terms["price_increment"], export.needed_decimals(on_tick, 8),
-                                                export.on_grid(on_tick, terms["price_increment"], 8)), 7)
+        self.assertEqual(writers.price_precision(terms["price_increment"], writers.needed_decimals(on_tick, 8),
+                                                writers.on_grid(on_tick, terms["price_increment"], 8)), 7)
 
     def test_prices_off_the_terms_grid_get_a_step_a_market_order_fills_on(self):
         from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
@@ -615,22 +615,22 @@ class WriterTests(unittest.TestCase):
         from nautilus_trader.persistence import ParquetDataCatalog
         from nautilus_trader.trading import Strategy, StrategyConfig
         from engine.run import ACCOUNT_CONTRACT, add_venue
-        self.assertTrue(export.on_grid(np.array([2_931_560_000_000, 0]), "0.10", 8))
-        self.assertTrue(export.on_grid(np.array([], np.int64), "0.10", 8))
-        self.assertFalse(export.on_grid(np.array([2_931_560_000_000, 2_931_566_000_000]), "0.10", 8))
-        self.assertFalse(export.on_grid(np.array([1]), "0.000000005", 8))  # finer than the stored quantum
+        self.assertTrue(writers.on_grid(np.array([2_931_560_000_000, 0]), "0.10", 8))
+        self.assertTrue(writers.on_grid(np.array([], np.int64), "0.10", 8))
+        self.assertFalse(writers.on_grid(np.array([2_931_560_000_000, 2_931_566_000_000]), "0.10", 8))
+        self.assertFalse(writers.on_grid(np.array([1]), "0.000000005", 8))  # finer than the stored quantum
         terms = {"symbol": "BTCUSDT", "observed_at": 1, "terms_source": "exchange_info", "price_increment": "0.10",
                  "size_increment": "0.001", "min_quantity": "0.001", "max_quantity": "1000", "min_notional": "50",
                  "min_price": "556.80", "max_price": "4529764"}
         minute = bars([(T0 + i * MINUTE, 2_931_566_000_000, 2_931_789_000_000, 2_931_123_000_000,
                         2_931_401_000_000, 10_000) for i in range(3)])
         prices = [minute[name] for name in ("open", "high", "low", "close")]
-        precision = max(export.needed_decimals(values, 8) for values in prices)
+        precision = max(writers.needed_decimals(values, 8) for values in prices)
         made, _ = instrument.build_instrument("BTCUSDT", terms, precision, "BTCUSDT-PERP.BINANCE",
-                                              on_grid=all(export.on_grid(values, "0.10", 8) for values in prices))
+                                              on_grid=all(writers.on_grid(values, "0.10", 8) for values in prices))
         catalog = ParquetDataCatalog(str(self.root))
         bar_type = f"{made.id}-1-MINUTE-LAST-EXTERNAL"
-        export.write_bars(catalog, bar_type, minute, MINUTE, precision, 3)
+        writers.write_bars(catalog, bar_type, minute, MINUTE, precision, 3)
 
         class Buy(Strategy):
             def on_start(self):

@@ -40,7 +40,7 @@ import numpy as np
 REPO = next((path for path in Path(__file__).resolve().parents if (path / "engine").is_dir()), Path.cwd())
 sys.path.insert(0, str(REPO))
 
-from market import export, instrument  # noqa: E402
+from market import instrument, lifecycle, writers  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"  # --case-dir for a copy without them beside it
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
@@ -152,20 +152,20 @@ def write_market(root: Path, paths: dict, window) -> None:
         target = root / "market" / symbol
         target.mkdir(parents=True)
         store = ParquetDataCatalog(str(target))
-        native = export.native_symbol(symbol, None)
+        native = lifecycle.native_symbol(symbol, None)
         store.write_instruments([instrument.build_instrument(symbol, TERMS, PRICE_PRECISION, native, on_grid=True)[0]])
         iid = InstrumentId.from_str(native)
         every = integers(path)
         keep = (every["ts_open"] >= s) & (every["ts_open"] < e)
         minutes = {name: values[keep] for name, values in every.items()}
         settle = [(at, Decimal(str(path["funding"]))) for at in range(s - s % (8 * HOUR), e, 8 * HOUR) if at >= s]
-        counts = {"last": export.write_bars(store, f"{iid}-1-MINUTE-LAST-EXTERNAL", minutes, MIN, PRICE_PRECISION, SIZE_PRECISION),
-                  "mark": export.write_marks(store, iid, minutes, MIN, PRICE_PRECISION),
-                  "funding": export.write_funding(target, str(iid), settle), "instrument_close": 0, "instrument_status": 0}
+        counts = {"last": writers.write_bars(store, f"{iid}-1-MINUTE-LAST-EXTERNAL", minutes, MIN, PRICE_PRECISION, SIZE_PRECISION),
+                  "mark": writers.write_marks(store, iid, minutes, MIN, PRICE_PRECISION),
+                  "funding": writers.write_funding(target, str(iid), settle), "instrument_close": 0, "instrument_status": 0}
         for period, size in KLINES.items():
             made = klines(every, size)
             made = {name: values[made["ts_open"] + size * MIN <= e] for name, values in made.items()}
-            export.write_bars(store, f"{iid}-{period}-LAST-EXTERNAL", made, size * MIN, PRICE_PRECISION, SIZE_PRECISION)
+            writers.write_bars(store, f"{iid}-{period}-LAST-EXTERNAL", made, size * MIN, PRICE_PRECISION, SIZE_PRECISION)
         piece = {"index": None, "instrument_id": str(iid), "catalog_dir": "", "counts": counts, "episode": None,
                  "first_bar_ns": int((minutes["ts_open"][0] + MIN - 1) * 10**6),
                  "last_bar_ns": int((minutes["ts_open"][-1] + MIN - 1) * 10**6), "missing_minutes": 0}

@@ -16,8 +16,9 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `store.py` | `import_month` of bars, funding, terms and members (one month's files; after the latest month or just before the earliest), exact scaling |
 | `importers.py` | what the importers share: the contracts named, a month's bounds, the import lock around one month (`import_contracts`), one file per contract written in a pool and placed in order (`contract_files`) |
 | `history.py` | what an export takes from each contract's whole stored history (price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
-| `export.py` | per-contract Catalogs (one per lifecycle episode), the native names and the bar, mark, funding, quote, trade and metrics writers |
-| `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, and their native events written into a Catalog |
+| `export.py` | per-contract Catalogs (one per lifecycle episode): the market reads they take, the export cache and its process pool |
+| `writers.py` | the Catalog writers of bars, marks, funding, quotes, trades and metrics, exactly at a contract's price precision |
+| `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, their native events written into a Catalog, the native contract names and the episodes a contract's spans of trading split into |
 | `notices.py` | a lifecycle manifest built from Binance's official announcements against the stored trades' halts, every clock by fixed rules (`market lifecycle`) |
 | `coverage.py` | per-contract coverage facts at a market day (`coverage_facts`, `metrics_facts`, `diagnose_coverage`) |
 | `read.py` | BTC and equal-weight daily returns of the universe members the directory holds, for the report (`daily_returns`); one contract's stored bars and funding at a market day for source reviewers (`stored_bars`); a market day's universe months and latest complete day (`freshness`) |
@@ -371,7 +372,7 @@ window's end (`{id}-{P}-LAST-EXTERNAL`: the warm-up histories, and the window's 
 events. Without a lifecycle the one piece is the contract
 itself (`SYMBOL-PERP.BINANCE`, Catalog in the contract directory); with a lifecycle bundle each
 episode is piece n (`SYMBOL-E<n>-PERP.BINANCE`, Catalog in `episode-<n>/`), holding only the minutes
-complete inside it; a span of trading of a listed contract that its bundle leaves out (`notices.notice_episodes`: no notice gives its start or end) is piece n too, with a derived episode from its first traded minute up to its stop (`export.listed_spans`, from the same `history.trade_halts` that numbered the spans). A contract no bundle lists whose last traded minute (LAST volume above zero) of everything stored
+complete inside it; a span of trading of a listed contract that its bundle leaves out (`notices.notice_episodes`: no notice gives its start or end) is piece n too, with a derived episode from its first traded minute up to its stop (`lifecycle.listed_spans`, from the same `history.trade_halts` that numbered the spans). A contract no bundle lists whose last traded minute (LAST volume above zero) of everything stored
 through the market day closes before the window's end and at least 7 days before the market day's end stops there
 (`history.trade_halts`, docs/rd W.3.2.2): its one piece stays the contract and carries a derived episode
 (`lifecycle.derived_episode`: one InstrumentStatus CLOSE at that close, no price, `start_ns` 0, no `sources`), and
@@ -379,7 +380,7 @@ nothing after the stop is exported. The stops depend on data after the window, s
 bar months after it through the market day too, and only a contract not in the cache has its stop derived. Of the month
 the market day falls inside it holds nothing when the window ends before it: each day's import writes that file again
 and refuses to change a row it held. Two stored trades at least 7 days apart (`history.trade_halts`; missing minutes
-count as untraded) end one span of trading and start the next (`export.trading_spans`). A window that meets several
+count as untraded) end one span of trading and start the next (`lifecycle.trading_spans`). A window that meets several
 spans exports them as numbered pieces (`SYMBOL-E<n>-PERP.BINANCE`), each but the last ending with a derived CLOSE, each
 starting its klines with its own span; a window that meets one keeps the contract's name. After such a halt
 entries wait for the next UTC month (`engine.load.episode_membership`). `market bars` and the replay a Paper or Live

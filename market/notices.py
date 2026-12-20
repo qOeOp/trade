@@ -296,7 +296,7 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
     ms) and the notices read, by the rules of this module. `manifest` is the native-lifecycle-v1 body (None when no
     contract is covered), `files` the notice files it cites, `uncovered` {symbol: [{stop, resume, reason}]} and
     `unused` the codes no episode cites."""
-    from market.export import native_symbol
+    from market.lifecycle import native_symbol
     episodes: list[dict] = []
     uncovered: dict[str, list[dict]] = {}
     cited: dict[str, set[int]] = {}  # code -> the clocks it is cited for

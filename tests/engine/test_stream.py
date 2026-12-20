@@ -28,7 +28,7 @@ from engine.report import write_fill_volumes
 from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
 from engine.fill import fill_model
 from engine.load import load_strategy, read_market
-from market import export, instrument, lifecycle
+from market import instrument, lifecycle, writers
 from shared import errors
 from tests.helpers import refused
 
@@ -250,31 +250,31 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
     catalog_path = path / "episode-1" if index else path
     catalog_path.mkdir(parents=True)
     store = ParquetDataCatalog(str(catalog_path))
-    native = export.native_symbol(symbol, index)
+    native = lifecycle.native_symbol(symbol, index)
     made = instrument.build_instrument(symbol, TERMS, 2, native, on_grid=True)[0]
     store.write_instruments([run.with_margins(made, margins) if margins else made])
     iid = InstrumentId.from_str(native)
     bars = series(seed, minutes)
-    counts = {"last": export.write_bars(store, f"{iid}-1-MINUTE-LAST-EXTERNAL", bars, MIN, 2, 3),
-              "mark": export.write_marks(store, iid, bars, MIN, 8),
-              "funding": export.write_funding(catalog_path, str(iid),
+    counts = {"last": writers.write_bars(store, f"{iid}-1-MINUTE-LAST-EXTERNAL", bars, MIN, 2, 3),
+              "mark": writers.write_marks(store, iid, bars, MIN, 8),
+              "funding": writers.write_funding(catalog_path, str(iid),
                                               [(at, Decimal("0.0001")) for at in sorted(funding)])}
     if len(minutes):  # not counted: the replay streams a kline only for a period its source declares
-        export.write_bars(store, f"{iid}-15-MINUTE-LAST-EXTERNAL", quarters(bars), 15 * MIN, 2, 3)
+        writers.write_bars(store, f"{iid}-15-MINUTE-LAST-EXTERNAL", quarters(bars), 15 * MIN, 2, 3)
     if quotes:
         tick = 10**6  # 0.01 at scale 8
         rows = []
         for at, low, high in zip(bars["ts_open"].tolist(), bars["low"].tolist(), bars["high"].tolist(), strict=True):
             rows += [(at + 20_000, low, low + tick), (at + 40_000, high - tick, high)]
-        counts["quote"] = export.write_quotes(store, iid, [rows], 2, "1000", 3)
+        counts["quote"] = writers.write_quotes(store, iid, [rows], 2, "1000", 3)
     if trades:
         rows = [(at + offset, 3 * index + number, 10**8, 10**5, number % 2)
                 for index, at in enumerate(bars["ts_open"].tolist())
                 for number, offset in enumerate((20_000, 20_000, 30_000))]
-        counts["trade"] = export.write_trades(store, iid, [rows], 2, 3)
+        counts["trade"] = writers.write_trades(store, iid, [rows], 2, 3)
     if metrics:
-        stamps = range(START - export.METRICS_DESCRIBES_MS, END - export.METRICS_VISIBLE_MS, 5 * MIN)
-        counts["metrics"] = export.write_metrics(catalog_path, str(iid), [
+        stamps = range(START - writers.METRICS_DESCRIBES_MS, END - writers.METRICS_VISIBLE_MS, 5 * MIN)
+        counts["metrics"] = writers.write_metrics(catalog_path, str(iid), [
             (at, Decimal("1234.5") + number, Decimal("1.25"), Decimal("0.875"), None if number % 7 else Decimal("2"))
             for number, at in enumerate(stamps)])
     if episode is not None:
@@ -297,7 +297,7 @@ def market(root: Path, quotes: bool = False, margins=None, trades: bool = False,
     keep[(every >= 600) & (every < 1500)] = False  # a gap longer than a session window
     contract(root, "币安USDT", every[keep], eight, seed=2, quotes=quotes, margins=margins, trades=trades,
              metrics=metrics)
-    iid = InstrumentId.from_str(export.native_symbol("CCCUSDT", 1))
+    iid = InstrumentId.from_str(lifecycle.native_symbol("CCCUSDT", 1))
     pre, settled = (START + DAY + 10 * MIN - 1) * 10**6, (START + DAY + 12 * 3_600_000) * 10**6
     events = [InstrumentStatus(iid, MarketStatusAction.PRE_CLOSE, pre, pre).to_dict(),
               InstrumentStatus(iid, MarketStatusAction.CLOSE, settled, settled).to_dict(),
@@ -560,7 +560,7 @@ class StreamTests(unittest.TestCase):
             rows = read_market(root / "market", ["AAAUSDT"], "c" * 32, START * 10**6, END * 10**6)
             iid = rows[0]["instrument_id"]
             hours = quarters(series(1, np.arange(-1440, DAYS * 1440)), 60)  # from a day before the window
-            export.write_bars(ParquetDataCatalog(str(rows[0]["catalog_path"])), f"{iid}-1-HOUR-LAST-EXTERNAL", hours,
+            writers.write_bars(ParquetDataCatalog(str(rows[0]["catalog_path"])), f"{iid}-1-HOUR-LAST-EXTERNAL", hours,
                               60 * MIN, 2, 3)
             self.assertEqual(run.warmup.klines_held(rows, ("1-HOUR",), START * 10**6, END * 10**6), DAYS * 24)
             found: dict[int, list[str]] = {}
@@ -875,42 +875,42 @@ class StreamTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             catalog_path = Path(temp)
             store = ParquetDataCatalog(str(catalog_path))
-            native = export.native_symbol("AAAUSDT", None)
+            native = lifecycle.native_symbol("AAAUSDT", None)
             store.write_instruments([instrument.build_instrument("AAAUSDT", TERMS, 2, native, on_grid=True)[0]])
             iid = InstrumentId.from_str(native)
             february, march = START + 31 * DAY, START + (31 + 28) * DAY
             rows = [(february - 1, 1, 10**10, 10**5, 1), (march, 2, 10**10, 10**5, 0), (march, 3, 10**10, 10**5, 0)]
-            self.assertEqual(export.write_trades(store, iid, [rows[:1], rows[1:]], 2, 3), 3)
+            self.assertEqual(writers.write_trades(store, iid, [rows[:1], rows[1:]], 2, 3), 3)
             files = sorted((catalog_path / "data" / "trades").rglob("*.parquet"))
             self.assertEqual([run._bounds(str(path)) for path in files],
                              [((february - 1) * 10**6, (february - 1) * 10**6), (march * 10**6, march * 10**6)])
             row = {"catalog_path": str(catalog_path), "instrument_id": native}
             self.assertEqual(run.months_missing(row, "TradeTick", START * 10**6, (march + DAY) * 10**6), ["2026-02"])
             self.assertEqual(run.months_missing(row, "TradeTick", START * 10**6, february * 10**6), [])
-            self.assertEqual(refused(export.write_trades, store, iid, [[(march + 1, 4, 10**10 + 1, 10**5, 0)]], 2, 3,
+            self.assertEqual(refused(writers.write_trades, store, iid, [[(march + 1, 4, 10**10 + 1, 10**5, 0)]], 2, 3,
                                      error=errors.Refusal).code, "TRADE_INEXACT")
             later, earlier = (march + 2, 5, 10**10, 10**5, 0), (march + 1, 6, 10**10, 10**5, 0)
             for batches in ([[later, earlier]], [[later], [earlier]]):  # a damaged file, inside or across batches
-                self.assertEqual(refused(export.write_trades, store, iid, batches, 2, 3, error=errors.Refusal).code,
+                self.assertEqual(refused(writers.write_trades, store, iid, batches, 2, 3, error=errors.Refusal).code,
                                  "SERIES_UNSORTED")
 
     def test_metrics_months_follow_create_time_not_the_delivery_past_month_end(self):
         """January's last rows (23:50, 23:55) are delivered on 1 February; they never make February held. A
         window starting in January's last minutes needs January's rows it still delivers, and a window ending in
         March's first ten minutes delivers no March row, so neither needs a month it cannot see."""
-        self.assertEqual(run.METRICS_VISIBLE_NS, export.METRICS_VISIBLE_MS * 10**6)
+        self.assertEqual(run.METRICS_VISIBLE_NS, writers.METRICS_VISIBLE_MS * 10**6)
         with tempfile.TemporaryDirectory() as temp:
             catalog_path = Path(temp)
-            native = export.native_symbol("AAAUSDT", None)
+            native = lifecycle.native_symbol("AAAUSDT", None)
             february, march = START + 31 * DAY, START + (31 + 28) * DAY
             value = (Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1"))
             january = [(stamp, *value) for stamp in range(START, february, 5 * MIN)]
-            export.write_metrics(catalog_path, native, january)
+            writers.write_metrics(catalog_path, native, january)
             row = {"catalog_path": str(catalog_path), "instrument_id": native}
             self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, march * 10**6), ["2026-02"])
             self.assertEqual(run.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6),
                              ["2026-02"])
-            export.write_metrics(catalog_path, native, [(stamp, *value) for stamp in range(february, march, 5 * MIN)])
+            writers.write_metrics(catalog_path, native, [(stamp, *value) for stamp in range(february, march, 5 * MIN)])
             self.assertEqual(run.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6), [])
             self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, (march + 5 * MIN) * 10**6), [])
             self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, (march + 11 * MIN) * 10**6),

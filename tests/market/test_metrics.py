@@ -157,7 +157,7 @@ class ImportTests(unittest.TestCase):
 
     def test_export_gives_the_rows_visible_in_the_window_by_the_rule_only_on_request(self):
         import pyarrow.parquet as parquet
-        from market import export
+        from market import export, writers
         from engine import run
         profile = self.market()
         with serving(self.exchange([JAN])):
@@ -169,10 +169,10 @@ class ImportTests(unittest.TestCase):
         # In the window: the described instant (create_time + 5 min) at or after 00:00 and the visibility
         # (create_time + 10 min) before 24:00, so create times 00:00 (the archive's first) through 23:45.
         self.assertEqual((receipt["metrics_rule"], receipt["pieces"][0]["counts"]["metrics"]),
-                         (export.METRICS_RULE, 286))
+                         (writers.METRICS_RULE, 286))
         path, = (Path(found["root"]) / "BTCUSDT" / "data" / "metrics").rglob("*.parquet")
         table = parquet.read_table(path)
-        self.assertEqual(table.schema.metadata[b"rule"].decode(), export.METRICS_RULE)
+        self.assertEqual(table.schema.metadata[b"rule"].decode(), writers.METRICS_RULE)
         self.assertEqual(table.column("ts_init").to_pylist()[:2], [low + 10 * 60 * 10**9, low + 15 * 60 * 10**9])
         self.assertEqual(table.column("ts_event").to_pylist()[-1], high - 10 * 60 * 10**9)
         row = {"catalog_path": str(Path(found["root"]) / "BTCUSDT"),
@@ -198,21 +198,21 @@ class ImportTests(unittest.TestCase):
     def test_an_exported_ratio_is_the_value_binance_rest_shows(self):
         """ETHUSDT archive rows of 2026-11-13 00:00 and 00:05 against fapi.binance.com/futures/data at +5 min: an
         account ratio is the quotient of 4-decimal shares, not the archive's ratio rounded (3.6056, 3.4981)."""
-        from market import export
+        from market import writers
         for name, stored, shown in (("count_toptrader_long_short_ratio", "3.60563315", "3.6062"),
                                     ("count_long_short_ratio", "3.49812048", "3.4984"),
                                     ("count_long_short_ratio", "3.49450600", "3.4944"),
                                     ("sum_toptrader_long_short_ratio", "1.83005800", "1.8301"),
                                     ("sum_toptrader_long_short_ratio", "1.83032500", "1.8303")):
-            self.assertEqual(export.shown_ratio(name, Decimal(stored)), Decimal(shown))
-        self.assertIsNone(export.shown_ratio("count_long_short_ratio", None))
+            self.assertEqual(writers.shown_ratio(name, Decimal(stored)), Decimal(shown))
+        self.assertIsNone(writers.shown_ratio("count_long_short_ratio", None))
 
     def test_an_account_ratio_whose_short_share_rounds_to_zero_is_refused(self):
         """Above 19999 the short share is 0.0000 at 4 decimals: refused, not a DivisionByZero."""
-        from market import export
-        self.assertEqual(export.shown_ratio("count_long_short_ratio", Decimal("19999")), Decimal("10000.0000"))
+        from market import writers
+        self.assertEqual(writers.shown_ratio("count_long_short_ratio", Decimal("19999")), Decimal("10000.0000"))
         for stored in ("19999.0000000000000001", "20000", "1E+21"):
-            self.assertEqual(refused(export.shown_ratio, "count_long_short_ratio", Decimal(stored)).code,
+            self.assertEqual(refused(writers.shown_ratio, "count_long_short_ratio", Decimal(stored)).code,
                              "SOURCE_SHAPE")
 
     def test_later_import_appends_days_published_since_and_records_gaps_before_the_last(self):
