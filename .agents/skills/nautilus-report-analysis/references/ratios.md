@@ -14,6 +14,6 @@
   `multiple_testing`'s `effective_trials`, the other at its `trials_with_sweeps`, both with its
   `daily_sharpe_variance`; report the range with both counts, `research_trials`, `mean_squared_correlation`,
   the variance and the days. For a candidate picked by its closing history results, read its
-  `summary.holdout.deflated_sharpe` in `research history --line LINE --holdout`, with `discount`'s `trials`
+  `summary.holdout.deflated_sharpe` in `research_history` with `line` and `holdout: true`, with `discount`'s `trials`
   and variance. Cite the ledger commit; never one end alone. The only gates are the closing rule's: development on
   the effective-trials end (`development_passes`) and the holdout's; no other bar.

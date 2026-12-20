@@ -9,18 +9,17 @@ The product's reports (MCP tools; a product command `noun verb` is the tool `nou
 `replay_report` with `trial_id` and `hypothesis_compare` with `registration` and `trial_id` give the
 measures of the measure catalogue, already masked by eligibility. Everything else you compute yourself
 under these rules from the drill-down tables, `replay_report` with `trial_id` and `tables: true`
-(optionally `at`, and `ledger` for a temporary ledger): key `tables`, cycles under `positions`; a
-large answer comes back as a workspace file (`output_file`).
+(optionally `at`, and `ledger` for a temporary ledger), a task whose `task_result` holds key
+`tables`, cycles under `positions`; a large answer comes back as a workspace file (`output_file`).
 
 ## Rules
 
 - Take every number from the tables and cite its `ledger_commit`; never parse native
   files, query ledger tables directly, or override or fill a report measure. Holding time is
   `ts_closed_ns − ts_opened_ns`, the entry plan `plan_tag`, the exit `closing_order_tag` or
-  `closing_order_type`. Orders, fills, account, exposures and order events need the run's kept directory or a
-  reproduction (`null_reasons` says which), and `replay_report` takes neither over MCP yet: a
-  reading that needs them is unavailable; say so, and name it in the defect report the user may
-  file.
+  `closing_order_type`. For orders, fills, account or order events, pass the run's kept directory
+  (`replay_run`'s `output`) as `directory`, or a `replay_reproduce` directory and its reproduction
+  trial as `reproduction` and `reproduction_trial`.
 - State the population (closed cycles, open rows, account), the weighting and the
   frequency of every derived number. Totals over closed cycles equal `reconciled`; if not, do not
   cite them. A number that drives a recommendation or the next hypothesis is recomputed
