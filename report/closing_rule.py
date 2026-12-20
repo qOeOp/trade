@@ -2,7 +2,7 @@
 2026-12-20: 「选 0.5，批准设计」).
 
 The product sets every threshold; the user gives no research target. Development passes on its deflated Sharpe at
-the line's effective trial count (report.status.deflated_range), each whole veto year on its compound annual return,
+the line's effective trial count (report.testing.deflated_range), each whole veto year on its compound annual return,
 the holdout on its deflated Sharpe with the earlier searches of its window counted (report.history). A deflated
 Sharpe that cannot be computed decides nothing: the gate is undecided (None), neither passed nor failed. Annual
 return, MARK drawdown and the worst day are readings only. Changing a threshold, the veto-year rule or the undefined
