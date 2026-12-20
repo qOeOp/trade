@@ -1,1 +1,1 @@
-The Atelier plugin's skill reads the research skills with `skill_read` once status reports research ready, and asks for a new session if they still don't appear.
+- Distribution: the plugin's bootstrap skill reads the research skills with `skill_read` once the status tool reports research ready, since MCP skills send no change notification to a session that started before the services; if they still don't appear it asks the user to restart the session.
