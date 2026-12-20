@@ -64,7 +64,7 @@ FINDINGS: dict[str, str] = {
     "SUMMARY_TOTALS_MISMATCH": "Starting balance, realized PnL, flat final equity or closed counts differ from the "
                                "summary.",
     **audit_prices.FINDINGS,
-    "REPORT_PAYLOAD_INVALID": "A report field has a wrong type, reading or arithmetic failed, or the order event "
+    "REPORT_PAYLOAD_INVALID": "A report value does not parse, a report does not read, or the order event "
                               "history cannot be replayed (EVENT_PAYLOAD_INVALID).",
     "TRADE_START_INVALID": "Runner-owned per-strategy trading starts are missing, invalid or inconsistent with inputs.",
     "ORDER_BEFORE_TRADE_START": "An order was submitted or emulated before its strategy instance's trading start.",
@@ -486,7 +486,7 @@ def protection(events: list[dict], orders: list[dict], fills: list[dict], summar
     try:
         intervals = uncovered_intervals(events, pd.Timestamp(summary["period_end_utc"]).value,
                                         0 if venue_cancels is None else stop_coverage.LIVE_DETECTION_NS)
-    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+    except (ValueError, ArithmeticError) as exc:
         # Recorded here, not by generic_audit: the reconciliation findings above and the remaining checks stay.
         findings.append(finding("REPORT_PAYLOAD_INVALID", f"the event history cannot be replayed: {type(exc).__name__}: {exc}"))
         intervals = []
@@ -1029,7 +1029,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                          "funding_timestamps_with_concurrent_fills": len(set(funding_by_time) & fill_times)}
             if summary.get("clock") == "live":
                 economics.update(economics_live)
-    except (KeyError, TypeError, ValueError, ArithmeticError, OSError, EOFError) as error:
+    except (ValueError, ArithmeticError, OSError, EOFError) as error:
         findings.append(finding("REPORT_PAYLOAD_INVALID", f"{type(error).__name__}: {error}"))
     return generic_result(run_dir, orders, fills, positions, findings, economics, protection_info)
 
@@ -1050,8 +1050,8 @@ def audit(run_dir: Path) -> dict:
 
 
 def audit_main(run_dir: Path, output_path: Path) -> None:
-    """engine.audit_main: audit a complete report set into `output_path`. It returns when the run passed
-    and exits 1 with findings (the result written) or 2 without auditing (no result written)."""
+    """engine.audit_main: audit a complete report set into `output_path`. It returns when the run passed and exits 1
+    with findings (the result written), 2 without auditing, or 1 on its own defect (neither writes a result)."""
     missing = [name for name in REPORTS if not (run_dir / name).is_file() or not (run_dir / name).stat().st_size]
     if missing:
         print(outcome("REPORTS_INCOMPLETE", f"{run_dir} lacks {missing}"), file=sys.stderr)

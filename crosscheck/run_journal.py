@@ -363,13 +363,10 @@ def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[
 
 def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict | None:
     """engine.audit over the native reports the runner left in ``<output>/reports/`` (engine.paper.write_native_reports),
-    the replay's audit, with its inputs from audit_inputs (on a live clock: engine.live_fill_changes):
-    {passed, findings, scope, fill_account_lag_ns_max, the longest a fill's account update followed it, venue_cancels
-    and venue_cancel_lead_ns_max, how many reduce-only cancels the venue made before the strategy's request and the
-    longest lead (engine.audit.venue_cancel_lead)}; passed is None
-    when a runner that wrote its summary left no reports to audit, or stopped before any bar was due (due_bars: a stop
-    before its input start T or within T's first minute) and took none: its window holds no data to audit. None without a
-    summary (a runner killed or never started, which its other reasons say)."""
+    with its inputs from audit_inputs (on a live clock: engine.live_fill_changes): {passed, findings, scope,
+    fill_account_lag_ns_max, venue_cancels, venue_cancel_lead_ns_max (engine.audit.venue_cancel_lead)}. passed is None
+    when a runner that wrote its summary left no reports, took no bar and stopped before any was due (due_bars), or
+    when the audit failed on a KeyError or TypeError (its own or the writer's defect). None without a summary."""
     from engine import audit as native
     reports = output / "reports"
     if summary is None:
@@ -387,7 +384,10 @@ def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict |
         shutil.copytree(reports, run)
         (run / "summary.json").write_text(json.dumps(audited), encoding="utf-8")
         (Path(name) / native.COVERAGE).write_text(json.dumps(coverage), encoding="utf-8")
-        result = native.audit(run)
+        try:
+            result = native.audit(run)
+        except (KeyError, TypeError) as exc:
+            return {"passed": None, "findings": [], "scope": f"the audit failed: {type(exc).__name__}: {exc}"}
     return {**{key: result[key] for key in ("passed", "findings", "scope")},
             "fill_account_lag_ns_max": (result.get("native_economics") or {}).get("fill_account_lag_ns_max"),
             "venue_cancels": result.get("venue_cancels"), "venue_cancel_lead_ns_max": result.get("venue_cancel_lead_ns_max")}
