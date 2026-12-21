@@ -58,6 +58,8 @@ class MarketFollowTests(unittest.TestCase):
         self.assertFalse(error, answer)
         record = json.loads(self.market.scope.read_text())
         self.round_of(record, waiting_for="scope")
+        self.assertEqual(self.market.progress()[1:], ["market-import waits for its scope"])
+        self.assertNotIn("None", self.market.progress()[0])
         self.assertEqual(self.market.state()["scope"], record)
         self.assertEqual(self.market.state()["status"]["waiting_for"], "scope")
         self.market.status.write_text("{")

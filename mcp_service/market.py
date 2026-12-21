@@ -108,7 +108,8 @@ class Market:
         try:
             status = json.loads(self.status.read_text(encoding="utf-8"))
             lines = [f"market-import round running since {status['running_since']}" if "running_since" in status
-                     else f"market-import's last round at {status.get('at')}, next at {status.get('next_round')}"]
+                     else f"market-import's last round at {status.get('at')}"
+                     + (f", next at {status['next_round']}" if status.get("next_round") else "")]
             if status.get("waiting_for"):
                 lines.append(f"market-import waits for its {status['waiting_for']}")
             for kind, entries in status.get("kinds", {}).items():
