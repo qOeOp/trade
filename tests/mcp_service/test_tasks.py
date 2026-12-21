@@ -243,10 +243,12 @@ class ServerTaskTests(unittest.TestCase):
 
             async def session():
                 async with mcp.Client(server.build(Path(home), tasks=tasks.Tasks(Path(home)))) as client:
-                    return await client.call_tool(tasks.HOLD, {})
+                    return [tool.name for tool in (await client.list_tools()).tools], \
+                        await client.call_tool(tasks.HOLD, {})
 
             with patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}):
-                answer = anyio.run(session)
+                listed, answer = anyio.run(session)
+            self.assertNotIn(tasks.HOLD, listed, "an older entry offers every listed tool to its client")
             self.assertEqual((answer.is_error, json.loads(answer.content[0].text)), (False, {"held": True}))
             self.assertTrue(locks.held(folder))
             os.utime(folder / locks.HOLD, (0, 0))

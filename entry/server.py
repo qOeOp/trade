@@ -15,10 +15,10 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `status` and at those calls, one read serving ten minutes;
 - the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for and held meanwhile (`task_hold`, listed to no
-  client: a `line history` starts no other segment, so a test of days ends, #5898). Forward only. A later line moves only once the
-  user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
-  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
+  which moves them (deploy/setup.py); a running task is waited for and held meanwhile (the services' unlisted
+  `task_hold`: a `line history` starts no other segment, so a test of days ends, #5898). Forward only. A later line
+  moves only once the user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read
+  here as the page wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
   services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release
   check say so (UPGRADE_REFUSED) instead of telling the Agent to wait; the next read of the list tries it again, so a
   refusal that passes (BUSY, a Paper run) clears by itself.
@@ -74,7 +74,7 @@ INTERNAL_ERROR = -32603
 # the checkout's STALE_CHECKOUT one for one (§12.2), which guarded exactly registration add and the sealed
 # `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
-HOLD = "task_hold"  # the services' tool the entry alone calls (upgrade_once), listed to no client
+HOLD = "task_hold"  # the services' unlisted tool the entry alone calls (upgrade_once)
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
@@ -116,12 +116,8 @@ class Listing:
     tools: tuple[types.Tool, ...]
     min_entry: str | None = None
 
-    def listed(self) -> tuple[types.Tool, ...]:
-        """The tools a client sees and calls: all but the entry's own HOLD."""
-        return tuple(tool for tool in self.tools if tool.name != HOLD)
-
     def names(self) -> set[str]:
-        return {tool.name for tool in self.listed()}
+        return {tool.name for tool in self.tools}
 
 
 @dataclass
@@ -704,7 +700,7 @@ def build(entry: Entry) -> Server:
     async def list_tools(context, params) -> types.ListToolsResult:
         seen(context)
         await _answering(entry, listing=True)
-        return types.ListToolsResult(tools=[*OWN, *(entry.known.listed() if entry.known else ())])
+        return types.ListToolsResult(tools=[*OWN, *(entry.known.tools if entry.known else ())])
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         seen(context)

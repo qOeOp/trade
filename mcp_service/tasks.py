@@ -39,7 +39,7 @@ KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten firs
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
 GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (compose's stop_grace_period is 60 s)
 
-HOLD = "task_hold"  # the entry's: its upgrade is pending (shared.locks.hold)
+HOLD = "task_hold"  # unlisted, the entry's alone: its upgrade is pending (shared.locks.hold)
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
 # The tools that follow a task, beside the command tools.
 TOOLS = {
@@ -55,10 +55,6 @@ TOOLS = {
                     "(TASK_INTERRUPTED unless the command answered). task_result then has its result.",
                     {"type": "object", "properties": {"task_id": ID}, "required": ["task_id"],
                      "additionalProperties": False}, True),
-    HOLD: ("The entry's, which lists it to no client: the services' upgrade is pending, so for the next hours (each "
-           "call renews it) a running `line history` starts no other segment and ends with the rest left; nothing "
-           "running stops. The upgrade recreates the services without it (#5898).",
-           {"type": "object", "properties": {}, "additionalProperties": False}, True),
 }
 
 

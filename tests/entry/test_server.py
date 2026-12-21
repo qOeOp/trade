@@ -293,22 +293,18 @@ class EntryTests(unittest.TestCase):
         anyio.run(entry.watch_once, built)
         self.assertEqual(len(started), 1, "a list older than ten minutes moves nothing until a call reads it again")
 
-    def test_a_due_move_holds_the_running_tasks_and_lists_the_hold_to_no_client(self):
+    def test_a_due_move_holds_the_running_tasks(self):
         """#5898: a line history of days kept the services busy, so their upgrade never started. If this fails, the
-        entry waits for a task that starts segment after segment, or a client sees the entry's own hold tool."""
+        entry waits for a task that starts segment after segment."""
         tasks: list = [{"task_id": "t-1", "state": "running"}]
         calls: list = []
-        hold = {"name": entry.HOLD, "description": "Hold.", "writes": True,
-                "input_schema": {"type": "object", "properties": {}}}
-        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", calls, tools=[*TOOLS, hold], tasks=tasks),
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", calls, tasks=tasks),
                             join=lambda: None, listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False,
                             start=lambda release, task: None)
         self.call(built, "status")
         anyio.run(entry.watch_once, built)
         self.assertIn((entry.HOLD, {}), calls, "a move waiting for a task holds the services")
-        listed = self.run_client(built, lambda client: client.list_tools())
-        self.assertNotIn(entry.HOLD, [tool.name for tool in listed.tools])
-        self.assertEqual(self.call(built, entry.HOLD)[1]["code"], "USAGE_ERROR", "nor may a client call it")
+        self.assertEqual(self.call(built, entry.HOLD)[1]["code"], "USAGE_ERROR", "the services list it to no client")
         tasks[0]["state"] = "finished"
         calls.clear()
         anyio.run(entry.watch_once, built)

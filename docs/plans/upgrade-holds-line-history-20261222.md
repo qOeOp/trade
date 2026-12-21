@@ -10,8 +10,8 @@ Decision:
   ingests the capture; a recreate sends it SIGTERM and it seals as interrupted. Surviving would need a detached sealer
   a new version adopts: a new mechanism, rejected.
 - So a pending upgrade holds the test instead. While the entry finds a move due but the services busy, each watch
-  calls the services' `task_hold` (listed to no client), which touches `upgrade-pending` in `TRADE_LOCKS`, the
-  services' own file system. `line history` reads it before starting each segment: once it is there, no other
+  calls the services' `task_hold`, which they list to no client (an older entry offers every listed tool). It
+  touches `upgrade-pending` in `TRADE_LOCKS`, the services' own file system. `line history` reads it before starting each segment: once it is there, no other
   segment starts, the running ones seal, and the test ends with the rest in `left` and `paused: true`. The services
   become idle, the move runs, and the recreated services have no marker; the next `line history` resumes from the
   segments left, as it already does.

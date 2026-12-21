@@ -121,12 +121,13 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="task_id").as_dict(), True
         if name == "task_status":
             return tasks.status(arguments.get("task_id"))
-        if name == long_tasks.HOLD:
-            try:
-                return {"held": locks.hold()}, False
-            except Refusal as refusal:  # a lock directory on a mount an flock does not hold on
-                return refusal.as_dict(), True
         return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
+
+    def hold() -> tuple[Any, bool]:
+        try:
+            return {"held": locks.hold()}, False
+        except Refusal as refusal:  # a lock directory on a mount an flock does not hold on
+            return refusal.as_dict(), True
 
     def temporary(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         try:
@@ -175,6 +176,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         tool, arguments = registry.get(params.name), dict(params.arguments or {})
         if params.name == "skill_read":
             answer, error = skill_read(arguments)
+        elif params.name == long_tasks.HOLD:  # listed to no client: an older entry would offer it (#5898)
+            answer, error = hold()
         elif params.name in long_tasks.TOOLS:
             answer, error = follow(params.name, arguments)
         elif params.name == follower.name:
