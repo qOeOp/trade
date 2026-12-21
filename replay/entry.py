@@ -55,6 +55,7 @@ PRECHECK_SCOPE = "engineering evidence only; interface, causality, activity and 
 # A stage log keeps its first LOG_HEAD and last LOG_TAIL bytes (whole lines): the engine logs every swallowed
 # callback exception again, and runtime_failures.jsonl already counts each one. Uncalibrated example values.
 LOG_HEAD, LOG_TAIL = 768 * 1024, 256 * 1024
+PROGRESS_LINE = 4096
 
 
 # Small helpers
@@ -63,16 +64,20 @@ class StageLog:
     """A stage log written as the container prints it that keeps its first LOG_HEAD and last LOG_TAIL bytes
     (whole lines) and, when it left anything out, one line in between that says how many bytes and lines;
     a log of at most LOG_HEAD + LOG_TAIL bytes and room for the note is kept whole. Nothing beyond those
-    bytes ever reaches the disk."""
+    bytes ever reaches the disk. With a `relay` name, each whole line the engine writes as progress (engine.run,
+    `{"progress": ...}`) is printed on this process's stderr after that name, as `replay run`'s progress."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, relay: str | None = None):
         self.stream = path.open("wb")
+        self.relay, self.line = relay, bytearray()  # the line written so far, while it may still be progress
         self.head = 0  # bytes written to the file, at most LOG_HEAD
         self.head_lines = 0  # of them, the bytes up to the last newline
         self.tail = bytearray()
         self.dropped = self.dropped_lines = 0
 
     def write(self, data: bytes) -> None:
+        if self.relay is not None:
+            self._relay(data)
         part = data[:LOG_HEAD - self.head]
         if part:
             self.stream.write(part)
@@ -85,6 +90,14 @@ class StageLog:
             self.dropped += extra
             self.dropped_lines += self.tail.count(b"\n", 0, extra)
             del self.tail[:extra]
+
+    def _relay(self, data: bytes) -> None:
+        *whole, self.line[:] = bytes(self.line + data).split(b"\n")
+        for line in whole:
+            if line.startswith(b'{"progress"'):
+                print(f"{self.relay}: {line.decode(errors='replace')}", file=sys.stderr, flush=True)
+        if len(self.line) > PROGRESS_LINE:  # no progress line is this long
+            self.line[:] = b"-"
 
     def close(self) -> None:
         tail = bytes(self.tail)
@@ -259,10 +272,14 @@ def _stop(name: str) -> None:
 def _stage(command: list[str], container: str, workdir: Path, name: str, left: float | None,
            timeout: float | None) -> int:
     """Run one stage's container to its end with its logs in `workdir`; an interrupt or the timeout stops it
-    (the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT)."""
-    out, err = StageLog(workdir / f"{name}.stdout.txt"), StageLog(workdir / f"{name}.stderr.txt")
+    (the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT). Its start, end and the engine's
+    progress lines go to this process's stderr after the container's name: the progress MCP's task_status reads."""
+    out, err = StageLog(workdir / f"{name}.stdout.txt"), StageLog(workdir / f"{name}.stderr.txt", relay=container)
+    print(f"{container}: started", file=sys.stderr, flush=True)
     try:
-        return seams.current.run(command, out, err, left)
+        code = seams.current.run(command, out, err, left)
+        print(f"{container}: exited {code}", file=sys.stderr, flush=True)
+        return code
     except seams.MemoryLimit:
         raise  # the container is gone; the caller records the stage's exit
     except subprocess.TimeoutExpired as exc:

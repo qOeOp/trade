@@ -978,6 +978,18 @@ class StageLogTests(unittest.TestCase):
         self.assertTrue(any(line.startswith(b"[replay entry: ") for line in kept))
         self.assertEqual((root / "err.txt").read_bytes(), b"to stderr\n")
 
+    def test_a_stage_relays_its_start_end_and_engine_progress_to_stderr(self):
+        """MCP's task_status tails `replay run`'s stderr: it answered no progress for a whole replay."""
+        root = tempdir(self.addCleanup)
+        script = ("import sys\nprint('[WARN] noise', file=sys.stderr)\nsys.stderr.write('{\"progress\": {\"sim_')\n"
+                  "sys.stderr.flush()\nprint('time\": \"2024-03-01\"}}', file=sys.stderr)")
+        with patch("sys.stderr", new=io.StringIO()) as relayed:
+            self.assertEqual(entry._stage([sys.executable, "-c", script], "replay-t-native", root, "native", 20, None), 0)
+        self.assertEqual(relayed.getvalue().splitlines(), ["replay-t-native: started",
+                                                           'replay-t-native: {"progress": {"sim_time": "2024-03-01"}}',
+                                                           "replay-t-native: exited 0"])
+        self.assertIn("[WARN] noise", (root / "native.stderr.txt").read_text())
+
     def test_a_failed_log_write_is_raised_after_the_container_ended(self):
         """#3545: the copy ended with its write, the pipe filled and the container never did."""
         class Full:

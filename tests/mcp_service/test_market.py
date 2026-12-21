@@ -45,7 +45,8 @@ class MarketFollowTests(unittest.TestCase):
 
     def submit(self, arguments: dict) -> tuple:
         scope = self.market.range_of(self.tool, arguments)
-        return self.tasks.submit(self.tool, arguments, work=lambda stopped: self.market.work(scope, stopped))
+        return self.tasks.submit(self.tool, arguments, work=lambda stopped: self.market.work(scope, stopped),
+                                 progress=self.market.progress)
 
     def round_of(self, record: dict, **status) -> None:
         follow.write_status(self.market.status, {"at": datetime.now(UTC).isoformat(), "kinds": {},
@@ -87,9 +88,13 @@ class MarketFollowTests(unittest.TestCase):
             date(2025, 1, 1), ["BTCUSDT"], date(2025, 1, 5), date(2025, 2, 1)))
         old = datetime.now(UTC) - timedelta(hours=1)
         follow.write_status(self.market.status, {"at": old.isoformat(), "kinds": {}, "scope": record})  # before it
-        self.round_of(record, running_since=datetime.now(UTC).isoformat())  # still running
+        self.round_of(record, running_since="2025-03-01T00:00:00+00:00",  # still running
+                      kinds={"trades": {"BTCUSDT": {"state": "lagging", "next_month": "2025-02", "rows": 9}}})
         time.sleep(0.1)
-        self.assertEqual(self.tasks.status(submitted["task_id"])[0]["state"], "running")
+        running = self.tasks.status(submitted["task_id"])[0]
+        self.assertEqual(running["state"], "running")
+        self.assertEqual(running["progress"], ["market-import round running since 2025-03-01T00:00:00+00:00",
+                                               "trades BTCUSDT: lagging (next_month 2025-02)"])
         self.round_of(record, kinds={"bars": {"scope": {"state": "caught_up"}}})
         answer, error = finished(self.tasks, submitted["task_id"])
         self.assertFalse(error)
@@ -117,8 +122,12 @@ class MarketFollowTests(unittest.TestCase):
     def test_through_the_server_and_without_market_import(self) -> None:
         async def session(given):
             async with mcp.Client(server.build(self.home, tasks=self.tasks, market=given)) as client:
-                return (await client.call_tool("market_follow", {"bars_from": "2025-01"}),
-                        await client.call_tool("market_follow", {"bars_from": "2025-13"}))
+                done = await client.call_tool("market_follow", {"bars_from": "2025-01"})
+                if given is not None:  # its progress was empty
+                    status = await client.call_tool("task_status", {"task_id": json.loads(done.content[0].text)["task_id"]})
+                    self.assertEqual(json.loads(status.content[0].text)["progress"],
+                                     ["market-import has written no status yet"])
+                return done, await client.call_tool("market_follow", {"bars_from": "2025-13"})
         async def twice():
             async with mcp.Client(server.build(self.home, tasks=self.tasks, market=self.market)) as client:
                 return [json.loads((await client.call_tool("market_follow", {"bars_from": "2025-02"})).content[0].text)
@@ -127,7 +136,6 @@ class MarketFollowTests(unittest.TestCase):
         first, again = anyio.run(twice)
         self.assertEqual(first, again)  # the same range joins the running watch
         self.assertFalse(done.is_error)
-        self.assertIn("task_id", json.loads(done.content[0].text))
         self.assertEqual(json.loads(bad.content[0].text)["code"], "USAGE_ERROR")
         self.assertEqual(json.loads(unset.content[0].text)["code"], "MARKET_IMPORT_UNSET")
 

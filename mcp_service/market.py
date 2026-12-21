@@ -27,6 +27,7 @@ from shared.refusals import refuse
 NAME = "market_follow"
 OPTIONS = ("--bar-symbols", "--bars-from", "--symbols", "--metrics-from", "--metrics-pool", "--trades-from")
 POLL_SECONDS = 5
+PROGRESS_FIELDS = ("through", "next_month", "missing_from", "missing_days", "left")  # market.follow._states
 NOTE = ("Imports market data the market does not hold yet, such as other contracts or earlier months: sets the "
         "range the market-import service keeps imported, from now on (it replaces the last one), and runs "
         "as a task: the call answers {task_id, state} at once, task_status shows it waiting for market-import's "
@@ -100,6 +101,25 @@ class Market:
                 raise refuse("MARKET_IMPORT_UNREADABLE", f"market-import's {key} file is not JSON: {exc}",
                              missing=(str(path),)) from exc
         return found
+
+    def progress(self) -> list[str]:
+        """A watch's progress, from market-import's status file: whether a round runs, then each kind's contracts with
+        their state and how far they hold (through, next_month, missing_from, left)."""
+        try:
+            status = json.loads(self.status.read_text(encoding="utf-8"))
+            lines = [f"market-import round running since {status['running_since']}" if "running_since" in status
+                     else f"market-import's last round at {status.get('at')}, next at {status.get('next_round')}"]
+            if status.get("waiting_for"):
+                lines.append(f"market-import waits for its {status['waiting_for']}")
+            for kind, entries in status.get("kinds", {}).items():
+                for key, entry in entries.items():
+                    held = ", ".join(f"{name} {entry[name]}" for name in PROGRESS_FIELDS if entry.get(name))
+                    lines.append(f"{kind} {key}: {entry.get('state')}" + (f" ({held})" if held else ""))
+            return lines
+        except FileNotFoundError:
+            return ["market-import has written no status yet"]
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            return [f"market-import's status file is unreadable: {exc}"]
 
     def _holds(self, scope: ranges.Scope) -> bool:
         try:

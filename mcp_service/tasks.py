@@ -94,6 +94,7 @@ class Task:
     signalled: bool = False  # the service sent its command SIGTERM (task_cancel, stop)
     outputs: frozenset[str] = frozenset()  # the workspace paths its --output makes, claimed until it finishes
     work: Callable[[], tuple[Any, bool]] | None = None  # in-process work run instead of the tool's command
+    progress: Callable[[], list[str]] | None = None  # the in-process work's progress, as stderr's tail is a command's
 
     def status(self) -> dict[str, Any]:
         found: dict[str, Any] = {"task_id": self.id, "tool": self.tool.name, "state": self.state,
@@ -106,6 +107,8 @@ class Task:
         return found
 
     def _progress(self) -> list[str]:
+        if self.progress is not None:
+            return self.progress()
         if self.stderr is None:
             return []
         with contextlib.suppress(OSError):
@@ -131,10 +134,10 @@ class Tasks:
 
     def submit(self, tool: tools.Tool, arguments: dict[str, Any],
                work: Callable[[Callable[[], bool]], Callable[[], tuple[Any, bool]]] | None = None,
-               ) -> tuple[dict[str, Any], bool]:
+               progress: Callable[[], list[str]] | None = None) -> tuple[dict[str, Any], bool]:
         """(the new task's status, False), or a refusal (USAGE_ERROR for arguments outside the schema, TASK_LIMIT).
         `work`, called at once with whether the task is to stop, answers the in-process work the task runs instead
-        of the tool's command."""
+        of the tool's command, and `progress` the lines task_status answers while it runs."""
         try:
             jsonschema.validate(arguments, tool.schema)
             outputs = frozenset(tools._in_workspace(arguments[action.dest], self.workspace, action)
@@ -162,7 +165,7 @@ class Tasks:
             finished = [key for key, task in self._tasks.items() if task.state == "finished"]
             while len(self._tasks) >= KEPT and finished:
                 del self._tasks[finished.pop(0)]
-            task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=outputs)
+            task = Task(f"t-{secrets.token_hex(6)}", tool, arguments, outputs=outputs, progress=progress)
             if work is not None:
                 try:
                     task.work = work(lambda: task.cancelled or self._stopping)
