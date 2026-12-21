@@ -61,6 +61,9 @@ class GuardTests(unittest.TestCase):
                      "List them with `ledger_sql(query=\"SELECT * FROM dolt_log\")`.",
                  "interpreted (judgment add --kind interpretation) since": "interpreted (`judgment_add(kind="
                                                                            "interpretation)`) since",
+                 "`source review --ledger /tmp/x/temp-0a1b2c3d.json --trial-id 1`":
+                     "`source_review(ledger=temp-0a1b2c3d, trial_id=1)`",
+                 "`research state --ledger research --line l`": "`research_state(line=l)`",
                  "a search_exposure judgment needs --variants K": "a search_exposure judgment needs `variants` K",
                  "give --notice-code": "give `notice_codes`",
                  "--output": "output",

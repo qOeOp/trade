@@ -23,6 +23,9 @@ from cli.common import Command
 from mcp_service import tools as registry_tools
 
 FLAG = re.compile(r"(?<![\w-])--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?![\w-])")
+# A temporary ledger as the command line names it, by name or by its profile file (ledger temp's, outside the
+# profile directory), and as the `ledger` argument takes it (temporary.ARGUMENT).
+TEMPORARY = re.compile(r"(?:^|/)(temp-[0-9a-f]{8})(?:\.json)?$")
 SPAN = re.compile(r"`([^`]*)`")
 ADVICE = ("message", "missing", "expected", "next_actions")  # a refusal's or a gate's fields an Agent acts on
 OPERATOR = " (a command line for the operator; no tool runs it)"
@@ -119,6 +122,14 @@ class Wording:
             if option in registry_tools.WITHHELD - {"--ledger"}:  # the service sets it
                 if not given and index < len(words) and not words[index].startswith("--"):
                     index += 1
+                continue
+            if option == "--ledger":  # only a temporary ledger is an argument; any other is the service's own
+                if not given and index < len(words) and not words[index].startswith("--"):
+                    value, given = words[index], "="
+                    index += 1
+                temporary = TEMPORARY.search(value)
+                if temporary:
+                    arguments.append(f"ledger={temporary.group(1)}")
                 continue
             action = actions.get(option)
             flag = isinstance(action, argparse._StoreTrueAction)
