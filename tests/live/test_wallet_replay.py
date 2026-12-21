@@ -153,7 +153,7 @@ class WalletReplayTests(unittest.TestCase):
         # Two contracts over two months with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
         self.assertEqual(replayed.call_args.kwargs["memory"],
                          rerun.stage_memory(2, clock.moment_ns(window["input_start"]),
-                                              clock.moment_ns(window["trade_end"]), 40))
+                                              clock.moment_ns(window["trade_end"]), 40, False))
 
     def test_under_its_lock_a_root_removes_its_own_leftover_stages_and_no_other_roots(self):
         from pathlib import Path

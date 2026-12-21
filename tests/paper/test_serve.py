@@ -427,7 +427,9 @@ class JournalTests(unittest.TestCase):
             found.read(path)
             without.read(plain)
             self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
-            kept = ("bars", "last_bar_ns", "missing_bars")  # read from the bars, kept as counts
+            self.assertEqual((serve.readings(ROW, found)["metrics"], serve.readings(ROW, without)["metrics"]),
+                             (True, False), "it says the run streams metrics, which paper.parity reserves for")
+            kept = ("bars", "last_bar_ns", "missing_bars", "metrics")  # read from the bars and metrics, kept as counts
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             for waiting in (found.receipts, found.sent):

@@ -212,7 +212,7 @@ class Compare(unittest.TestCase):
                                  # its three warm-up minutes before T, which the replay builds its history from
                                  "history": START - 3 * MINUTE,
                                  # a research replay's stage limit for one contract and its two fills, not 16 GiB (#4929)
-                                 "memory": history.reservation(1, 1, 2)})
+                                 "memory": history.reservation(1, 1, 2, False)})
         self.assertEqual((result["kind"], result["starting_balance_usdt"]), ("live", "57.5"))
 
     def test_the_metrics_live_received_are_compared_with_the_archives(self):

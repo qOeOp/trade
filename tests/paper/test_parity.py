@@ -70,11 +70,15 @@ class Verdict(unittest.TestCase):
 
     def test_the_wait_holds_the_comparison_process_which_grows_with_the_runs_age(self):
         run = {"symbols": ["BTCUSDT"] * 209, "readings": {"input_start_ns": D - 30 * DAY, "fills": 0}}
-        stages = compare.in_run_stage_mib(209, D - 30 * DAY, D + parity.CUT_NS, 0)
+        stages = compare.in_run_stage_mib(209, D - 30 * DAY, D + parity.CUT_NS, 0, False)
         self.assertGreaterEqual(parity.need_mib(run, D) - stages, 1372, "#5241: the process tree's measured peak")
         older = {**run, "readings": {"input_start_ns": D - 300 * DAY, "fills": 0}}
-        self.assertGreater(parity.need_mib(older, D) - compare.in_run_stage_mib(209, D - 300 * DAY, D + parity.CUT_NS, 0),
+        self.assertGreater(parity.need_mib(older, D) - compare.in_run_stage_mib(209, D - 300 * DAY, D + parity.CUT_NS, 0, False),
                            parity.need_mib(run, D) - stages)
+        streams = {**run, "readings": {**run["readings"], "metrics": True}}  # it journalled a metrics row
+        self.assertEqual(parity.need_mib(streams, D) - parity.need_mib(run, D),
+                         compare.in_run_stage_mib(209, D - 30 * DAY, D + parity.CUT_NS, 0, True) - stages,
+                         "it waits for the limit its comparison takes, metrics included")
 
     def test_the_latest_boundary_is_read_back(self):
         with tempfile.TemporaryDirectory() as name:

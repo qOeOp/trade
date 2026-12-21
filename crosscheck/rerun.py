@@ -191,13 +191,13 @@ def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[st
         s.current.resolve_runtime(image_ref), source, entry_class) if period in INTERVALS and period != "1-MINUTE"))
 
 
-def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int) -> int:
+def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int, metrics: bool) -> int:
     """The memory limit of the stages of a replay of `contracts` contracts over [first_ns, end_ns) with about `fills`
-    fills: a research replay's of that size (replay.history.reservation), not the workstation's whole stage limit
-    (#4929)."""
+    fills, streaming metrics or not: a research replay's of that size (replay.history.reservation), not the
+    workstation's whole stage limit (#4929)."""
     from replay import history
     months = len(clock.month_names(first_ns // MILLISECOND_NS, end_ns // MILLISECOND_NS))
-    return history.reservation(contracts, contracts * months, fills)
+    return history.reservation(contracts, contracts * months, fills, metrics)
 
 
 def _refusals(output: Path) -> set[str]:
@@ -274,7 +274,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
     memory = stage_memory(len(symbols), history_start(start, received), end,
-                          sum(event.get("type") == "OrderFilled" for event in run.get("events") or []))
+                          sum(event.get("type") == "OrderFilled" for event in run.get("events") or []),
+                          bool(run.get("metrics")))
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory)
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,

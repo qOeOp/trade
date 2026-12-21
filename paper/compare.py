@@ -42,11 +42,12 @@ IN_RUN_CPUS = "1"
 IN_RUN_WORKERS = 1
 
 
-def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int) -> int:
+def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int, metrics: bool) -> int:
     """The memory limit in MiB of the replay stages of an in-run comparison up to `until` of a run of `contracts`
-    contracts from `input_start_ns` with `fills` fills: a replay's of that size (crosscheck.rerun.stage_memory). paper.parity
-    waits for it with the fills the run has so far, never fewer than the comparison counts before its cut."""
-    return -(-rerun.stage_memory(contracts, input_start_ns, until, fills) // 2**20)
+    contracts from `input_start_ns` with `fills` fills, streaming metrics or not: a replay's of that size
+    (crosscheck.rerun.stage_memory). paper.parity waits for it with the fills the run has so far, never fewer than the
+    comparison counts before its cut."""
+    return -(-rerun.stage_memory(contracts, input_start_ns, until, fills, metrics) // 2**20)
 
 
 def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
@@ -280,7 +281,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
             limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
-                                                                     for event in run.get("events") or [])) * 2**20
+                                                                     for event in run.get("events") or []),
+                                     bool(run["metrics"])) * 2**20
             container.STAGE_MEMORY_BYTES, container.STAGE_MEMORY = limit, container.memory_size(limit)
             container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None
