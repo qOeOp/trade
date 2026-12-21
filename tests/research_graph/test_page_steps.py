@@ -10,7 +10,7 @@ from unittest.mock import patch
 from cli.main import COMMANDS
 from paper.comparisons import Failure
 from research_graph.product import ProductError
-from shared import page_steps
+from shared import code_place, page_steps
 from shared.refusals import CATALOGUE
 
 
@@ -27,7 +27,7 @@ def shown(code: str, exit: str) -> list[str]:
 class PageSteps(unittest.TestCase):
     def test_distributed_steps_name_no_command_line(self):
         for exit in EXITS:
-            with self.subTest(exit=exit), patch.dict(os.environ, {page_steps.CODE: "image"}):
+            with self.subTest(exit=exit), patch.dict(os.environ, {code_place.CODE: "image"}):
                 steps = {code: shown(code, exit) for code in CATALOGUE}
                 self.assertEqual({code: said for code, said in steps.items()
                                   if any(NAMED.search(step) for step in said)}, {})
@@ -40,7 +40,7 @@ class PageSteps(unittest.TestCase):
 
     def test_checkout_keeps_the_catalogue(self):
         for exit in EXITS:
-            with self.subTest(exit=exit), patch.dict(os.environ, {page_steps.CODE: "checkout"}):
+            with self.subTest(exit=exit), patch.dict(os.environ, {code_place.CODE: "checkout"}):
                 self.assertEqual(shown("LINE_ENDED", exit), list(CATALOGUE["LINE_ENDED"]))
 
 

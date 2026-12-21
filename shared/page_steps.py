@@ -3,7 +3,7 @@ docs/plans/ide-refusal-steps-20261221.zh.md). Standard library only: `paper serv
 (ide/research_graph) both import it.
 
 The catalogue's repairs (shared.refusals) speak to a command line: `paper stop --paper-id N`, `market import --month
-YYYY-MM`. In the product image (in_image) the page's user has no command line, only the pages and their Agent's
+YYYY-MM`. In the product image (shared.code_place.in_image) the page's user has no command line, only the pages and their Agent's
 Atelier tools, so each refusal's next_actions are rewritten where they leave for a page (`paper serve`'s Failure.refused,
 the gateway's ProductError): a code a page action answers says that action (PAGE); any other step that names a command
 line says the Agent takes it, since the same refusal reaches the Agent worded as its tool calls
@@ -13,17 +13,10 @@ missing and write_status stay as refused.
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
-
-CODE = "TRADE_CODE"  # deploy/Dockerfile sets it to `image` in the product images
-
-
-def in_image() -> bool:
-    """Whether this code runs from a product image rather than a checkout."""
-    return os.environ.get(CODE) == "image"
+from shared.code_place import in_image
 
 
 # A command line in a step: a backquoted span of two lowercase words (`market import`, `docker ps`), a flag, or the
@@ -59,7 +52,6 @@ PAGE: dict[str, tuple[str, ...]] = {
     "MARKET_UNREACHABLE": (PREPARE,),
     "LINE_UNKNOWN": ("Pick one of the lines the page lists.",),
     "LINE_AMBIGUOUS": ("Pick one of the lines the page lists.",),
-    "HISTORY_RUNNING": ("The line's history test is running; open the page again once it ends to read its result.",),
     "USAGE_ERROR": ("The page sent what the command does not take: reload the page and try again.",),
 }
 
