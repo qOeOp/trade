@@ -1,1 +1,1 @@
-- IDE: with no open line it asks the user's Agent, with the atelier plugin, to start research, and a newer release says the services move by themselves, instead of naming the repository root and `deploy/update.sh` (#5856).
+- IDE: with no open line it asks the user's Agent, with the atelier plugin, to start research; a newer release and a stopped Paper say what a plugin-managed machine does as well as a workstation, instead of only naming the repository root, `deploy/update.sh` and `docker compose` (#5856).
