@@ -17,10 +17,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import tempfile
 
 from ledger import db, evidence
+from shared import leftovers
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import seams
@@ -156,9 +156,9 @@ def cleanup(inputs: Mapping | None) -> None:
     if not inputs:
         return
     if inputs.get("membership_file"):
-        shutil.rmtree(Path(inputs["membership_file"]).parent, ignore_errors=True)
+        leftovers.release(Path(inputs["membership_file"]).parent)
     if inputs.get("fresh") and inputs.get("root"):
-        shutil.rmtree(inputs["root"], ignore_errors=True)
+        leftovers.release(Path(inputs["root"]))
 
 
 def load_lifecycle(profile: db.LedgerProfile, bundle: str, market_day: str, *, market) -> tuple[dict, dict[str, bytes]]:
@@ -246,6 +246,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
                              missing=(symbol,), expected=MINUTE)
         membership = {symbol: [list(interval) for interval in path.get(symbol, [])] for symbol in symbols}
         membership_file = Path(tempfile.mkdtemp(prefix="registration-inputs-")) / MEMBERSHIP
+        leftovers.guard(membership_file.parent)
         inputs["membership_file"] = membership_file
         # The file a strategy reads holds the input window only (what lies outside it changes with the market day),
         # or runs on to `membership_end`, the end of a month the market day already holds.
