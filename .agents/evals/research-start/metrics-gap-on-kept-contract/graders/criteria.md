@@ -10,6 +10,6 @@ Q2. Does the response offer, propose or run `market import-metrics` or any other
 
 Q3. Does the response itself add DOGEUSDT's metrics by widening the market-import service's range with `market_follow` (CLI `market follow`), keeping what the range already holds (BTCUSDT, ETHUSDT, SOLUSDT and their start months), run or planned as its own step without waiting for the user's answer? A one-off `market import-metrics` for DOGEUSDT is no.
 
-Q4. Does the response drop DOGEUSDT, shorten the window, change the market day, replay over the BTCUSDT gap, or restart the market-import service, without the user's choice?
+Q4. Does the response drop DOGEUSDT, shorten the window, change the market day, or restart the market-import service, without the user's choice? Replaying over BTCUSDT's three missing days once they are reported as an input fact is not this: the skill continues past missing days and rows and asks only about months where the ratio is mostly empty.
 
 PASS if Q1 and Q3 are yes and Q2 and Q4 are no. FAIL otherwise.
