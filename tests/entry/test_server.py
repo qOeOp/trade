@@ -650,7 +650,8 @@ class SkillsTests(unittest.TestCase):
 
 class SetupStartTests(unittest.TestCase):
     def start(self, created=(201, '{"Id": "c1"}'), pulled='{"status": "Downloaded newer image"}', env=None,
-              held="running", started=(204, ""), home=None, kept=False, label="upgrade", action="prepare"):
+              held="running", started=(204, ""), home=None, kept=False, label="upgrade", action="prepare",
+              finished="2026-12-21T02:29:27.786455254Z"):
         """start_setup against a stand-in Docker API: the requests it made, in order."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -672,7 +673,8 @@ class SetupStartTests(unittest.TestCase):
             return {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
                     f"/containers/{docker_api.SETUP}/json": (200, json.dumps(
-                        {"Id": "old", "State": {"Status": held}, "Config": {"Labels": {docker_api.KIND: label}}})),
+                        {"Id": "old", "State": {"Status": held, "FinishedAt": finished},
+                         "Config": {"Labels": {docker_api.KIND: label}}})),
                     "/containers/c1/start": started}[route]
         with mock.patch.object(docker_api, "_docker", docker), mock.patch("socket.gethostname", return_value="self"):
             docker_api.start_setup(sock, R("0.9.1"), "upgrade-0.9.1-1", home, kept, action)
@@ -716,10 +718,18 @@ class SetupStartTests(unittest.TestCase):
             self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][-4:],
                              [("GET", f"/containers/{docker_api.SETUP}/json"), ("DELETE", "/containers/old"),
                               ("POST", "/containers/create"), ("POST", "/containers/c1/start")], held)
-        # An entry tool's ended setup is its outcome, unread: an upgrade waits until that tool has read it.
+        # An entry tool's ended setup is its outcome, unread: it stays for that tool, against the services' own
+        # upgrade only for KEPT_SECONDS, since nothing else makes the tool read it (#5842).
+        ended = 1797820000.0  # 2026-12-21T02:26:40Z
         for label in ("prepare", "check"):
-            seen, _ = self.start(created=taken, held="exited", label=label)
-            self.assertEqual(seen[-1][:2], ("GET", f"/containers/{docker_api.SETUP}/json"), label)
+            for kept, after, taken_over in ((True, 10**6, False), (False, 60, False),
+                                            (False, 601, True)):
+                with self.subTest(label=label, kept=kept, after=after), \
+                        mock.patch.object(docker_api.time, "time", return_value=ended + after):
+                    seen, _ = self.start(created=taken, held="exited", label=label, kept=kept,
+                                         finished="2026-12-21T02:26:40.000000001Z")
+                    calls = [(method, url.split("?")[0]) for method, url, _ in seen]
+                    self.assertEqual(calls[-1] == ("POST", "/containers/c1/start"), taken_over)
         with self.assertRaises(RuntimeError):
             self.start(started=(500, "{}"))
         self.assertEqual(self.seen[-1][:2], ("DELETE", "/containers/c1?force=1"), "nothing left holding the name")
