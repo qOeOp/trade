@@ -4,8 +4,9 @@ name from a paragraph the change touches (docs/plans/probes-0.5-20261121.zh.md, 
 A snake_case name also matches with spaces for underscores, since cases often cite an MCP tool by its command
 (`hypothesis_compare` as "hypothesis compare"). A change to a SKILL.md's frontmatter selects that suite's trigger
 cases (name `description`). A name cited by more than `--max` cases is too common to select by: only the cases
-citing it exactly are selected if they are few enough, and stderr says which form was left out. Run from the
-repository root: `python .github/scripts/eval-cases.py [--base origin/main] [--max 5]`; prints `suite/case: name, ...` per case.
+citing it exactly are selected if they are few enough, and stderr says which form was left out.
+Run from the repository root: `python .github/scripts/eval-cases.py [--base origin/main] [--max 5]`; prints
+`suite/case: name, ...` per case.
 """
 
 from __future__ import annotations
