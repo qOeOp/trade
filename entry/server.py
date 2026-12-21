@@ -368,8 +368,9 @@ async def _status(entry: Entry) -> dict:
             answer["plugin_refusal"] = refusal(
                 "PLUGIN_UPDATE", f"this plugin's entry {entry.version} is older than the {oldest} the services "
                                  f"{answer['services']} speak to: research still runs, some tools may refuse",
-                "Ask the user to update the atelier plugin (`/plugin update atelier@atelier`), then start a new "
-                "session.")
+                "Ask the user to update the atelier plugin in their Agent (Claude Code: `/plugin update "
+                "atelier@atelier`; Antigravity: `agy plugin install plugins/atelier` from an updated clone of "
+                "qOeOp/atelier), then start a new session.")
     refused = _unmoved(found["outcome"], answer["newest_in_line"]) if answer["services"] and unknown is None and \
         answer["newest_in_line"] and parse(answer["newest_in_line"]) > parse(answer["services"]) else None
     confirm = None
