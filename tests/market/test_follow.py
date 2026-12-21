@@ -468,10 +468,10 @@ class AdditionTests(unittest.TestCase):
                                                                side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), \
                 patch.object(follow, "_bars_ready", return_value=True):
-            self.assertEqual(state(later)["contracts_missing"], {"ETHUSDT": ["2025-02", "2025-03"]})  # from bars_from
+            self.assertEqual(state(later)["contracts_missing"], {"2025-02": ["ETHUSDT"], "2025-03": ["ETHUSDT"]})  # from bars_from
             entry = state(bars)
             self.assertEqual((entry["state"], entry["contracts_missing"]),
-                             ("lagging", {"ETHUSDT": ["2025-01", "2025-02", "2025-03"]}))
+                             ("lagging", {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"], "2025-03": ["ETHUSDT"]}))
             self.assertTrue(follow._additions({}, listing, bars, Path("."), memory, today, lambda _: None, entry))
             self.assertEqual(calls, [(JAN, ["ETHUSDT"]), (FEB, ["ETHUSDT"]), (MAR, ["ETHUSDT"])])
             self.assertEqual(listing["members"], {FEB: ["BTCUSDT", "ETHUSDT"], MAR: ["BTCUSDT", "ETHUSDT"],

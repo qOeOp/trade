@@ -63,8 +63,7 @@ class Memory:
     holes_tried: date | None = None
     klines_through: dict = field(default_factory=dict)  # (contract, month) -> the bars' end its klines were imported at
     bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts' LAST minutes' end
-    bars_held: dict = field(default_factory=dict)  # a stored month -> (its first day not held, contracts with bars there)
-    bars_absent: set = field(default_factory=set)  # (contract, month) an addition found no bars of
+    bars_held: dict = field(default_factory=dict)  # a stored month -> (its first day not held, contracts done there)
 
     def stop(self, kind: str, symbol: str) -> dict | None:
         return self.stopped.get("*") or self.stopped.get((kind, "*")) or self.stopped.get((kind, symbol))
@@ -186,41 +185,29 @@ def _bars(profile: dict, listing: dict, scope: Scope, cache: Path, today: date, 
 
 
 def _lacking(profile: dict, listing: dict, scope: Scope, memory: Memory) -> dict[date, list[str]]:
-    """{month: the contracts of the bar list it holds no bars of} of the stored months from the first configured one,
-    past those an addition found no bars of this process: the market's months tell nothing of a contract added to
-    the bar list after them."""
-    if scope.bar_symbols is None:
-        return {}
-    market, found = files.open_market(profile, "reader"), {}
-    for month, first_unheld in sorted(listing["bars"].items()):
-        if month < scope.bars_from:
-            continue
-        if memory.bars_held.get(month, (None,))[0] != first_unheld:
+    """{month: the bar list's contracts it holds no bars of} of the stored months from the first configured one, past
+    those an addition of the month as held found none of: the months tell nothing of a contract added after them."""
+    market = files.open_market(profile, "reader") if scope.bar_symbols else None
+    for month, first_unheld in sorted(listing["bars"].items()) if scope.bar_symbols else ():
+        if month >= scope.bars_from and memory.bars_held.get(month, (None,))[0] != first_unheld:
             memory.bars_held[month] = (first_unheld, store.month_contracts(market, month))
-        held = memory.bars_held[month][1]
-        if absent := [symbol for symbol in scope.bar_symbols
-                      if symbol not in held and (symbol, month) not in memory.bars_absent]:
-            found[month] = absent
-    return found
+    return {month: absent for month in sorted(listing["bars"]) if month >= scope.bars_from and scope.bar_symbols
+            and (absent := [name for name in scope.bar_symbols if name not in memory.bars_held[month][1]])}
 
 
 def _additions(profile: dict, listing: dict, scope: Scope, cache: Path, memory: Memory, today: date, log, entry: dict,
                spend=lambda: None) -> bool:
-    """Each contract of the bar list into each stored month that holds none of its bars, oldest month first, over the
-    days the month holds (store.add_contracts), before the months extend: an extension compares those days. False
-    while the month's last day waits for its archives (_bars_ready)."""
+    """Each contract of the bar list into each stored month holding none of its bars (store.add_contracts), oldest first,
+    before the months extend, which compare its days; False while a month's last day waits for archives (_bars_ready)."""
     for month, symbols in _lacking(profile, listing, scope, memory).items():
-        last = listing["bars"][month] - timedelta(days=1)
-        if last >= today - timedelta(days=LAG_DAYS) and not _bars_ready(cache, symbols, last):
+        if (last := listing["bars"][month] - timedelta(days=1)) >= today - timedelta(days=LAG_DAYS) and \
+                not _bars_ready(cache, symbols, last):
             return False
         found = store.add_contracts(profile, month, cache, symbols, log=log)
         entry["rows"] += found["rows"] + found["funding_rows"]
-        memory.bars_absent.update((symbol, month) for symbol in symbols
-                                  if not found["per_symbol"].get(symbol, {}).get("rows"))
-        memory.bars_held.pop(month, None)
+        memory.bars_held[month] = (listing["bars"][month], memory.bars_held[month][1] | set(symbols))
         memory.bar_contracts.pop(month, None)
-        for at, members in found["universe_filled"].items():
-            listing["members"][date.fromisoformat(f"{at}-01")] = members
+        listing["members"].update({date.fromisoformat(f"{at}-01"): names for at, names in found["universe_filled"].items()})
         spend()
     return True
 
@@ -565,14 +552,10 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif kind == "bars":
                 month, end = bar_months(listing["bars"], scope.bars_from, today)
                 first = listing["bars"].get(month, month)
-                lacking = listing.get("lacking", {})
-                entry["through"] = first.isoformat()
-                entry["contracts_missing"] = {symbol: [f"{at:%Y-%m}" for at, absent in lacking.items() if symbol in absent]
-                                              for symbol in sorted({name for absent in lacking.values() for name in absent})}
-                entry["state"] = ("caught_up" if first >= end else "lagging" if first < lag else "waiting")
-                if lacking:
-                    behind = min(listing["bars"][at] for at in lacking) - timedelta(days=1)
-                    entry["state"] = "lagging" if entry["state"] == "lagging" or behind < lag else "waiting"
+                lacking = listing.get("lacking", {})  # contracts of the bar list the months lack hold them back too
+                behind = min([first, *(listing["bars"][at] for at in lacking)])
+                entry["through"], entry["contracts_missing"] = first.isoformat(), {f"{at:%Y-%m}": lacking[at] for at in lacking}
+                entry["state"] = "caught_up" if first >= end and not lacking else "lagging" if behind < lag else "waiting"
             elif kind == "metrics":
                 first = _metrics_from(listing, scope).get(symbol, scope.metrics_from)
                 left = missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol))
