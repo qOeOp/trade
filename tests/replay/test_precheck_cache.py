@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import shutil
 import unittest
+from unittest import mock
 
-from ledger import execution, native_reports, problems, sealed_runs
+from ledger import db, execution, native_reports, problems, sealed_runs
 from shared.errors import Refusal
 from registration import precheck
 from replay import entry, reproduce
@@ -78,7 +80,19 @@ class PrecheckCacheTests(unittest.TestCase):
                                                  "input-coverage.json"})
         self.assertEqual((directory / "strategy.py").read_bytes(), child["source"])
         self.assertIn("+G3 fixture duty: adopted | reviewed", (directory / "source.diff").read_text())
-        self.assertIn(f"--trial-id {trial_id}", (directory / "brief.md").read_text())
+        held = db.profile(self.world.profile)
+        self.assertNotEqual(held.kind, "active")
+        self.assertIn(f"--trial-id {trial_id} --ledger {held.name}`", (directory / "brief.md").read_text(),
+                      "the review is recorded in the ledger the precheck is in")
+        with mock.patch.object(db, "profiles", return_value={}):  # `ledger temp`'s: a profile file beside its service
+            single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None, None,
+                          False, False, str(self.world.output("review-file")))
+        self.assertIn(f"--ledger {held.service_root.parent / (held.name + '.json')}`",
+                      (self.world.output("review-file") / "brief.md").read_text())
+        with mock.patch.object(db, "profile", return_value=dataclasses.replace(held, kind=None)):  # the services'
+            single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None, None,
+                          False, False, str(self.world.output("review-own")))
+        self.assertIn(f"--trial-id {trial_id}` (its", (self.world.output("review-own") / "brief.md").read_text())
         technical = json.loads((directory / "report.json").read_text())
         self.assertEqual(len(technical["orders"]), 2)
         handed = "".join(path.read_text() for path in directory.iterdir())
