@@ -87,10 +87,11 @@ class McpServiceTests(unittest.TestCase):
 
     def test_each_service_taking_a_lock_keeps_it_off_bind_mounts(self) -> None:
         """#5882, #5884: an flock on a Docker Desktop bind mount does not exclude another process, so the history
-        tests' locks (mcp), the import lock (market-import) and the backup sync lock (ledger) lie in TRADE_LOCKS, in
-        the container's own file system or on a named volume; mcp's ledger service directory is read-only besides."""
+        tests' locks (mcp), the import lock (market-import, and of the market copies of mcp's and paper's preliminary
+        compares) and the backup sync lock (ledger) lie in TRADE_LOCKS, in the container's own file system or on a
+        named volume; mcp's ledger service directory is read-only besides."""
         services = self.config("mcp")["services"]
-        for name in ("mcp", "market-import", "ledger"):
+        for name in ("mcp", "market-import", "ledger", "paper"):
             locks = Path(services[name]["environment"]["TRADE_LOCKS"])
             self.assertEqual([volume["type"] for volume in services[name]["volumes"]
                               if locks.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], name)

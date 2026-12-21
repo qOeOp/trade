@@ -61,7 +61,7 @@ VOLUME_TGZ = "trade-dolt-data.tgz"
 # containers bind mount it), and so do the other folders: only what they hold moves.
 MOVED = (("dolt", "dolt"), ("dolt/paper", "dolt-paper"), ("ledgers", "ledgers"), ("dolt-backups", "dolt-backups"))
 MARKET = "market"  # $TRADE_DATA/market, the market directory (deploy/compose.yaml); its archive folder too
-MARKET_KEPT = "lock"  # the market directory's import lock stays: market import opens it
+MARKET_KEPT = "lock"  # the market directory's import lock stays: an import without TRADE_LOCKS opens it
 RETIRED = "market-retired"  # the archive folder of what a kept market directory holds that the version no longer stores
 JOURNAL = "generation.json"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
