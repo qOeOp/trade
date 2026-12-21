@@ -1,1 +1,1 @@
-- Entry: the `status` later-line refusal and the `prepare` description no longer cite design-document sections or a source file (#5875).
+- Entry: the `status` later-line refusal and the `prepare` and `check_environment` descriptions no longer cite design-document sections or a source file (#5875).

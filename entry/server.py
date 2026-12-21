@@ -567,7 +567,7 @@ PREPARE = types.Tool(name="prepare", description=(
     annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
-    "What `prepare` would do here: the setup container's check (deploy/setup.py), with `prepare`'s arguments and "
+    "What `prepare` would do here: the setup container's check, with `prepare`'s arguments and "
     "release. It installs and moves nothing; it pulls the release's service image and writes its progress file in the "
     "data directory. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
     "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
