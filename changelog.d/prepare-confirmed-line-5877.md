@@ -1,0 +1,1 @@
+- Entry: `prepare` moves to a later line's newest release once the user confirmed that release in the IDE, as the IDE page and the tool say; it stayed on the old line (#5877).

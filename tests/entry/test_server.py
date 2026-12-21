@@ -479,6 +479,20 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
 
+    def test_prepare_moves_to_a_later_line_only_once_the_user_confirmed_that_release(self):
+        for name, confirmed, version in (("unconfirmed", None, "0.9.1"),
+                                         ("another release", {"version": "0.10.1", "line": "v0.10", "from_line": "v0.9"},
+                                          "0.9.1"),
+                                         ("confirmed", {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"},
+                                          "0.10.0")):
+            with self.subTest(name):
+                built = entry.Entry("0.9.0", service=lambda: services("0.9.1", []), join=lambda: None,
+                                    setup=lambda: False, listed=lambda: [R("0.9.1"), R("0.10.0")],
+                                    start=lambda *args: None, finished=lambda action: None,
+                                    confirmed=lambda confirmed=confirmed: confirmed)
+                self.call(built, "status")
+                self.assertEqual(self.call(built, "prepare")[1]["version"], version)
+
     def test_prepare_as_a_sessions_first_call_reads_the_running_services_first(self):
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: False,
                             listed=lambda: [R("0.9.0"), R("0.9.1")], start=lambda *args: None,
