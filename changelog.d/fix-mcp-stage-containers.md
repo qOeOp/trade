@@ -1,1 +1,0 @@
-- At start mcp removes the stage and analysis containers an earlier run of its own left (killed or restarted mid-replay): each named research container now carries the label `trade.temporary`, the temporary directory it was run from, and only those under the service's own temporary root go, never a host checkout's on the same engine.

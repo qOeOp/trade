@@ -1,1 +1,0 @@
-- Fixed — `research history` (MCP `research_history`): a passed cell gives `null_reasons` for its null measures (#5851).

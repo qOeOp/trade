@@ -1,1 +1,0 @@
-- Breaking — IDE: `ide.py check` is removed; the graph format (`ide/schema/graph.schema.json`) is checked by the tests. Editing the web tests no longer rebuilds the page at `ide.py serve` start. Upgrade drops: the `check` subcommand.

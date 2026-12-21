@@ -1,1 +1,0 @@
-- MCP (fix): `task_status` reports progress for `replay_run` (each stage's start and end and the engine's progress lines) and for `market_follow` (market-import's round and each kind's contracts with their state and how far they hold); both answered an empty `progress` (#5847).

@@ -1,1 +1,0 @@
-- Distribution: an entry tool's ended setup container (`prepare` or `check_environment` whose outcome no session read) holds back the services' own in-line upgrade for about ten minutes after it ended (up to twenty, as the upgrade is retried at the next release-list read), not for ever with no refusal shown.

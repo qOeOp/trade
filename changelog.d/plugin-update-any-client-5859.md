@@ -1,1 +1,0 @@
-- Entry: PLUGIN_UPDATE names the plugin update for Antigravity as well as Claude Code (#5859).

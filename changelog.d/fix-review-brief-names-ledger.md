@@ -1,1 +1,0 @@
-- Research: the source-review brief `replay report --review` writes names the ledger to record the review in (`--ledger`) when the precheck is not on the active research ledger.

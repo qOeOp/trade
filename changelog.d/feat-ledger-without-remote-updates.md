@@ -1,1 +1,0 @@
-- `deploy/update.py` updates a deployment whose ledger is kept on this computer only (`TRADE_RESEARCH_ORIGIN=local`, named in `.env` on its first update): it publishes and reads nothing, and a version of a new line makes the new ledger here and keeps every archive of the earlier lines' ledgers, removing only their market data.
