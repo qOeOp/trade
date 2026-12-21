@@ -1,0 +1,138 @@
+"""What reaches an MCP client names tools and their arguments, never a command line or flag (#5846). If this fails, an
+Agent with only the MCP tools is told to run `judgment add --kind interpretation` or give --variants, which it
+cannot, and guesses a tool or argument that does not exist."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import anyio
+import mcp
+
+from cli.candidate_commands import TEMPLATES, WORKDIR_TEMPLATE
+from cli.main import COMMANDS, build_parser
+from mcp_service import ledgers, server, tasks, tools, viewers, wording
+from report.runs import REVIEW_BRIEF
+from shared.refusals import CATALOGUE
+
+FLAG = re.compile(r"(?<![\w-])--[a-z]")
+SERVED = tools.READ_ONLY + tools.WRITES
+
+
+def words() -> wording.Wording:
+    registry = tools.registry(COMMANDS, build_parser())
+    return wording.Wording(registry, [*registry, *tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS, "skill_read",
+                                      "market_follow", "market_import_state"], COMMANDS)
+
+
+def cli_wording(text: str) -> list[str]:
+    """The flags and served command lines `text` names as a command-line Agent would type them."""
+    commands = [f"{noun} {verb}" for noun, verb in SERVED if re.search(rf"`{noun} {verb}[` ]", text)]
+    return FLAG.findall(text) + commands
+
+
+class GuardTests(unittest.TestCase):
+    def test_no_repair_names_a_flag_or_a_command_line(self) -> None:
+        rewrite = words()
+        found = {code: cli_wording(rewrite.text(step)) for code, steps in CATALOGUE.items() for step in steps}
+        self.assertEqual({code: names for code, names in found.items() if names}, {})
+
+    def test_no_note_a_tool_writes_names_a_flag_or_a_command_line(self) -> None:
+        rewrite = words()
+        for note in (REVIEW_BRIEF.format(trial_id=1, candidate="s@1", source_sha256="ab", image_ref="i@sha256:1"),
+                     TEMPLATES.joinpath(WORKDIR_TEMPLATE).read_text(encoding="utf-8")):
+            self.assertEqual(cli_wording(rewrite.text(note)), [], note)
+
+    def test_a_command_line_becomes_its_tool_call(self) -> None:
+        rewrite = words()
+        cases = {"Add one with `judgment add --kind interpretation`.":
+                     "Add one with `judgment_add(kind=interpretation)`.",
+                 "record them with `source review --candidate s@1\n--runtime i --trial-id 1` (its --help gives it)":
+                     "record them with `source_review(candidate=s@1, runtime=i, trial_id=1)` (its `description` "
+                     "gives it)",
+                 "List them with `ledger sql \"SELECT * FROM dolt_log\"`.":
+                     "List them with `ledger_sql(query=\"SELECT * FROM dolt_log\")`.",
+                 "interpreted (judgment add --kind interpretation) since": "interpreted (`judgment_add(kind="
+                                                                           "interpretation)`) since",
+                 "a search_exposure judgment needs --variants K": "a search_exposure judgment needs `variants` K",
+                 "give --notice-code": "give `notice_codes`",
+                 "--output": "output",
+                 "make one with `ledger temp`": "make one with `ledger_temp`",
+                 "make one with `ledger init`": f"make one with `ledger init`{wording.OPERATOR}"}
+        for cli, mcp_text in cases.items():
+            self.assertEqual(rewrite.text(cli), mcp_text, cli)
+
+
+class ServerTests(unittest.TestCase):
+    """As a client sees it: the tools' descriptions, a refusal's advice, a result's next_actions, a note written."""
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(os.path.realpath(home.name))
+        patcher = patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_client(self, body):
+        async def session():
+            async with mcp.Client(server.build(self.home)) as client:
+                return await body(client)
+        return anyio.run(session)
+
+    def printing(self, printed: dict, exit_code: int = 0):
+        script = f"import json, sys; print(json.dumps({printed!r}), file=sys.stderr if {exit_code} else sys.stdout); " \
+                 f"sys.exit({exit_code})"
+        return patch.object(tools, "command", lambda line: [sys.executable, "-c", script])
+
+    def test_no_tool_description_names_a_flag_or_a_command_line(self) -> None:
+        listed = self.run_client(lambda client: client.list_tools())
+        found = {tool.name: cli_wording(tool.description + json.dumps(tool.input_schema)) for tool in listed.tools}
+        self.assertEqual({name: names for name, names in found.items() if names}, {})
+
+    def test_a_refusal_names_the_tool_and_argument(self) -> None:
+        refusal = {"code": "SEARCH_EXPOSURE_VARIANTS_MISSING", "message": "a search_exposure judgment needs "
+                   "--variants K, K >= 0", "missing": ["--variants"], "expected": None,
+                   "next_actions": list(CATALOGUE["INTERPRETATION_REQUIRED"])}
+        with self.printing(refusal, 1):
+            result = self.run_client(lambda client: client.call_tool("research_status", {}))
+        answer = json.loads(result.content[0].text)
+        self.assertTrue(result.is_error)
+        self.assertEqual((answer["message"], answer["missing"]),
+                         ("a search_exposure judgment needs `variants` K, K >= 0", ["variants"]))
+        self.assertIn("`judgment_add(kind=interpretation)`", answer["next_actions"][0])
+
+    def test_a_results_next_actions_are_rewritten_and_its_data_is_not(self) -> None:
+        printed = {"rows": [{"body": "ran judgment add --kind interpretation"}],
+                   "gates": [{"code": "INTERPRETATION_REQUIRED", "message": "see `research state --full`"}],
+                   "next_actions": ["Add an interpretation with `judgment add --kind interpretation`."]}
+        with self.printing(printed):
+            result = self.run_client(lambda client: client.call_tool("research_status", {}))
+        answer = json.loads(result.content[0].text)
+        self.assertEqual(answer["rows"], printed["rows"], "a record keeps its bytes")
+        self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
+        self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
+
+    def test_a_markdown_note_a_tool_writes_names_tools(self) -> None:
+        script = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+                  "if a.startswith('--output=')).removeprefix('--output=')); target.write_text('--kind x'); "
+                  "(target.parent / 'AGENTS.md').write_text('Next: `candidate publish` then `replay precheck`.'); "
+                  "print(json.dumps({'path': str(target)}))")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            result = self.run_client(lambda client: client.call_tool(
+                "candidate_export", {"candidate": "c", "output": "work/strategy.py"}))
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual((self.home / "work" / "AGENTS.md").read_text(),
+                         "Next: `candidate_publish` then `replay_precheck`.")
+        self.assertEqual((self.home / "work" / "strategy.py").read_text(), "--kind x", "a source keeps its bytes")
+
+
+if __name__ == "__main__":
+    unittest.main()

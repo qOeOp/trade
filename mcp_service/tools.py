@@ -249,9 +249,10 @@ class Staging:
     following a link and makes nothing over an existing name, so a link the Agent swaps in after _in_workspace
     resolved a path is refused, never followed with the service's access."""
 
-    def __init__(self, root: Path, limit: int = CALL_BYTES) -> None:
+    def __init__(self, root: Path, limit: int = CALL_BYTES, notes: Callable[[str], str] | None = None) -> None:
         self.root = root
         self.limit = limit
+        self.notes = notes  # the rewrite of a Markdown note it copies out (wording.Wording.text), so the note an Agent reads names tools
         self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
@@ -378,6 +379,11 @@ class Staging:
                     raise refuse("TOOL_FAILED", f"{name} changed while the output was copied")
                 descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
                 with os.fdopen(descriptor, "wb") as writer:
+                    if self.notes is not None and name.endswith(".md"):  # counted in _measure, so bounded
+                        data = reader.read()
+                        with contextlib.suppress(UnicodeDecodeError):
+                            data = self.notes(data.decode("utf-8")).encode("utf-8")
+                        writer.write(data)
                     while chunk := reader.read(1 << 20):
                         writer.write(chunk)
         elif not kept:
@@ -444,13 +450,14 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
 
 
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None = None,
-         started: Started | None = None) -> tuple[Any, bool]:
+         started: Started | None = None, notes: Callable[[str], str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`; `started` is called with the
-    command's process and its stderr file once it runs (tasks.py)."""
+    command's process and its stderr file once it runs (tasks.py); `notes` rewrites the Markdown notes it copies into
+    the workspace (Staging)."""
     with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
         try:
             return _call(tool, arguments, workspace, service,
-                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES), started)
+                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes), started)
         except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
             return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
 

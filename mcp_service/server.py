@@ -28,7 +28,7 @@ from cli.main import COMMANDS, build_parser
 from ledger import server as ledger_server
 from market import scope as ranges
 from mcp_service import ledgers, market as market_import, skills as served_skills, sweep, tasks as long_tasks, tools, \
-    viewers
+    viewers, wording
 from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
@@ -60,11 +60,21 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     calls = anyio.CapacityLimiter(CALLS)
     tasks = tasks or long_tasks.Tasks(workspace, service)
     skills = skills or served_skills.Skills(served_skills.load())
+    names = [*registry, *long_tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS, "skill_read", follower.name,
+             market_import.STATE]
+    words = wording.Wording(registry, names, COMMANDS)
+    tasks.notes = words.text
 
     def annotations(writes: bool) -> types.ToolAnnotations:
         return types.ToolAnnotations(read_only_hint=not writes, destructive_hint=False, open_world_hint=False)
 
     async def list_tools(context, params) -> types.ListToolsResult:
+        listed = await listed_tools(context, params)
+        return types.ListToolsResult(tools=[tool.model_copy(update={"description": words.text(tool.description or ""),
+                                                                    "input_schema": words.schema(tool.input_schema)})
+                                            for tool in listed.tools])
+
+    async def listed_tools(context, params) -> types.ListToolsResult:
         return types.ListToolsResult(tools=[
             *(types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
                          annotations=annotations(tool.writes)) for tool in registry.values()),
@@ -168,15 +178,15 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         elif params.name in viewers.TOOLS:
             answer, error = await anyio.to_thread.run_sync(view, params.name, arguments, limiter=calls)
         elif tool is None:
-            answer = refuse("USAGE_ERROR", f"no tool {params.name}",
-                            expected=", ".join([*registry, *long_tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS,
-                                                "skill_read", follower.name, market_import.STATE])).as_dict()
+            answer = refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(names)).as_dict()
             error = True
         elif tool.long:
             answer, error = tasks.submit(tool, arguments)
         else:
-            answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service,
-                                                           limiter=calls)
+            answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service, None,
+                                                           words.text, limiter=calls)
+        if params.name != "skill_read":  # a skill's text is served as written
+            answer = words.answer(answer, error)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)

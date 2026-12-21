@@ -122,6 +122,7 @@ class Tasks:
 
     def __init__(self, workspace: Path, service: dict[str, str] | None = None, memory=engine_bytes) -> None:
         self.workspace, self.service, self.memory = workspace, service, memory
+        self.notes: Callable[[str], str] | None = None  # tools.call's `notes`, which the server sets (wording.py)
         self._lock = threading.Condition()
         self._tasks: dict[str, Task] = {}
         self._queue: list[Task] = []  # waiting, in submission order
@@ -186,7 +187,8 @@ class Tasks:
                 return
             else:
                 answer, error = tools.call(task.tool, task.arguments, self.workspace, self.service,
-                                           started=lambda process, stderr: self._started(task, process, stderr))
+                                           started=lambda process, stderr: self._started(task, process, stderr),
+                                           notes=self.notes)
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
             answer, error = refuse("TOOL_FAILED", f"{task.tool.name}: {failed}").as_dict(), True
         with self._lock:
