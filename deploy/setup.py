@@ -143,6 +143,15 @@ class Progress:
         self.write(self.state)  # its last line, whole: the entry container's `prepare` reads it from the log
 
 
+def clipped(text: str, limit: int = 2000) -> str:
+    """`text` within `limit` characters: its start (what failed) and its end (a command's error follows its progress
+    lines), joined by an ellipsis."""
+    if len(text) <= limit:
+        return text
+    head = limit // 4
+    return text[:head] + " … " + text[-(limit - head - 3):]
+
+
 def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -532,7 +541,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         progress.end("refused", refused.code, str(refused))
         return 2
     except Exception as error:  # the entry container reads the file, not this container's log
-        progress.end("failed", "SETUP_FAILED", f"{type(error).__name__}: {error}"[:2000])
+        progress.end("failed", "SETUP_FAILED", clipped(f"{type(error).__name__}: {error}"))
         return 1
     progress.end("done", message=how)
     return 0
