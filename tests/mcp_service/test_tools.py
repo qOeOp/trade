@@ -580,6 +580,16 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(over, {})
         self.assertLessEqual(len(server.INSTRUCTIONS), 4096)
 
+    def test_line_close_names_no_command_and_no_ledger_s_own_history(self) -> None:
+        # Every ledger, a temporary one included, gets this contract through MCP, where no CLI command exists.
+        tool = registry()["line_close"]
+        text = "\n".join([tool.description, *(value.get("description", "")
+                                              for value in tool.schema["properties"].values())])
+        named = {f"`{command.noun} {command.verb}" for command in COMMANDS}
+        self.assertEqual({name for name in named if name in text}, set())
+        self.assertNotIn("--", text)
+        self.assertNotIn("v0.4", text)
+
     def test_a_tools_arguments_reach_its_command_line(self) -> None:
         script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):

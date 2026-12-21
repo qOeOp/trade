@@ -264,20 +264,19 @@ COMMANDS = [
                 "running still seal and no other starts."),
     command(_line_close, "line", "close", "end a line with its summary", (
         "one line_close row holding the summary, which ends the line; the same summary again is a replay; then the "
-        "profile's backup is synced as `ledger export` does",
+        "profile's backup is synced as a ledger export does",
         "line, line_id, closed_at, ledger_commit, replayed, backup ({ledger_commit, backup_path}, null without a backup "
         "directory or when the sync was refused), backup_failed (the sync's refusal; the closing stands)"), LEDGER, MARKET,
-         option("--line", required=True, help="an open line research state lists under open_lines"),
+         option("--line", required=True, help="an open line research_state lists under open_lines"),
          option("--summary", required=True,
                 help="UTF-8 text file (at most 32 KB), the index later research searches: the direction, what was "
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
-                     "copying each candidate's verdicts (`research history --holdout` gives them); the holdout's earlier "
-                     "searches (holdout_prior_trials of `research history`, and outside this ledger, which does not count "
-                     "them: the trials overlapping the holdout of each earlier generation, from v0.4 on counted with "
-                     "SELECTs on its branch, and about 3,000 before v0.4 on 2024-10 to 2026-10, kept on no branch); the date `line history` read the forward segment, after which only Paper and later data "
-                     "are unseen; other numbers stay in the reports"),
-         epilog="Needs a history run for every segment of the closing history test (`line history`); only the "
+                     "copying each candidate's verdicts (research_history gives them); the holdout's earlier "
+                     "searches (its holdout_prior_trials, and any this ledger cannot count, such as those of an earlier "
+                     "ledger, when known); the date the closing history test read the forward segment, after which only "
+                     "Paper and later data are unseen; other numbers stay in the reports"),
+         epilog="Needs a history run for every segment of the closing history test; only the "
                 "segments of its candidates count, the participants whose run carries economic evidence."),
     command(registration_add, "registration", "add", "lock a registration", (
         "one research_registration row with its grid points and comparison design, and one source-<sha256> "
