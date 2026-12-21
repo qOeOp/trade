@@ -998,7 +998,7 @@ class MarketImportTests(unittest.TestCase):
         return response, json.loads(response.read())
 
     def test_the_status_reaches_the_page_stale_after_the_healthchecks_limit(self):
-        from market import follow
+        from market import follow, health
         self.assertEqual(serve.STALE, follow.STALE)
         now = datetime.now(UTC)
         for age, running, stale in ((25, None, False), (27, None, True),  # hours; a round in progress, as check()
@@ -1008,7 +1008,7 @@ class MarketImportTests(unittest.TestCase):
             if running is not None:
                 status["running_since"] = (now - timedelta(hours=running)).isoformat()
             self.status.write_text(json.dumps(status))
-            self.assertEqual(follow.check(self.status, now, list().append), int(stale))
+            self.assertEqual(health.check(self.status, now, list().append), int(stale))
             response, body = self.get()
             self.assertEqual(response.status, 200)
             self.assertNotIn("Access-Control-Allow-Origin", response.headers)

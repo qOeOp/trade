@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import archives, files, follow, klines, metrics, scope as ranges, sources, store, tradeimport
+from market import archives, files, follow, health, klines, metrics, scope as ranges, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -482,6 +482,39 @@ class AdditionTests(unittest.TestCase):
             self.assertEqual((entry["state"], entry["contracts_missing"]), ("caught_up", {}))
             self.assertEqual(state(follow.Scope(["BTCUSDT"], JAN, JAN, JAN))["contracts_missing"], {})  # every contract
 
+    def test_a_running_round_shows_the_contracts_it_is_adding_before_it_adds_them(self):
+        """#5887: the running status holds each kind's opening state, contracts_missing included, beside the last
+        round's klines, and the round's end replaces it."""
+        held = {JAN: {"BTCUSDT"}, FEB: {"BTCUSDT"}}
+        today = date(2025, 3, 2)
+
+        def adding(profile, month, cache, symbols, log=print):
+            held[month] |= set(symbols)
+            return {"rows": 1, "funding_rows": 0, "per_symbol": {}, "universe_filled": {}}
+
+        bars = follow.Scope(["BTCUSDT"], JAN, JAN, JAN, bar_symbols=["BTCUSDT", "ETHUSDT"])
+        listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "trades": {"BTCUSDT": {JAN, FEB}},
+                                           "metrics": {"BTCUSDT": days_of(JAN, today), "ETHUSDT": set()},
+                                           "metrics_from": {"ETHUSDT": JAN}}  # a contract the round keeps beyond the scope
+        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), \
+                patch.object(files, "open_market"), patch.object(store, "month_contracts",
+                                                                 side_effect=lambda market, month: set(held[month])), \
+                patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
+                patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
+                patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes"):
+            path = Path(temp) / "status.json"
+            running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
+                       "kinds": {"klines": {"*": {"state": "caught_up"}}}}
+            opened = []
+            real = follow.write_status
+            with patch.object(follow, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
+                status, _ = follow._round({}, bars, Path("."), follow.Memory(), at(today), lambda _: None, (path, running))
+        self.assertEqual(opened[0]["running_since"], running["running_since"])
+        self.assertEqual(opened[0]["kinds"]["klines"], {"*": {"state": "caught_up"}})
+        self.assertEqual(opened[0]["kinds"]["bars"][follow.BARS]["contracts_missing"], {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"]})
+        self.assertEqual(opened[0]["kinds"]["metrics"]["ETHUSDT"]["state"], "lagging")  # the pool's contract stays seen
+        self.assertEqual(status["kinds"]["bars"][follow.BARS]["contracts_missing"], {})
+
     def test_a_month_whose_last_day_is_not_archived_holds_the_bars_back(self):
         listing = {"bars": {JAN: date(2025, 1, 20)}, "members": {}}
         with patch.object(files, "open_market"), patch.object(store, "month_contracts", return_value={"BTCUSDT"}), \
@@ -583,7 +616,7 @@ class CheckTests(unittest.TestCase):
         now = at(FEB)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
-            self.assertEqual(follow.check(path, now, list().append), 1)  # no round yet
+            self.assertEqual(health.check(path, now, list().append), 1)  # no round yet
             for states, age, expected in ((("caught_up", "waiting"), 0, 0), (("caught_up", "lagging"), 0, 1),
                                           (("stopped",), 0, 1), (("unknown",), 0, 1), (("caught_up",), 27, 1)):
                 follow.write_status(path, {"at": (now - timedelta(hours=age)).isoformat(),
@@ -591,7 +624,7 @@ class CheckTests(unittest.TestCase):
                                                      "trades": {str(n): {"state": s, "skipped": ["2025-01"]}
                                                                 for n, s in enumerate(states)}}})
                 with self.subTest(states=states, age=age):
-                    self.assertEqual(follow.check(path, now, list().append), expected)
+                    self.assertEqual(health.check(path, now, list().append), expected)
 
 
     def test_an_unhealthy_check_prints_why_on_one_line(self):
@@ -599,16 +632,16 @@ class CheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
             said: list[str] = []
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             follow.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             stopped = {"state": "stopped", "refusal": {"code": "MONTH_GAP", "message": "private detail"}}
             follow.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "caught_up"}},
                 "metrics": {"BTCUSDT": {"state": "lagging"}, "ETHUSDT": stopped}}})
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "waiting"}}}})
-            self.assertEqual(follow.check(path, now, said.append), 0)
+            self.assertEqual(health.check(path, now, said.append), 0)
             self.assertEqual(said, [
                 "status unreadable (FileNotFoundError)",
                 "status is 27.0 h old",
@@ -629,7 +662,7 @@ class CheckTests(unittest.TestCase):
                 follow.write_status(path, {**status, "kinds": kinds})
                 said: list[str] = []
                 with self.subTest(status=status):
-                    self.assertEqual(follow.check(path, now, said.append), expected)
+                    self.assertEqual(health.check(path, now, said.append), expected)
                     self.assertEqual(said, [] if why is None else [why])
 
 
@@ -651,7 +684,7 @@ class LoopTests(unittest.TestCase):
                 return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
 
             lines = []
-            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given), given[3])):
+            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given[:6]), given[3])):
                 last = follow.follow({}, scope(), Path(temp), path, report=lines.append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=2)
             self.assertEqual(json.loads(path.read_text()), last)
@@ -685,7 +718,7 @@ class LoopTests(unittest.TestCase):
                 restart(path, start)
                 start += timedelta(seconds=follow.START_DELAY + 38)
             said: list[str] = []
-            self.assertEqual(follow.check(path, start, said.append), 1)
+            self.assertEqual(health.check(path, start, said.append), 1)
             self.assertEqual(said, [f"a round running since {running} is stuck"])
             # the kinds are the round's: a restart lifts the stop
             self.assertEqual(json.loads(path.read_text()), {"at": last_round, "running_since": running})
@@ -693,7 +726,7 @@ class LoopTests(unittest.TestCase):
             restart(path, back)
             self.assertEqual(json.loads(path.read_text())["running_since"],
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())
-            self.assertEqual(follow.check(path, back + timedelta(hours=4), said.append), 0)
+            self.assertEqual(health.check(path, back + timedelta(hours=4), said.append), 0)
 
     def test_a_round_apart_returns_the_status_and_memory_of_the_round_in_its_own_process(self):
         memory = follow.Memory(skipped={("trades", "BTCUSDT"): [JAN]})
@@ -971,7 +1004,7 @@ class ScopeFileTests(unittest.TestCase):
 
             def sleep(seconds):
                 clock[0] += timedelta(seconds=seconds)
-                checks.append(follow.check(status, clock[0], list().append))
+                checks.append(health.check(status, clock[0], list().append))
                 if clock[0] >= at(FEB, 2) and not scope_path.exists():
                     scope_path.write_text(json.dumps(ranges.scope_record(scope())))
 
@@ -1013,7 +1046,7 @@ class ScopeFileTests(unittest.TestCase):
                 last = follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=3)
             unhealthy = []
-            self.assertEqual(follow.check(status, clock[0], unhealthy.append), 1)
+            self.assertEqual(health.check(status, clock[0], unhealthy.append), 1)
         self.assertEqual([item for item, _ in given], [scope(), wider, wider])
         self.assertLess(given[1][1] - at(FEB, 3), timedelta(seconds=ranges.SCOPE_POLL + 1))  # not a day later
         self.assertEqual(last["scope_refusal"]["code"], "USAGE_ERROR")

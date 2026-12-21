@@ -53,7 +53,7 @@ same way and every other method there is refused (405): the overview reads publi
 nothing, so nothing but a read reaches it.
 
 With a market-import status file (the one `market follow` writes, mounted read-only), `/api/market-import`
-answers it as it is, read at each request, with whether it is stale by `market.follow.check()`'s rule.
+answers it as it is, read at each request, with whether it is stale by `market.health.check()`'s rule.
 
 With a dev-assets URL (a Vite dev server of `ide/web` on loopback, for working on the page), the page is the dev
 server's index.html read at each open, the same metas put in it here, and every other GET outside `/api/` (modules,
@@ -138,7 +138,7 @@ def _days(start: str, end: str) -> bool:
 
 def market_import(path: Path, now: datetime) -> tuple[int, dict]:
     """The market-import service's status file as it is, with the time it was read and whether it is stale by
-    market.follow.check()'s rule (the round in progress, else the last round, began longer ago than STALE); 503 when
+    market.health.check()'s rule (the round in progress, else the last round, began longer ago than STALE); 503 when
     there is no file or it is not a status."""
     try:
         status = json.loads(path.read_text(encoding="utf-8"))

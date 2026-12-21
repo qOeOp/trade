@@ -215,7 +215,7 @@ services:
       # volume mounted elsewhere belongs to root, which TRADE_UID cannot write.
       - trade-market-import:/tmp
     healthcheck:
-      test: ["CMD", "python", "-c", "from market.follow import check; raise SystemExit(check())"]
+      test: ["CMD", "python", "-c", "from market.health import check; raise SystemExit(check())"]
       interval: 5m
       timeout: 30s
       retries: 1

@@ -635,9 +635,10 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
         memory.holes_tried = _month(today)
 
 
-def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> dict:
+def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
     """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a
-    refusal of one never keeps another from importing), the holes once a month, and the status."""
+    refusal of one never keeps another from importing), the holes once a month, and the status. `running`: (the status
+    file, follow()'s running status), which first takes each kind's opening state but klines' (of their own pass)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
@@ -662,6 +663,14 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         status["round_refusal"] = _refusal(exc)
         if sort("bars", exc) == "all":
             memory.stopped["*"] = status["round_refusal"]
+    if listing is not None and running:  # #5887; the metrics also of the contracts the round keeps (_round_metrics)
+        start = {kind: {key: {"rows": 0} for key in ([*entries, *_metrics_from(listing, scope)] if kind == "metrics"
+                                                     else entries)} for kind, entries in kinds.items() if kind != "klines"}
+        try:
+            _states({**listing, "lacking": _lacking(profile, listing, scope, memory)}, scope, memory, now, start)
+            write_status(running[0], {**running[1], "kinds": {**running[1].get("kinds", {}), **start}})
+        except Exception as exc:  # a view: never fails the round
+            log(f"running status: {exc}")
     for step in (_round_bars, _round_klines, _round_metrics, _round_trades) if listing is not None else ():
         if "*" in memory.stopped:
             break
@@ -689,7 +698,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     return status
 
 
-def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
+def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log,
+                running=None) -> tuple[dict, Memory]:
     """run_round in a process of its own that exits with the round, so what the round held (Arrow buffers, the heap its
     imports grew, its worker pools) goes back to the host instead of staying with the loop that sleeps until the next
     round: measured on the release host, 494 MiB resident sixteen hours after a 680-contract bar round, against 113 MiB
@@ -697,11 +707,11 @@ def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: d
     memory cap) raises BrokenProcessPool here, which ends follow() as the kill did when rounds ran in its process.
     spawn, as market.export: Linux's default forkserver would stay with the loop."""
     with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
-        return pool.submit(_round, profile, scope, cache, memory, now, log).result()
+        return pool.submit(_round, profile, scope, cache, memory, now, log, running).result()
 
 
-def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
-    return run_round(profile, scope, cache, memory, now, log), memory
+def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> tuple[dict, Memory]:
+    return run_round(profile, scope, cache, memory, now, log, running), memory
 
 
 def write_status(path: Path, status: dict) -> None:
@@ -712,7 +722,7 @@ def write_status(path: Path, status: dict) -> None:
 def _left(path: Path, now: datetime) -> dict:
     """What a restart keeps of the status the last process wrote: when its last round finished (at) and, when that
     process died inside a round and wrote the file less than STALE ago, when that round began (running_since). A
-    crash loop thus keeps one running_since until check() calls it stuck, while a service back from a longer outage
+    crash loop thus keeps one running_since until market.health.check() calls it stuck, while a service back from a longer outage
     starts its round afresh. The kinds are not kept: a restart lifts every stop and the next round finds them again."""
     try:
         last = json.loads(path.read_text(encoding="utf-8"))
@@ -732,7 +742,7 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
     JSON line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
     marks the last status running (running_since), which the IDE shows, and runs in a process of its own
     (round_apart). Stops last until the process restarts. A restart keeps what _left() keeps of the last process's
-    status, so a crash loop ages into check()'s stuck round instead of reading as a fresh first round for ever.
+    status, so a crash loop ages into market.health.check()'s stuck round instead of reading as a fresh first round for ever.
 
     A `scope_file` (ScopeFile) replaces `scope`, read every SCOPE_POLL seconds between rounds: a change starts a round
     at once. Without a range it waits, its status saying so (waiting_for: scope) and kept fresh: healthy, not stuck."""
@@ -755,44 +765,12 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
         if file.changed():  # written during the last round: this round takes it, its `at` read after the file
             memory, now = Memory(), clock()
         kept = {key: value for key, value in status.items() if key not in ("waiting_for", "scope_refusal")}
-        write_status(status_path, {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
-                                   "running_since": status.get("running_since", now.isoformat())})
-        status, memory = round_apart(profile, file.scope, cache, memory, now, log)
+        write_status(status_path, running := {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
+                                              "running_since": status.get("running_since", now.isoformat())})
+        status, memory = round_apart(profile, file.scope, cache, memory, now, log, (status_path, running))
         status = {**status, "scope": scope_record(file.scope), **file.noted()}
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))
         done += 1
         until = datetime.fromisoformat(status["next_round"])
     return status
-
-
-def check(path: Path | None = None, now: datetime | None = None, out=print) -> int:
-    """The healthcheck: 0 when the latest status is fresh, nothing is stopped, lagging or unknown (skipped months are
-    not), nor is a scope file unreadable. A status is fresh while it is younger than STALE, or while the round that
-    started after it (running_since) is; a round running longer is stuck. When unhealthy it prints why on one line,
-    which Docker keeps in the container's health log."""
-    try:
-        status = json.loads((path or default_status()).read_text(encoding="utf-8"))
-        now = now or datetime.now(UTC)
-        age = now - datetime.fromisoformat(status["at"])
-        # follow() marks a round in progress (running_since) and writes a status without it when the round ends
-        running = status.get("running_since")
-        running_for = None if running is None else now - datetime.fromisoformat(running)
-        failing = [f"{kind}/{scope} {entry['state']}" + (f" ({entry['refusal']['code']})" if isinstance(
-                       entry.get("refusal"), dict) and isinstance(entry["refusal"].get("code"), str) else "")
-                   for kind, entries in status.get("kinds", {}).items() for scope, entry in entries.items()
-                   if entry["state"] not in ("caught_up", "waiting")]
-        failing += [f"the scope file is unreadable ({status['scope_refusal']['code']})"] if "scope_refusal" in status else []
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        out(f"status unreadable ({type(exc).__name__})")
-        return 1
-    if running_for is not None and running_for > STALE:
-        out(f"a round running since {running} is stuck")
-        return 1
-    if age > STALE and running_for is None:
-        out(f"status is {age.total_seconds() / 3600:.1f} h old")
-        return 1
-    if failing:
-        out("; ".join(failing[:5]) + (f"; {len(failing) - 5} more" if len(failing) > 5 else ""))
-        return 1
-    return 0
