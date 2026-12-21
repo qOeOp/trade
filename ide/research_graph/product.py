@@ -17,6 +17,8 @@ import subprocess
 import threading
 from urllib.parse import urlsplit
 
+from shared import page_steps
+
 
 RESEARCH = "/api/research/"
 # A product read's peak memory the kernel cannot reclaim, as the production Web container's OOM tables showed it: a read
@@ -38,6 +40,8 @@ class ProductError(Exception):
 
     def __init__(self, body: dict):
         super().__init__(body.get("message"))
+        if "next_actions" in body:  # as a page words them (shared.page_steps)
+            body = {**body, "next_actions": page_steps.steps(str(body.get("code")), body["next_actions"])}
         self.body = body
 
 

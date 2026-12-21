@@ -1,7 +1,7 @@
 // A refused Paper action or comparison shows what the product says to do next: the server's `next_actions` reach the
 // page's refusal and are set as NextSteps, backquoted words as code, the same as the Research and History pages show
 // theirs. A checkout's `paper serve` sends the catalogue's command lines; a distributed install's sends the page's
-// words (paper/page.py), with no command line in them.
+// words (shared/page_steps.py), with no command line in them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";

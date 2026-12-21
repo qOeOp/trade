@@ -1,20 +1,29 @@
-"""What the IDE's page shows as a refusal's next steps on a distributed install (#5885,
-docs/plans/ide-refusal-steps-20261221.zh.md).
+"""What the IDE's pages show as a refusal's next steps on a distributed install (#5885,
+docs/plans/ide-refusal-steps-20261221.zh.md). Standard library only: `paper serve` and the IDE's gateway
+(ide/research_graph) both import it.
 
 The catalogue's repairs (shared.refusals) speak to a command line: `paper stop --paper-id N`, `market import --month
-YYYY-MM`. In the product image (runtime.pairing.in_image) the page's user has no command line, only the page and their
-Agent's Atelier tools, so `paper serve` rewrites each refusal's next_actions where it leaves for the page: a code a
-page action answers says that action (PAGE); any other step that names a command line says the Agent takes it, since
-the same refusal reaches the Agent worded as its tool calls (mcp_service/wording.py). A checkout's `paper serve` keeps
-the catalogue's words. Only next_actions change: the code, message, missing and write_status stay as refused.
+YYYY-MM`. In the product image (in_image) the page's user has no command line, only the pages and their Agent's
+Atelier tools, so each refusal's next_actions are rewritten where they leave for a page (`paper serve`'s Failure.refused,
+the gateway's ProductError): a code a page action answers says that action (PAGE); any other step that names a command
+line says the Agent takes it, since the same refusal reaches the Agent worded as its tool calls
+(mcp_service/wording.py). A checkout keeps the catalogue's words. Only next_actions change: the code, message,
+missing and write_status stay as refused.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 
-from runtime.pairing import in_image
+
+CODE = "TRADE_CODE"  # deploy/Dockerfile sets it to `image` in the product images
+
+
+def in_image() -> bool:
+    """Whether this code runs from a product image rather than a checkout."""
+    return os.environ.get(CODE) == "image"
 
 
 # A command line in a step: a backquoted span of two lowercase words (`market import`, `docker ps`), a flag, or the
@@ -48,12 +57,15 @@ PAGE: dict[str, tuple[str, ...]] = {
     "LEDGER_UNAVAILABLE": ("When the message says the service did not answer, try again after a minute or two: a "
                            "stall from a long write clears by itself.", PREPARE),
     "MARKET_UNREACHABLE": (PREPARE,),
+    "LINE_UNKNOWN": ("Pick one of the lines the page lists.",),
+    "LINE_AMBIGUOUS": ("Pick one of the lines the page lists.",),
+    "HISTORY_RUNNING": ("The line's history test is running; open the page again once it ends to read its result.",),
     "USAGE_ERROR": ("The page sent what the command does not take: reload the page and try again.",),
 }
 
 
 def steps(code: str, said: Any) -> Any:
-    """The next steps the page shows for a refusal `code` whose own are `said` (its next_actions)."""
+    """The next steps a page shows for a refusal `code` whose own are `said` (its next_actions)."""
     if not in_image() or not isinstance(said, list):
         return said
     if code in PAGE:

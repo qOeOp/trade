@@ -15,12 +15,12 @@ node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 ## Service
 
 `ide.py serve` serves one ledger's graph as a page that follows the ledger (`research_graph/serve.py`, the standard
-library and `shared.http`). It runs the product's command line (`ledger sql` for the head, `research graph --at=<hash>
+library, `shared.http` and `shared.page_steps`, which words a refusal's next steps for the page in the product image). It runs the product's command line (`ledger sql` for the head, `research graph --at=<hash>
 --without-comparisons --without-counts` for a graph, `research counts` for its summary's trial counts at each commit
 it is served at, `research comparison` for the one version a page opens, under
 `/api/comparison?registration=&trial_id=&at=`, `research state --without-image` for the line menu, under
 `/api/state?line=&at=`, `research multiple-testing` for the shown backtest's deflated Sharpe range, under
-`/api/testing?line=&at=`) and imports no product package but `shared.http`. The page is the web renderer's page: it
+`/api/testing?line=&at=`) and imports no product package but `shared.http` and `shared.page_steps`. The page is the web renderer's page: it
 reads `/api/view?line=&since=&at=` (200 a view, 202 a state, 503 the failure while no head can be read; a refused
 graph reaches the page as an `error` state carrying its refusal, and each later request asks for it again; without
 `line` the graph is the only open line's, and when several are open the page lists them as links that add `line`) and

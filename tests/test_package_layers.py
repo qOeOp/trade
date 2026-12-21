@@ -1,6 +1,6 @@
 """Product packages import only downward: a package imports packages of lower layers, never one of its own layer
 or a higher one. deploy, the host controller on system Python, is the lowest and imports no product package. ide
-stands apart: it imports only the modules ISOLATED names for it (shared.http and shared.exec_ssh, standard library only) and no product
+stands apart: it imports only the modules ISOLATED names for it (shared.http, shared.exec_ssh and shared.page_steps, standard library only) and no product
 package imports it. Inside a package, modules form no import cycle. Imports inside functions and
 TYPE_CHECKING blocks count, and so does Python code held in a string (a `python -c` run in the product image): it may
 import any layer, since the image holds them all, but not an isolated package."""
@@ -26,7 +26,7 @@ LAYERS = (
     ("cli",),
     ("mcp_service",),
 )
-ISOLATED = {"ide": ("shared.http", "shared.exec_ssh"), "entry": ()}  # a package no product package imports, and the only modules it may import
+ISOLATED = {"ide": ("shared.http", "shared.exec_ssh", "shared.page_steps"), "entry": ()}  # a package no product package imports, and the only modules it may import
 RANK = {package: rank for rank, layer in enumerate(LAYERS) for package in layer}
 SKIPPED = {"node_modules", ".venv", "__pycache__"}
 
