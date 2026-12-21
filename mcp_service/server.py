@@ -96,7 +96,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         same = market.watching.get(json.dumps(ranges.scope_record(scope)))
         if same is not None and (found := tasks.status(same)[0]).get("state") == "running":
             return found, False
-        answer, error = tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped))
+        answer, error = tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped),
+                                     progress=market.progress)
         if not error:  # a later range ends every earlier watch
             market.watching = {json.dumps(ranges.scope_record(scope)): answer["task_id"]}
         return answer, error
