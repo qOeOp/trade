@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import datetime
 import http.client
 import io
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 import re
 import socket
 import tarfile
+import time
 from typing import Any
 import urllib.parse
 
@@ -28,6 +30,7 @@ PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a la
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
 KIND, KEPT = "trade.setup", ("prepare", "check")  # the setup container's label: the action of one kept to be read
+KEPT_SECONDS = 600  # how long an entry tool's ended setup waits to be read before the services' upgrade takes the name
 
 
 def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
@@ -118,8 +121,9 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
     and its owner (uid:gid), else both read from the running services: the env file compose names, mcp's user. `kept`:
     an entry tool's, which reads its outcome once (finished_setup); else the services' own upgrade, whose outcome any
     session reads (upgrade_outcome). Either stays once it ends. A name already taken by a running setup (another
-    session's start) is that session's, as is an entry tool's unread outcome; another that never started or ended is
-    removed. RuntimeError when Docker refuses a step."""
+    session's start) is that session's, as is an entry tool's unread outcome, but against the services' own upgrade
+    only for KEPT_SECONDS after it ended; another that never started or ended is removed. RuntimeError when Docker
+    refuses a step."""
     call = _caller(socket_path)
 
     data, user = home or services_home(call)
@@ -149,8 +153,10 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         held = json.loads(call("GET", f"/containers/{SETUP}/json", ok=(200, 404)) or "{}")
         ended = held.get("State", {}).get("Status")
         if ended not in ("created", "exited", "dead") or (  # running: that session's
-                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT):
-            return  # an entry tool's outcome, unread: it stays until that tool reads it (finished_setup)
+                ended != "created" and (held.get("Config", {}).get("Labels") or {}).get(KIND) in KEPT
+                and (kept or _ended_since(held) < KEPT_SECONDS)):
+            return  # an entry tool's outcome, unread: it stays for that tool (finished_setup), but not for ever
+            # against the services' own upgrade, which nothing else would start (#5842)
         call("DELETE", f"/containers/{held['Id']}?force=1", ok=(204, 404))  # by id: never a later session's
         created = call("POST", f"/containers/create?name={SETUP}", definition, ok=(201,))
     container = json.loads(created)["Id"]
@@ -160,6 +166,13 @@ def start_setup(socket_path: str, release: Release, task: str, home: tuple[Path,
         with suppress(Exception):  # a container never started would hold the name from every later upgrade
             call("DELETE", f"/containers/{container}?force=1", ok=(204, 404))
         raise
+
+
+def _ended_since(held: dict) -> float:
+    """Seconds since the container `held` ended (Docker's State.FinishedAt); infinite when Docker does not say."""
+    with suppress(KeyError, ValueError):
+        return time.time() - datetime.fromisoformat(held["State"]["FinishedAt"]).timestamp()
+    return float("inf")
 
 
 def finished_setup(socket_path: str, action: str) -> dict | None:
