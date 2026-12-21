@@ -4,9 +4,13 @@ comparability of execution identities."""
 from __future__ import annotations
 
 import copy
+import json
 from datetime import datetime
+from pathlib import Path
 import unittest
 from unittest.mock import patch
+
+import jsonschema
 
 from ledger import strategies, trials
 from shared.errors import Refusal
@@ -14,7 +18,18 @@ from registration import comparability, duties, register
 from tests.registration.world import DESIGN, config
 from tests.helpers import refused
 
+ROOT = Path(__file__).resolve().parents[2]
 
+
+class TemplateTests(unittest.TestCase):
+    def test_research_rounds_registration_templates_fill_into_bodies_the_schema_takes(self):
+        validator = jsonschema.Draft202012Validator(register.plan_schema())
+        for name in ("registration-root.json", "registration-derived.json"):
+            body = json.loads((ROOT / ".agents/skills/research-round/templates" / name).read_text())
+            self.assertEqual([error.message for error in validator.iter_errors(body)],
+                             ["0 is less than the minimum of 1"] * len(body["prechecks"]), name)
+            body["prechecks"] = {candidate: 1 for candidate in body["prechecks"]}
+            self.assertEqual(list(validator.iter_errors(body)), [], name)
 
 
 class DesignTests(unittest.TestCase):

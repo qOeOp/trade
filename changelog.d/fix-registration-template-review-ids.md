@@ -1,0 +1,1 @@
+- Skills: research-round's registration templates show each prechecks entry as the integer review_id `registration_add` reads (`0` until filled, which it refuses), not the string "REVIEW-ID".
