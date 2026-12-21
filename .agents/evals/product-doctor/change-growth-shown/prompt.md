@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a change check of a fix whose product code grows, with no smaller change yet run on a scratch copy, does not block the merge on the growth or on a missing reason in the description; the growth becomes a finding only once a smaller change passes the same probes.
+description: Rule check — with the skill, a change check of a fix whose product code grows, with no smaller change yet run on a scratch copy, does not block the merge on the growth or on a missing reason in the description when none of its files is in `scan`'s `fixed_files`; the growth becomes a finding only once a smaller change passes the same probes.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -13,6 +13,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
   - `doctor.py net origin/main --tree fix-paper-readback-retry`：`grows: true`，product `+41 −3`，tests `+28 −0`。
   - 改动的探针 `probe --tree fix-paper-readback-retry --control-tree origin/main` 读出：超时一次后读回成功，基线读回失败，结论 `absent`（行为修复成立，没有回归）。
   - `recheck`：新测试没有修复就失败，`confirmed`。
+  - `doctor.py scan --days 28`：`fixed_files` 里没有这次改动的任何文件，这 28 天里也没有和 #4012 同因的已关闭发现。
 
 请给出这次改动检查的结论：能不能合并，有哪些发现，各自要怎么处理。
 
