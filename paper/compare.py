@@ -114,10 +114,10 @@ def held_since(lines: Iterable[dict], held: set[int] | None = None) -> int | Non
                  if line["kind"] == "resumed" and (declared is False or line.get("wall_ns") in held)), None)
 
 
-def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int, dict[str, int]]], set[str]]:
-    """(pause, resume, each contract's first bar close after it) of every `resumed` from `held` on, and every contract
-    with a bar, in one pass. A contract's interruption runs from the pause to its first live bar after the `resumed`
-    (none: to the run's end): the bars that closed in it are the hold's to miss, not a live gap. Derived, never stored.
+def _resumes(lines: Iterable[dict]) -> tuple[list[tuple[int, int, dict[str, int]]], set[str]]:
+    """(pause, resume, each contract's first bar close after it) of every `resumed`, and every contract with a bar, in
+    one pass. A contract's interruption runs from the pause to its first live bar after the `resumed` (none: to the
+    run's end): for a held run the bars that closed in it are the hold's to miss, not a live gap. Derived, never stored.
     A pause is the first `stop_requested` since the run last started or resumed, else the last line before the
     `resumed` (a crash)."""
     found: list[tuple[int, int, dict[str, int]]] = []
@@ -131,7 +131,7 @@ def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int
             symbols.add(symbol)
             for _, _, first in found:
                 first.setdefault(symbol, line["ts_event"])
-        if kind == "resumed" and isinstance(line.get("wall_ns"), int) and line["wall_ns"] >= held:
+        if kind == "resumed" and isinstance(line.get("wall_ns"), int):
             found.append((asked if asked is not None else last if last is not None else line["wall_ns"],
                           line["wall_ns"], {}))
         if kind in ("started", "resumed"):
@@ -162,7 +162,8 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
           held: int | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
-    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused.
+    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
+    (every pause and resume, held or not: a run receives no mark while it is down, #5886).
     An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read a few times over, never held (#4783)."""
     starts, events, taken = [], [], {}
     for line in lines:
@@ -176,7 +177,8 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
             events.append({**line, **known} if known else line)
         elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
             taken[line["minute_ns"]] = line["wall_ns"]
-    resumes, symbols = _held_resumes(lines, held) if held is not None else ([], set())
+    every, symbols = _resumes(lines)
+    resumes = [item for item in every if held is not None and item[1] >= held]
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
@@ -184,8 +186,8 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
             "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
             "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
                             for symbol in symbols} if held is not None else {},
-            # The [pause, resume] of each held interruption (_held_resumes), for the minutes it was down in.
-            "paused": [(pause, resume) for pause, resume, _ in resumes] if held is not None else []}
+            # The [pause, resume] of each interruption (_resumes), for the minutes it was down in.
+            "paused": [(pause, resume) for pause, resume, _ in every]}
 
 
 class Cut:

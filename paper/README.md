@@ -164,8 +164,8 @@ least one bar (the one closing at the warm-up's T is never received live), so fo
 from each held interruption's pause (the first `stop_requested` since the run last started or resumed, else its last
 line before `resumed`) up to the held recovery's first live bar on the contract are the hold's, not `missing_bar`
 evidence; a live gap before the pause or after that bar still is (`paper/compare.py` interruptions). Its equity
-differences (`equity.differences`) name `held` for a minute the run was down in, one that ends after a held
-interruption's pause and starts by its `resumed`, when no order difference or fill timing explains it. Later minutes
+differences (`equity.differences`) name `paused` for a minute the run was down in, held or not, one that ends after a
+pause and starts by its `resumed`, when no order difference or fill timing explains it. Later minutes
 keep their causes.
 
 Nautilus writes a live mark at its instrument's price precision, half to even, while a replay values a minute at the

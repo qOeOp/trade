@@ -46,7 +46,7 @@ type Summary = {
 };
 /** An equity minute that differs (crosscheck/equity.py equity_differences), with what the comparison knows of it. */
 export type EquityDifference = { minute: string; minute_ns: number; run: string; replay: string; difference: string;
-  cause: "orders_differ" | "fill_timing" | "held" | "mark_rounding" | "unexplained"; orders: string[] };
+  cause: "orders_differ" | "fill_timing" | "paused" | "mark_rounding" | "unexplained"; orders: string[] };
 /** A contract's bars: complete counts, and the first of each kind listed. */
 /** Why the side connection that reads Binance's send times was down (engine/kline_events.py): "starting" before a
  *  process's first connection. */

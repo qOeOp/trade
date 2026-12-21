@@ -167,13 +167,13 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
     """Each minute whose equities differ by more than native_reports.MONEY, with what the comparison knows of it (`cause`):
     `orders_differ` when a group that differs has a fill on either side by then (the equity follows the order
     differences already attributed), else `fill_timing` when an order filled on both sides is counted in the minute on
-    one side only, else `held` when a held Paper run was down in the minute (`paused`: the [pause, resume] of each held
+    one side only, else `paused` when a Paper run was down in the minute (`paused`: the [pause, resume] of each
     interruption, paper.compare), else `mark_rounding` when the run says when it took the minute's value (`taken`) and
     the difference is exactly the one its price-precision marks make on the open positions (mark_rounding, to
     native_reports.MONEY; user 2026-11-24, 「授权全部按建议修」), else `unexplained`; `orders` names the run's orders of that cause. A
-    run values a minute at the last mark it received in it, and from its pause until its held recovery went live after
-    the resume it received none, so it values the minute it paused in at a mark from before then, not at the minute's
-    last mark (Paper runs 3 and 4, 2026-11-18).
+    run values a minute at the last mark it received in it, and from its pause until its recovery went live after the
+    resume it received none, so it values the minute it paused in at a mark from before then, not at the minute's last
+    mark (Paper runs 3 and 4, 2026-11-18, held; a recovered run alike, #5886).
 
     A replay values a minute after its bar's close, the fills that bar caused included, at the MARK bar's close. A run
     values it when it took the minute's value (`taken`: {minute: the run clock then}; Paper's snapshot, at the next
@@ -210,7 +210,7 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
                                            if (a <= run_cut) != (b <= replay_cut))[:LISTED]]
         down = any(minute <= resume and minute + MINUTE_NS > pause for pause, resume in paused)
         cause, orders = (("orders_differ", differ) if differ else ("fill_timing", timing) if timing
-                         else ("held", []) if down else ("unexplained", []))
+                         else ("paused", []) if down else ("unexplained", []))
         if cause == "unexplained" and compared is not None and minute in taken:
             rounding = mark_rounding(compared, minute, run_cut, marks or {}, places or {})
             if rounding is not None and abs(value - replayed[minute] - rounding) <= native_reports.MONEY:
