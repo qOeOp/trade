@@ -46,7 +46,8 @@ class GuardTests(unittest.TestCase):
 
     def test_no_note_a_tool_writes_names_a_flag_or_a_command_line(self) -> None:
         rewrite = words()
-        for note in (REVIEW_BRIEF.format(trial_id=1, candidate="s@1", source_sha256="ab", image_ref="i@sha256:1"),
+        brief = dict(trial_id=1, candidate="s@1", source_sha256="ab", image_ref="i@sha256:1")
+        for note in (REVIEW_BRIEF.format(**brief, ledger=""), REVIEW_BRIEF.format(**brief, ledger=" --ledger t.json"),
                      TEMPLATES.joinpath(WORKDIR_TEMPLATE).read_text(encoding="utf-8")):
             self.assertEqual(cli_wording(rewrite.text(note)), [], note)
 
