@@ -14,7 +14,7 @@ import pyarrow.parquet as pq
 from market import files, importers, schema, universe
 from shared import clock
 from shared.errors import Refusal
-from tests.helpers import tempdir
+from tests.helpers import bind_mounted, tempdir
 
 
 DAY = files.DAY
@@ -285,6 +285,17 @@ class Refusals(Directory):
                 pass
         with self.assertRaises(ValueError):
             files.open_market(self.profile, "writer")
+
+    def test_on_a_bind_mount_the_lock_lies_in_trade_locks_and_without_it_is_refused(self):
+        """#5884: an flock on a Docker Desktop bind mount of the market directory does not exclude a second import."""
+        market, other, elsewhere = self.importer(), self.importer(), tempdir(self.addCleanup) / "locks"
+        with bind_mounted(self.addCleanup, self.root):
+            with patch.dict(os.environ, {"TRADE_LOCKS": ""}), self.refusal("LOCK_UNSAFE"), files.lock(market):
+                pass
+            with patch.dict(os.environ, {"TRADE_LOCKS": str(elsewhere)}), files.lock(market):
+                with self.refusal("CONCURRENT_IMPORT"), files.lock(other):
+                    pass
+        self.assertEqual([path.name[:7] for path in elsewhere.iterdir()], ["market-"])
 
     def test_a_killed_import_leaves_nothing_the_next_one_keeps(self):
         (self.root / "bar").mkdir()

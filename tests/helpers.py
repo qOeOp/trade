@@ -60,3 +60,17 @@ def tempdir(cleanup: Callable[..., Any], prefix: str | None = None, dir: str | N
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
     cleanup(shutil.rmtree, path, True)
     return path
+
+
+def bind_mounted(cleanup: Callable[..., Any], *folders: Path, volumes: tuple[Path, ...] = ()) -> Any:
+    """A patch of shared.locks' mount table with `folders` as Docker Desktop bind mounts (fakeowner) and then
+    `volumes` as ext4 mounts over an ext4 root, mount points escaped as the kernel writes them; enter it with `with`."""
+    from unittest.mock import patch
+    from shared import locks
+    table = Path(tempdir(cleanup)) / "mountinfo"
+    lines = ["21 1 254:1 / / rw,relatime - ext4 /dev/vda1 rw"]
+    for n, (folder, kind) in enumerate([(folder, "fakeowner") for folder in folders] + [(v, "ext4") for v in volumes]):
+        point = str(Path(folder).resolve()).replace(" ", "\\040")
+        lines.append(f"{30 + n} 21 0:{50 + n} / {point} rw - {kind} x rw")
+    table.write_text("\n".join(lines) + "\n")
+    return patch.object(locks, "MOUNTINFO", table)

@@ -158,8 +158,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time
 The host's command line reads the same market directory: the active market profile
 (`$TRADE_DATA/ledgers/market.json`) names it as `root` and nothing else, so the host never fetches. Market
 writes run in market-import (`docker compose -p trade-ide exec market-import python -m cli.main market
-... --market /run/trade/market-import.json`): the import lock excludes only processes that share the Docker
-VM's kernel.
+... --market /run/trade/market-import.json`): the import lock lies in market-import's own volume (`TRADE_LOCKS`), since an
+flock on a Docker Desktop bind mount does not exclude another process.
 
 ```json
 {"name": "market", "holds": "market", "kind": "active", "root": "/Users/me/.local/share/trade/market"}

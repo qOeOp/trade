@@ -4,7 +4,7 @@ financial data in plain Parquet files whose paths say what they hold.
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
     <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline
     <root>/instrument.parquet                   contract terms, appended to
-    <root>/lock                                 the import lock
+    <root>/lock                                 the import lock, unless TRADE_LOCKS names its place (`lock`)
 
 There is no manifest: what the files hold is what the market holds, and the code that imports them is the record of
 how they were made. A market day, written YYYY-MM-DD, names the market data through that day; reading at a market day reads
@@ -33,7 +33,7 @@ import pyarrow.parquet as pq
 
 from market import schema
 from market.sources import DAY, SETTLE_DAYS
-from shared import clock, paths, profiles
+from shared import clock, locks, paths, profiles
 from shared.refusals import refuse
 
 
@@ -425,14 +425,15 @@ def scan(market: Market, market_day: str | None, table: str, symbols: list[str] 
 
 @contextmanager
 def lock(market: Market) -> Iterator[None]:
-    """The import lock for the whole import. fcntl excludes only processes sharing one kernel: every writer runs in a
-    container of the compose project whose volume holds the market directory, and `place` checks its targets for a
-    writer outside it. What a killed import left is removed; what this one leaves unplaced is removed at its end."""
+    """The import lock for the whole import: `<root>/lock`, or one in TRADE_LOCKS (shared.locks; compose's
+    market-import, every import of whose market runs in its one container, since an flock on its bind mount of the
+    market directory does not exclude, #5884). `place` checks its targets for a writer the lock does not reach. What a
+    killed import left is removed; what this one leaves unplaced is removed at its end."""
     if market.role != "import":
         raise ValueError("only the import role takes the import lock")
     if market.locked:
         raise RuntimeError("this market already holds its import lock")
-    handle = open(market.root / "lock", "a+")  # noqa: SIM115 (closed by its owner)
+    handle = open(locks.place(market.root / "lock", "market"), "a+")  # noqa: SIM115 (closed by its owner)
     try:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
