@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time as day_time, timedelta
+import copy
 import json
 import multiprocessing
 from pathlib import Path
@@ -635,9 +636,12 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
         memory.holes_tried = _month(today)
 
 
-def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> dict:
+def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log,
+              opened=lambda kinds: None) -> dict:
     """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a
-    refusal of one never keeps another from importing), the holes once a month, and the status."""
+    refusal of one never keeps another from importing), the holes once a month, and the status. Before it imports, it
+    gives `opened` the state of each kind but klines of what the market holds then (_states), for the running status
+    (follow)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
@@ -662,6 +666,14 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         status["round_refusal"] = _refusal(exc)
         if sort("bars", exc) == "all":
             memory.stopped["*"] = status["round_refusal"]
+    if listing is not None:
+        try:
+            # klines' state comes of its own pass (_klines: missing_from, left), so the opening leaves it out
+            start = copy.deepcopy({kind: entries for kind, entries in kinds.items() if kind != "klines"})
+            _states({**listing, "lacking": _lacking(profile, listing, scope, memory)}, scope, memory, now, start)
+            opened(start)
+        except Exception as exc:  # the running status is a view: a failure to write it never fails the round
+            log(f"running status: {exc}")
     for step in (_round_bars, _round_klines, _round_metrics, _round_trades) if listing is not None else ():
         if "*" in memory.stopped:
             break
@@ -689,19 +701,23 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     return status
 
 
-def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
+def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log,
+                running: tuple[Path, dict] | None = None) -> tuple[dict, Memory]:
     """run_round in a process of its own that exits with the round, so what the round held (Arrow buffers, the heap its
     imports grew, its worker pools) goes back to the host instead of staying with the loop that sleeps until the next
     round: measured on the release host, 494 MiB resident sixteen hours after a 680-contract bar round, against 113 MiB
     after the imports alone. The round's Memory comes back with its status. A killed round (over the container's
     memory cap) raises BrokenProcessPool here, which ends follow() as the kill did when rounds ran in its process.
-    spawn, as market.export: Linux's default forkserver would stay with the loop."""
+    spawn, as market.export: Linux's default forkserver would stay with the loop. `running`: the status file and the
+    running status follow() wrote, which the round's opening states (run_round) join as its kinds."""
     with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
-        return pool.submit(_round, profile, scope, cache, memory, now, log).result()
+        return pool.submit(_round, profile, scope, cache, memory, now, log, running).result()
 
 
-def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
-    return run_round(profile, scope, cache, memory, now, log), memory
+def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log,
+           running: tuple[Path, dict] | None = None) -> tuple[dict, Memory]:
+    opened = (lambda kinds: write_status(running[0], {**running[1], "kinds": {**running[1].get("kinds", {}), **kinds}})) if running else lambda kinds: None
+    return run_round(profile, scope, cache, memory, now, log, opened), memory
 
 
 def write_status(path: Path, status: dict) -> None:
@@ -755,9 +771,10 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
         if file.changed():  # written during the last round: this round takes it, its `at` read after the file
             memory, now = Memory(), clock()
         kept = {key: value for key, value in status.items() if key not in ("waiting_for", "scope_refusal")}
-        write_status(status_path, {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
-                                   "running_since": status.get("running_since", now.isoformat())})
-        status, memory = round_apart(profile, file.scope, cache, memory, now, log)
+        running = {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
+                   "running_since": status.get("running_since", now.isoformat())}
+        write_status(status_path, running)
+        status, memory = round_apart(profile, file.scope, cache, memory, now, log, (status_path, running))
         status = {**status, "scope": scope_record(file.scope), **file.noted()}
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))

@@ -482,6 +482,37 @@ class AdditionTests(unittest.TestCase):
             self.assertEqual((entry["state"], entry["contracts_missing"]), ("caught_up", {}))
             self.assertEqual(state(follow.Scope(["BTCUSDT"], JAN, JAN, JAN))["contracts_missing"], {})  # every contract
 
+    def test_a_running_round_shows_the_contracts_it_is_adding_before_it_adds_them(self):
+        """#5887: the running status holds each kind's opening state, contracts_missing included, beside the last
+        round's klines, and the round's end replaces it."""
+        held = {JAN: {"BTCUSDT"}, FEB: {"BTCUSDT"}}
+        today = date(2025, 3, 2)
+
+        def adding(profile, month, cache, symbols, log=print):
+            held[month] |= set(symbols)
+            return {"rows": 1, "funding_rows": 0, "per_symbol": {}, "universe_filled": {}}
+
+        bars = follow.Scope(["BTCUSDT"], JAN, JAN, JAN, bar_symbols=["BTCUSDT", "ETHUSDT"])
+        listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "metrics": {"BTCUSDT": days_of(JAN, today)},
+                                           "trades": {"BTCUSDT": {JAN, FEB}}}
+        with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), \
+                patch.object(files, "open_market"), patch.object(store, "month_contracts",
+                                                                 side_effect=lambda market, month: set(held[month])), \
+                patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
+                patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
+                patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes"):
+            path = Path(temp) / "status.json"
+            running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
+                       "kinds": {"klines": {"*": {"state": "caught_up"}}}}
+            opened = []
+            real = follow.write_status
+            with patch.object(follow, "write_status", side_effect=lambda at_, status: (opened.append(status), real(at_, status))):
+                status, _ = follow._round({}, bars, Path("."), follow.Memory(), at(today), lambda _: None, (path, running))
+        self.assertEqual(opened[0]["running_since"], running["running_since"])
+        self.assertEqual(opened[0]["kinds"]["klines"], {"*": {"state": "caught_up"}})
+        self.assertEqual(opened[0]["kinds"]["bars"][follow.BARS]["contracts_missing"], {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"]})
+        self.assertEqual(status["kinds"]["bars"][follow.BARS]["contracts_missing"], {})
+
     def test_a_month_whose_last_day_is_not_archived_holds_the_bars_back(self):
         listing = {"bars": {JAN: date(2025, 1, 20)}, "members": {}}
         with patch.object(files, "open_market"), patch.object(store, "month_contracts", return_value={"BTCUSDT"}), \
@@ -651,7 +682,7 @@ class LoopTests(unittest.TestCase):
                 return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
 
             lines = []
-            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given), given[3])):
+            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given[:6]), given[3])):
                 last = follow.follow({}, scope(), Path(temp), path, report=lines.append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=2)
             self.assertEqual(json.loads(path.read_text()), last)
