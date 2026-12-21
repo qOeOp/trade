@@ -413,8 +413,11 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         for symbol, at in zip(*(batch.column(name).to_pylist() for name in ("symbol", "funding_time")), strict=True):
             funding[symbol].append(int(at))
     months: dict[str, list[date]] = {symbol: [] for symbol in symbols}
+    day = date.fromisoformat(market_day)
     for month, member in universe.months_of(market, market_day):
-        if member in months:
+        # A member month begun by the market day outside the contract's stored bars (one the import's contracts left
+        # out) is no month of its data: only the eve's next month has its members before its bars.
+        if member in months and (month > day or _within(stored[member][1]["LAST"], month)):
             months[member].append(month)
     found = []
     for symbol in symbols:
@@ -428,6 +431,13 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
             "lifecycle": None if episodes is None else {symbol: episodes.get(symbol, []) for symbol in symbols},
             "lifecycle_missing": [] if episodes is None else [symbol for symbol in symbols if symbol not in episodes],
             "interpretation": INTERPRETATION}
+
+
+def _within(edges: tuple[int | None, int | None], month: date) -> bool:
+    """Whether a month meets the stored history whose first and last open times are `edges`."""
+    first, last = edges
+    return first is not None and last is not None and first < clock.day_ms(clock.next_month(month)) \
+        and last >= clock.day_ms(month)
 
 
 def listed_day(market: files.Market, market_day: str, symbol: str) -> date | None:

@@ -438,6 +438,59 @@ class BarsTests(unittest.TestCase):
         self.assertEqual(self.calls, [(JAN, ["BTCUSDT", "ETHUSDT"])])
 
 
+class AdditionTests(unittest.TestCase):
+    """#5841: a contract added to the bar list is imported into each stored month holding none of its bars, and until
+    then the bars are not caught up."""
+
+    def test_each_month_lacking_a_contract_gets_it_and_the_bars_are_caught_up_only_after(self):
+        held = {JAN: {"BTCUSDT"}, FEB: {"BTCUSDT"}, MAR: {"BTCUSDT"}}
+        calls = []
+
+        def adding(profile, month, cache, symbols, log=print):
+            calls.append((month, symbols))
+            rows = 0 if month == MAR else 10  # ETHUSDT has no March rows: tried once, never again
+            held[month] |= set(symbols) if rows else set()
+            return {"rows": rows, "funding_rows": 0, "per_symbol": {"ETHUSDT": {"rows": rows}},
+                    "universe_filled": {f"{clock.next_month(month):%Y-%m}": ["BTCUSDT", "ETHUSDT"]}}
+
+        today, memory = date(2025, 3, 20), follow.Memory()
+        listing = {"bars": {JAN: FEB, FEB: MAR, MAR: today}, "members": {}}
+        bars = follow.Scope(["BTCUSDT"], JAN, JAN, JAN, bar_symbols=["BTCUSDT", "ETHUSDT"])
+        later = follow.Scope(["BTCUSDT"], FEB, FEB, FEB, bar_symbols=["BTCUSDT", "ETHUSDT"])
+
+        def state(scoped):
+            kinds = {"bars": {follow.BARS: {"rows": 0}}}
+            follow._states({**listing, "lacking": follow._lacking({}, listing, scoped, memory)}, scoped, memory,
+                           at(today), kinds)
+            return kinds["bars"][follow.BARS]
+
+        with patch.object(files, "open_market"), patch.object(store, "month_contracts",
+                                                               side_effect=lambda market, month: set(held[month])), \
+                patch.object(store, "add_contracts", side_effect=adding), \
+                patch.object(follow, "_bars_ready", return_value=True):
+            self.assertEqual(state(later)["contracts_missing"], {"2025-02": ["ETHUSDT"], "2025-03": ["ETHUSDT"]})  # from bars_from
+            entry = state(bars)
+            self.assertEqual((entry["state"], entry["contracts_missing"]),
+                             ("lagging", {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"], "2025-03": ["ETHUSDT"]}))
+            self.assertTrue(follow._additions({}, listing, bars, Path("."), memory, today, lambda _: None, entry))
+            self.assertEqual(calls, [(JAN, ["ETHUSDT"]), (FEB, ["ETHUSDT"]), (MAR, ["ETHUSDT"])])
+            self.assertEqual(listing["members"], {FEB: ["BTCUSDT", "ETHUSDT"], MAR: ["BTCUSDT", "ETHUSDT"],
+                                                  APR: ["BTCUSDT", "ETHUSDT"]})
+            self.assertTrue(follow._additions({}, listing, bars, Path("."), memory, today, lambda _: None, entry))
+            self.assertEqual(len(calls), 3)
+            entry = state(bars)
+            self.assertEqual((entry["state"], entry["contracts_missing"]), ("caught_up", {}))
+            self.assertEqual(state(follow.Scope(["BTCUSDT"], JAN, JAN, JAN))["contracts_missing"], {})  # every contract
+
+    def test_a_month_whose_last_day_is_not_archived_holds_the_bars_back(self):
+        listing = {"bars": {JAN: date(2025, 1, 20)}, "members": {}}
+        with patch.object(files, "open_market"), patch.object(store, "month_contracts", return_value={"BTCUSDT"}), \
+                patch.object(store, "add_contracts") as adding, patch.object(follow, "_bars_ready", return_value=False):
+            self.assertFalse(follow._additions({}, listing, scope(bar_symbols=["BTCUSDT", "ETHUSDT"]), Path("."),
+                                               follow.Memory(), date(2025, 1, 20), lambda _: None, {"rows": 0}))
+        adding.assert_not_called()
+
+
 class BarsReadyTests(unittest.TestCase):
     def test_a_contract_archived_the_day_before_is_waited_for_and_one_that_stopped_is_not(self):
         archived = {"BTCUSDT": {"2025-01-30", "2025-01-31"}, "ETHUSDT": {"2025-01-30"}, "OLDUSDT": set()}

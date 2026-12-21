@@ -314,21 +314,48 @@ def import_month(profile: dict, month: date, cache_root: Path, workers: int = 4,
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
 
 
+def add_contracts(profile: dict, month: date, cache_root: Path, symbols: list[str], workers: int = 4,
+                  log=print) -> dict:
+    """market.import_month of contracts a stored month holds no bars of (MONTH_EXISTS otherwise), over the days the
+    month holds: the other contracts' rows stay as stored, and the member months whose look-back the added rows reach
+    are recomputed, gaining only added contracts (UNIVERSE_CHANGED otherwise). A contract added to the scope after its
+    months were imported gets the rows an import of every contract at once gives (#5841)."""
+    if not symbols:
+        raise refuse("EMPTY_SYMBOLS", "adding contracts to a month names them", missing=("--symbols",))
+
+    def run(market: files.Market, scope: list[str] | None, start_ms: int, end_ms: int) -> dict:
+        work = Path(tempfile.mkdtemp(prefix="market-load-"))
+        try:
+            return _import(market, month, start_ms, end_ms, Path(cache_root), workers, scope, work, log, adding=True)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return importers.import_contracts(profile, month, symbols, importers.month_bounds, run)
+
+
 def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache: Path, workers: int,
-            scope: list[str] | None, work: Path, log) -> dict:
+            scope: list[str] | None, work: Path, log, adding: bool = False) -> dict:
     label = f"{month:%Y-%m}"
     through = files.bar_months_through(market)
-    if not through and start_ms == end_ms:
+    present: set[str] = set()
+    if adding:  # the days the month holds, of contracts it holds no row of
+        if month not in through:
+            raise refuse("MONTH_INVALID", f"the market holds no {label} bars to add contracts to", missing=(label,))
+        end_ms = clock.day_ms(through[month])
+        present = {symbol for symbol, _ in _present(market, start_ms, end_ms)}
+        if held_already := sorted(set(scope or ()) & present):
+            raise refuse("MONTH_EXISTS", f"the market already holds {held_already[0]} rows in {label}",
+                         missing=(label, held_already[0]))
+    elif not through and start_ms == end_ms:
         raise refuse("MONTH_INVALID", f"{label} has no closed UTC day yet, and the first import has no members to give",
                      missing=(label,))
-    if through.get(month) == clock.next_month(month):
+    if not adding and through.get(month) == clock.next_month(month):
         raise refuse("MONTH_EXISTS", f"the market already holds {label} through its end", missing=(label,))
     held = sorted(through)
     earliest, latest = (held[0], held[-1]) if held else (month, month)
     # Months extend at either end: the latest month completed or the month after it, or the month just
     # before the earliest (a backfill: the later months' files stay as they are).
-    backfill = bool(held) and clock.next_month(month) == earliest
-    if held and not backfill and (month not in (latest, clock.next_month(latest)) or (
+    backfill = not adding and bool(held) and clock.next_month(month) == earliest
+    if held and not backfill and not adding and (month not in (latest, clock.next_month(latest)) or (
             month == clock.next_month(latest) and through[latest] != month)):
         raise refuse("MONTH_INVALID",
                      f"the stored months run from {earliest:%Y-%m} to {latest:%Y-%m} through {through[latest]}; import "
@@ -338,7 +365,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     if backfill:
         _check_empty(market, month, start_ms, end_ms)
     # The days the month's file holds: its new file repeats them, compared with the sources.
-    held_ms = clock.day_ms(through[month]) if month in through else None
+    held_ms = clock.day_ms(through[month]) if month in through and not adding else None
 
     observed, listed = sources.rest_exchange_info()
     by_symbol = items = {item["symbol"]: item for item in listed}
@@ -447,11 +474,14 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     # did not prepare keeps its stored rows.
     bar_file = funding_file = terms_file = None
     if any(item["rows"] for item in totals["per_symbol"].values()):
-        kept = sorted({symbol for symbol, _ in stored_bars} - set(prepared))
+        kept = sorted(({symbol for symbol, _ in stored_bars} | present) - set(prepared))
         bar_file = files.write_file(market, "bar", month, None, _month_bars(market, start_ms, end_ms, prepared, kept))
     if settlements:
+        # An addition keeps the month's stored settlements but the added contracts' own, which only an addition that
+        # crashed between its renames placed, and come again.
         funding_file = files.write_file(market, "funding", month, None, [_month_funding(
-            market, start_ms, start_ms if held_ms is None else held_ms, settlements)])
+            market, start_ms, end_ms if adding else start_ms if held_ms is None else held_ms, settlements,
+            set(prepared) if adding else set())])
     if appended_terms:
         appended_terms.sort(key=lambda row: row[0])
         terms_file = files.write_file(market, "instrument", None, None, _with_stored_terms(
@@ -461,6 +491,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     member_files = [_members_file(market, month, new)] if new else []
     filled = _fill_universe(market, month, earliest, latest, items) if backfill else {}
     member_files += [_members_file(market, at, found) for at, found in filled.items() if found]
+    grown = _grown_universe(market, month, items, set(prepared)) if adding and bar_file is not None else {}
+    member_files += [_members_file(market, at, found) for at, found in grown.items()]
     failed = files.data_tests(market, universe.RULE)
     if failed:
         raise refuse("DATA_TESTS_FAILED", f"the import fails {', '.join(failed)}", missing=tuple(failed))
@@ -473,7 +505,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             "source_rows": totals["source_rows"], "excluded": excluded,
             "rounded_volumes": totals["rounded_volumes"], "placeholders_unsettled": totals["placeholders_unsettled"],
             "per_symbol": dict(sorted(totals["per_symbol"].items())),
-            "universe_filled": {f"{key:%Y-%m}": value for key, value in filled.items()}}
+            "universe_filled": {f"{key:%Y-%m}": value for key, value in {**filled, **grown}.items()}}
 
 
 def _month_bars(market: files.Market, start_ms: int, end_ms: int, prepared: dict[str, str], kept: list[str]):
@@ -486,13 +518,13 @@ def _month_bars(market: files.Market, start_ms: int, end_ms: int, prepared: dict
 
 
 def _month_funding(market: files.Market, start_ms: int, end_ms: int,
-                   settlements: list[tuple[str, int, str]]) -> pa.RecordBatch:
-    """The settlements stored before `end_ms` and the new ones, in key order. `end_ms` is the day after the bars held
-    (the month's start when they hold none) and the new ones lie from there on: rows stored there are what an import
-    that crashed between its renames placed, and come again."""
+                   settlements: list[tuple[str, int, str]], dropped: frozenset[str] | set[str] = frozenset()) -> pa.RecordBatch:
+    """The settlements stored before `end_ms` but those of `dropped` contracts, and the new ones, in key order. `end_ms`
+    is the day after the bars held (the month's start when they hold none) and the new ones lie from there on: rows
+    stored there are what an import that crashed between its renames placed, and come again."""
     stored = [row for batch in files.scan(market, None, "funding", None, start_ms, end_ms)
               for row in zip(*(batch.column(name).to_pylist() for name in ("symbol", "funding_time", "rate")),
-                             strict=True)]
+                             strict=True) if row[0] not in dropped]
     return funding_batch(sorted(stored + settlements, key=lambda row: row[:2]))
 
 
@@ -558,6 +590,11 @@ def _stored_bars(market: files.Market, low: int, high: int) -> dict[tuple[str, s
             entry[0] += b - a
             entry[1].update(_bar_bytes({name: values[a:b] for name, values in columns.items()}))
     return {key: (rows, digest.hexdigest()) for key, (rows, digest) in found.items()}
+
+
+def month_contracts(market: files.Market, month: date) -> set[str]:
+    """The contracts holding a stored bar in `month`."""
+    return {symbol for symbol, _ in _present(market, clock.day_ms(month), clock.day_ms(clock.next_month(month)))}
 
 
 def _present(market: files.Market, low: int, high: int) -> set[tuple[str, str]]:
@@ -645,16 +682,39 @@ def _universe(market: files.Market, month: date, first_month: date,
             raise refuse("UNIVERSE_CHANGED", f"{month:%Y-%m} has stored members before the second imported month",
                          missing=(f"{month:%Y-%m}",))
         return [], []
-    seen = _terms_history(market)
-    days = trading_days(market, None, month - timedelta(days=universe.LISTED_DAYS), month)
-    classes = [universe.contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month)
-               for symbol in sorted(set(seen) | set(days))]
-    computed = set(universe.monthly_universe(classes, days, month))
+    computed = _computed(market, month, items)
     if stored and computed != stored:
         raise refuse("UNIVERSE_CHANGED", f"{month:%Y-%m} recomputes to other members than stored: "
                      + ", ".join(sorted(computed ^ stored)),
                      missing=(f"{month:%Y-%m}", *sorted(computed ^ stored)))
     return sorted(computed), ([] if stored else sorted(computed))
+
+
+def _computed(market: files.Market, month: date, items: dict[str, dict]) -> set[str]:
+    """The members of `month` its look-back in the stored bars gives."""
+    seen = _terms_history(market)
+    days = trading_days(market, None, month - timedelta(days=universe.LISTED_DAYS), month)
+    classes = [universe.contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month)
+               for symbol in sorted(set(seen) | set(days))]
+    return set(universe.monthly_universe(classes, days, month))
+
+
+def _grown_universe(market: files.Market, month: date, items: dict[str, dict], added: set[str]) -> dict[date, list[str]]:
+    """After adding contracts to `month`: {month: members to write} of the later months with stored members whose
+    look-back reaches into it, each recomputed. One may only gain added contracts (UNIVERSE_CHANGED otherwise): a
+    stored contract's days are as they were."""
+    grown, at, end = {}, clock.next_month(month), clock.next_month(month)
+    while at - timedelta(days=universe.LISTED_DAYS) < end:
+        stored = _members(market, at)
+        if stored:
+            computed = _computed(market, at, items)
+            if not stored <= computed or computed - stored - added:
+                raise refuse("UNIVERSE_CHANGED", f"{at:%Y-%m} recomputes to other members than stored: "
+                             + ", ".join(sorted(computed ^ stored)), missing=(f"{at:%Y-%m}", *sorted(computed ^ stored)))
+            if computed != stored:
+                grown[at] = sorted(computed)
+        at = clock.next_month(at)
+    return grown
 
 
 def _check_empty(market: files.Market, month: date, start_ms: int, end_ms: int) -> None:
