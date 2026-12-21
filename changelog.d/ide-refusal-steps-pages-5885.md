@@ -1,0 +1,1 @@
+- Fixed — ide: on a distributed install the Research and History pages' refusals show what the page or the user's Agent does next in place of command lines, with the same wording as the Paper pages; the one rewrite moved to `shared/page_steps.py`, used by `paper serve` and the IDE's gateway (#5885).

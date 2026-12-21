@@ -1,4 +1,4 @@
-"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (the standard library and `shared.http`).
+"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (the standard library, `shared.http` and `shared.page_steps`).
 
 The page is the web renderer's built page: it reads `/api/view` and follows
 `/api/events` (Server-Sent Events). The product is reached only through its command line, `ledger
@@ -8,7 +8,7 @@ review readings (`/api/state`, at a full ledger commit), `replay report --tables
 page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timeframe 1d` for a contract's
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
 profile given or the active one), `market coverage` for the contracts the market directory holds bars of
-(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package but `shared.http`. Product processes start only while
+(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package but `shared.http` (and, through product.py, `shared.page_steps`). Product processes start only while
 the container's memory has room for their peak (`HEAVY` for a read of research data, `HISTORY` for `research history`,
 `LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While

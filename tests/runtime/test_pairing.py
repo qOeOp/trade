@@ -11,6 +11,7 @@ from unittest import mock
 
 from registration import seams
 from runtime import pairing
+from shared import code_place
 from tests.helpers import refused
 
 
@@ -26,13 +27,13 @@ def in_image(pair: str | None = PAIR):
         written = Path(directory) / "replay-runtime"
         if pair is not None:
             written.write_text(pair)
-        with mock.patch.dict(os.environ, {pairing.CODE: "image"}), mock.patch.object(pairing, "PAIR", written):
+        with mock.patch.dict(os.environ, {code_place.CODE: "image"}), mock.patch.object(pairing, "PAIR", written):
             yield
 
 
 class PairingTests(unittest.TestCase):
     def test_only_the_product_images_mark_their_code(self):
-        with mock.patch.dict(os.environ, {pairing.CODE: "checkout"}):
+        with mock.patch.dict(os.environ, {code_place.CODE: "checkout"}):
             self.assertFalse(pairing.in_image())
         with in_image():
             self.assertTrue(pairing.in_image())
@@ -60,7 +61,7 @@ class PairingTests(unittest.TestCase):
 
 
     def test_an_early_check_refuses_only_in_the_image(self):
-        with mock.patch.dict(os.environ, {pairing.CODE: ""}):
+        with mock.patch.dict(os.environ, {code_place.CODE: ""}):
             pairing.check({"image_ref": OTHER})
         with in_image():
             pairing.check({"image_ref": PAIR, "build_revision": REVISION})
@@ -75,7 +76,7 @@ class SeamTests(unittest.TestCase):
         with in_image(), mock.patch("runtime.image.resolve", side_effect=lambda reference: reference) as resolve:
             self.assertEqual(seams._resolve_runtime(None), PAIR)
             self.assertEqual(seams._resolve_runtime(OTHER), OTHER)
-        with mock.patch.dict(os.environ, {pairing.CODE: ""}), \
+        with mock.patch.dict(os.environ, {code_place.CODE: ""}), \
                 mock.patch("runtime.image.resolve", side_effect=lambda reference: reference) as resolve:
             self.assertIsNone(seams._resolve_runtime(None))  # a checkout's default is the main tag (runtime.image)
             resolve.assert_called_once_with(None)
@@ -93,7 +94,7 @@ class SeamTests(unittest.TestCase):
             pairing.require_pair()
         with in_image(None):
             self.assertEqual(refused(pairing.require_pair).code, "RUNTIME_UNPAIRED")
-        with mock.patch.dict(os.environ, {pairing.CODE: ""}), mock.patch.object(pairing, "PAIR", Path("/nonexistent")):
+        with mock.patch.dict(os.environ, {code_place.CODE: ""}), mock.patch.object(pairing, "PAIR", Path("/nonexistent")):
             pairing.require_pair()
 
 

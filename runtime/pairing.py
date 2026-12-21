@@ -11,22 +11,16 @@ while the services reach no network.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
 
 from runtime.identity import REVISION
+from shared.code_place import in_image
 from shared.refusals import refuse
 
 
-CODE = "TRADE_CODE"  # deploy/Dockerfile sets it to `image` in the product images
 PAIR = Path("/etc/trade/replay-runtime")  # deploy/Dockerfile writes it from the build's TRADE_REPLAY_RUNTIME
 REFERENCE = re.compile(r"ghcr\.io/qoeop/trade-runtime@sha256:[0-9a-f]{64}\Z")
-
-
-def in_image() -> bool:
-    """Whether this code runs from a product image rather than a checkout."""
-    return os.environ.get(CODE) == "image"
 
 
 def paired() -> str:
