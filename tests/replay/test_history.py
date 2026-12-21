@@ -304,11 +304,11 @@ class ReadingTests(unittest.TestCase):
                    {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT"},
                    {"code": "NATIVE_EXIT_NONZERO", "locator": "native"},
                    {"code": "STAGE_MEMORY_LIMIT", "locator": "stage"}]
-        self.assertEqual(report_history._causes(json.dumps(reasons)), ["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME",
+        self.assertEqual(report_history.causes(json.dumps(reasons)), ["UNPROTECTED_POSITION", "FILL_ABOVE_BAR_VOLUME",
                                                                        "WARMUP_INSUFFICIENT", "STAGE_MEMORY_LIMIT"])
-        self.assertEqual(report_history._causes(None), [])
-        self.assertEqual(report_history._causes([{"code": "AUDIT_FINDINGS", "locator": "audit/audit.json"}]), ["AUDIT_FINDINGS"])
-        self.assertEqual(report_history._causes([{"code": "AUDIT_NOT_RUN", "locator": "audit"}]), ["AUDIT_NOT_RUN"],
+        self.assertEqual(report_history.causes(None), [])
+        self.assertEqual(report_history.causes([{"code": "AUDIT_FINDINGS", "locator": "audit/audit.json"}]), ["AUDIT_FINDINGS"])
+        self.assertEqual(report_history.causes([{"code": "AUDIT_NOT_RUN", "locator": "audit"}]), ["AUDIT_NOT_RUN"],
                          "a follow-on failure alone is named")
 
 
@@ -799,7 +799,13 @@ class HistoryRunTests(unittest.TestCase):
 
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             self.assertEqual(replay(1), [("2023-01", "passed")])
-            self.assertEqual(replay(1, audit_passed=False, audit_exit=1), [("2024-01", "invalid")])
+            world.scenario = {"returns": [0.001], "audit_passed": False, "audit_exit": 1}
+            (failed,) = history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)["ran"]
+            (year,) = [cell for cell in report_history.research_history(world.profile, lambda: world.market, line=line)[
+                "lines"][0]["rows"][0]["cells"] if cell["label"] == "2024-01"]
+            self.assertEqual((failed["segment"], failed["status"], failed["causes"]),
+                             ("2024-01", "invalid", year["causes"]), "line history names what research history does")
+            self.assertTrue(year["causes"])
             self.assertEqual(replay(1), [("2025-01", "passed")])
             # the state the run order never leaves, a holdout run before the control's: the reading must not lean on it
             with patch.object(lines, "history_segments", lambda *args: [

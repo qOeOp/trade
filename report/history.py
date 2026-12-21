@@ -175,7 +175,7 @@ def _years(returns: list[tuple[int, float]], start: datetime) -> list[dict]:
     return found
 
 
-def _causes(failure_reasons) -> list[str]:
+def causes(failure_reasons) -> list[str]:
     """What made a run invalid, one name per kind: an audit finding's (UNPROTECTED_POSITION, FILL_ABOVE_BAR_VOLUME,
     ...), a refusal's code, or the runner's refusal reason (WARMUP_INSUFFICIENT); what only follows another failure (the
     audit's exit, the native exit, an audit not run or without a result) is left out unless nothing else is named."""
@@ -217,7 +217,7 @@ def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: dat
     if row["status"] == "passed":
         cell["measures"] = readings[row["trial_id"]]
     elif row["status"] == "invalid":
-        cell["causes"] = _causes(row.get("failure_reasons"))
+        cell["causes"] = causes(row.get("failure_reasons"))
     return cell
 
 
