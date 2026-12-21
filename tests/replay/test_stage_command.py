@@ -70,6 +70,10 @@ class StageCommandTests(unittest.TestCase):
         volume = container.Volume(container.inputs_volume_name())
         command = self.command([(volume, "/inputs/market", True), reports])
         self.assertIn(f"type=volume,source={volume.name},target=/inputs/market,readonly", command)
+        # After every bind: Docker Desktop inspects a bind created after a volume inside the VM at its /host_mnt path,
+        # which docker-api's start check cannot resolve.
+        self.assertEqual([value.split(",")[0].split("=")[1] for i, value in enumerate(command)
+                          if command[i - 1] == "--mount"], ["bind", "volume"])
         for wrong, readonly in ((volume, False), (container.Volume("trade-ide_trade-ide-agent"), True),
                                 (container.Volume("trade-inputs-x"), True),
                                 (container.Volume(volume.name + ",readonly=false"), True)):

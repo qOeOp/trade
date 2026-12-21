@@ -182,7 +182,9 @@ def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]
               "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
               "--user", f"{os.geteuid()}:{os.getegid()}", "--tmpfs", "/tmp:rw,nosuid,noexec,size=1073741824",
               "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python"]
-    for host, target, readonly in checked:
+    # Volumes after every bind: on Docker Desktop a bind created after a volume, from inside the VM (the MCP service
+    # through docker-api), is inspected at its /host_mnt path, which docker-api's start check cannot resolve (#5907).
+    for host, target, readonly in sorted(checked, key=lambda mount: isinstance(mount[0], Volume)):
         value = (f"type=volume,source={host.name}" if isinstance(host, Volume) else f"type=bind,source={host}")
         result += ["--mount", f"{value},target={target}" + (",readonly" if readonly else "")]
     return [*result, identity["image_ref"]]
