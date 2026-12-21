@@ -111,14 +111,36 @@ class ServerTests(unittest.TestCase):
 
     def test_a_results_next_actions_are_rewritten_and_its_data_is_not(self) -> None:
         printed = {"rows": [{"body": "ran judgment add --kind interpretation"}],
+                   "problems": [{"code": "X", "message": "stored: `research state --full`"}],
                    "gates": [{"code": "INTERPRETATION_REQUIRED", "message": "see `research state --full`"}],
                    "next_actions": ["Add an interpretation with `judgment add --kind interpretation`."]}
         with self.printing(printed):
             result = self.run_client(lambda client: client.call_tool("research_status", {}))
         answer = json.loads(result.content[0].text)
         self.assertEqual(answer["rows"], printed["rows"], "a record keeps its bytes")
+        self.assertEqual(answer["problems"], printed["problems"], "a stored reason keeps its bytes")
         self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
         self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
+
+    def test_a_missing_flag_is_the_refusing_tools_argument(self) -> None:
+        refusal = {"code": "EMPTY_EVIDENCE", "message": "give --file or --note", "missing": ["--file", "--note"]}
+        with self.printing(refusal, 1):
+            result = self.run_client(lambda client: client.call_tool(
+                "evidence_add", {"bundle": "b"}))
+        answer = json.loads(result.content[0].text)
+        self.assertEqual((answer["message"], answer["missing"]), ("give `files` or `note`", ["files", "note"]))
+        self.assertEqual(words().text("`evidence add --file a.txt`"), "`evidence_add(files=a.txt)`")
+
+    def test_an_exported_note_keeps_its_bytes(self) -> None:
+        script = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
+                  "if a.startswith('--output=')).removeprefix('--output=')); target.mkdir(); "
+                  "(target / 'note.md').write_text('ran `judgment add --kind x`'); "
+                  "print(json.dumps({'directory': str(target)}))")
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]):
+            result = self.run_client(lambda client: client.call_tool(
+                "evidence_export", {"bundle": "b", "output": "exported"}))
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual((self.home / "exported" / "note.md").read_text(), "ran `judgment add --kind x`")
 
     def test_a_markdown_note_a_tool_writes_names_tools(self) -> None:
         script = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "

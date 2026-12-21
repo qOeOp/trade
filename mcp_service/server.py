@@ -70,8 +70,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
 
     async def list_tools(context, params) -> types.ListToolsResult:
         listed = await listed_tools(context, params)
-        return types.ListToolsResult(tools=[tool.model_copy(update={"description": words.text(tool.description or ""),
-                                                                    "input_schema": words.schema(tool.input_schema)})
+        return types.ListToolsResult(tools=[tool.model_copy(update={
+            "description": words.text(tool.description or "", registry.get(tool.name)),
+            "input_schema": words.schema(tool.input_schema, registry.get(tool.name))})
                                             for tool in listed.tools])
 
     async def listed_tools(context, params) -> types.ListToolsResult:
@@ -186,7 +187,7 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service, None,
                                                            words.text, limiter=calls)
         if params.name != "skill_read":  # a skill's text is served as written
-            answer = words.answer(answer, error)
+            answer = words.answer(answer, error, tool)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)

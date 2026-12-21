@@ -6,7 +6,8 @@ wording where it crosses into a client, from the same registry the tools are bui
 backquotes becomes its tool call (`judgment_add(kind=interpretation)`), a command line no tool runs is marked as the
 operator's, and a flag becomes the argument that carries it (`variants`). It rewrites only the advice: a refusal's
 message, missing, expected and next_actions, each next_actions of a result, the tools' own descriptions and the
-Markdown notes a tool writes; never a record, a row or a source, which keep their bytes.
+notes the product writes for an Agent (tools.NOTES); never a record, a row, a source or an exported file, which keep
+their bytes.
 """
 
 from __future__ import annotations
@@ -53,34 +54,37 @@ class Wording:
 
     # --- text
 
-    def text(self, text: str) -> str:
-        """`text` with each command line and flag in it as the tool call or argument an MCP Agent gives."""
+    def text(self, text: str, tool: registry_tools.Tool | None = None) -> str:
+        """`text` with each command line and flag in it as the tool call or argument an MCP Agent gives; a flag
+        alone is `tool`'s argument when `tool` (the one that answered or is described) takes it."""
         if not isinstance(text, str) or ("--" not in text and "`" not in text and not self.command.search(text)):
             return text
         if FLAG.fullmatch(text):  # a missing field's item, `--output`
-            return self._argument(text)
+            return self._argument(text, tool)
         out, at = [], 0
         for span in SPAN.finditer(text):
-            out.append(self._prose(text[at:span.start()]))
-            out.append(self._span(span.group(1)))
+            out.append(self._prose(text[at:span.start()], tool))
+            out.append(self._span(span.group(1), tool))
             at = span.end()
-        out.append(self._prose(text[at:]))
+        out.append(self._prose(text[at:], tool))
         return "".join(out)
 
-    def _prose(self, text: str) -> str:
+    def _prose(self, text: str, tool: registry_tools.Tool | None) -> str:
         text = self.bare.sub(lambda found: self._call(found.group(1), found.group(2)), text)
-        return FLAG.sub(lambda found: f"`{self._argument(found.group(0))}`", text)
+        return FLAG.sub(lambda found: f"`{self._argument(found.group(0), tool)}`", text)
 
-    def _span(self, inner: str) -> str:
+    def _span(self, inner: str, tool: registry_tools.Tool | None) -> str:
         found = self.command.match(inner.strip())
         if found is None:
-            return "`" + FLAG.sub(lambda flag: self._argument(flag.group(0)), inner) + "`"
+            return "`" + FLAG.sub(lambda flag: self._argument(flag.group(0), tool), inner) + "`"
         return self._call(found.group(1), inner.strip()[found.end():])
 
-    def _argument(self, option: str) -> str:
+    def _argument(self, option: str, tool: registry_tools.Tool | None = None) -> str:
         if option == "--help":
             return "description"  # the tool's own, which says what --help says
-        return self.options.get(option, option[2:].replace("-", "_"))
+        own = next((action.dest for action in (tool.actions if tool else ()) if option in action.option_strings),
+                   None)
+        return own or self.options.get(option, option[2:].replace("-", "_"))
 
     def _call(self, pair: str, rest: str) -> str:
         """The tool call of the command line `pair rest` (rest: its words after the command)."""
@@ -121,39 +125,42 @@ class Wording:
             if not given and not flag and index < len(words) and not words[index].startswith("--"):
                 value, given = words[index], "="
                 index += 1
-            arguments.append(f"{self._argument(option)}={_value(value) if given else 'true'}")
+            arguments.append(f"{self._argument(option, tool)}={_value(value) if given else 'true'}")
         return arguments
 
     # --- answers
 
-    def answer(self, answer: Any, error: bool) -> Any:
-        """A tool's answer with its advice rewritten: a refusal's ADVICE fields, a gate's (a dict with a code), each
-        next_actions at any depth; nothing else."""
-        return self._walk(answer, top=error)
+    def answer(self, answer: Any, error: bool, tool: registry_tools.Tool | None = None) -> Any:
+        """`tool`'s answer with its advice rewritten: a refusal's ADVICE fields, each gate's (research_state's
+        line.gates, refusals it holds), each next_actions at any depth; nothing else, so a stored record that has a
+        code and a message (a problem reason) keeps its bytes."""
+        return self._walk(answer, tool, top=error)
 
-    def _walk(self, value: Any, top: bool = False) -> Any:
+    def _walk(self, value: Any, tool: registry_tools.Tool | None, top: bool = False) -> Any:
         if isinstance(value, list):
-            return [self._walk(item) for item in value]
+            return [self._walk(item, tool) for item in value]
         if not isinstance(value, dict):
             return value
-        advice = top or ("code" in value and "message" in value)
-        return {key: (self._advice(item) if key == "next_actions" or (advice and key in ADVICE) else self._walk(item))
+        return {key: (self._advice(item, tool) if key == "next_actions" or (top and key in ADVICE)
+                      else [self._walk(gate, tool, top=True) for gate in item]
+                      if key == "gates" and isinstance(item, list) else self._walk(item, tool))
                 for key, item in value.items()}
 
-    def schema(self, schema: Any) -> Any:
-        """An input schema with each description in it rewritten."""
+    def schema(self, schema: Any, tool: registry_tools.Tool | None = None) -> Any:
+        """`tool`'s input schema with each description in it rewritten."""
         if isinstance(schema, list):
-            return [self.schema(item) for item in schema]
+            return [self.schema(item, tool) for item in schema]
         if not isinstance(schema, dict):
             return schema
-        return {key: self.text(item) if key == "description" and isinstance(item, str) else self.schema(item)
+        return {key: self.text(item, tool) if key == "description" and isinstance(item, str)
+                else self.schema(item, tool)
                 for key, item in schema.items()}
 
-    def _advice(self, value: Any) -> Any:
+    def _advice(self, value: Any, tool: registry_tools.Tool | None) -> Any:
         if isinstance(value, str):
-            return self.text(value)
+            return self.text(value, tool)
         if isinstance(value, list):
-            return [self._advice(item) for item in value]
+            return [self._advice(item, tool) for item in value]
         return value
 
 

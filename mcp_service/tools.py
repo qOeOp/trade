@@ -76,6 +76,12 @@ ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds t
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
 TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a LONG tool runs as a task, without a limit
+# The notes the product itself writes for the Agent beside a tool's output (replay report --review's brief, a working
+# copy's notes from candidate new and export), by the command that writes them. They are rewritten as they are copied
+# into the workspace (wording.py); every other file, an exported evidence note too, is copied as made.
+NOTES = {("replay", "report"): frozenset({"brief.md"}),
+         ("candidate", "new"): frozenset({"AGENTS.md", "strategy-header.md"}),
+         ("candidate", "export"): frozenset({"AGENTS.md", "strategy-header.md"})}
 TASK_NOTE = ("Runs as a task: the call answers {task_id, state} at once; task_status shows its progress (the "
              "command's stderr as it runs), task_result its result, the command's own JSON or refusal.")
 
@@ -249,10 +255,12 @@ class Staging:
     following a link and makes nothing over an existing name, so a link the Agent swaps in after _in_workspace
     resolved a path is refused, never followed with the service's access."""
 
-    def __init__(self, root: Path, limit: int = CALL_BYTES, notes: Callable[[str], str] | None = None) -> None:
+    def __init__(self, root: Path, limit: int = CALL_BYTES, notes: Callable[[str], str] | None = None,
+                 noted: frozenset[str] = frozenset()) -> None:
         self.root = root
         self.limit = limit
-        self.notes = notes  # the rewrite of a Markdown note it copies out (wording.Wording.text), so the note an Agent reads names tools
+        self.notes = notes  # the rewrite of a note it copies out (wording.Wording.text), so the note names tools
+        self.noted = noted  # the names of the notes the product writes for this command (NOTES)
         self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
@@ -379,7 +387,7 @@ class Staging:
                     raise refuse("TOOL_FAILED", f"{name} changed while the output was copied")
                 descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
                 with os.fdopen(descriptor, "wb") as writer:
-                    if self.notes is not None and name.endswith(".md"):  # counted in _measure, so bounded
+                    if self.notes is not None and name in self.noted:  # counted in _measure, so bounded
                         data = reader.read()
                         with contextlib.suppress(UnicodeDecodeError):
                             data = self.notes(data.decode("utf-8")).encode("utf-8")
@@ -452,12 +460,13 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None = None,
          started: Started | None = None, notes: Callable[[str], str] | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`; `started` is called with the
-    command's process and its stderr file once it runs (tasks.py); `notes` rewrites the Markdown notes it copies into
-    the workspace (Staging)."""
+    command's process and its stderr file once it runs (tasks.py); `notes` rewrites the notes the product writes for
+    the Agent (NOTES) as they are copied into the workspace (Staging)."""
     with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
         try:
             return _call(tool, arguments, workspace, service,
-                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes), started)
+                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes,
+                                 NOTES.get((tool.noun, tool.verb), frozenset())), started)
         except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
             return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
 
