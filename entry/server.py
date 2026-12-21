@@ -429,6 +429,18 @@ async def _forward(entry: Entry, name: str, arguments: dict) -> types.CallToolRe
         await client.__aexit__(None, None, None)
 
 
+async def _answering(entry: Entry, listing: bool = False) -> bool:
+    """Whether the services answer, after a session's first read of them when the watch has made none yet: it
+    waits a little for them, and tells the client their tools changed unless `listing` (a tools/list, whose answer
+    is the listing)."""
+    if entry.known is None:
+        read = entry.begin()
+        with anyio.move_on_after(LIST_SECONDS_FIRST), suppress(Exception):  # unanswered: they do not answer
+            found = await _listing(entry)
+            entry.record(found, read) if listing else await entry.saw(found, read)
+    return entry.known is not None
+
+
 async def _busy(entry: Entry) -> bool:
     """Whether a task of the services is queued or running (mcp_service/tasks.py task_status); True unless they say."""
     try:
@@ -617,7 +629,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
             return refusal("USAGE_ERROR", "`data` is the data directory's absolute host path, with `uid` and `gid` "
                                           "its owner's", "Give all three, or none while the services run."), True
         home = (Path(data), f"{uid}:{gid}")
-    elif entry.known is None:
+    elif not await _answering(entry):
         return refusal("USAGE_ERROR", "the services do not answer, so their data directory cannot be read from them",
                        "Give `data` (the data directory's absolute host path) with `uid` and `gid` (`id -u`, "
                        "`id -g`), the owner's."), True
@@ -666,10 +678,7 @@ def build(entry: Entry) -> Server:
 
     async def list_tools(context, params) -> types.ListToolsResult:
         seen(context)
-        if entry.known is None:  # a first listing: wait a little for the services, then list what answers
-            read = entry.begin()  # recorded without a notice: this listing is the answer
-            with anyio.move_on_after(LIST_SECONDS_FIRST), suppress(Exception):  # unanswered: the entry's own tools
-                entry.record(await _listing(entry), read)
+        await _answering(entry, listing=True)
         return types.ListToolsResult(tools=[*OWN, *(entry.known.tools if entry.known else ())])
 
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
