@@ -222,6 +222,7 @@ class Journal:
     bars: int = 0
     last_bar_ns: int | None = None
     unreadable: int = 0
+    metrics: bool = False  # whether it journalled a metrics row: the run streams metrics (paper.parity)
     late_bars: int = 0
     closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
     last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
@@ -295,7 +296,9 @@ class Journal:
             elif line["kind"] == KLINE_EVENTS:
                 for iid, close, sent in sent_times(line):
                     self._sent((iid, close), sent)
-            elif line["kind"] != UNREAD:
+            elif line["kind"] == UNREAD:
+                self.metrics = True
+            else:
                 self.lines.append(line)
         self._forget(self.receipts)
         self._forget(self.sent)
@@ -331,7 +334,7 @@ class Journal:
 def readings(row: dict, journal: Journal) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them."""
     return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
-        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars,
+        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars, "metrics": journal.metrics,
         "handled_late_bars": journal.handled_late_bars, "missing_bars": missing_bars(journal)}
 
 

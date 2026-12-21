@@ -47,12 +47,13 @@ def due(start: int, now: int) -> int | None:
 
 def need_mib(run: dict, boundary: int) -> int:
     """The Paper memory (paper.runs.memory_state) a running run's comparison for `boundary` waits for: its replay
-    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far) and its own process's
+    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far and whether it streams metrics) and its own process's
     (runtime.container.compare_child_mib of the days it replays). The process runs in the controller's container, whose
     limit holds it, but takes that memory from the host, which Paper's accounting otherwise does not see (#5241)."""
     readings = run.get("readings") or {}
     start, until = readings["input_start_ns"], boundary + CUT_NS
-    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), start, until, int(readings.get("fills") or 0))
+    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), start, until, int(readings.get("fills") or 0),
+                                     bool(readings.get("metrics")))
             + container.compare_child_mib((until - start) // DAY_NS))
 
 

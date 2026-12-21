@@ -412,10 +412,10 @@ class ReservationTests(unittest.TestCase):
         mib = 2**20
         with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, CONTRACT_MONTH_BYTES=mib,
                             FILL_BYTES=mib // 4, METRICS_MONTH_BYTES=3 * mib):
-            self.assertEqual(history.reservation(10, 40, 400), history.HEADROOM * (100 + 50 + 40 + 100) * mib)
+            self.assertEqual(history.reservation(10, 40, 400, False), history.HEADROOM * (100 + 50 + 40 + 100) * mib)
             self.assertEqual(history.reservation(10, 40, 400, True), history.HEADROOM * (100 + 50 + 160 + 100) * mib,
                              "streamed metrics add to each contract month")
-            self.assertEqual(history.reservation(10**6, 0, 0), STAGE_MEMORY_BYTES, "never above a stage's limit")
+            self.assertEqual(history.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
         # Measured 2026-12-22 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
         # and its memory.peak with page cache). Each fits in its reservation with room for a peak between samples,
         # and the reservation is not more than about HEADROOM times what it measures.
@@ -430,7 +430,7 @@ class ReservationTests(unittest.TestCase):
             self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
             self.assertGreater(reserved, peak, f"{size}: above even its page cache")
             self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
-        self.assertLessEqual(3 * history.reservation(194, 2038, 1462), 25161318400 - 2 * 2**30 - history.MARGIN,
+        self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - history.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
     def test_docker_memory_is_its_total_less_its_containers(self):

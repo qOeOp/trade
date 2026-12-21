@@ -40,8 +40,8 @@
 - **L，Live 每日对账**（`paper/memory.py` `live_reserve`）：只要有 Live runner 在跑就预留。组成是对账子容器加回放阶段。
   子容器还没有实测（§5），先按它的硬上限算：`LIVE_CHILD_MIB` = 2048（`live/daily.py` `MEMORY`）。硬上限不会被超过，所以不乘系数。
   阶段峰值用 `runtime.container.stage_peak` 的实测拟合（history-width），乘 1.5。合约数取 Live runner 上限按
-  `runner_memory` 模型能容纳的最多合约数，2 GiB 对应 192 个；窗口取 3 个月，阶段峰值为 2109 MiB。
-  2 GiB runner 时 L = 2048 + 1.5 × 2109，向上取整到 64 = **5248 MiB**。
+  `runner_memory` 模型能容纳的最多合约数，2 GiB 对应 192 个；窗口取 3 个月，阶段峰值为 1491 MiB（2026-12-22 的拟合，不含 metrics：runner 的标签看不出源码是否订阅 metrics）。
+  2 GiB runner 时 L = 2048 + 1.5 × 1491，向上取整到 64 = **4288 MiB**。
 - **G，已运行容器还能涨多少**：所有在跑的 Paper 和 Live 容器（按 `trade.paper.role`、`trade.live.role` 标签，不分账本），
   每个都是上限减去现用（`docker stats`，不含非活动页缓存）。本账本暂停的运行此刻不占内存，按整个上限算。
   现用要经 `docker-api` 新放行的只读 stats 调用来读（#4928）。
@@ -66,19 +66,19 @@ min(3584 − 2368, 5118 − 2048) = 1216。
 
 **16 GB 主机，2 个池（每个 224 合约，2368 MiB）+ 1 个 Live 池（runner 2048 + egress 256）在跑，再启动 1 个单合约**：
 非运行的基线占用按今天实测，B = MemTotal − MemAvailable − 运行现用 = 7418 − 5118 − 874 = 1426。
-free = T − B − Σ上限 − H − L = T − 1426 − 7040 − 1856 − 5248 = T − 15570，所以 MemTotal T ≥ 16210 MiB 时才放得进。
+free = T − B − Σ上限 − H − L = T − 1426 − 7040 − 1856 − 4288 = T − 14610，所以 MemTotal T ≥ 15250 MiB 时才放得进。
 16 GB 套餐的 MemTotal 按今天 8 GB 套餐的比例（7418 / 8192）估计约 14830 MiB，扣掉固定开销后约 15400。
 **这一条现在不满足**，原因是对账子容器只能按硬上限 2048 MiB 算。等子容器实测之后，按测得的峰值乘 1.5 替换这个硬上限：
 T = 14830 时，峰值要 ≤ 约 440 MiB；T = 15400 时，要 ≤ 约 830 MiB。16 GB 主机还没买，不影响今天。
 
-**8 GB 主机上有 Live 运行时**：L = 5248，再加上 Live 容器还能涨的部分，free 降到 0。Live 运行期间不能启动新的 Paper 运行，
+**8 GB 主机上有 Live 运行时**：L = 4288，再加上 Live 容器还能涨的部分，free 降到 0。Live 运行期间不能启动新的 Paper 运行，
 已经在跑的 Paper 运行不受影响。
 
 **最坏情况下 MemAvailable 不会到 0**：准入时刚好用满 free，之后所有 Paper/Live 容器都涨到上限（用掉 G 和新运行的上限），
 剩下的还有 H + L。
 
 - 交接实际最多用 1051（峰值，含缓存）+ 256 = 1307 MiB，H 多出 549 MiB。
-- 对账最多用子容器上限 2048 加阶段实测拟合 2109，L 多出 1091 MiB（阶段超过拟合值的情况见 #4929）。
+- 对账最多用子容器上限 2048 加阶段实测拟合 1491，L 多出 749 MiB（阶段超过拟合值的情况见 #4929）。
 - 未计入的只有常驻服务继续上涨：ledger 的 anon 434 MiB，在 GOMEMLIMIT 768 MiB 下最多再涨约 334 MiB；
   market-import 涨的主要是可回收的页缓存。
 - 所以交接和对账同时发生时，MemAvailable 仍剩约 549 − 334 + 1091 ≈ 1306 MiB；没有 Live 时剩 549 − 334 = 215 MiB。

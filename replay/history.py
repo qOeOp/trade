@@ -93,7 +93,7 @@ def engine_memory() -> tuple[int, int]:
 HEADROOM = 2
 
 
-def reservation(contracts: int, contract_months: int, fills: int, metrics: bool = False) -> int:
+def reservation(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
     """The memory limit of a bars replay's stages with `contracts` contracts, `contract_months` months of them in its
     window and `fills` fills, streaming metrics or not: HEADROOM times the measured bound, at most
     runtime.container.STAGE_MEMORY_BYTES."""

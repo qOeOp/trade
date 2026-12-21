@@ -76,7 +76,8 @@ def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int
             for _, labels in live_runners]
     days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
     months = max(LIVE_COMPARE_MONTHS, -(-days // 30) + 1)
-    stage = container.stage_peak(contracts, months * contracts, 0) // 2**20
+    # A runner's labels do not say whether its source streams metrics: the stage is counted without them.
+    stage = container.stage_peak(contracts, months * contracts, 0, False) // 2**20
     need = container.compare_child_mib(days) + int(SAFETY * stage)
     return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
 

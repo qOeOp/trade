@@ -108,7 +108,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
         fills = ((stored.get("run", {}).get("fingerprints") or {}).get("fills") or {}).get("rows")
         contracts, trial = recorded.get("symbols"), stored["trial"]
         memory = (rerun.stage_memory(len(contracts), clock.moment_ns(trial["input_start"]),
-                                     clock.moment_ns(trial["trade_end"]), fills)
+                                     clock.moment_ns(trial["trade_end"]), fills, "--metrics" in argv)
                   if isinstance(contracts, list) and contracts and type(fills) is int else None)
         replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
