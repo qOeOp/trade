@@ -10,7 +10,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -276,7 +280,6 @@ class ImportTests(unittest.TestCase):
 
     def test_a_killed_replay_leaves_no_fresh_export_or_membership_directory(self):
         """#5902: a SIGKILL of the process group (a host's Stop) runs no `finally`; the guards remove both."""
-        import signal, subprocess, sys, time
         temporary = tempdir(self.addCleanup, prefix="tmpdir-")
         window = {"start": ns(FEB), "trade_start": ns(FEB), "end": ns(date(2025, 2, 10))}
         script = ("import json, sys, time; from registration import inputs; "
