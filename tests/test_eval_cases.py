@@ -1,4 +1,5 @@
-"""The eval-case selector lists the cases citing a name from a changed skill paragraph, and leaves out common names."""
+"""The eval-case selector lists the cases citing a name from a changed skill paragraph, and leaves out common names;
+a snake_case name matches its spaced command form, and a frontmatter change selects the suite's trigger cases."""
 
 from pathlib import Path
 import subprocess
@@ -42,6 +43,45 @@ class EvalCasesTests(unittest.TestCase):
                              capture_output=True, text=True, check=True)
         # common_name is cited by three cases (over --max), other_name's paragraph is unchanged
         self.assertEqual(run.stdout, "s/a: dev_years\n")
+        self.assertEqual(run.stderr, "left out, cited by 3 cases: common_name\n")
+
+    def run_script(self, base):
+        return subprocess.run([sys.executable, str(SCRIPT), "--base", base], cwd=self.repo,
+                              capture_output=True, text=True, check=True).stdout
+
+    def test_snake_case_name_matches_its_command_form(self):
+        skill = ".agents/skills/s/SKILL.md"
+        base = self.commit({
+            skill: "Compare first.\n",
+            ".agents/evals/s/a/prompt.md": "Run hypothesis compare on both.\n",
+            ".agents/evals/s/b/prompt.md": "Run hypothesis comparer.\n"})
+        self.commit({skill: "Compare with `hypothesis_compare` first.\n"})
+        self.assertEqual(self.run_script(base), "s/a: hypothesis_compare\n")
+
+    def test_spaced_form_past_max_keeps_exact_citations(self):
+        skill = ".agents/skills/s/SKILL.md"
+        base = self.commit({
+            skill: "Compare first.\n",
+            ".agents/evals/s/a/prompt.md": "Run hypothesis compare on both.\n",
+            ".agents/evals/s/b/prompt.md": "Call `hypothesis_compare`.\n"})
+        self.commit({skill: "Compare with `hypothesis_compare` first.\n"})
+        run = subprocess.run([sys.executable, str(SCRIPT), "--base", base, "--max", "1"], cwd=self.repo,
+                             capture_output=True, text=True, check=True)
+        self.assertEqual((run.stdout, run.stderr),
+                         ("s/b: hypothesis_compare\n", "spaced form left out, cited by 2 cases; exact form kept, 1: hypothesis_compare\n"))
+
+    def test_frontmatter_change_selects_trigger_cases(self):
+        skill = ".agents/skills/s/SKILL.md"
+        base = self.commit({
+            skill: "---\nname: s\ndescription: Old.\n---\n\n# S\n\nBody.\n",
+            ".agents/evals/s/trigger-positive/prompt.md": "Ask.\n",
+            ".agents/evals/s/trigger-negative/prompt.md": "Other.\n",
+            ".agents/evals/s/rule/prompt.md": "A rule.\n",
+            ".agents/evals/t/trigger-positive/prompt.md": "Ask t.\n"})
+        changed = self.commit({skill: "---\nname: s\ndescription: New.\n---\n\n# S\n\nBody.\n"})
+        self.assertEqual(self.run_script(base), "s/trigger-negative: description\ns/trigger-positive: description\n")
+        self.commit({skill: "---\nname: s\ndescription: New.\n---\n\n# S\n\nBody changed.\n"})
+        self.assertEqual(self.run_script(changed), "")
 
 
 if __name__ == "__main__":
