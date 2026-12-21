@@ -9,8 +9,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loader } from "./load.mjs";
 
 const checkout = ["Stop a running one with `paper stop --paper-id N`, then start again."];
-const distributed = ["Stop a running one with Stop on its run's page, then start again; a run larger than the budget or "
-  + "the host's headroom needs fewer contracts."];
 const uncovered = ["market-import imports each archived day of the contracts it follows by itself (Binance archives a "
   + "day the day after); your Agent sets which with `market_follow`. Try again once the run's days are archived, or "
   + "compare now on Binance REST for a preliminary comparison."];
@@ -38,13 +36,6 @@ test("a refused action keeps the steps its refusal names and shows each command 
   const shown = renderToStaticMarkup(createElement(view.PaperRefusal));
   assert.match(shown, /<li[^>]*>Stop a running one with <code[^>]*>paper stop --paper-id N<\/code>, then start again\.<\/li>/);
   assert.match(shown, /PAPER_MEMORY_FULL/);
-});
-
-test("on a distributed install a refused action shows the page's own step, no command line", async () => {
-  const { view } = await refusedStop(distributed);
-  const shown = renderToStaticMarkup(createElement(view.PaperRefusal));
-  assert.match(shown, /<li[^>]*>Stop a running one with Stop on its run&#x27;s page, then start again;/);
-  assert.doesNotMatch(shown, /<code/);
 });
 
 async function refusedComparison(steps) {

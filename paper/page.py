@@ -26,7 +26,7 @@ FOLLOWED = ("market-import imports each archived day of the contracts it follows
             "the day after); your Agent sets which with `market_follow`.")
 # The steps of each code a page action, or the services by themselves, answer, in the page's words.
 PAGE: dict[str, tuple[str, ...]] = {
-    "PAPER_RUN_ACTIVE": ("Stop it with Stop on the run's page, which also seals it, then compare it.",),
+    "PAPER_RUN_ACTIVE": ("Stop it with Stop on the run's page, which also seals it, then try again.",),
     "PAPER_MEMORY_FULL": ("Stop a running one with Stop on its run's page, then start again; a run larger than the "
                           "budget or the host's headroom needs fewer contracts.",),
     "PAPER_LIFECYCLE_BUSY": ("Try again once the other operation ends: a run's stop and seal, or a release, holds its "
