@@ -5,12 +5,15 @@ An flock excludes the processes of one kernel, and only on a file system that ca
 lock the first holds (measured, #5884). So compose sets `TRADE_LOCKS` for each service that takes a lock to a
 directory in its own file system or on a named volume, where every writer of that lock runs, and a lock on such a
 mount is refused (LOCK_UNSAFE) instead of being taken for nothing.
+
+One file there is no lock: `HOLD`, the services' pending upgrade (`hold`, `held`; #5898).
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import time
 from pathlib import Path
 
 from shared.refusals import refuse
@@ -35,6 +38,28 @@ def place(default: Path, label: str) -> Path:
         return Path(default)
     digest = hashlib.sha256(str(Path(default).absolute()).encode()).hexdigest()[:16]
     return directory(Path(os.environ["TRADE_LOCKS"])) / f"{label}-{digest}"
+
+
+HOLD = "upgrade-pending"
+HOLD_SECONDS = 6 * 3600  # a hold the entry no longer renews lapses: its release went, or no session watches
+
+
+def hold() -> bool:
+    """Mark the services' upgrade pending (the entry, through mcp_service.tasks): touch HOLD in TRADE_LOCKS, the
+    services' own file system, which their upgrade recreates without it. Whether it is marked: not without
+    TRADE_LOCKS."""
+    if not os.environ.get("TRADE_LOCKS"):
+        return False
+    (directory(Path(os.environ["TRADE_LOCKS"])) / HOLD).touch()
+    return True
+
+
+def held(folder: Path) -> bool:
+    """Whether `folder` (a lock directory) holds a HOLD touched within HOLD_SECONDS."""
+    try:
+        return time.time() - (Path(folder) / HOLD).stat().st_mtime < HOLD_SECONDS
+    except FileNotFoundError:
+        return False
 
 
 def _check(folder: Path) -> None:

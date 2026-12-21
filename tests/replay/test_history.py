@@ -37,6 +37,7 @@ from tests.ledger.dolt import market as line_market, pinned, source
 from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
+from shared import locks
 from shared.errors import Refusal
 from tests.runtime.test_pairing import in_image
 from tests.helpers import refused, tempdir
@@ -1295,6 +1296,29 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertFalse(test.is_alive())
         self.assertEqual((len(done[0]["ran"]), max(record)), (3, 1), "then every segment, one at a time")
         self.assertEqual(list(folder.glob("segment-*")), [], "the ended holders' files are removed, and the test's own")
+
+    def test_a_pending_upgrade_starts_no_other_segment_and_the_next_call_resumes(self):
+        """#5898: the services' upgrade waits for every task to end, and a line history of days started segment after
+        segment, so the upgrade never found them idle. If this fails, a pending upgrade starves behind the test."""
+        world = self.world("history-hold", returns=([0.002, -0.001],))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "locks"
+        self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
+        inner = replay_seams.current.run
+
+        def upgrade_pending(*args):  # the entry holds the services while the first segment runs
+            self.assertTrue(locks.hold())
+            return inner(*args)
+        with replay_seams.use(run=upgrade_pending):
+            held = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
+                                       memory=self.memory(1))
+        self.assertEqual((len(held["ran"]), held["left"]), (1, 2),
+                         "the running segment seals; no other starts, and the rest is left")
+        self.assertTrue(held["paused"])
+        self.assertEqual(held["ran"][0]["status"], "passed", "nothing running was interrupted")
+        (folder / locks.HOLD).unlink()  # the upgrade recreates the services without it
+        resumed = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
+                                      memory=self.memory(1))
+        self.assertEqual((len(resumed["ran"]), resumed["left"], resumed["paused"]), (2, 0, False))
 
     def test_concurrent_segments_seal_what_serial_ones_do(self):
         found = {}

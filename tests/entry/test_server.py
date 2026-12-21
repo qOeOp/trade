@@ -293,6 +293,23 @@ class EntryTests(unittest.TestCase):
         anyio.run(entry.watch_once, built)
         self.assertEqual(len(started), 1, "a list older than ten minutes moves nothing until a call reads it again")
 
+    def test_a_due_move_holds_the_running_tasks(self):
+        """#5898: a line history of days kept the services busy, so their upgrade never started. If this fails, the
+        entry waits for a task that starts segment after segment."""
+        tasks: list = [{"task_id": "t-1", "state": "running"}]
+        calls: list = []
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", calls, tasks=tasks),
+                            join=lambda: None, listed=lambda: [R("0.9.0"), R("0.9.1")], setup=lambda: False,
+                            start=lambda release, task: None)
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        self.assertIn((entry.HOLD, {}), calls, "a move waiting for a task holds the services")
+        self.assertEqual(self.call(built, entry.HOLD)[1]["code"], "USAGE_ERROR", "the services list it to no client")
+        tasks[0]["state"] = "finished"
+        calls.clear()
+        anyio.run(entry.watch_once, built)
+        self.assertNotIn((entry.HOLD, {}), calls, "idle services move, unheld")
+
     def test_a_refused_move_is_said_by_status_and_the_release_check_and_tried_at_the_next_read(self):
         """#5828: the setup container refused the services' move to their line's newest release (a schema change
         within a line, or BUSY while a Paper run runs). If this fails, `status` says ready while registration and

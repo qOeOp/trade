@@ -242,7 +242,8 @@ COMMANDS = [
         "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
         "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
-        "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)"), LEDGER, MARKET,
+        "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1), paused "
+        "(the services' upgrade was pending: no other segment started, those running sealed; rerun once it is done)"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"),
          option("--market-day", help="market day, YYYY-MM-DD, or head for the newest day, not before the line's own "
                                      "(default: the line's own market day); a later day loads lifecycle-<day> if it "

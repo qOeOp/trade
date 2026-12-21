@@ -6,7 +6,8 @@ running end as the command line's own interrupt ends them (a replay seals its tr
 `stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, as
 many at once as the Docker engine's memory holds replay stages at their limit (runtime.container.STAGE_MEMORY_BYTES:
 a replay runs one stage at a time); `line history` sizes its own width by that memory, so it runs alone. A task
-of in-process work instead of a command (market.py's watch) starts at once and holds no slot.
+of in-process work instead of a command (market.py's watch) starts at once and holds no slot. The entry's `task_hold`
+holds `line history` for the services' upgrade, which waits for every task to end (shared.locks.hold, #5898).
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten firs
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
 GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (compose's stop_grace_period is 60 s)
 
+HOLD = "task_hold"  # unlisted, the entry's alone: its upgrade is pending (shared.locks.hold)
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
 # The tools that follow a task, beside the command tools.
 TOOLS = {

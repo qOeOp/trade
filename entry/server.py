@@ -15,9 +15,10 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `status` and at those calls, one read serving ten minutes;
 - the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for. Forward only. A later line moves only once the
-  user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
-  wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
+  which moves them (deploy/setup.py); a running task is waited for and held meanwhile (the services' unlisted
+  `task_hold`: a `line history` starts no other segment, so a test of days ends, #5898). Forward only. A later line
+  moves only once the user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read
+  here as the page wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
   services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release
   check say so (UPGRADE_REFUSED) instead of telling the Agent to wait; the next read of the list tries it again, so a
   refusal that passes (BUSY, a Paper run) clears by itself.
@@ -73,6 +74,7 @@ INTERNAL_ERROR = -32603
 # the checkout's STALE_CHECKOUT one for one (§12.2), which guarded exactly registration add and the sealed
 # `replay.entry.run`, which line history's replays go through. Nothing else is checked.
 RELEASE_CHECKED = frozenset({"registration_add", "replay_run", "line_history"})
+HOLD = "task_hold"  # the services' unlisted tool the entry alone calls (upgrade_once)
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
@@ -461,6 +463,15 @@ async def _busy(entry: Entry) -> bool:
         return True
 
 
+async def _hold(entry: Entry) -> None:
+    """Hold the services' long work for their upgrade (mcp_service/tasks.py HOLD): a running `line history` starts no
+    other segment, so its task ends and the services become idle (#5898). Best effort: the next watch holds again."""
+    with suppress(Exception), anyio.fail_after(CALL_SECONDS):
+        await anyio.to_thread.run_sync(entry.join, abandon_on_cancel=True)
+        async with mcp.Client(entry.service(), read_timeout_seconds=CALL_SECONDS) as client:
+            await client.call_tool(HOLD, {})
+
+
 async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
     """Start the setup container on the release the services should run, unless a task of theirs runs (§15.2)."""
     if listing is None or _version_refusal(listing.version) is not None:
@@ -476,6 +487,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         if not await anyio.to_thread.run_sync(_agreed, entry, found, listing.version, abandon_on_cancel=True):
             return
     if await _busy(entry):
+        await _hold(entry)
         return
     entry.tried(found)  # one start per list read: a refused or failed one is tried again on the next read
     task = f"upgrade-{found.text}-{int(time.time())}"
