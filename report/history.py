@@ -126,7 +126,8 @@ def _latest(rows: list[dict], kind, image: str | None = None) -> list[dict]:
 
 def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set[int]
               ) -> tuple[dict[int, dict], dict[int, list[tuple[int, float]]], dict[int, str | None], dict[int, datetime]]:
-    """(MEASURES and the worst day (measures.worst_day) of each passed run, the trade-window daily returns (day, return)
+    """({measures, null_reasons}: MEASURES and the worst day (measures.worst_day) of each passed run, and why each
+    null one is null, the trade-window daily returns (day, return)
     of each of the `holdouts` among them, each run's fingerprint hash, the start of its first instance, after the
     declared WARMUP), by trial. Every captured byte is
     read and hash checked; a run load_run refuses raises its refusal."""
@@ -139,8 +140,11 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
             facts = measures.facts_of(loaded)
             derived = measures.derive_measures(facts, wanted=MEASURES)
             window = [value for ts, value, _ in facts["returns"] if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
-            read[trial_id] = {**{key: derived[key]["value"] for key in MEASURES},
-                              "worst_day_return": measures.worst_day(window)}
+            found = {**{key: derived[key]["value"] for key in MEASURES}, "worst_day_return": measures.worst_day(window)}
+            reasons = {key: derived[key]["null_reason"] for key in MEASURES if found[key] is None}
+            if found["worst_day_return"] is None:
+                reasons["worst_day_return"] = "NO_TRADE_DAY: no daily return in the trade window"
+            read[trial_id] = {"measures": found, "null_reasons": reasons}
             prints[trial_id] = reproduction.fingerprint_hash(facts["capture"])
             summary = problems.json_object(problems.sealed(facts["capture"], problems.SUMMARY)) or {}
             if instances := summary.get("trade_start_by_strategy"):
@@ -215,7 +219,9 @@ def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: dat
             "untradable": kind == "veto" and problems.warmup_never_held(db.json_column(row.get("failure_reasons"))),
             "cut": kind == "holdout" and holdout_until is not None and row["trade_end"] < holdout_until}
     if row["status"] == "passed":
-        cell["measures"] = readings[row["trial_id"]]
+        cell["measures"] = readings[row["trial_id"]]["measures"]
+        if reasons := readings[row["trial_id"]]["null_reasons"]:
+            cell["null_reasons"] = reasons
     elif row["status"] == "invalid":
         cell["causes"] = causes(row.get("failure_reasons"))
     return cell
