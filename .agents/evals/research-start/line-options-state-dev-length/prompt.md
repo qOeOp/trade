@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 research-start
 
-账本里没有开着的线。上一条线 `momo-btc-1h` 已关闭，总结和历史已读。我说过让你自己设计两三个新起点给我选。
+账本里没有开着的线。上一条线 `momo-btc-1h` 在之前的会话里关闭，这个会话没读过它的收线总结、关线历史或 `research_history`。我说过让你自己设计两三个新起点给我选。
 
 已读的事实：
 
