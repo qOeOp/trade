@@ -11,7 +11,7 @@ import threading
 import time
 
 from ledger import db, paper as records
-from paper import compare, parity, runs
+from paper import compare, page, parity, runs
 
 
 class Failure(Exception):
@@ -23,12 +23,15 @@ class Failure(Exception):
     def refused(cls, found: dict) -> Failure:
         """A product refusal (what a command prints: Refusal.as_dict() with its next_actions) as HTTP: the caller's mistake 400, a
         service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, any other
-        refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names."""
+        refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names, and
+        its next steps as the page words them (page.steps)."""
         code = found.get("code", "PAPER_FAILED")
         status = 400 if code == "USAGE_ERROR" \
             else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
         failure = cls(status, code, found.get("message", ""))
-        failure.body |= {key: found[key] for key in ("missing", "write_status", "next_actions") if key in found}
+        failure.body |= {key: found[key] for key in ("missing", "write_status") if key in found}
+        if "next_actions" in found:
+            failure.body["next_actions"] = page.steps(code, found["next_actions"])
         return failure
 
 
