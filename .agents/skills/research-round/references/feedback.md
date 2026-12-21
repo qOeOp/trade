@@ -67,8 +67,8 @@ and what its source states apart from your own design.
 Choose the one you rank first and, before its first registration, record the change as a priority
 judgment with `--decision approach_change` whose body names the bottleneck, ranks the approaches with the reason for the
 choice, names each counted run as a
-subject (`--subject trial=N`): that restarts the
-count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the
+subject (`--subject trial=N`): that restarts
+`iteration.gap.runs_without_narrowing`. An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the
 recommended version's readings ([review.md](review.md#readings)), the approaches, the one
 chosen and why, and the judgment. Then carry out its first experiment; an approach the user names
 later replaces yours.
