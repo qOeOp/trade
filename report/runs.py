@@ -222,7 +222,7 @@ verified cache:
 - input-coverage.json: the precheck's inputs and effective configuration.
 
 Check only those four items, bound to this precheck, and record them with `source review --candidate {candidate}
---runtime {image_ref} --trial-id {trial_id}` (its --help gives the items file).
+--runtime {image_ref} --trial-id {trial_id}{ledger}` (its --help gives the items file).
 """
 
 
@@ -246,8 +246,13 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
                             for row in reports["orders"]],
                  "order_events": [{key: value for key, value in row.items() if key != "commission"}
                                   for row in reports["order_events"]]}
+    held = db.profile(ledger)  # the review is recorded where the precheck is: named when that is not the research
+    # ledger (the active profile, or the services' own, whose kind is null), by its profile file when the profile
+    # directory does not hold it (`ledger temp`'s, beside its service)
+    named = held.name if held.name in db.profiles() else str(held.service_root.parent / f"{held.name}.json")
     files = {"brief.md": REVIEW_BRIEF.format(trial_id=trial_id, candidate=strategies.name(candidate),
-                                             source_sha256=report["source_sha256"], image_ref=report["image_ref"]),
+                                             source_sha256=report["source_sha256"], image_ref=report["image_ref"],
+                                             ledger=f" --ledger {named}" if held.kind in ("temporary", "isolated") else ""),
              "strategy.py": candidate["source"],
              "report.json": json.dumps(technical, indent=2, sort_keys=True, default=str) + "\n",
              "input-coverage.json": coverage}
