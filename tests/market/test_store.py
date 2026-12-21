@@ -1409,6 +1409,36 @@ class RecoveryTests(unittest.TestCase):
                 self.assertTrue(rows(original, table).equals(rows(rebuilt, table)))
 
 
+    def test_contracts_added_to_imported_months_give_the_rows_of_one_import_of_all(self):
+        """#5841: contracts added to the bar list after their months were imported get each month's rows, and the
+        members of the months after it, that importing every contract at once gives."""
+        cache = tempdir(self.addCleanup, prefix="market-cache-")
+        scope, quiet = ["BBBUSDT", "BTCUSDT", "CCCUSDT"], lambda line: None
+        whole, added = directory(self.addCleanup), directory(self.addCleanup)
+        with serving(exchange()):
+            for month in (JAN, FEB, MAR):
+                store.import_month(whole, month, cache, 1, scope, log=quiet)
+                store.import_month(added, month, cache, 1, ["BTCUSDT"], log=quiet)
+            done, member_months = [], []
+            for month in (JAN, FEB, MAR):
+                done.append(store.add_contracts(added, month, cache, ["BBBUSDT", "CCCUSDT"], 1, log=quiet))
+                found, = coverage.diagnose_coverage(added, None, ["CCCUSDT"], "2025-01-01T00:00:00Z",
+                                                    "2025-02-01T00:00:00Z", None)["coverage"]
+                member_months.append(found["member_months"])
+            assert_refused(self, "MONTH_EXISTS", store.add_contracts, added, MAR, cache, ["BBBUSDT"], 1, log=quiet)
+            assert_refused(self, "MONTH_INVALID", store.add_contracts, added, APR, cache, ["BBBUSDT"], 1, log=quiet)
+        self.assertEqual([found["universe_filled"] for found in done],
+                         [{"2025-02": ["BTCUSDT", "CCCUSDT"]}, {"2025-03": ["BBBUSDT", "BTCUSDT"]}, {}])
+        # CCCUSDT is a February member from January's addition on, a month of its data once February holds its bars.
+        self.assertEqual(member_months, [[], ["2025-02-01"], ["2025-02-01"]])
+        for table in ("bar", "funding", "universe_month"):
+            with self.subTest(table=table):
+                self.assertTrue(rows(whole, table).equals(rows(added, table)))
+        # The terms as observed: the stand-in exchange's clock moves on with each request.
+        self.assertTrue(rows(whole, "instrument").drop_columns("observed_at").equals(
+            rows(added, "instrument").drop_columns("observed_at")))
+
+
 def bars_of(times, high=None) -> dict:
     """One contract's LAST and MARK bars at 100.10 over the given minutes; LAST's highs may differ."""
     price = np.full(len(times), 10_010_000_000, dtype=np.int64)

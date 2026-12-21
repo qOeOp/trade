@@ -63,6 +63,8 @@ class Memory:
     holes_tried: date | None = None
     klines_through: dict = field(default_factory=dict)  # (contract, month) -> the bars' end its klines were imported at
     bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts' LAST minutes' end
+    bars_held: dict = field(default_factory=dict)  # a stored month -> (its first day not held, contracts with bars there)
+    bars_absent: set = field(default_factory=set)  # (contract, month) an addition found no bars of
 
     def stop(self, kind: str, symbol: str) -> dict | None:
         return self.stopped.get("*") or self.stopped.get((kind, "*")) or self.stopped.get((kind, symbol))
@@ -181,6 +183,46 @@ def _bars(profile: dict, listing: dict, scope: Scope, cache: Path, today: date, 
         through[month] = date.fromisoformat(found["through"])
         listing["members"][month] = found["universe_members"]
         spend()
+
+
+def _lacking(profile: dict, listing: dict, scope: Scope, memory: Memory) -> dict[date, list[str]]:
+    """{month: the contracts of the bar list it holds no bars of} of the stored months from the first configured one,
+    past those an addition found no bars of this process: the market's months tell nothing of a contract added to
+    the bar list after them."""
+    if scope.bar_symbols is None:
+        return {}
+    market, found = files.open_market(profile, "reader"), {}
+    for month, first_unheld in sorted(listing["bars"].items()):
+        if month < scope.bars_from:
+            continue
+        if memory.bars_held.get(month, (None,))[0] != first_unheld:
+            memory.bars_held[month] = (first_unheld, store.month_contracts(market, month))
+        held = memory.bars_held[month][1]
+        if absent := [symbol for symbol in scope.bar_symbols
+                      if symbol not in held and (symbol, month) not in memory.bars_absent]:
+            found[month] = absent
+    return found
+
+
+def _additions(profile: dict, listing: dict, scope: Scope, cache: Path, memory: Memory, today: date, log, entry: dict,
+               spend=lambda: None) -> bool:
+    """Each contract of the bar list into each stored month that holds none of its bars, oldest month first, over the
+    days the month holds (store.add_contracts), before the months extend: an extension compares those days. False
+    while the month's last day waits for its archives (_bars_ready)."""
+    for month, symbols in _lacking(profile, listing, scope, memory).items():
+        last = listing["bars"][month] - timedelta(days=1)
+        if last >= today - timedelta(days=LAG_DAYS) and not _bars_ready(cache, symbols, last):
+            return False
+        found = store.add_contracts(profile, month, cache, symbols, log=log)
+        entry["rows"] += found["rows"] + found["funding_rows"]
+        memory.bars_absent.update((symbol, month) for symbol in symbols
+                                  if not found["per_symbol"].get(symbol, {}).get("rows"))
+        memory.bars_held.pop(month, None)
+        memory.bar_contracts.pop(month, None)
+        for at, members in found["universe_filled"].items():
+            listing["members"][date.fromisoformat(f"{at}-01")] = members
+        spend()
+    return True
 
 
 # Binance's own klines: every contract month the bars hold, each interval due
@@ -523,8 +565,14 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif kind == "bars":
                 month, end = bar_months(listing["bars"], scope.bars_from, today)
                 first = listing["bars"].get(month, month)
+                lacking = listing.get("lacking", {})
                 entry["through"] = first.isoformat()
+                entry["contracts_missing"] = {symbol: [f"{at:%Y-%m}" for at, absent in lacking.items() if symbol in absent]
+                                              for symbol in sorted({name for absent in lacking.values() for name in absent})}
                 entry["state"] = ("caught_up" if first >= end else "lagging" if first < lag else "waiting")
+                if lacking:
+                    behind = min(listing["bars"][at] for at in lacking) - timedelta(days=1)
+                    entry["state"] = "lagging" if entry["state"] == "lagging" or behind < lag else "waiting"
             elif kind == "metrics":
                 first = _metrics_from(listing, scope).get(symbol, scope.metrics_from)
                 left = missing(listing["metrics"].get(symbol, set()), first, today, _passed(memory, symbol))
@@ -556,7 +604,8 @@ def _kind_failed(kind: str, exc: BaseException, memory: Memory, entries) -> None
 def _round_bars(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
     if not memory.stop("bars", BARS):
         try:
-            _bars(profile, listing, scope, cache, today, log, kinds["bars"][BARS], spend)
+            if _additions(profile, listing, scope, cache, memory, today, log, kinds["bars"][BARS], spend):
+                _bars(profile, listing, scope, cache, today, log, kinds["bars"][BARS], spend)
         except Exception as exc:
             _contract_failed("bars", BARS, exc, memory, kinds["bars"][BARS])
 
@@ -637,6 +686,7 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         step(profile, listing, scope, cache, memory, today, log, kinds, spend)
     try:
         listing = _listings(profile, scope)
+        listing["lacking"] = _lacking(profile, listing, scope, memory)
     except Exception as exc:
         status["round_refusal"] = status["round_refusal"] or _refusal(exc)
         listing = None
