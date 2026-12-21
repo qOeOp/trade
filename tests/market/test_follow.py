@@ -6,7 +6,11 @@ from datetime import UTC, date, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -738,9 +742,53 @@ class LoopTests(unittest.TestCase):
         self.assertIsNot(kept, memory)
         self.assertEqual(kept, memory)
 
+    def test_a_stopped_follow_leaves_no_round_importing(self):
+        """#5895: a follow stopped or killed mid-round ends its round's process and the round's import workers."""
+        script = ("import sys\nfrom market import follow\nfrom tests.market import test_follow\n"
+                  "follow._round = test_follow._hold\nfollow.round_apart(sys.argv[1], None, None, None, None, print)\n")
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGKILL):
+            with self.subTest(signal=signum.name), tempfile.TemporaryDirectory() as name:
+                pids, started = Path(name) / "pids", []
+                process = subprocess.Popen([sys.executable, "-c", script, str(pids)], cwd=Path(__file__).parents[2],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    deadline = time.monotonic() + 60
+                    while not (pids.exists() and len(pids.read_text().split()) == 2) and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    started = [int(pid) for pid in pids.read_text().split()]
+                    process.send_signal(signum)
+                    process.wait(10)
+                    deadline = time.monotonic() + 10
+                    while any(map(_alive, started)) and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    self.assertEqual([pid for pid in started if _alive(pid)], [], "the round outlived its follow")
+                finally:
+                    for pid in [process.pid, *started]:
+                        if _alive(pid):
+                            os.kill(pid, signal.SIGKILL)
+                    process.wait(10)
+
     def test_an_empty_bar_list_is_refused_at_start(self):
         caught = refused(follow.follow, {}, scope(bar_symbols=[]), Path("."), Path("status.json"), rounds=1)
         self.assertEqual(caught.code, "EMPTY_SYMBOLS")
+
+def _hold(pids, *_):
+    """A round that starts an import worker of its own and runs on: its process ID and the worker's go to `pids`."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        worker = pool.submit(os.getpid).result()
+        Path(pids).write_text(f"{os.getpid()} {worker}")
+        time.sleep(120)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
 
 class RoundTests(unittest.TestCase):
     def setUp(self):
