@@ -71,8 +71,9 @@ export function releaseBehind(about: About): { short: string; long: string } | n
   if (!about.version || !about.released || !newer(about.released, about.version)) return null;
   return {
     short: `Behind v${about.released}`,
-    long: `Version ${about.released} is released and this deployment runs ${about.version}. On a workstation, run deploy/update.sh `
-      + "from the checkout (Deployment guide, Updating); the release host moves at its next release tick.",
+    long: `Version ${about.released} is released and this deployment runs ${about.version}. On this computer the services `
+      + "move to a newer release of their line by themselves once no task runs, and to a later line once you confirm it "
+      + "on the page your Agent's status links; the release host moves at its next release tick.",
   };
 }
 

@@ -73,7 +73,7 @@ export function follow(show: (view: View | null) => void, status: (text: string,
     choosing = refusal;
     const choices = lines(error);
     if (choices) status("Several research lines are open. Choose one to draw:", false, choices);
-    else if (refusal === "RESEARCH_LINE_REQUIRED") status("No research line is open. To start one, open your Agent at the repository root and say “start research”.");
+    else if (refusal === "RESEARCH_LINE_REQUIRED") status("No research line is open. To start one, ask your Agent, with the atelier plugin, to “start research”.");
     else {
       const said = `The graph could not be drawn. ${error?.code ?? "ERROR"}: ${error?.message ?? ""}`;
       // A stale or mistyped link: the page itself recovers (the line choices below, or the head), so the CLI's advice is not shown.

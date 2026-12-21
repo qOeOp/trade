@@ -1,0 +1,1 @@
+- IDE: with no open line it asks the user's Agent, with the atelier plugin, to start research, and a newer release says the services move by themselves, instead of naming the repository root and `deploy/update.sh` (#5856).

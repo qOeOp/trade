@@ -74,7 +74,7 @@ function Ready({ repository, local, onOpen }: { repository: string | null; local
         {waited && paper === "offline" && (
           <div role="alert" className="border-l-2 border-fail pl-2">Paper trading is not running. Run <code className="font-mono">{UP}</code> again.</div>
         )}
-        <p className="text-fg-muted">To start research, open your Agent at the repository root and say “start research”.</p>
+        <p className="text-fg-muted">To start research, ask your Agent, with the atelier plugin, to “start research”.</p>
         <div><FormButton primary onClick={onOpen}>Open the IDE</FormButton></div>
       </Asked>
     </>
