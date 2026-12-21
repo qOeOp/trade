@@ -6,6 +6,7 @@ times out its client, cannot be followed or fetched, or starts more replays than
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,7 @@ import mcp
 from cli.main import COMMANDS, build_parser
 from mcp_service import server, tasks, tools
 from runtime.container import STAGE_MEMORY_BYTES
+from shared import locks
 
 # A command that says it started, then waits for its release file, as a replay waits for its stages; on SIGTERM it
 # exits 143 with no JSON, as a replay sealed as interrupted does (replay.entry).
@@ -232,6 +234,23 @@ class ServerTaskTests(unittest.TestCase):
         self.assertEqual(json.loads(result.content[0].text)["argv"], ["line", "history", "--line=ema"])
         self.assertTrue(invalid.is_error)
         self.assertEqual(json.loads(invalid.content[0].text)["code"], "USAGE_ERROR")
+
+    def test_the_entrys_hold_marks_the_upgrade_pending_where_line_history_reads_it(self) -> None:
+        """#5898: the entry holds the services' long work for their upgrade through task_hold. If this fails, a line
+        history never learns of the pending upgrade and keeps the services busy."""
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / "locks"
+
+            async def session():
+                async with mcp.Client(server.build(Path(home), tasks=tasks.Tasks(Path(home)))) as client:
+                    return await client.call_tool(tasks.HOLD, {})
+
+            with patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}):
+                answer = anyio.run(session)
+            self.assertEqual((answer.is_error, json.loads(answer.content[0].text)), (False, {"held": True}))
+            self.assertTrue(locks.held(folder))
+            os.utime(folder / locks.HOLD, (0, 0))
+            self.assertFalse(locks.held(folder), "a hold the entry no longer renews lapses")
 
 
 if __name__ == "__main__":

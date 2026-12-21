@@ -29,6 +29,7 @@ from ledger import server as ledger_server
 from market import scope as ranges
 from mcp_service import ledgers, market as market_import, skills as served_skills, sweep, tasks as long_tasks, tools, \
     viewers, wording
+from shared import locks
 from shared.errors import Refusal
 from shared.refusals import refuse
 from shared.version import product_version
@@ -120,6 +121,11 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="task_id").as_dict(), True
         if name == "task_status":
             return tasks.status(arguments.get("task_id"))
+        if name == long_tasks.HOLD:
+            try:
+                return {"held": locks.hold()}, False
+            except Refusal as refusal:  # a lock directory on a mount an flock does not hold on
+                return refusal.as_dict(), True
         return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
 
     def temporary(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:

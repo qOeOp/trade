@@ -501,8 +501,9 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     run's `causes`, as research history names them), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
-    participants left out for want of economic evidence. A segment refused before its run sealed (a Refusal: the
-    participant's image of another contract, another effective configuration, an export refused, killed at the whole
+    participants left out for want of economic evidence. While the services' upgrade is pending (shared.locks.held in
+    the lock directory, #5898) no other segment starts: those running seal, the rest is left, and `held` says so. A
+    segment refused before its run sealed (a Refusal: the participant's image of another contract, another effective configuration, an export refused, killed at the whole
     stage limit) does not stop the others, since each segment's inputs and run are its own: it is reported
     (`refused`, with the refusal's code and message) and counted in `left` or `invalid_left`, as it has no new run,
     and `line history` exits 1 (#5311). Without `at` it runs at the line's own market day (#4549:
@@ -564,6 +565,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
         reservations, waited = _Reservations(ledger), None  # since when the next segment waits for room on the host
         since: dict[int, float] = {}  # when each segment's latest attempt started
         exports = _Exports(Counter(key for key in planned if key is not None))
+        held = False
 
         def failed() -> bool:
             return any(slot is not None and slot.done() and _raised(slot) for slot in slots)
@@ -574,7 +576,13 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
             try:
                 while queue or running:
-                    while queue and not failed():
+                    # The services' upgrade is pending (shared.locks.hold, #5898): start no other segment, let those
+                    # running seal, and end with the rest left, which the next call replays after the upgrade.
+                    if not held and queue and locks.held(_locks(ledger)):
+                        held = True
+                        _progress(f"the services' upgrade is pending: no other segment starts; {len(running)} "
+                                  f"running finish, {len(queue)} queued are left for the next call", began)
+                    while queue and not failed() and not held:
                         handle = reservations.take(needs[queue[0]], memory or engine_memory)
                         if handle is None:
                             if waited is None:
@@ -588,7 +596,7 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
                         reserved[attempt] = handle
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
-                    if not running and (waited is None or failed()):
+                    if not running and (waited is None or failed() or held):
                         break
                     if running:
                         ended = wait(running, timeout=HEARTBEAT if waited is None else POLL,
@@ -631,8 +639,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
         rest = [item for item, slot in zip(chosen, slots, strict=True) if slot is None or slot.exception() is not None
                 ] + todo[len(chosen):]
     else:
-        rest, refused = todo, []
-    return {"line": record["name"], "market_day": market_day,
+        rest, refused, held = todo, [], False
+    return {"held": held, "line": record["name"], "market_day": market_day,
             "ran": [item for item in ran if "skipped" not in item],
             "skipped": [item for item in ran if "skipped" in item], "refused": refused,
             "left": sum(item["done"] is None for item in rest),

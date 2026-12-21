@@ -1,0 +1,1 @@
+- The services' in-line upgrade no longer waits for a multi-day line history: while it is due, `line history` starts no new segment, lets the running ones seal and ends with the rest in `left` (`held: true`); after the upgrade, `line history` resumes from there (#5898).
