@@ -441,6 +441,13 @@ async def _answering(entry: Entry, listing: bool = False) -> bool:
     return entry.known is not None
 
 
+def _agreed(entry: Entry, release: Release, services: str) -> bool:
+    """Whether the user confirmed in the IDE the move from `services`' line to this very release."""
+    agreed = entry.confirmed() or {}
+    return (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) == (
+        release.text, line_name(release.version), line_name(parse(services)))
+
+
 async def _busy(entry: Entry) -> bool:
     """Whether a task of the services is queued or running (mcp_service/tasks.py task_status); True unless they say."""
     try:
@@ -466,9 +473,7 @@ async def upgrade_once(entry: Entry, listing: Listing | None) -> None:
         if entry._asked is not None and entry.clock() - entry._asked < CONFIRM_SECONDS:
             return
         entry._asked = entry.clock()
-        agreed = await anyio.to_thread.run_sync(entry.confirmed, abandon_on_cancel=True) or {}
-        if (agreed.get("version"), agreed.get("line"), agreed.get("from_line")) != (
-                found.text, line_name(found.version), line_name(parse(listing.version))):
+        if not await anyio.to_thread.run_sync(_agreed, entry, found, listing.version, abandon_on_cancel=True):
             return
     if await _busy(entry):
         return
@@ -636,8 +641,12 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     try:
         listed = await run(entry.released)
         services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
-        release = newest(listed, services)[0] if services else max(
-            (release for release in listed if not release.withdrawn), key=lambda release: release.version)
+        release, latest = newest(listed, services) if services else (max(
+            (release for release in listed if not release.withdrawn), key=lambda release: release.version), None)
+        # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
+        if services and latest is not None and release.version <= parse(services) < latest.version and \
+                line(latest.version) != line(release.version) and await run(lambda: _agreed(entry, latest, services)):
+            release = latest
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
         return refusal("RELEASE_LIST_UNREADABLE", f"no release to prepare: {error}",
                        "Check the network, then call it again."), True
