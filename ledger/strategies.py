@@ -46,7 +46,7 @@ def check_source(source: bytes, entry_class: str) -> None:
     except SyntaxError as exc:  # a NUL byte has no line
         where = "" if exc.lineno is None else f" at line {exc.lineno}, column {exc.offset}"
         raise refuse("SOURCE_SYNTAX", f"the source is not valid Python: {exc.msg}{where}") from exc
-    except (UnicodeDecodeError, ValueError) as exc:
+    except ValueError as exc:  # UnicodeDecodeError
         raise refuse("SOURCE_SYNTAX", f"the source is not valid UTF-8 Python: {exc}") from exc
     found = sum(isinstance(node, ast.ClassDef) and node.name == entry_class for node in tree.body)
     if found != 1:
