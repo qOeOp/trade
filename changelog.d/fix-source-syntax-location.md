@@ -1,0 +1,1 @@
+- Ledger (fix): a `SOURCE_SYNTAX` refusal (`candidate publish`, `candidate_publish`) names the parser's message with its line and column, or the decoder's byte position; it named only the exception's type (#5848).

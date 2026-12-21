@@ -28,6 +28,10 @@ class SourceCheckTests(unittest.TestCase):
         self.assertEqual(self.code(SOURCE, "not-a-name"), "ENTRY_CLASS_INVALID")
         self.assertEqual(self.code(b"def broken(:\n", "Fixture"), "SOURCE_SYNTAX")
         self.assertEqual(self.code(b"\xff\xfe", "Fixture"), "SOURCE_SYNTAX")
+        # It names where: an Agent with only the MCP tools cannot run the parser itself.
+        broken = refused(strategies.check_source, b"class Fixture:\n    pass\n" * 40 + b"def broken(self:\n", "Fixture")
+        self.assertIn("at line 81, column", broken.message)
+        self.assertIn("position 0", refused(strategies.check_source, b"\xff\xfe", "Fixture").message)
         self.assertEqual(self.code(SOURCE, "Missing"), "ENTRY_CLASS_NOT_UNIQUE")
         self.assertEqual(self.code(b"class A:\n  pass\nclass A:\n  pass\n", "A"), "ENTRY_CLASS_NOT_UNIQUE")
         self.assertEqual(self.code(b"def f():\n  class A:\n    pass\n", "A"), "ENTRY_CLASS_NOT_UNIQUE")
