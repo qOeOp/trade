@@ -274,6 +274,31 @@ class ImportTests(unittest.TestCase):
         assert_refused(self, "RULE_VERSION_MISMATCH", read.daily_returns, self.profile, self.market_days[MAR],
                        "other-v1", datetime(2025, 3, 2, tzinfo=UTC), datetime(2025, 3, 4, tzinfo=UTC))
 
+    def test_a_killed_replay_leaves_no_fresh_export_or_membership_directory(self):
+        """#5902: a SIGKILL of the process group (a host's Stop) runs no `finally`; the guards remove both."""
+        import signal, subprocess, sys, time
+        temporary = tempdir(self.addCleanup, prefix="tmpdir-")
+        window = {"start": ns(FEB), "trade_start": ns(FEB), "end": ns(date(2025, 2, 10))}
+        script = ("import json, sys, time; from registration import inputs; "
+                  "made = inputs.market_inputs({**json.loads(sys.argv[1]), 'name': 'market'}, sys.argv[2], "
+                  "json.loads(sys.argv[3]), {'symbols': ['BTCUSDT']}, None, True, None); "
+                  "print(json.dumps([str(made['root']), str(made['membership_file'].parent)]), flush=True); "
+                  "time.sleep(600)")
+        child = subprocess.Popen([sys.executable, "-c", script, json.dumps(self.profile), self.market_days[MAR],
+                                  json.dumps(window)], cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE,
+                                 env={**os.environ, "TMPDIR": str(temporary)}, start_new_session=True)
+        self.addCleanup(lambda: child.poll() is None and child.kill())
+        made = [Path(path) for path in json.loads(child.stdout.readline())]
+        child.stdout.close()
+        self.assertEqual([path.name.split("-")[0] for path in made], ["market", "registration"])
+        self.assertTrue(all(path.is_dir() and path.parent == temporary for path in made))
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait(timeout=30)
+        deadline = time.monotonic() + 20
+        while any(path.exists() for path in made) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([path for path in made if path.exists()], [])
+
     def test_stored_bars_are_the_exporters_reads_at_the_pinned_market_day_with_their_catalog_times(self):
         market_day, day = self.market_days[MAR], day_ms(date(2025, 3, 2))
         found = read.stored_bars(self.profile, market_day, "BTCUSDT", "MARK", "1m", "2025-03-02T00:00:00Z",
