@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 
 from runtime.identity import REVISION
-from shared.page_steps import CODE, in_image
+from shared.page_steps import in_image
 from shared.refusals import refuse
 
 
