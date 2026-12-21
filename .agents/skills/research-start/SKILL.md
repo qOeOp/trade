@@ -46,7 +46,7 @@ follows `research-round`.
   lines are normal. Close a line only when the user ends it, and never propose closing one beyond
   research-round's one hint that `line_history` can judge its recommended candidate; a
   stopped line stays open. First run its closing history
-  test (`line_history`, called again to resume): its first run fixes the candidates, and from then the
+  test (`line_history`; after any interruption call it again, which resumes; `line_progress` reports how far it got, from any session): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research_history` with `line` and `holdout`, and `research_state` with `line` and
   `full`, write the summary in the workspace as `line_close`'s `summary` argument describes, and call
   `line_close`. When the user then picks a candidate, never offer one the

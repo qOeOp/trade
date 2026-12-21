@@ -59,6 +59,11 @@ def line_history(args):
     return done, 1 if done["refused"] else 0
 
 
+def line_progress(args):
+    from replay import history
+    return history.progress(research_profile(args), profiles.market(args.market), args.line)
+
+
 def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dict) -> dict:
     """line close: end the line, then sync the profile's backup (`ledger export`). The closing
     stands whatever the sync does: a refused sync is reported as backup_failed, and `ledger review` reports the
@@ -262,6 +267,21 @@ COMMANDS = [
                 "refusal (its configuration, runtime or export, STAGE_MEMORY_LIMIT at the whole limit) is listed in "
                 "refused while the others run; any other failure of a segment stops the test: the segments already "
                 "running still seal and no other starts."),
+    command(line_progress, "line", "progress", "how far the line's closing history test got", (
+        "nothing; reads the ledger's history trials and runs and the running replay containers, so it answers "
+        "whoever started the test and whether its process still lives",
+        "line, market_day, total (segments to replay at the line's own market day), passed, invalid (latest history "
+        "run invalid: replayed once more by the next line history unless that would repeat it), running "
+        "[{source_sha256, segment, run, history_trial_id, seconds}] (null when Docker does not answer), left "
+        "(segments without a run and not running), interrupted (of them, those whose last trial has no run: an "
+        "interrupt, a restart or a kill), mean_segment_seconds (a passed history run's, trial opened to run sealed), "
+        "sealed_runs (the passed runs that mean reads), work_left_seconds (left and invalid at that mean, plus what "
+        "the running ones have left of it), estimated_finish (while segments run: that work shared by as many as "
+        "run now), next_actions"), LEDGER, MARKET,
+         option("--line", required=True, help="an open research line"),
+         epilog="Ask at any time, from any session. After any interruption (a turn ending, a lost task, a restart or "
+                "upgrade of the services, Docker restarting) nothing runs and nothing blocks a new `line history`, "
+                "which resumes from the segments left: only those running were lost."),
     command(_line_close, "line", "close", "end a line with its summary", (
         "one line_close row holding the summary, which ends the line; the same summary again is a replay; then the "
         "profile's backup directory, when it has one, is synced to that commit",
