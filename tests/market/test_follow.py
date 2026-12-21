@@ -493,8 +493,9 @@ class AdditionTests(unittest.TestCase):
             return {"rows": 1, "funding_rows": 0, "per_symbol": {}, "universe_filled": {}}
 
         bars = follow.Scope(["BTCUSDT"], JAN, JAN, JAN, bar_symbols=["BTCUSDT", "ETHUSDT"])
-        listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "metrics": {"BTCUSDT": days_of(JAN, today)},
-                                           "trades": {"BTCUSDT": {JAN, FEB}}}
+        listing = lambda profile, scoped: {"bars": {JAN: FEB, FEB: today}, "members": {}, "trades": {"BTCUSDT": {JAN, FEB}},
+                                           "metrics": {"BTCUSDT": days_of(JAN, today), "ETHUSDT": set()},
+                                           "metrics_from": {"ETHUSDT": JAN}}  # a contract the round keeps beyond the scope
         with tempfile.TemporaryDirectory() as temp, patch.object(follow, "_listings", side_effect=listing), \
                 patch.object(files, "open_market"), patch.object(store, "month_contracts",
                                                                  side_effect=lambda market, month: set(held[month])), \
@@ -511,6 +512,7 @@ class AdditionTests(unittest.TestCase):
         self.assertEqual(opened[0]["running_since"], running["running_since"])
         self.assertEqual(opened[0]["kinds"]["klines"], {"*": {"state": "caught_up"}})
         self.assertEqual(opened[0]["kinds"]["bars"][follow.BARS]["contracts_missing"], {"2025-01": ["ETHUSDT"], "2025-02": ["ETHUSDT"]})
+        self.assertEqual(opened[0]["kinds"]["metrics"]["ETHUSDT"]["state"], "lagging")  # the pool's contract stays seen
         self.assertEqual(status["kinds"]["bars"][follow.BARS]["contracts_missing"], {})
 
     def test_a_month_whose_last_day_is_not_archived_holds_the_bars_back(self):

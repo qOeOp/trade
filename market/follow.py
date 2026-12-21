@@ -670,6 +670,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         try:
             # klines' state comes of its own pass (_klines: missing_from, left), so the opening leaves it out
             start = copy.deepcopy({kind: entries for kind, entries in kinds.items() if kind != "klines"})
+            for symbol in _metrics_from(listing, scope):  # the round keeps these too (_round_metrics)
+                start["metrics"].setdefault(symbol, {"rows": 0})
             _states({**listing, "lacking": _lacking(profile, listing, scope, memory)}, scope, memory, now, start)
             opened(start)
         except Exception as exc:  # the running status is a view: a failure to write it never fails the round
