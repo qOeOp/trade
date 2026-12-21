@@ -44,11 +44,20 @@ class LeftoverTests(unittest.TestCase):
         made = self.root / "registration-inputs-a"
         made.mkdir()
         leftovers.guard(made)
-        watcher = leftovers._held[str(made)]
         leftovers.release(made)
         self.assertFalse(made.exists())
-        self.assertIsNotNone(watcher.poll(), "no guard outlives its release")
+        self.assertNotIn(str(made), leftovers._held)
         leftovers.release(made)  # a second release, or one of an unguarded directory, is harmless
+
+    def test_a_process_ending_unreleased_leaves_no_warning_and_no_directory(self):
+        """CI fails on a ResourceWarning: a process that ends holding a guard leaves no child or file of it open."""
+        made = self.root / "market-export-b"
+        script = ("import pathlib, sys; from shared import leftovers; p = pathlib.Path(sys.argv[1]); p.mkdir(); "
+                  "leftovers.guard(p)")
+        done = subprocess.run([sys.executable, "-W", "error::ResourceWarning", "-X", "dev", "-c", script, str(made)],
+                              cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertTrue(_gone(made))
 
 
 if __name__ == "__main__":

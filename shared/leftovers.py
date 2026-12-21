@@ -11,39 +11,48 @@ the directory and guarding it still leaves it.
 
 from __future__ import annotations
 
-from contextlib import suppress
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import threading
 
-_held: dict[str, subprocess.Popen] = {}
+_held: dict[str, int] = {}  # each guarded path's pipe write end
 _lock = threading.Lock()
 
 
 def guard(path: Path) -> None:
-    """Remove `path` once this process releases it or ends."""
-    watcher = subprocess.Popen([sys.executable, "-m", "shared.leftovers", str(path)], stdin=subprocess.PIPE,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-                               cwd=Path(__file__).resolve().parents[1])
+    """Remove `path` once this process releases it or ends. The guard runs on as a grandchild: this process keeps no
+    child of it, only the pipe's write end (a raw descriptor, not inherited), so ending without a release leaves
+    nothing of it to wait for."""
+    read, write = os.pipe()
+    try:
+        starter = subprocess.Popen([sys.executable, "-m", "shared.leftovers", str(path)], stdin=read,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                   cwd=Path(__file__).resolve().parents[1])
+    except BaseException:
+        os.close(write)
+        raise
+    finally:
+        os.close(read)
+    starter.wait()  # it forks the guard and ends at once
     with _lock:
-        _held[str(path)] = watcher
+        _held[str(path)] = write
 
 
 def release(path: Path) -> None:
     """Remove `path` now, and end its guard."""
     shutil.rmtree(path, ignore_errors=True)
     with _lock:
-        watcher = _held.pop(str(path), None)
-    if watcher is not None:
-        assert watcher.stdin is not None
-        watcher.stdin.close()
-        with suppress(subprocess.TimeoutExpired):  # a forked child holding the pipe keeps it until that child ends
-            watcher.wait(timeout=10)
+        write = _held.pop(str(path), None)
+    if write is not None:
+        os.close(write)
 
 
 def main(argv: list[str]) -> int:
+    if os.fork():  # the starter ends; the guard, its child, waits for the end of its input
+        os._exit(0)
     sys.stdin.buffer.read()
     for path in argv:
         shutil.rmtree(path, ignore_errors=True)
