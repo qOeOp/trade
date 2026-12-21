@@ -2,7 +2,7 @@
 
 1. Start from the declared objects' rows of `doctor.py slim --top 1000`, most lines first: definitions nothing names, copies,
    similar definitions and enumerations written again. Each is a whole mechanism: read every place it lists and their
-   callers, then, from the need (SKILL.md step 5), propose at most five removals or merges of whole mechanisms, tests
+   callers, then, from the need, propose at most five removals or merges of whole mechanisms, tests
    included, each run on a scratch copy with the product's checks and, where behavior must stay, AGENTS.md's paired
    replay. State branches, mechanisms and tests before and after; moved code is no removal.
 2. A merge is proved by behavior: the tests of every place it merges pass on the copy, and a few mutants of the merged

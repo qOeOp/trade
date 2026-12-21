@@ -143,6 +143,27 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual([line.split(": ")[1] for line in result.stdout.splitlines()],
                          ["templates/gone.md", "references/gone.md"])
 
+    def test_a_skill_file_that_points_back_to_its_entry_or_in_a_cycle_is_refused(self):
+        self.commit({".agents/skills/x/SKILL.md": "Run [a](references/a.md); then `y`.\n",
+                     ".agents/skills/x/references/a.md": "Then [b](b.md), y's [c](../../y/references/c.md), [y](../../y/SKILL.md).\n",
+                     ".agents/skills/x/references/b.md": "Ends here; `.agents/skills/x/assets/run.py` runs.\n",
+                     ".agents/skills/x/assets/run.py": "# reads references/b.md\n",
+                     ".agents/skills/y/SKILL.md": "See [c](references/c.md).\n",
+                     ".agents/skills/y/references/c.md": "Return to `x` when done.\n"})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.commit({".agents/skills/x/references/b.md": "As the gate in SKILL.md says, back to a.md.\n",
+                     ".agents/skills/x/assets/run.py": "# see SKILL.md\n",
+                     ".agents/skills/y/references/c.md": "Return to a.md in x; `y` decides.\n"})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(sorted(line.split(": ")[0:2] for line in result.stdout.splitlines()),
+                         [[".agents/skills/x/assets/run.py:1", "SKILL.md"],
+                          [".agents/skills/x/references/b.md:1", "SKILL.md"],
+                          [".agents/skills/x/references/b.md:1", "a.md"],
+                          [".agents/skills/y/references/c.md:1", "a.md"],
+                          [".agents/skills/y/references/c.md:1", "y"]])
+
     def test_link_fragments_must_name_a_heading(self):
         self.commit({"engine/README.md": "# Engine\n## Native `strategy` allocation\n## Notes\n## Notes\n"
                                                  "## _Read_ the closing_order_tags\n",

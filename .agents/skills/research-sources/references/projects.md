@@ -5,7 +5,7 @@ with its documentation and the papers it cites, or a post, thread or video about
 forum).
 
 1. Read the work itself, never a summary of it: a repository's code, documentation and cited papers
-   (papers by the Search and Read steps). A post is a secondary account (SKILL.md step 4): read the
+   (papers by the Search and Read steps). A post is a secondary account: read the
    code or paper it links first; one you cannot open, ask the user for its text. Assume the work
    holds several good ideas, and write every candidate idea into the report, each with where it sits
    (file, page or section), before judging any or opening any record step 2 names, so what was
@@ -15,8 +15,7 @@ forum).
    bounds them (No look-ahead, No repeat), the open `qOeOp/trade` issue that collects research
    directions from outside projects, and the open issue tracking inconclusive research-process
    experiments. For an idea one of them already holds, say so and where, instead of proposing it again.
-   A record you could not open (a refused command, a missing login) is a search limitation (SKILL.md
-   step 2): name it in the report and mark the ideas it left unchecked, never "not tried".
+   A record you could not open (a refused command, a missing login) is a search limitation: name it in the report and mark the ideas it left unchecked, never "not tried".
 3. Put each idea in one bin, with a one-line reason:
    - **A, product or infrastructure.** Judge it by the product's "Code or Agent" rule (`AGENTS.md`,
      read with `source_read`; Nautilus owns orders, fills, risk and account state). Most do not fit
@@ -34,8 +33,8 @@ forum).
      research-direction issue, merged with what is there; never one issue per project. Each
      entry gives the source and its location, the mechanism, the kind of line it fits, its control,
      and:
-     - evidence: the mechanism's papers searched, not only those the project cites, recorded as in
-       SKILL.md step 5; its strongest grade (idea only, in-sample, out-of-sample in the source, or
+     - evidence: the mechanism's papers searched, not only those the project cites, recorded like any
+       other source used; its strongest grade (idea only, in-sample, out-of-sample in the source, or
        replicated later by others on other data); and where a source (a paper, the project's
        benchmark or case study) shows it fails;
      - the gate it acts on (development Sharpe, a losing veto year or holdout robustness), with

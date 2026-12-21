@@ -3,7 +3,7 @@
 Needs `yt-dlp` with `yt-dlp-ejs` and `deno` (YouTube's JS solver), `ffmpeg`, `jq`, `curl` and `rsync` (frames also `magick`, notes
 `pandoc`); the receipt records the yt-dlp version, and upgrading yt-dlp and yt-dlp-ejs (together) is the user's call.
 
-Run `yt-dlp` only with these recipes' flags (SKILL.md "Do not"). Any other flag needs the user.
+Run `yt-dlp` only with these recipes' flags. Any other flag needs the user.
 
 ## Name and dedupe before acquiring
 

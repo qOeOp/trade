@@ -137,7 +137,7 @@ jobs:
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
       - run: uv python install 3.14
       - run: uv sync --frozen
-      - name: Skills name only commands and files that exist; the PR removes no name skill or eval text cites
+      - name: Skills name only commands and files that exist and never point back up; the PR removes no name skill or eval text cites
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: uv run --frozen python .github/scripts/skill-names.py ${BASE:+--base "$BASE"}

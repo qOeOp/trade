@@ -1,6 +1,6 @@
 # Recommendation and review
 
-Recommendation selects candidates; priority selects experiments (feedback.md). Write a
+Recommendation selects candidates; priority judgments select experiments. Write a
 recommendation at REVIEW_DUE or when the recommended candidate changes; a per-run interpretation and
 priority do not require one. Review changed conclusions, competing explanations and the information
 another experiment can add.

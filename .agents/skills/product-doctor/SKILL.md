@@ -35,8 +35,9 @@ checks of fixes to its findings: [change-check.md](references/change-check.md).
 
 ## Themed audit
 
-An overall audit takes one theme, chosen and scoped by [themed-audit.md](references/themed-audit.md); a full one runs
-when the user names it or before a new version line.
+An overall audit takes one theme, chosen and scoped by [themed-audit.md](references/themed-audit.md), then runs the
+Full audit steps on its declared objects alone; step 1's "every line" and step 5 (slimming aside) belong to a full
+audit. A full one runs when the user names it or before a new version line.
 
 ## Full audit
 
