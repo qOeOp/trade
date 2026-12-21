@@ -1,0 +1,1 @@
+- Fixed — Paper: a comparison explains the equity of the minute a resumed run paused in (cause `paused`, formerly `held` and only for a held run) for every resumed run, so a run recovered after a restart no longer diverges at Gate B by its pause minute alone; a minute outside the pause still does (#5886).

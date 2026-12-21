@@ -281,10 +281,11 @@ class Compare(unittest.TestCase):
                 self.assertEqual(causes(real, **changed), ["unexplained"] * 4)
         self.assertEqual(equity.price_places([{"instrument_id": xrp, "close": close} for close in ("0.93", "0.932")]), {})
 
-    def test_a_held_runs_value_of_a_minute_it_was_down_in_is_the_holds(self):
-        """Paper runs 3 and 4 (2026-11-18): the minute a held run paused in is valued at a mark from before its
-        recovery went live, not at the minute's last mark (run 4's 02:18 at 64199.16, the archive's MARK close
-        64257.75). A minute it ran through, before the pause or after the resume, stays unexplained."""
+    def test_a_resumed_runs_value_of_a_minute_it_was_down_in_is_the_pauses(self):
+        """Paper runs 3 and 4 (2026-11-18, held) and the clean-room run 2 (2026-12-21, recovered, #5886): the minute a
+        resumed run paused in is valued at a mark from before its recovery went live, not at the minute's last mark
+        (run 4's 02:18 at 64199.16, the archive's MARK close 64257.75), held or not. A minute it ran through, before
+        the pause or after the resume, stays unexplained and the comparison diverges by it."""
         pause, resumed = START + 2 * MINUTE + 2 * 10**9, START + 2 * MINUTE + 28 * 10**9
         lines = [*journal([], 2), {"kind": "stop_requested", "wall_ns": pause},
                  {"kind": "summary_written", "wall_ns": pause + 10**10}, {"kind": "resumed", "wall_ns": resumed},
@@ -294,13 +295,20 @@ class Compare(unittest.TestCase):
         replayed = {START + i * MINUTE: Decimal(100) for i in range(5)}
         run_equity = [(minute, Decimal("100.5") if minute in (START + MINUTE, START + 2 * MINUTE, START + 4 * MINUTE)
                        else value) for minute, value in replayed.items()]
-        for held, causes in ((resumed, ["unexplained", "held", "unexplained"]), (None, ["unexplained"] * 3)):
+        for held in (resumed, None):
             with self.subTest(held=held):
                 run = record(lines, [], held=held)
                 explained = equity.equity_differences(run_equity, replayed, [], run["taken"], run["paused"])
                 self.assertEqual([(item["minute_ns"], item["cause"]) for item in explained],
-                                 list(zip((START + MINUTE, START + 2 * MINUTE, START + 4 * MINUTE), causes,
-                                          strict=True)))
+                                 list(zip((START + MINUTE, START + 2 * MINUTE, START + 4 * MINUTE),
+                                          ["unexplained", "paused", "unexplained"], strict=True)))
+                only_pause = [(minute, replayed[minute] if minute != START + 2 * MINUTE else value)
+                              for minute, value in run_equity]
+                for path, unexplained in ((only_pause, 0), (run_equity, 2)):
+                    found = equity.equity_differences(path, replayed, [], run["taken"], run["paused"])
+                    summary = {"equity_unexplained_minutes": sum(item["cause"] == "unexplained" for item in found)}
+                    self.assertEqual(summary["equity_unexplained_minutes"], unexplained)
+                    self.assertEqual(rerun.divergence({"groups": [], "summary": summary}) is None, not unexplained)
 
     def test_the_replay_equity_is_read_at_each_snapshot_minutes_close(self):
         with tempfile.TemporaryDirectory() as root:
