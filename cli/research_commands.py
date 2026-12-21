@@ -412,7 +412,7 @@ COMMANDS = [
         "progress {segments (the planned ones with something to trade), with_run, invalid}, rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
         "left to trade after the warm-up), untradable (a veto run refused because no contract held the declared WARMUP), measures {annual_return, "
-        "mark_max_drawdown, sharpe_365, cycles, plan_win_rate, worst_day_return (the lowest daily-close return)} (passed runs only), passes (on the cells a verdict "
+        "mark_max_drawdown, sharpe_365, cycles, plan_win_rate, worst_day_return (the lowest daily-close return)} (passed runs only), null_reasons {measure: why it is null} (passed runs only), passes (on the cells a verdict "
         "reads, a whole veto year that is not short and the countable holdout; null without a reading), "
         "causes (an invalid run's: audit finding kinds, refusal codes), years (as --holdout says), "
         "superseded (the segment's earlier "

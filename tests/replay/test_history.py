@@ -842,6 +842,10 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual((year["status"], year["superseded"], len(row["cells"])),
                          ("passed", [first, again["ran"][0]["history_trial_id"]], 5),
                          "one cell per segment: 2023, 2024, 2025, the holdout and the control")
+        for cell in row["cells"]:  # a constant daily return has no Sharpe ratio: each null measure says why
+            nulls = {name for name, value in cell["measures"].items() if value is None}
+            self.assertEqual(set(cell.get("null_reasons", {})), nulls, cell["label"])
+        self.assertTrue(year["null_reasons"]["sharpe_365"].startswith("ZERO_VARIANCE"))
         found = status.research_status(world.profile)["excluded_trials"]["reproductions"]
         self.assertEqual(len(found), 2, "a rerun looks at what its first trial did: counted once")
 
