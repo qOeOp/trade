@@ -93,10 +93,11 @@ def engine_memory() -> tuple[int, int]:
 HEADROOM = 2
 
 
-def reservation(contracts: int, contract_months: int, fills: int) -> int:
+def reservation(contracts: int, contract_months: int, fills: int, metrics: bool = False) -> int:
     """The memory limit of a bars replay's stages with `contracts` contracts, `contract_months` months of them in its
-    window and `fills` fills: HEADROOM times the measured bound, at most runtime.container.STAGE_MEMORY_BYTES."""
-    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills))
+    window and `fills` fills, streaming metrics or not: HEADROOM times the measured bound, at most
+    runtime.container.STAGE_MEMORY_BYTES."""
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills, metrics))
 
 
 def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict | None]:
@@ -114,8 +115,8 @@ def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict |
 def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]],
            coverages: dict[int, dict | None]) -> list[int]:
     """Each item's reservation: the contracts its replay loads and their months in its window (the run's named
-    contracts in each month, or the pool's members of each month its window touches) and the fills its research run
-    sealed, scaled up to a longer window, never down
+    contracts in each month, or the pool's members of each month its window touches), whether it streams metrics and
+    the fills its research run sealed, scaled up to a longer window, never down
     (a segment may trade more often than the run did on average). A quote or trade replay, which no measurement
     covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
     have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
@@ -143,7 +144,7 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
         held = ([(month, symbol) for month in months for symbol in symbols] if symbols is not None
                 else [(month, symbol) for month, symbol in members if month in months])
         needs.append(reservation(len({symbol for _, symbol in held}), len(held),
-                                 math.ceil(fills * max(1.0, longer))))
+                                 math.ceil(fills * max(1.0, longer)), given["include_metrics"]))
     return needs
 
 

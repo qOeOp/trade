@@ -42,14 +42,16 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
-# A bars replay's peak stage memory, measured 2026-12-05 (docs/plans/history-width-20261205.zh.md): the native stage
-# peaks highest, at about CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its
-# window and FILL_BYTES per fill (fitted on pool replays), and never below BASE_BYTES (a process's own, half again a
-# one-contract year's 0.33 GiB).
-BASE_BYTES = 512 * 2**20
-CONTRACT_BYTES = 9_475 * 2**10
-CONTRACT_MONTH_BYTES = 592 * 2**10
-FILL_BYTES = 174 * 2**10
+# A bars replay's peak stage memory, measured 2026-12-22 on the research lines' history segments and a fill probe
+# (docs/plans/history-width-20261205.zh.md, "2026-12-22"): the most any of its stages holds that a limit cannot
+# reclaim (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about
+# BASE_BYTES plus CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its window,
+# FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES more per contract month.
+BASE_BYTES = 210 * 2**20
+CONTRACT_BYTES = 5_876 * 2**10
+CONTRACT_MONTH_BYTES = 320 * 2**10
+FILL_BYTES = 45 * 2**10
+METRICS_MONTH_BYTES = 16_636 * 2**10
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
 # days and 1149 MiB at 30, about COMPARE_DAY_MIB a day over COMPARE_BASE_MIB. Its limit is that times
@@ -269,10 +271,11 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
             "-c", EXECUTION_SOURCES]
 
 
-def stage_peak(contracts: int, contract_months: int, fills: int) -> int:
-    """The bytes a bars replay's native stage peaks at with `contracts` contracts, `contract_months` months of them in
-    its window and `fills` fills, as measured (BASE_BYTES ... FILL_BYTES)."""
-    return max(BASE_BYTES, CONTRACT_BYTES * contracts + CONTRACT_MONTH_BYTES * contract_months + FILL_BYTES * fills)
+def stage_peak(contracts: int, contract_months: int, fills: int, metrics: bool = False) -> int:
+    """The bytes a bars replay's stages peak at with `contracts` contracts, `contract_months` months of them in its
+    window and `fills` fills, streaming metrics or not, as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
+    return (BASE_BYTES + CONTRACT_BYTES * contracts + FILL_BYTES * fills
+            + (CONTRACT_MONTH_BYTES + (METRICS_MONTH_BYTES if metrics else 0)) * contract_months)
 
 
 def compare_child_mib(days: int) -> int:

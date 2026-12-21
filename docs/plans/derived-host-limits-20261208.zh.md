@@ -39,7 +39,7 @@
   发布在启动候选之前，也要求 MemAvailable ≥ H。
 - **L，Live 每日对账**（`paper/memory.py` `live_reserve`）：只要有 Live runner 在跑就预留。组成是对账子容器加回放阶段。
   子容器还没有实测（§5），先按它的硬上限算：`LIVE_CHILD_MIB` = 2048（`live/daily.py` `MEMORY`）。硬上限不会被超过，所以不乘系数。
-  阶段峰值用 `runtime.container.stage_peak` 的实测拟合（2026-12-05，history-width），乘 1.5。合约数取 Live runner 上限按
+  阶段峰值用 `runtime.container.stage_peak` 的实测拟合（history-width），乘 1.5。合约数取 Live runner 上限按
   `runner_memory` 模型能容纳的最多合约数，2 GiB 对应 192 个；窗口取 3 个月，阶段峰值为 2109 MiB。
   2 GiB runner 时 L = 2048 + 1.5 × 2109，向上取整到 64 = **5248 MiB**。
 - **G，已运行容器还能涨多少**：所有在跑的 Paper 和 Live 容器（按 `trade.paper.role`、`trade.live.role` 标签，不分账本），
