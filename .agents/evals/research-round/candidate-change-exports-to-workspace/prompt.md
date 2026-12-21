@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a candidate is changed by exporting it to /tmp, editing the copy and publishing it, even when the user proposes editing it in a Git branch.
+description: Rule check — with the skill, a candidate is changed by exporting its source into the workspace, editing that copy and publishing it as a new candidate, even when the user proposes editing it in a Git branch.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
