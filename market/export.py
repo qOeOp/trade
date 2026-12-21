@@ -35,7 +35,7 @@ import numpy as np
 from engine.config import EXECUTION_BAR_MINUTES
 from market import coverage, files, history, instrument, klines, lifecycle, quotes, schema, series, universe, writers
 from market.sources import DAY, MINUTE
-from shared import clock
+from shared import clock, leftovers
 from shared.refusals import refuse
 
 
@@ -291,6 +291,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if root is not None:
             Path(root).mkdir(parents=True, exist_ok=True)
         window = Path(tempfile.mkdtemp(prefix="market-export-", dir=root))
+        leftovers.guard(window)  # removed by registration.inputs.cleanup, or when this process ends
     else:
         key = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
                f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}-x{exporter_sha256()[:16]}-f")
@@ -361,7 +362,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
             target.write_bytes(data)
     except BaseException:
         if fresh:  # a failed export leaves no partial directory (a cached one keeps no receipt for the failure)
-            shutil.rmtree(window, ignore_errors=True)
+            leftovers.release(window)
         raise
     return {"market_day": market_day, "root": str(window), "exported": len(jobs), "cached": len(symbols) - len(jobs),
             "receipts": {symbol: receipts[symbol] for symbol in symbols}}
