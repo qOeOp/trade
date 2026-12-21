@@ -719,6 +719,21 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.env.read_text(), before)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
 
+    def test_a_failed_start_keeps_the_error_after_its_progress_lines(self):
+        class Unstarted(Engine):
+            def __call__(self, *args: str, check: bool = True) -> str:
+                if args[0] == "compose" and "up" in args:
+                    raise RuntimeError("docker compose up failed: " + " Container x Started \n" * 200
+                                       + "Error response from daemon: the cause")
+                return super().__call__(*args, check=check)
+
+        self.docker = Unstarted(self.env)
+        _, state = self.prepare()
+        self.assertEqual(state["code"], "SETUP_FAILED")
+        self.assertLessEqual(len(state["message"]), 2000)
+        self.assertTrue(state["message"].startswith("RuntimeError: docker compose up failed"))
+        self.assertTrue(state["message"].endswith("the cause"), "the error that says why is kept")
+
     def test_a_task_id_is_checked_before_anything(self):
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), \
                 patch("sys.stderr", new_callable=io.StringIO):
