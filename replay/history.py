@@ -47,6 +47,7 @@ from datetime import date, timedelta
 import fcntl
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -398,14 +399,20 @@ def _clock(began: float) -> str:
     return str(timedelta(seconds=round(time.monotonic() - began)))
 
 
+def _locks(ledger: db.LedgerProfile) -> Path:
+    """The directory of the history tests' locks: TRADE_LOCKS when set (compose's mcp, whose ledger service directory
+    is mounted read-only), else the ledger service's own."""
+    folder = Path(os.environ["TRADE_LOCKS"]) if os.environ.get("TRADE_LOCKS") else ledger.service_root / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 @contextlib.contextmanager
 def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
     """Holds the line's history test for this call: a second call on the line while one runs is refused
     (HISTORY_RUNNING), since both would replay the same segments and stop each other's (#5538). An fcntl lock in the
-    ledger service's directory: it holds between the processes of one kernel and goes with the one that held it."""
-    folder = ledger.service_root / "locks"
-    folder.mkdir(exist_ok=True)
-    with open(folder / f"history-{ledger.database}-{line_id}", "a") as handle:
+    lock directory (_locks): it holds between the processes of one kernel and goes with the one that held it."""
+    with open(_locks(ledger) / f"history-{ledger.database}-{line_id}", "a") as handle:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -423,8 +430,7 @@ class _Reservations:
     containers of running segments, already counted by their limits, would count twice."""
 
     def __init__(self, ledger: db.LedgerProfile):
-        self.folder = ledger.service_root / "locks"
-        self.folder.mkdir(exist_ok=True)
+        self.folder = _locks(ledger)
 
     def take(self, need: int, memory: Callable[[], tuple[int, int]]) -> object | None:
         """A held reservation of `need` bytes (release it with `release`) while those held on the host and `need`

@@ -1,0 +1,1 @@
+- History: `line_history` runs in a distributed install. Its locks went to mcp's read-only ledger service directory, so every history test failed with "Read-only file system"; compose now gives mcp `TRADE_LOCKS` in its own directory (#5882).
