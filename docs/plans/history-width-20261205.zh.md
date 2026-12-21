@@ -126,7 +126,14 @@
 
 对这 13 次回放做非负最小二乘：峰值 ≈ 210 MiB + 每个合约 5.74 MiB + 每个合约月 0.31 MiB + 每笔成交 45 KiB
 + 订阅 metrics 时每个合约月再加 16.2 MiB（代码里取 5,876 KiB、320 KiB、45 KiB、16,636 KiB）。按行估计是实测的 0.81–1.08 倍。
-常数项是截距，不再是下限。metrics 项只由一条线（3 个合约）拟合而来；`_needs` 从运行的输入回执读 `include_metrics`。
+常数项是截距，不再是下限。metrics 项只由一条线（3 个合约）拟合而来：本机市场只有这几个合约有 metrics，同一源码换成 40 个合约
+被拒（`METRICS_MISSING`），所以多合约订阅 metrics 的回放没有测过，是外推。低估由当场重跑兜住；高估最多到 16 GiB。
+每个由拟合得出上限的地方都要说明回放是否订阅 metrics：
+- 历史段从运行的输入回执（`include_metrics`）读；
+- 存档对账和 Paper 运行中对账从运行的 metrics 行读；
+- Paper 等待对账内存时，看日志里有没有 metrics 行或取消订阅行；
+- 钱包回放看自己的 runner 参数；
+- Live 的预留不算 metrics，因为 runner 的标签看不出来。
 
 配对验收（`engine.compare_reports`，同一镜像、同一导出口径；参照用 16 GiB，候选用更低的上限）：
 

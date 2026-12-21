@@ -222,7 +222,7 @@ class Journal:
     bars: int = 0
     last_bar_ns: int | None = None
     unreadable: int = 0
-    metrics: bool = False  # whether it journalled a metrics row: the run streams metrics (paper.parity)
+    metrics: bool = False  # whether it journalled a metrics row or unsubscription: it streams metrics (paper.parity)
     late_bars: int = 0
     closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
     last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
@@ -299,6 +299,7 @@ class Journal:
             elif line["kind"] == UNREAD:
                 self.metrics = True
             else:
+                self.metrics |= line["kind"] == "metrics_unsubscribed"  # as crosscheck's run record counts it
                 self.lines.append(line)
         self._forget(self.receipts)
         self._forget(self.sent)
