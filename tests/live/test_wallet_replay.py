@@ -97,7 +97,8 @@ class WalletReplayTests(unittest.TestCase):
             events.append(("replay", args[7]))
             raise RuntimeError
         stops = seams.Seams(container_command=seams.DEFAULT.container_command, run=seams.DEFAULT.run,
-                            stop=lambda name: events.append(("stop", name)), watch=seams.DEFAULT.watch)
+                            stop=lambda name: events.append(("stop", name)), watch=seams.DEFAULT.watch,
+                            inputs=seams.DEFAULT.inputs)
         with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
                 patch.object(state, "existing", nullcontext), \
                 patch.object(state, "lock", lambda path: (events.append(("lock", path.name)), nullcontext())[1]), \

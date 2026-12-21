@@ -24,6 +24,7 @@ from shared import leftovers
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import seams
+from runtime import inputs as runtime_inputs
 
 
 MEMBERSHIP = "membership.json"
@@ -152,11 +153,14 @@ are left out (the export derives them)."""
 
 
 def cleanup(inputs: Mapping | None) -> None:
-    """Remove what market_inputs created: the membership directory, and a fresh export root."""
+    """Remove what market_inputs created: the membership directory, the export's inputs volume, and a fresh export
+    root."""
     if not inputs:
         return
     if inputs.get("membership_file"):
         leftovers.release(Path(inputs["membership_file"]).parent)
+    if inputs.get("root"):
+        runtime_inputs.release(Path(inputs["root"]))  # its volume, read by the stages on Docker Desktop
     if inputs.get("fresh") and inputs.get("root"):
         leftovers.release(Path(inputs["root"]))
 

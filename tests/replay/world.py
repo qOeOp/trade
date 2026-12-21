@@ -207,7 +207,8 @@ class ReplayWorld(World):
                 inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION,
                 declared_warmup=lambda identity, source, entry_class: {})
             self._inspect.__enter__()
-            self._replay = seams.use(container_command=self.command, stop=self.stopped.append)
+            self._replay = seams.use(container_command=self.command, stop=self.stopped.append,
+                                     inputs=lambda identity, host, stage: host)
             self._replay.__enter__()
             self._root = patch.object(entry, "WORK_ROOT", str(self.tmp))
             self._root.start()

@@ -22,13 +22,14 @@ _held: dict[str, int] = {}  # each guarded path's pipe write end
 _lock = threading.Lock()
 
 
-def guard(path: Path) -> None:
-    """Remove `path` once this process releases it or ends. The guard runs on as a grandchild: this process keeps no
-    child of it, only the pipe's write end (a raw descriptor, not inherited), so ending without a release leaves
-    nothing of it to wait for."""
+def guard(key: Path | str, module: str = __name__, *args: str) -> None:
+    """Remove the directory `key` once this process releases it or ends; or, with `module`, run `python -m module
+    *args` then instead, whose main calls `detach` first and then waits for the end of its input. The guard runs on
+    as a grandchild: this process keeps no child of it, only the pipe's write end (a raw descriptor, not inherited),
+    so ending without a release leaves nothing of it to wait for."""
     read, write = os.pipe()
     try:
-        starter = subprocess.Popen([sys.executable, "-m", "shared.leftovers", str(path)], stdin=read,
+        starter = subprocess.Popen([sys.executable, "-m", module, *(args or (str(key),))], stdin=read,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
                                    cwd=Path(__file__).resolve().parents[1])
     except BaseException:
@@ -38,21 +39,31 @@ def guard(path: Path) -> None:
         os.close(read)
     starter.wait()  # it forks the guard and ends at once
     with _lock:
-        _held[str(path)] = write
+        _held[str(key)] = write
 
 
-def release(path: Path) -> None:
-    """Remove `path` now, and end its guard."""
-    shutil.rmtree(path, ignore_errors=True)
+def end(key: Path | str) -> None:
+    """End the guard of `key`: it does its removal now."""
     with _lock:
-        write = _held.pop(str(path), None)
+        write = _held.pop(str(key), None)
     if write is not None:
         os.close(write)
 
 
-def main(argv: list[str]) -> int:
-    if os.fork():  # the starter ends; the guard, its child, waits for the end of its input
+def release(path: Path) -> None:
+    """Remove the directory `path` now, and end its guard."""
+    shutil.rmtree(path, ignore_errors=True)
+    end(path)
+
+
+def detach() -> None:
+    """In a guard's main, first: the starter ends, and the guard goes on as its child."""
+    if os.fork():
         os._exit(0)
+
+
+def main(argv: list[str]) -> int:
+    detach()
     sys.stdin.buffer.read()
     for path in argv:
         shutil.rmtree(path, ignore_errors=True)

@@ -11,12 +11,16 @@ network, never the host's), its own memory limit, labels, and running detached.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+import hashlib
 import math
 import os
 from pathlib import Path
 import posixpath
 import re
 import tempfile
+import uuid
 
 from runtime.identity import LAYOUT, validate_identity
 from shared import paths
@@ -65,6 +69,26 @@ STAGE_CPUS: str | None = None
 NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")  # a name Docker accepts, which no option can be read from
 REPORTS = "/reports"
+# A replay's market export copied into a named volume on Docker Desktop (runtime.inputs, #5907): stages mount it
+# read-only; a fill container, created and never started, holds it writable at /reports for `docker cp`. The name
+# carries a hash of the creating process's temporary root: docker-api admits only a volume of one of its own roots,
+# so Paper's instance never fills, mounts or removes the MCP service's.
+INPUTS_VOLUME = re.compile(r"trade-inputs-[0-9a-f]{8}-[0-9a-f]{32}\Z")
+FILL_SUFFIX = "-fill"
+DESKTOP_SHARE = "fakeowner"  # a Docker Desktop bind mount's type in /proc/self/mountinfo (shared/locks.py)
+FILL_MEMORY = "64m"  # a fill container never runs; docker-api refuses a container without a memory limit
+
+
+@dataclass(frozen=True)
+class Volume:
+    """A stage mount's source that is an inputs volume (INPUTS_VOLUME), not a host path."""
+    name: str
+
+
+def inputs_volume_name() -> str:
+    """A new inputs volume's name: this process's temporary root, then a random part."""
+    owner = hashlib.sha256(os.path.realpath(tempfile.gettempdir()).encode()).hexdigest()[:8]
+    return f"trade-inputs-{owner}-{uuid.uuid4().hex}"
 # SIGTERM to SIGKILL when Docker stops a paper container, `paper stop` or a Docker or host restart: Docker's
 # default 10 s cut the runner off while it cancelled its orders and wrote its summary (paper run 4, 2026-10-31).
 PAPER_STOP_SECONDS = 30
@@ -99,14 +123,19 @@ def _normal(target: object) -> str | None:
     return "/" + posixpath.normpath(target).lstrip("/") if isinstance(target, str) else None
 
 
-def _check_mounts(mounts: list[tuple[Path, str, bool]], require_reports: bool) -> list[tuple[Path, str, bool]]:
+def _check_mounts(mounts: Sequence[tuple[Path | Volume, str, bool]],
+                  require_reports: bool) -> list[tuple[Path | Volume, str, bool]]:
     targets, writable, normalized = [], [], []
     for host, target, readonly in mounts:
-        if not Path(host).is_absolute() or not Path(host).exists():
+        if isinstance(host, Volume):
+            if not INPUTS_VOLUME.fullmatch(host.name) or not readonly:
+                raise _invalid(f"volume {host.name!r} is not a read-only inputs volume")
+        elif not Path(host).is_absolute() or not Path(host).exists():
             raise _invalid(f"mount source {host} is not an existing absolute path")
-        normal, source = _normal(target), Path(host).resolve()  # the --mount value names the resolved source
+        normal = _normal(target)
+        source = host if isinstance(host, Volume) else Path(host).resolve()  # --mount names the resolved source
         if (normal is None or not target.startswith("/") or normal in targets or normal == "/"
-                or any(mark in normal + str(source) for mark in MOUNT_SEPARATORS)
+                or any(mark in normal + str(getattr(source, "name", source)) for mark in MOUNT_SEPARATORS)
                 or any(_covers(normal, protected) for protected in PROTECTED_TARGETS)):
             raise _invalid(f"mount target {target!r} is not absolute, repeats, is the root, or lies over or "
                            "under /tmp or the image's code")
@@ -144,7 +173,7 @@ def _named(name: object) -> list[str]:
     return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}"]
 
 
-def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_reports: bool,
+def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], require_reports: bool,
                 run_options: list[str]) -> list[str]:
     """The isolated `docker run` up to the image reference, its python entrypoint's arguments left to the caller."""
     checked = _check_mounts(list(mounts), require_reports)
@@ -154,9 +183,27 @@ def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_re
               "--user", f"{os.geteuid()}:{os.getegid()}", "--tmpfs", "/tmp:rw,nosuid,noexec,size=1073741824",
               "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python"]
     for host, target, readonly in checked:
-        value = f"type=bind,source={host},target={target}"
-        result += ["--mount", value + (",readonly" if readonly else "")]
+        value = (f"type=volume,source={host.name}" if isinstance(host, Volume) else f"type=bind,source={host}")
+        result += ["--mount", f"{value},target={target}" + (",readonly" if readonly else "")]
     return [*result, identity["image_ref"]]
+
+
+def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> list[list[str]]:
+    """The docker calls that copy the directory `source` into the inputs volume `volume`: create the fill container
+    `name` (ending FILL_SUFFIX), isolated as a stage, never started, with `volume` its one mount, writable at /reports;
+    `docker cp` into it; remove it."""
+    identity = validate_identity(identity)
+    if not INPUTS_VOLUME.fullmatch(volume.name) or not name.endswith(FILL_SUFFIX):
+        raise _invalid(f"fill of {volume.name!r} by {name!r}: not an inputs volume or a fill container")
+    if not Path(source).is_absolute() or not Path(source).is_dir():
+        raise _invalid(f"fill source {source} is not an existing absolute directory")
+    create = ["docker", "create", *_named(name), "--network", "none", "--memory", FILL_MEMORY,
+              "--memory-swap", FILL_MEMORY, "--pull", "never", "--platform", identity["platform"], "--read-only",
+              "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
+              "--user", f"{os.geteuid()}:{os.getegid()}", "--entrypoint", "python",
+              "--mount", f"type=volume,source={volume.name},target={REPORTS}", identity["image_ref"], "-c", ""]
+    return [create, ["docker", "cp", "--quiet", f"{Path(source).resolve()}/.", f"{name}:{REPORTS}"],
+            ["docker", "rm", "--force", name]]
 
 
 def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,

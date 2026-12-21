@@ -599,3 +599,130 @@ func TestThePaperInstanceStaysAsItWas(t *testing.T) {
 		t.Errorf("paper's instance created a research replay's stage: %d", code)
 	}
 }
+
+// An inputs volume (#5907): a replay's market export, filled by `docker cp` into a fill container that is never
+// started, and mounted read-only by the stages. Every other volume, a writable one outside a fill container's
+// /reports, another instance's volume and any other use of a fill container are refused.
+func volumeOf(root string) string {
+	return "trade-inputs-" + volumeOwner(root) + "-0123456789abcdef0123456789abcdef"
+}
+
+func withMounts(root, mounts string) string {
+	return strings.Replace(researchCreate(root), `[{"Type":"bind","Source":"`+root+`/out","Target":"/reports"}]`, mounts, 1)
+}
+
+func stageWithVolume(root, volumeMount string) string {
+	return withMounts(root, `[{"Type":"bind","Source":"`+root+`/out","Target":"/reports"},`+volumeMount+`]`)
+}
+
+func TestAnInputsVolumeIsMountedReadOnlyAndFilledOnlyThroughAFillContainer(t *testing.T) {
+	_, server, root := newResearchProxy(t)
+	volume := volumeOf(root)
+	for name, item := range map[string][2]string{
+		"a stage reads the volume":   {"replay-research-trial-12-native", stageWithVolume(root, `{"Type":"volume","Source":"`+volume+`","Target":"/inputs/market","ReadOnly":true}`)},
+		"a fill container writes it": {"replay-research-trial-12-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"}]`)},
+	} {
+		if code, text := call(t, server, "POST", "/containers/create?name="+item[0], item[1]); code != 200 {
+			t.Errorf("%s: refused: %d %s", name, code, text)
+		}
+	}
+	for _, item := range [][2]string{
+		{"HEAD", "/v1.52/containers/replay-research-trial-12-fill/archive?path=%2Freports"},
+		{"PUT", "/v1.52/containers/replay-research-trial-12-fill/archive?noOverwriteDirNonDir=true&path=%2Freports"},
+		{"DELETE", "/v1.52/volumes/" + volume},
+	} {
+		if code, text := call(t, server, item[0], item[1], ""); code != 200 {
+			t.Errorf("%v refused: %d %s", item, code, text)
+		}
+	}
+	_, paper, root := newTestProxy(t)
+	volume = volumeOf(root)
+	fill := strings.Replace(create(root), `[{"Type":"bind","Source":"`+root+`/out","Target":"/reports"}]`,
+		`[{"Type":"volume","Source":"`+volume+`","Target":"/reports"}]`, 1)
+	if code, text := call(t, paper, "POST", "/containers/create?name=trade-paper-x-fill", fill); code != 200 {
+		t.Errorf("paper's instance refused its fill container: %d %s", code, text)
+	}
+}
+
+func TestEveryOtherUseOfAVolumeOrAFillContainerIsRefused(t *testing.T) {
+	_, _, root := newResearchProxy(t)
+	volume, elsewhere := volumeOf(root), volumeOf("/elsewhere")
+	read := `{"Type":"volume","Source":"` + volume + `","Target":"/inputs/market","ReadOnly":true}`
+	creates := map[string][2]string{
+		"another volume name":           {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"trade-ide_trade-ide-agent","Target":"/inputs/market","ReadOnly":true}`)},
+		"another instance's volume":     {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"`+elsewhere+`","Target":"/inputs/market","ReadOnly":true}`)},
+		"a fill of another instance's":  {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+elsewhere+`","Target":"/reports"}]`)},
+		"a malformed inputs volume":     {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"trade-inputs-x","Target":"/inputs/market","ReadOnly":true}`)},
+		"an anonymous volume":           {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"","Target":"/inputs/market","ReadOnly":true}`)},
+		"a writable volume in a stage":  {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"`+volume+`","Target":"/inputs/market"}`)},
+		"a stage writing it at reports": {"replay-x-native", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"}]`)},
+		"volume options":                {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"`+volume+`","Target":"/inputs/market","ReadOnly":true,"VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/"}}}}`)},
+		"a fill writing elsewhere":      {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/inputs"}]`)},
+		"a fill reading the volume":     {"replay-x-fill", withMounts(root, `[`+read+`]`)},
+		"a fill with a bind":            {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"},{"Type":"bind","Source":"`+root+`/out","Target":"/out","ReadOnly":true}]`)},
+		"a fill with no mount":          {"replay-x-fill", withMounts(root, `[]`)},
+		"a fill of another volume":      {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"trade-ide_trade-ide-agent","Target":"/reports"}]`)},
+		"a fill of another caller":      {"trade-paper-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"}]`)},
+	}
+	for name, item := range creates {
+		fake, server, root2 := newResearchProxy(t)
+		body := strings.ReplaceAll(strings.ReplaceAll(item[1], volume, volumeOf(root2)), root, root2)
+		if code, text := call(t, server, "POST", "/containers/create?name="+item[0], body); code != 403 || len(fake.calls) != 0 {
+			t.Errorf("%s: not refused: %d %s, engine saw %v", name, code, text, fake.calls)
+		}
+	}
+	calls := [][2]string{
+		{"PUT", "/containers/replay-research-trial-12-native/archive?path=%2Freports"}, // not a fill container
+		{"PUT", "/containers/0123abcd/archive?path=%2Freports"},                        // by ID
+		{"PUT", "/containers/trade-paper-x-fill/archive?path=%2Freports"},              // another caller's
+		{"PUT", "/containers/replay-x-fill/archive?path=%2F"},
+		{"PUT", "/containers/replay-x-fill/archive?path=%2Freports%2F..%2Fetc"},
+		{"PUT", "/containers/replay-x-fill/archive?path=%2Freports&copyUIDGID=true"},
+		{"HEAD", "/containers/replay-x-fill/archive?path=%2Freports&noOverwriteDirNonDir=true"},
+		{"GET", "/containers/replay-x-fill/archive?path=%2Freports"}, // a read out of a container
+		{"POST", "/containers/replay-x-fill/start"},
+		{"DELETE", "/volumes/trade-ide_trade-ide-agent"},
+		{"DELETE", "/volumes/" + elsewhere}, // another instance's
+		{"DELETE", "/volumes/" + volume + "?force=1"},
+		{"POST", "/volumes/create"},
+		{"GET", "/volumes"},
+		{"POST", "/volumes/prune"},
+	}
+	for _, item := range calls {
+		fake, server, root2 := newResearchProxy(t)
+		item[1] = strings.ReplaceAll(item[1], volume, volumeOf(root2))
+		fake.name = "/replay-x-fill"
+		if code, text := call(t, server, item[0], item[1], ""); code != 403 || len(fake.calls) != 0 {
+			t.Errorf("%v not refused: %d %s, engine saw %v", item, code, text, fake.calls)
+		}
+	}
+}
+
+func TestAStartChecksAVolumeAgainAndNeverStartsAFillContainer(t *testing.T) {
+	fake, server, root := newResearchProxy(t)
+	volume := volumeOf(root)
+	fake.name = "/replay-research-trial-12-native"
+	fake.mounts = `[{"Type":"volume","Name":"` + volume + `","Source":"/var/lib/docker/volumes/` + volume + `/_data","Destination":"/inputs/market","RW":false}]`
+	if code, text := call(t, server, "POST", "/containers/abc/start", ""); code != 200 {
+		t.Fatalf("refused a stage reading its inputs volume: %d %s", code, text)
+	}
+	for name, item := range map[string][2]string{
+		"a writable inputs volume":  {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"` + volume + `","Destination":"/inputs/market","RW":true}]`},
+		"another volume":            {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"trade-ide_trade-ide-agent","Destination":"/inputs/market","RW":false}]`},
+		"another instance's volume": {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"` + volumeOf("/elsewhere") + `","Destination":"/inputs/market","RW":false}]`},
+		"a fill container":          {"/replay-research-trial-12-fill", `[{"Type":"volume","Name":"` + volume + `","Destination":"/reports","RW":true}]`},
+		"a fill container by name":  {"/replay-research-trial-12-fill", `[]`},
+	} {
+		fake.name, fake.mounts = item[0], item[1]
+		target := "/containers/abc/start"
+		if name == "a fill container by name" {
+			target = "/containers/replay-research-trial-12-fill/start"
+		}
+		if code, _ := call(t, server, "POST", target, ""); code != 403 {
+			t.Errorf("%s: not refused: %d", name, code)
+		}
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("a refused start reached the engine: %v", fake.calls)
+	}
+}

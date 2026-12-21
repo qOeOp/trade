@@ -34,7 +34,8 @@ def main() -> int:
                                 declared_warmup=lambda identity, source, entry_class: {},
                                 require_ci_build=lambda identity, inspection: world.BUILD_REVISION,
                                 checkout=lambda: checkout), january(), \
-            replay_seams.use(container_command=_command, stop=lambda name: None):
+            replay_seams.use(container_command=_command, stop=lambda name: None,
+                             inputs=lambda identity, host, stage: host):
         return cli.main(sys.argv[1:])
 
 

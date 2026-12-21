@@ -334,6 +334,12 @@ def _unwatched() -> None:
     pass
 
 
+def _inputs(identity: Mapping, mounts: list, stage: str) -> list:
+    """A stage's mounts with the market export read from its inputs volume on Docker Desktop (runtime.inputs)."""
+    return [(seams.current.inputs(identity, host, stage) if target == registration_runner.MARKET_ROOT else host,
+             target, readonly) for host, target, readonly in mounts]
+
+
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
             workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False,
             memory: int | None = None) -> tuple:
@@ -360,8 +366,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 
     def run(name: str, module: str, stage_mounts: list, argv: list[str]) -> int:
         named = container_name(ledger, trial_id, name)
-        command = seams.current.container_command(dict(identity), stage_mounts, module, list(argv), named,
-                                                  memory=memory)
+        command = seams.current.container_command(dict(identity), _inputs(identity, stage_mounts, named), module,
+                                                  list(argv), named, memory=memory)
         process["commands"][name] = command
         stages[name] = {"state": "started", "exit_code": None}
         record()
@@ -462,8 +468,8 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
             def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
                 left = None if deadline is None else max(1.0, deadline - time.monotonic())
                 named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
-                command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named,
-                                                          memory=memory)
+                command = seams.current.container_command(identity, _inputs(identity, stage_mounts, named), module,
+                                                          list(stage_argv), named, memory=memory)
                 try:
                     return _stage(command, named, output, stage, left, timeout)
                 except seams.MemoryLimit as exc:

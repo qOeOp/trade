@@ -41,17 +41,25 @@ EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
 
 
 def containers(root: Path, run=subprocess.run) -> int:
-    """Remove the containers an earlier run of the service under `root` left; how many."""
+    """Remove the containers an earlier run of the service under `root` left, then the inputs volumes they mounted
+    (runtime/inputs.py: its guard, killed with the service, could not remove one a stage still held); how many
+    containers."""
     from runtime import container  # only here: the service runs containers through its commands
 
     root = Path(os.path.realpath(root))
-    listed = run(["docker", "ps", "--all", "--filter", f"label={container.OWNER}",
-                  "--format", "{{.Names}}\t{{.Label \"" + container.OWNER + "\"}}"],
+    listed = run(["docker", "ps", "--all", "--no-trunc", "--filter", f"label={container.OWNER}",  # whole mount names
+                  "--format", "{{.Names}}\t{{.Label \"" + container.OWNER + "\"}}\t{{.Mounts}}"],
                  capture_output=True, text=True, timeout=60, check=True).stdout
-    names = [name for name, _, made in (line.partition("\t") for line in listed.splitlines())
-             if name and (Path(made) == root or root in Path(made).parents)]
+    names: list[str] = []
+    volumes: set[str] = set()
+    for name, made, mounts in (([*line.split("\t"), "", ""])[:3] for line in listed.splitlines()):
+        if name and (Path(made) == root or root in Path(made).parents):
+            names.append(name)
+            volumes.update(mount for mount in mounts.split(",") if container.INPUTS_VOLUME.fullmatch(mount))
     if names:
         run(["docker", "rm", "--force", *names], capture_output=True, text=True, timeout=120, check=True)
+    if volumes:
+        run(["docker", "volume", "rm", *sorted(volumes)], capture_output=True, text=True, timeout=120, check=False)
     return len(names)
 
 

@@ -304,8 +304,8 @@ services:
   # mcp's replays and image probes (docker-api/check.go, --research): a second instance of the same pinned image and
   # limits as docker-api, so mcp gets
   # none of paper's allowance. It creates only replay-* and runtime-* containers without a network, mounting from
-  # mcp's temporary directory alone; it reads the engine's memory (/info) and containers' stats, as replay.history
-  # sizes its width by them. Off unless mcp's profile is named.
+  # mcp's temporary directory and replays' read-only inputs volumes alone (README.md here); it reads the engine's
+  # memory (/info) and containers' stats, as replay.history sizes its width by them. Off unless mcp's profile is named.
   docker-api-mcp:
     profiles: [mcp]
     image: *docker-api-image  # docker-api's pin, written once
