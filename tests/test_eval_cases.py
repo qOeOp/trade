@@ -68,7 +68,7 @@ class EvalCasesTests(unittest.TestCase):
         run = subprocess.run([sys.executable, str(SCRIPT), "--base", base, "--max", "1"], cwd=self.repo,
                              capture_output=True, text=True, check=True)
         self.assertEqual((run.stdout, run.stderr),
-                         ("s/b: hypothesis_compare\n", "left out, cited by 2 cases: hypothesis_compare\n"))
+                         ("s/b: hypothesis_compare\n", "spaced form left out, cited by 2 cases; exact form kept, 1: hypothesis_compare\n"))
 
     def test_frontmatter_change_selects_trigger_cases(self):
         skill = ".agents/skills/s/SKILL.md"

@@ -4,7 +4,7 @@ name from a paragraph the change touches (docs/plans/probes-0.5-20261121.zh.md, 
 A snake_case name also matches with spaces for underscores, since cases often cite an MCP tool by its command
 (`hypothesis_compare` as "hypothesis compare"). A change to a SKILL.md's frontmatter selects that suite's trigger
 cases (name `description`). A name cited by more than `--max` cases is too common to select by: only the cases
-citing it exactly are selected if they are few enough, and the name is listed on stderr. Run from the repository root:
+citing it exactly are selected if they are few enough, and stderr says which form was left out. Run from the repository root:
 `python .github/scripts/eval-cases.py [--base origin/main] [--max 5]`; prints `suite/case: name, ...` per case.
 """
 
@@ -94,8 +94,11 @@ def cases(names: set[str], triggers: set[str], most: int) -> dict[str, list[str]
         found = spaced[name] if len(spaced[name]) <= most else exact[name] if len(exact[name]) <= most else set()
         for case_name in found:
             selected[case_name].append(name)
-        if found != spaced[name]:
+        if not found:
             print(f"left out, cited by {len(spaced[name])} cases: {name}", file=sys.stderr)
+        elif found != spaced[name]:
+            print(f"spaced form left out, cited by {len(spaced[name])} cases; exact form kept, {len(found)}: {name}",
+                  file=sys.stderr)
     for suite in sorted(triggers):
         for case in sorted((EVALS / suite).glob("trigger*/prompt.md")):
             selected[f"{suite}/{case.parent.name}"].append("description")
