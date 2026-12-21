@@ -479,6 +479,17 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
 
+    def test_prepare_as_a_sessions_first_call_reads_the_running_services_first(self):
+        built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None, setup=lambda: False,
+                            listed=lambda: [R("0.9.0"), R("0.9.1")], start=lambda *args: None,
+                            finished=lambda action: None)
+        heard: list = []
+        async def changed():
+            heard.append(1)
+        built.changed = changed
+        self.assertEqual(anyio.run(entry._prepare, built, {}, "prepare")[1], False)
+        self.assertEqual((built.known.version, heard), ("0.9.0", [1]), "the client hears the services' tools came")
+
     def test_a_newer_release_of_the_line_goes_before_a_later_line(self):
         started: list = []
         built = entry.Entry("0.9.0", service=lambda: services("0.9.0", []), join=lambda: None,

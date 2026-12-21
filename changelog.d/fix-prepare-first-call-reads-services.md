@@ -1,0 +1,1 @@
+- Distribution: `prepare` or `check_environment` as a session's first call reads the running services first, as the first tool listing does, instead of answering that they do not answer.
