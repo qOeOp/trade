@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 import math
 import os
+import tempfile
 import random
 import re
 import signal
@@ -759,6 +760,21 @@ class HistoryRunTests(unittest.TestCase):
         with history._line_lock(world.profile, world.line["line_id"]):
             caught = refused(history.run_history, world.profile, world.market, MARKET_DAY, world.line["line"])
         self.assertEqual(caught.code, "HISTORY_RUNNING")
+
+    def test_the_locks_lie_where_trade_locks_names_when_the_service_directory_is_read_only(self):
+        """#5882: compose mounts mcp's ledger service directory read-only, and every history test failed there."""
+        world, elsewhere = self.world, Path(self.enterContext(tempfile.TemporaryDirectory())) / "locks"
+        mode = world.profile.service_root.stat().st_mode
+        world.profile.service_root.chmod(0o500)
+        try:
+            with patch.dict(os.environ, {"TRADE_LOCKS": str(elsewhere)}), \
+                    history._line_lock(world.profile, world.line["line_id"]):
+                caught = refused(history.run_history, world.profile, world.market, MARKET_DAY, world.line["line"])
+        finally:
+            world.profile.service_root.chmod(mode)
+        self.assertEqual(caught.code, "HISTORY_RUNNING")
+        self.assertEqual([path.name for path in elsewhere.iterdir()], [f"history-{world.profile.database}-"
+                                                                       f"{world.line['line_id']}"])
 
     def test_a_running_history_test_says_what_runs_and_for_how_long(self):
         """#5538: a test of hours printed nothing between a segment's start and its end."""

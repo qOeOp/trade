@@ -90,9 +90,10 @@ class McpServiceTests(unittest.TestCase):
         mcp, own, paper = services["mcp"], services["docker-api-mcp"], services["docker-api"]
         self.assertEqual(mcp["environment"]["DOCKER_HOST"], "tcp://docker-api-mcp:2375")
         self.assertEqual(mcp["environment"]["TMPDIR"], "/data/mcp-tmp")
-        # #5882: its ledger service directory is read-only, so the history tests' locks lie in a writable mount.
-        writable = [volume["target"] for volume in mcp["volumes"] if not volume.get("read_only")]
-        self.assertTrue(any(Path(mcp["environment"]["TRADE_LOCKS"]).is_relative_to(target) for target in writable))
+        # #5882: the history tests' locks lie in its own file system, in no mount: its ledger service directory is
+        # read-only, and a flock on a Docker Desktop bind mount does not exclude another process.
+        locks = Path(mcp["environment"]["TRADE_LOCKS"])
+        self.assertEqual([volume["target"] for volume in mcp["volumes"] if locks.is_relative_to(volume["target"])], [])
         self.assertIn("--sweep-temporary", mcp["command"])  # that directory is mcp's alone (sweep.py)
         self.assertEqual(own["image"], paper["image"])  # one pin moves both
         self.assertIn("--research", own["command"])

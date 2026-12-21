@@ -152,8 +152,9 @@ services:
       # docker-api-mcp mounts a replay stage's inputs from it (§5.4); like the workspace, it must exist (README.md).
       TMPDIR: ${TRADE_DATA}/mcp-tmp
       HOME: ${TRADE_DATA}/mcp-tmp
-      # The history tests' locks (replay/history.py _locks): its ledger service directory is mounted read-only.
-      TRADE_LOCKS: ${TRADE_DATA}/mcp-tmp/locks
+      # The history tests' locks (replay/history.py _locks), in its own file system: its ledger service directory is
+      # mounted read-only, and a flock on a Docker Desktop bind mount does not exclude another process (#5882).
+      TRADE_LOCKS: /tmp/trade-locks
       DOCKER_HOST: tcp://docker-api-mcp:2375
       # market lifecycle reads Binance's announcements through market-import (market/notices.py): it asks for them in
       # notice-requests and reads market-import's copies from notices, read-only here.

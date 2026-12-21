@@ -401,7 +401,7 @@ def _clock(began: float) -> str:
 
 def _locks(ledger: db.LedgerProfile) -> Path:
     """The directory of the history tests' locks: TRADE_LOCKS when set (compose's mcp, whose ledger service directory
-    is mounted read-only), else the ledger service's own."""
+    is mounted read-only and whose every history test runs in its one container), else the ledger service's own."""
     folder = Path(os.environ["TRADE_LOCKS"]) if os.environ.get("TRADE_LOCKS") else ledger.service_root / "locks"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -424,7 +424,7 @@ def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
 class _Reservations:
     """The memory limits of the segments every line history on this host runs (#5662: tests of different lines run
     in separate processes on one Docker engine). Each running segment holds one file, `segment-<token>` in the
-    ledger service's lock directory, holding its limit and flocked by its holder, so it goes with the process that
+    lock directory (_locks), holding its limit and flocked by its holder, so it goes with the process that
     held it; one more lock, `segments`, makes each look and each new file one step. That lock's file keeps what the
     engine had and its containers held when last read with no reservation held (`memory`): read later, the
     containers of running segments, already counted by their limits, would count twice."""
