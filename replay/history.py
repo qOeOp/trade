@@ -639,3 +639,75 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             "invalid_left": sum(item["done"] is not None for item in rest),
             "participants": len({item["source_sha256"] for item in plan}), "without_economic_evidence": without,
             "segments_without_trading": sum(item["window"] is None for item in plan)}
+
+
+def running_trials(ledger: db.LedgerProfile) -> set[int] | None:
+    """The trials of `ledger` with a running stage container (replay.entry.container_name), None when Docker does not
+    answer."""
+    try:
+        names = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True,
+                               check=True, timeout=60).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    prefix = entry.container_name(ledger, 0, "stage").removesuffix("0-stage")
+    return {int(found.group(1)) for name in names
+            if name.startswith(prefix) and (found := re.fullmatch(r"(\d+)-\w+", name[len(prefix):]))}
+
+
+def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
+    """How far `line`'s closing history test got, from any process at any time, read from the ledger and the running
+    replay containers alone (stored nothing): its segments at the line's own market day as `line close` requires
+    them (`total`), those whose latest history run passed or is invalid (`line close` takes both; the next `line
+    history` replays an invalid one once more unless that would repeat it), those `running` now (lines.history_plan's
+    `attempt` whose stage container runs, with its seconds since the trial opened), those `left` without a run (of
+    them, `interrupted`: an attempt no container runs, lost to an interrupt, a restart or a kill, which the next
+    call replays), the mean seconds a passed history run of the line took from its trial's opening to its seal, the
+    work left at that mean for the segments left and those running and, while segments run, an `estimated_finish`
+    with that work shared by as many at once as run now. `running` is None, and nothing is estimated, when Docker
+    does not answer."""
+    with db.connect(ledger, "reader") as conn:
+        record = lines.open_line(conn, line)
+        days = report_history.market_days(market, str(record["market_day"]))
+        plan = [item for item in lines.history_plan(conn, record["line_id"], *days,
+                                                     report_history.qualified(conn, record["line_id"]))
+                if item["window"] is not None]
+        sealed = [row for row in lines.history_trials(conn, record["line_id"]) if row["status"] == "passed"]
+        (now,), = conn.rows("SELECT UTC_TIMESTAMP(6)")
+    containers = running_trials(ledger)
+    running, interrupted, passed, invalid, left = [], 0, 0, 0, 0
+    for item in plan:
+        attempt = item["attempt"]
+        if attempt is not None and containers is not None and attempt["trial_id"] in containers:
+            running.append({"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
+                            "history_trial_id": attempt["trial_id"],
+                            "seconds": round((now - attempt["opened"]).total_seconds())})
+        elif item["done"] is not None:
+            passed += item["status"] == "passed"
+            invalid += item["status"] == "invalid"
+        else:
+            left += 1
+            interrupted += attempt is not None and containers is not None
+    durations = [(row["sealed"] - row["opened"]).total_seconds() for row in sealed]
+    mean = round(sum(durations) / len(durations)) if durations else None
+    work = None if mean is None or containers is None else (
+        left * mean + sum(max(0, mean - item["seconds"]) for item in running))
+    finish = None if work is None or not running else (now + timedelta(seconds=work / len(running))).isoformat(
+        timespec="seconds") + "Z"
+    name = record["name"]
+    if containers is None:
+        steps = ["Docker does not answer, so what runs is unknown: ask again once it does."]
+    elif running:
+        steps = [f"The test runs: ask `line progress --line {name}` again later; never start a second one."]
+    elif left:
+        steps = [f"No segment runs: `line history --line {name}` resumes from the {left} segments left."]
+    else:
+        steps = [f"Every segment has a history run: read `research history --line {name} --holdout`, then "
+                 f"`line close --line {name}`."]
+        if invalid:
+            steps.append(f"`line history --line {name}` would replay the {invalid} invalid ones once more, skipping "
+                         "those a rerun would only repeat.")
+    return {"line": name, "market_day": str(record["market_day"]), "total": len(plan), "passed": passed,
+            "invalid": invalid, "running": None if containers is None else running, "left": left,
+            "interrupted": interrupted, "mean_segment_seconds": mean, "sealed_runs": len(durations),
+            "work_left_seconds": None if work is None else round(work), "estimated_finish": finish,
+            "next_actions": steps}

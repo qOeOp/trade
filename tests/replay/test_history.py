@@ -715,6 +715,46 @@ class HistoryRunTests(unittest.TestCase):
         self.assertIs(row["control_reproduces"], True, "resuming replays the control")
         self.assertNotIn("control", row["summary"]["missing"])
 
+    def test_progress_reads_what_an_interrupted_test_left_and_a_rerun_resumes_it(self):
+        """#5899: a closing test's progress for a session that did not start it, after its process ended."""
+        world = self.world
+        line = world.line["line"]
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        alone = lambda: (STAGE_MEMORY_BYTES + history.MARGIN, 0)  # noqa: E731 - one segment at a time
+        history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1, memory=alone)
+
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+        with replay_seams.use(run=interrupt), self.assertRaises(KeyboardInterrupt):
+            history.run_history(world.profile, world.market, MARKET_DAY, line, memory=alone)
+        (lost,) = [row["trial_id"] for row in lines.history_trials(world.conn, world.line["line_id"])
+                   if row["status"] is None]
+
+        def progress(running):
+            with patch.object(history, "running_trials", lambda ledger: running):
+                return history.progress(world.profile, world.market, line)
+        found = progress(set())
+        self.assertEqual({key: found[key] for key in ("total", "passed", "invalid", "running", "left", "interrupted",
+                                                      "sealed_runs", "estimated_finish")},
+                         {"total": 3, "passed": 1, "invalid": 0, "running": [], "left": 2, "interrupted": 1,
+                          "sealed_runs": 1, "estimated_finish": None})
+        self.assertEqual(found["work_left_seconds"], 2 * found["mean_segment_seconds"])
+        self.assertIn(f"`line history --line {line}` resumes", found["next_actions"][0])
+        found = progress({lost})
+        self.assertEqual(([item["history_trial_id"] for item in found["running"]], found["left"],
+                          found["interrupted"]), ([lost], 1, 0), "a trial whose container runs is running")
+        self.assertIsNotNone(found["estimated_finish"])
+        self.assertIn("again later", found["next_actions"][0])
+        self.assertIsNone(progress(None)["running"], "Docker not answering is not nothing running")
+
+        rest = history.run_history(world.profile, world.market, MARKET_DAY, line)
+        self.assertEqual((len(rest["ran"]), rest["left"]), (2, 0), "nothing blocks the rerun, which resumes")
+        found = progress(set())
+        self.assertEqual((found["passed"], found["left"], found["interrupted"], found["sealed_runs"]), (3, 0, 0, 3))
+        self.assertIn("`line close", found["next_actions"][0])
+
     def test_a_terminated_history_test_stops_its_stages_and_removes_its_exports(self):
         """#4791: SIGTERM (a host restart, `kill`) ended `line history` without stopping its stages or removing its
         shared exports; it now ends as SIGINT does, and the caller's handler is restored."""
@@ -1424,6 +1464,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
                                     (reason["history_trial_id"],))
             self.assertEqual((reason["export_sha256"], reason["comparable_config_sha256"]),
                              (stored["export_sha256"], stored["comparable_config_sha256"]))
+        with patch.object(history, "running_trials", lambda ledger: set()):
+            found = history.progress(world.profile, world.market, line)
+        self.assertEqual((found["invalid"], found["left"], found["work_left_seconds"]), (6, 0, None))
+        self.assertIn("`line close", found["next_actions"][0], "invalid runs leave nothing to resume")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)

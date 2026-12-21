@@ -43,7 +43,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 # Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
-READ_ONLY = (("line", "list"), ("candidate", "show"), ("candidate", "list"), ("hypothesis", "compare"),
+READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("candidate", "list"), ("hypothesis", "compare"),
              ("research", "status"), ("research", "runs"), ("research", "history"), ("research", "unchanged"),
              ("research", "counts"), ("research", "multiple-testing"), ("research", "graph"),
              ("research", "comparison"), ("ledger", "sql"), ("market", "coverage"), ("market", "state"),
