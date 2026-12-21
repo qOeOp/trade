@@ -93,6 +93,9 @@ services:
     environment:
       TRADE_LEDGER_HOME: ${TRADE_DATA}/ledgers
       HOME: /tmp
+      # The backup sync lock (ledger/admin.py _backup_lock), in its own file system, where every sync of its backups
+      # runs: a flock on a Docker Desktop bind mount does not exclude another process (#5884).
+      TRADE_LOCKS: /tmp/trade-locks
     ports:
       - "127.0.0.1:${TRADE_LEDGER_PORT:-13330}:${TRADE_LEDGER_PORT:-13330}"
     volumes:
@@ -201,6 +204,9 @@ services:
     command: ["sh", "-c", "exec python -m cli.main market follow --market /run/trade/market-import.json --scope-file ${TRADE_DATA}/market-scope/scope.json --notice-requests ${TRADE_DATA}/notice-requests/requests.json --notice-cache ${TRADE_DATA}/notices $$TRADE_MARKET_ARGS"]
     environment:
       TRADE_MARKET_ARGS: ${TRADE_MARKET_ARGS:-}
+      # The import lock (market/files.py lock), on its own volume, where every import of the market runs: a flock on
+      # its bind mount of the market directory does not exclude another process (#5884).
+      TRADE_LOCKS: /tmp/trade-locks
     configs:
       - source: market
         target: /run/trade/market-import.json
@@ -241,6 +247,9 @@ services:
       TRADE_LEDGER_HOME: /run/trade/paper-profiles
       TMPDIR: ${TRADE_DATA}/paper-tmp
       HOME: ${TRADE_DATA}/paper-tmp
+      # The import lock of a preliminary compare's market copy in TMPDIR (crosscheck/preliminary.py), in its own file
+      # system: a lock on TMPDIR, a Docker Desktop bind mount, is refused (shared/locks.py, #5884).
+      TRADE_LOCKS: /tmp/trade-locks
       MALLOC_ARENA_MAX: "2"  # deploy/paper_host.py MALLOC_ARENAS
       # An optional cap on Paper runs' memory; unset or empty: derived from the host (paper/memory.py).
       TRADE_PAPER_MEMORY: ${TRADE_PAPER_MEMORY:-}

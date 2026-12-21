@@ -397,6 +397,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "UNIVERSE_CHANGED": ("Report the month and contracts named; stored months are never rewritten.",),
     "DATA_TESTS_FAILED": ("Report the failed test named; the import stops rather than write inconsistent data.",),
     "CONCURRENT_IMPORT": ("Wait for the running import to finish, then rerun the same command.",),
+    # Lock files (shared/locks.py)
+    "LOCK_UNSAFE": ("Set TRADE_LOCKS to a directory in the container's own file system or on a named volume, where "
+                    "every writer of the lock runs (deploy/compose.yaml sets it for each service that takes one), "
+                    "then rerun the same command.",),
     "CHECK_FAILED": ("Report the table, contract and row named; the source or the import code is wrong, the rule "
                      "stays.",),
     "MARKET_EMPTY": ("Import a month with `market import`.",),

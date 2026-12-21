@@ -47,7 +47,6 @@ from datetime import date, timedelta
 import fcntl
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -62,7 +61,7 @@ from registration import inputs as registration_inputs, seams as registration_se
 from replay import entry, reproduce, seams
 from report import history as report_history, measures
 from runtime import container
-from shared import clock
+from shared import clock, locks
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -400,11 +399,10 @@ def _clock(began: float) -> str:
 
 
 def _locks(ledger: db.LedgerProfile) -> Path:
-    """The directory of the history tests' locks: TRADE_LOCKS when set (compose's mcp, whose ledger service directory
-    is mounted read-only and whose every history test runs in its one container), else the ledger service's own."""
-    folder = Path(os.environ["TRADE_LOCKS"]) if os.environ.get("TRADE_LOCKS") else ledger.service_root / "locks"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    """The directory of the history tests' locks (shared.locks): TRADE_LOCKS when set (compose's mcp, whose ledger
+    service directory is mounted read-only and whose every history test runs in its one container), else the ledger
+    service's own."""
+    return locks.directory(ledger.service_root / "locks")
 
 
 @contextlib.contextmanager

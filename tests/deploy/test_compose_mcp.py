@@ -85,15 +85,22 @@ class McpServiceTests(unittest.TestCase):
         status = {volume["target"]: volume for volume in services["mcp"]["volumes"]}["/run/trade/market-import"]
         self.assertEqual((status["source"], status.get("read_only")), ("trade-market-import", True))
 
+    def test_each_service_taking_a_lock_keeps_it_off_bind_mounts(self) -> None:
+        """#5882, #5884: an flock on a Docker Desktop bind mount does not exclude another process, so the history
+        tests' locks (mcp), the import lock (market-import, and of the market copies of mcp's and paper's preliminary
+        compares) and the backup sync lock (ledger) lie in TRADE_LOCKS, in the container's own file system or on a
+        named volume; mcp's ledger service directory is read-only besides."""
+        services = self.config("mcp")["services"]
+        for name in ("mcp", "market-import", "ledger", "paper"):
+            locks = Path(services[name]["environment"]["TRADE_LOCKS"])
+            self.assertEqual([volume["type"] for volume in services[name]["volumes"]
+                              if locks.is_relative_to(volume["target"]) and volume["type"] != "volume"], [], name)
+
     def test_its_replays_reach_docker_through_its_own_narrow_instance(self) -> None:
         services = self.config("mcp")["services"]
         mcp, own, paper = services["mcp"], services["docker-api-mcp"], services["docker-api"]
         self.assertEqual(mcp["environment"]["DOCKER_HOST"], "tcp://docker-api-mcp:2375")
         self.assertEqual(mcp["environment"]["TMPDIR"], "/data/mcp-tmp")
-        # #5882: the history tests' locks lie in its own file system, in no mount: its ledger service directory is
-        # read-only, and a flock on a Docker Desktop bind mount does not exclude another process.
-        locks = Path(mcp["environment"]["TRADE_LOCKS"])
-        self.assertEqual([volume["target"] for volume in mcp["volumes"] if locks.is_relative_to(volume["target"])], [])
         self.assertIn("--sweep-temporary", mcp["command"])  # that directory is mcp's alone (sweep.py)
         self.assertEqual(own["image"], paper["image"])  # one pin moves both
         self.assertIn("--research", own["command"])

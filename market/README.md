@@ -266,7 +266,7 @@ uv run --frozen python -m cli.main market import --month 2026-09 [--symbols BTCU
 ```
 
 `market import --month` adds one UTC month (the current month through the last closed day), holding the market
-directory's lock (an fcntl lock on `lock`; a second import is `CONCURRENT_IMPORT`): the stitched bars and funding,
+directory's lock (an fcntl lock on `lock`, or in `TRADE_LOCKS` when set; a second import is `CONCURRENT_IMPORT`): the stitched bars and funding,
 changed terms, and the universe of that month. Months extend at either end: the latest month completed, the month after
 it, or the month just before the earliest (a backfill); any other month is `MONTH_INVALID`. A month's 30-day look-back
 lies before it, so only the imported month's universe is computed; a month that already has members must give the

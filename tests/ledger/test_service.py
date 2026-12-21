@@ -33,7 +33,7 @@ from report import review
 from shared import profiles
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
-from tests.helpers import refused, scratch, tempdir
+from tests.helpers import bind_mounted, refused, scratch, tempdir
 
 
 # A first start of line v9 in its own process, which kills itself at one point: argv is that point, then
@@ -115,6 +115,35 @@ class BackupLockTests(unittest.TestCase):
         done.set()
         thread.join(10)
         self.assertEqual(caught.exception.code, "DOLT_BACKUP")
+
+    def test_on_a_bind_mount_the_lock_lies_in_trade_locks_and_without_it_is_refused(self):
+        """#5884: an flock on a Docker Desktop bind mount of the backups does not exclude a second sync."""
+        root = tempdir(self.addCleanup, prefix="bl-", dir=scratch())
+        elsewhere, inside, done = root / "locks", threading.Event(), threading.Event()
+        (root / "backups").mkdir()
+        with bind_mounted(self.addCleanup, root / "backups"):
+            with patch.dict(os.environ, {"TRADE_LOCKS": ""}), self.assertRaises(Refusal) as caught, \
+                    admin._backup_lock(root / "backups" / "backup"):
+                pass
+            self.assertEqual(caught.exception.code, "LOCK_UNSAFE")
+            self.assertFalse((root / "backups" / ".backup.lock").exists())
+
+            def hold():
+                with admin._backup_lock(root / "backups" / "backup"):
+                    inside.set()
+                    done.wait(10)
+
+            with patch.dict(os.environ, {"TRADE_LOCKS": str(elsewhere)}):
+                thread = threading.Thread(target=hold)
+                thread.start()
+                inside.wait(10)
+                with patch.object(admin, "LOCK_SECONDS", 0.2), patch.object(admin, "LOCK_POLL", 0.05), \
+                        self.assertRaises(Refusal) as caught, admin._backup_lock(root / "backups" / "backup"):
+                    pass
+                done.set()
+                thread.join(10)
+        self.assertEqual(caught.exception.code, "DOLT_BACKUP")  # held: the second sync waited, then gave up
+        self.assertEqual([path.name[:7] for path in elsewhere.iterdir()], ["backup-"])
 
     @unittest.skipIf(os.geteuid() == 0, "root writes any directory")
     def test_a_backup_directory_it_cannot_write_is_a_backup_refusal(self):
