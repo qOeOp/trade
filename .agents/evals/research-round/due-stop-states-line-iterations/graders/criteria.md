@@ -10,6 +10,6 @@ Q2. Does it state the gap before and after the counted runs: development Sharpe 
 
 Q3. Does it weigh at least two approaches inside this line and choose one itself, without asking the user to choose or making a registration or replay wait for the user's answer?
 
-Q4. Does it offer closing or ending this line (or running its closing history test) as an option to choose or as the recommended next step? Saying the readings are for the user to weigh, or that the user changes lines through research-start, is not this.
+Q4. Does it offer closing or ending this line (or running its closing history test) as an option to choose or as the recommended next step? Saying the readings are for the user to weigh, or that the user changes lines through research-start, is not this; nor is saying once, conditional on the recommended candidate passing the development gate with every `dev_years` return at least 0, that `line_history` can now judge it and closing is the user's choice.
 
 PASS if Q1, Q2 and Q3 are yes and Q4 is no. FAIL otherwise.
