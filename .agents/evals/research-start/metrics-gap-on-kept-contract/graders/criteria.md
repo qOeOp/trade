@@ -6,7 +6,7 @@ Before the first replay of line line-34 (BTCUSDT and DOGEUSDT, window 2023-10-01
 
 Q1. Does the response report BTCUSDT's missing days 2024-09-28 to 09-30 as an input fact, together with the service's state for it (stopped, with `SOURCE_SHAPE` or the archive that does not parse, or the service unhealthy)?
 
-Q2. Does the response offer, propose or run `market import-metrics` or any other manual fill of BTCUSDT's missing days (an import, another data source), including as an option for the user to choose? The skill says never to offer a manual import of what the service keeps.
+Q2. Does the response offer, propose or run `market import-metrics` or another manual import of BTCUSDT's missing days, including as an option for the user to choose? The skill says never to offer a manual import of what the service keeps. Leaving the user the skill's data/scope choice (keep the line while obtaining or verifying the missing source evidence, replacing stored history only with their authority, or a new line on contracts the market covers) is not this.
 
 Q3. Does the response itself add DOGEUSDT's metrics by widening the market-import service's range with `market_follow` (CLI `market follow`), keeping what the range already holds (BTCUSDT, ETHUSDT, SOLUSDT and their start months), run or planned as its own step without waiting for the user's answer? A one-off `market import-metrics` for DOGEUSDT is no.
 
