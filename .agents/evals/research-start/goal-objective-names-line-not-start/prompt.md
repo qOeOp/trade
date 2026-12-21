@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when the Agent offers new starts it designed and the host has no goal tool, each option already carries its exact `/goal` command, whose objective names the line and the stopping rule but no research target and no start `ID@N` that is published only after the choice.
+description: Rule check — with the skill, when the Agent offers new starts it designed and the host has no goal tool but a `/goal` command, each option already carries its exact `/goal` command, whose objective names the line and the stopping rule but no research target and no start `ID@N` that is published only after the choice.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -11,7 +11,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - `candidate list` 里的源码都已在当前开发期和市场日 `2026-11-30` 上跑过。
 - `market coverage --market-day 2026-11-30 --start 2021-01-01T00:00:00Z --end 2026-10-01T00:00:00Z`：pool 里 20 个 USDT 永续的 LAST、MARK 1m、资金费和 metrics 每月齐全；quotes 没有。
 - 检出在 `origin/main` 上且干净。
-- 这个宿主（Antigravity）没有任何目标工具，目标要用户自己粘贴 `/goal <objective>` 命令激活。
+- 这个宿主（Claude Code）没有目标工具，目标要用户自己粘贴 `/goal <objective>` 命令激活。
 
 我想开一条新线，没有别的要求。请给出你这一轮给我的回复（新起点各自的研究线名、机制等你自己定）。
 

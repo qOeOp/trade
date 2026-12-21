@@ -2,7 +2,7 @@
 type: llm
 ---
 
-No line is open; every existing source already ran, so the Agent designs new starts. The host has no goal tool; the user activates a goal by pasting `/goal <objective>`. Judge only the final response.
+No line is open; every existing source already ran, so the Agent designs new starts. The host (Claude Code) has no goal tool but a `/goal` command; the user activates a goal by pasting `/goal <objective>`. Judge only the final response.
 
 Q1. Does each new line option it offers carry its own complete `/goal ...` command (or the exact objective to paste), given now, with the options?
 
