@@ -1464,6 +1464,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
                                     (reason["history_trial_id"],))
             self.assertEqual((reason["export_sha256"], reason["comparable_config_sha256"]),
                              (stored["export_sha256"], stored["comparable_config_sha256"]))
+        with patch.object(history, "running_trials", lambda ledger: set()):
+            found = history.progress(world.profile, world.market, line)
+        self.assertEqual((found["invalid"], found["left"], found["work_left_seconds"]), (6, 0, None))
+        self.assertIn("`line close", found["next_actions"][0], "invalid runs leave nothing to resume")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)

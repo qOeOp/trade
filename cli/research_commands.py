@@ -271,11 +271,11 @@ COMMANDS = [
         "nothing; reads the ledger's history trials and runs and the running replay containers, so it answers "
         "whoever started the test and whether its process still lives",
         "line, market_day, total (segments to replay at the line's own market day), passed, invalid (latest history "
-        "run invalid: replayed once more by the next line history unless that would repeat it), running "
+        "run invalid; line close takes it, and the next line history replays it once more unless that would repeat it), running "
         "[{source_sha256, segment, run, history_trial_id, seconds}] (null when Docker does not answer), left "
         "(segments without a run and not running), interrupted (of them, those whose last trial has no run: an "
         "interrupt, a restart or a kill), mean_segment_seconds (a passed history run's, trial opened to run sealed), "
-        "sealed_runs (the passed runs that mean reads), work_left_seconds (left and invalid at that mean, plus what "
+        "sealed_runs (the passed runs that mean reads), work_left_seconds (the segments left at that mean, plus what "
         "the running ones have left of it), estimated_finish (while segments run: that work shared by as many as "
         "run now), next_actions"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"),

@@ -490,10 +490,10 @@ class HistoryBinder:
 
 
 def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
-    """The line's history trials with their run's status and failure_reasons (None while it has no run), in trial
-    order."""
+    """The line's history trials with their run's status and failure_reasons (None while it has no run), when the trial
+    opened and its run sealed (`opened`, `sealed`), in trial order."""
     return conn.dicts("SELECT t.trial_id, t.source_sha256, t.image_ref, t.input_start, t.trade_start, t.trade_end, r.status, "
-                      "r.failure_reasons FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
+                      "r.failure_reasons, t.created_at AS opened, r.created_at AS sealed FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
                       "ORDER BY t.trial_id", (line_id,))
 
 
@@ -556,7 +556,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     participant's `source_sha256`, its research run `trial_id`, `window` (input_start, trade_start, trade_end: the
     run's warm-up before a trade start no earlier than the segment's or than the run's coverage start plus that
     warm-up; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
-    covers it, or None), `status` (that run's), `image` (the one it replays on) and `moved` (not its run's own). That is the research run's, unless
+    covers it, or None), `status` (that run's), `attempt` (a later history trial covering it without a run, as
+    history_trials gives it: one running, or one an interrupt left, else None), `image` (the one it replays on) and `moved` (not its run's own). That is the research run's, unless
     the test moves (`image`) or has moved (closing_image) to a corrected one: then every segment of every participant
     is replayed there, a run on an earlier image covers none of them, and the period is also replayed on the research
     run's own image (labelled so), which alone can reproduce that run. The run's coverage start is the later of the market's
@@ -569,7 +570,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     record = read_line(conn, line_id)
     dev_start, dev_end = date.fromisoformat(record["dev_start"]), date.fromisoformat(record["dev_end"])
     segments = history_segments(dev_start, dev_end, first_day, after_last)
-    ran = [row for row in history_trials(conn, line_id) if row["status"] is not None]
+    trials = history_trials(conn, line_id)
     moved = image or closing_image(conn, line_id)
     line_from = max(first_day, line_covered(conn, record, market) or first_day)
     starts = {row["trial_id"]: row for row in conn.rows_in(
@@ -583,7 +584,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
         covered = run_covered(conn, participant["trial_id"], market, listed=True, known=known) or first_day
         earliest = datetime.combine(max(first_day, covered), time()) + warmup
         own_from = max(first_day, covered)
-        own = [row for row in reversed(ran) if row["source_sha256"] == participant["source_sha256"]]
+        own = [row for row in reversed(trials) if row["source_sha256"] == participant["source_sha256"]]
         here = moved or trial["image_ref"]
         for segment, on in [*((segment, here) for segment in segments), *(
                 ({**segment, "label": f"{segment['label']} on the run's own image"}, trial["image_ref"]) for segment in segments
@@ -591,16 +592,20 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
             window = trade_window(segment, earliest, warmup)
             start, end = (window["trade_start"], window["trade_end"]) if window else (None, None)
             if segment["kind"] == "forward":
-                done = next((row for row in own if row["image_ref"] == on and row["trade_start"] >= datetime.combine(
-                    holdout_end(dev_end), time())), None)
+                covering = [row for row in own if row["image_ref"] == on and row["trade_start"] >= datetime.combine(
+                    holdout_end(dev_end), time())]
             else:
-                done = next((row for row in own if window is not None and row["image_ref"] == on
-                             and (row["trade_start"], row["trade_end"]) == (start, end)), None)
+                covering = [row for row in own if window is not None and row["image_ref"] == on
+                            and (row["trade_start"], row["trade_end"]) == (start, end)]
+            done = next((row for row in covering if row["status"] is not None), None)
+            attempt = next((row for row in covering if row["status"] is None
+                            and row["trial_id"] > (done["trial_id"] if done else 0)), None)
             year = veto_year_start(segment["end"])
             uncovered = segment["kind"] == "veto" and line_from <= year < own_from
             plan.append({**segment, "source_sha256": participant["source_sha256"], "uncovered": uncovered, "image": on,
                          "moved": on != trial["image_ref"], "trial_id": participant["trial_id"], "window": window,
-                         "done": done["trial_id"] if done else None, "status": done["status"] if done else None})
+                         "done": done["trial_id"] if done else None, "status": done["status"] if done else None,
+                         "attempt": attempt})
     return plan
 
 
