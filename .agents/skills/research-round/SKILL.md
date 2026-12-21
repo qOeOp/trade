@@ -114,8 +114,13 @@ its priority judgment.
    judgment with `--decision approach_change` answers every trial up to the newest it names.
    Read the count, never make it: `research_state`'s `iteration.gap.runs_without_narrowing`.
 4. Record a choice of approach the user states, continuing as before included, the same way.
-5. When due, choose an approach inside this line yourself, record it and keep working
-   ([feedback.md](references/feedback.md), Change approach); the user may redirect at any time.
+5. When due, open your message with one line: the line's research runs on its development window
+   (`research_status`), how many changes of approach it has recorded (`approach_change` judgments;
+   this one is the next), whether the recommended version changed since the last one, the changed
+   duties of recent registrations (`iteration.recent_changed_duties`) and the gap before and after
+   the counted runs; a reading for the user, not an option to close the line. Then choose an approach
+   inside this line yourself, record it and keep working ([feedback.md](references/feedback.md),
+   Change approach); the user may redirect at any time.
 
 ## Evidence and records
 
