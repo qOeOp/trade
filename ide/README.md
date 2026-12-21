@@ -65,7 +65,7 @@ and `npm run check` in `overview/`. Design:
 
 With `--market-import=FILE` (the status file `market follow` writes; in compose the `trade-market-import`
 volume, mounted read-only), `/api/market-import` answers that file as it is, read at each request, with
-`stale` when the round in progress, else the last one, began over 26 hours ago (`market.follow.check()`'s
+`stale` when the round in progress, else the last one, began over 26 hours ago (`market.health.check()`'s
 rule); 503 without a readable status. The status bar then names the service's state (`Market: caught up`, `waiting`, `lagging`,
 `stopped — CODE`), and clicking it lists each kind and contract as the file has them.
 

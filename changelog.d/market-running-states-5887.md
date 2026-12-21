@@ -1,1 +1,2 @@
 - Fixed — market: while a market-import round runs, its status (`market_import_state`, the IDE) holds each kind's state of what the market held when the round began, `contracts_missing` of an added contract included, in place of the last round's (none after a restart); klines keep the last round's (#5887).
+- Changed — market: the market-import healthcheck moved to `market.health.check()` (compose's healthcheck follows), keeping `market/follow.py` under the module size cap.

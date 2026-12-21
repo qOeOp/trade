@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import archives, files, follow, klines, metrics, scope as ranges, sources, store, tradeimport
+from market import archives, files, follow, health, klines, metrics, scope as ranges, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -616,7 +616,7 @@ class CheckTests(unittest.TestCase):
         now = at(FEB)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
-            self.assertEqual(follow.check(path, now, list().append), 1)  # no round yet
+            self.assertEqual(health.check(path, now, list().append), 1)  # no round yet
             for states, age, expected in ((("caught_up", "waiting"), 0, 0), (("caught_up", "lagging"), 0, 1),
                                           (("stopped",), 0, 1), (("unknown",), 0, 1), (("caught_up",), 27, 1)):
                 follow.write_status(path, {"at": (now - timedelta(hours=age)).isoformat(),
@@ -624,7 +624,7 @@ class CheckTests(unittest.TestCase):
                                                      "trades": {str(n): {"state": s, "skipped": ["2025-01"]}
                                                                 for n, s in enumerate(states)}}})
                 with self.subTest(states=states, age=age):
-                    self.assertEqual(follow.check(path, now, list().append), expected)
+                    self.assertEqual(health.check(path, now, list().append), expected)
 
 
     def test_an_unhealthy_check_prints_why_on_one_line(self):
@@ -632,16 +632,16 @@ class CheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "status.json"
             said: list[str] = []
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             follow.write_status(path, {"at": (now - timedelta(hours=27)).isoformat(), "kinds": {}})
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             stopped = {"state": "stopped", "refusal": {"code": "MONTH_GAP", "message": "private detail"}}
             follow.write_status(path, {"at": now.isoformat(), "kinds": {
                 "bars": {"scope": {"state": "caught_up"}},
                 "metrics": {"BTCUSDT": {"state": "lagging"}, "ETHUSDT": stopped}}})
-            self.assertEqual(follow.check(path, now, said.append), 1)
+            self.assertEqual(health.check(path, now, said.append), 1)
             follow.write_status(path, {"at": now.isoformat(), "kinds": {"bars": {"scope": {"state": "waiting"}}}})
-            self.assertEqual(follow.check(path, now, said.append), 0)
+            self.assertEqual(health.check(path, now, said.append), 0)
             self.assertEqual(said, [
                 "status unreadable (FileNotFoundError)",
                 "status is 27.0 h old",
@@ -662,7 +662,7 @@ class CheckTests(unittest.TestCase):
                 follow.write_status(path, {**status, "kinds": kinds})
                 said: list[str] = []
                 with self.subTest(status=status):
-                    self.assertEqual(follow.check(path, now, said.append), expected)
+                    self.assertEqual(health.check(path, now, said.append), expected)
                     self.assertEqual(said, [] if why is None else [why])
 
 
@@ -718,7 +718,7 @@ class LoopTests(unittest.TestCase):
                 restart(path, start)
                 start += timedelta(seconds=follow.START_DELAY + 38)
             said: list[str] = []
-            self.assertEqual(follow.check(path, start, said.append), 1)
+            self.assertEqual(health.check(path, start, said.append), 1)
             self.assertEqual(said, [f"a round running since {running} is stuck"])
             # the kinds are the round's: a restart lifts the stop
             self.assertEqual(json.loads(path.read_text()), {"at": last_round, "running_since": running})
@@ -726,7 +726,7 @@ class LoopTests(unittest.TestCase):
             restart(path, back)
             self.assertEqual(json.loads(path.read_text())["running_since"],
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())
-            self.assertEqual(follow.check(path, back + timedelta(hours=4), said.append), 0)
+            self.assertEqual(health.check(path, back + timedelta(hours=4), said.append), 0)
 
     def test_a_round_apart_returns_the_status_and_memory_of_the_round_in_its_own_process(self):
         memory = follow.Memory(skipped={("trades", "BTCUSDT"): [JAN]})
@@ -1004,7 +1004,7 @@ class ScopeFileTests(unittest.TestCase):
 
             def sleep(seconds):
                 clock[0] += timedelta(seconds=seconds)
-                checks.append(follow.check(status, clock[0], list().append))
+                checks.append(health.check(status, clock[0], list().append))
                 if clock[0] >= at(FEB, 2) and not scope_path.exists():
                     scope_path.write_text(json.dumps(ranges.scope_record(scope())))
 
@@ -1046,7 +1046,7 @@ class ScopeFileTests(unittest.TestCase):
                 last = follow.follow({}, None, Path(temp), status, scope_file=scope_path, report=list().append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=3)
             unhealthy = []
-            self.assertEqual(follow.check(status, clock[0], unhealthy.append), 1)
+            self.assertEqual(health.check(status, clock[0], unhealthy.append), 1)
         self.assertEqual([item for item, _ in given], [scope(), wider, wider])
         self.assertLess(given[1][1] - at(FEB, 3), timedelta(seconds=ranges.SCOPE_POLL + 1))  # not a day later
         self.assertEqual(last["scope_refusal"]["code"], "USAGE_ERROR")

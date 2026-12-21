@@ -360,7 +360,7 @@ Refusals are sorted by what fixes them:
 
 Anything still missing `LAG_DAYS` (3) days after it closed is `lagging` and polled daily, except bars: their import
 waits for the newest closed day's archives however far behind it is, so lagging bars are polled hourly.
-`market.follow.check()` is the healthcheck: unhealthy while anything is stopped, lagging or unknown, or while
+`market.health.check()` is the healthcheck: unhealthy while anything is stopped, lagging or unknown, or while
 the status is older than 26 hours; skipped months are not.
 
 ## Export

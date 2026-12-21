@@ -282,7 +282,7 @@ COMMANDS = [
          epilog="Imports through market import, import-metrics, import-klines and import-trades; adds no import rule. "
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "
-                "market.follow.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "
+                "market.health.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "
                 "older than 26 hours; skipped months are not. Each round reads what the market directory holds from its "
                 "paths and footers, and downloads the daily archives each import reads into --cache-root (aggTrades "
                 "streamed outside the import lock). --symbols is checked at start; after that rounds never exit: "
