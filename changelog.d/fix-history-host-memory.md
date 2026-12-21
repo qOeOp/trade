@@ -1,1 +1,0 @@
-- `line history` on different lines at once no longer oversubscribes Docker's memory: a segment starts only while the limits of every running segment on the host and its own fit, and waits otherwise (#5662).

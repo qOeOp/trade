@@ -1,1 +1,0 @@
-- Distribution (fix): `deploy/update.sh` moves mcp with the other services once it was created on the workstation (it named only the default profile, leaving mcp on the old version, and still writing while a new data generation's last publish ran); it never creates mcp where it was not.

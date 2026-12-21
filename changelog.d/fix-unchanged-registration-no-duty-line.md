@@ -1,1 +1,0 @@
-- Registration: a derived registration whose every prediction is `unchanged` (a behavior-preserving change such as adding the Paper recovery protocol or a refactor) may change no duty header line, storing `changed_duties` as `[]`, and its predictions may name no duty (`duty: null`). Every other registration still changes at least one duty line and names a duty in each prediction.

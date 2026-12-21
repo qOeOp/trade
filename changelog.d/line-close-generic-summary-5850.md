@@ -1,1 +1,0 @@
-- Fixed — `line close` (MCP `line_close`): its contract no longer states the research ledger's own history or names CLI commands; earlier searches this ledger cannot count are written when known (#5850).

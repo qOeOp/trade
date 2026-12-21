@@ -1,1 +1,0 @@
-- Distribution (fix): a first install on a Mac writes `TRADE_BACKUP_MEDIA=/Volumes`, which Docker Desktop shares by default, so the IDE's "Add a backup location" can offer the Mac's disks. The setup container recognises a Mac as Docker Desktop with the data directory under `/Users`. Elsewhere the value stays unset, and a value already named is kept.

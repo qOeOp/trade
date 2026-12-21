@@ -1,1 +1,0 @@
-- Remote execution (fix): the execution interface reads a request's body before refusing its method (`EXEC_METHOD`, now HEAD and OPTIONS too), and after a 413 reads the rest (up to the gateway's 32 MiB), so a client still writing gets the answer instead of a broken pipe. A request's reads time out after 60 seconds.

@@ -1,1 +1,0 @@
-- IDE (History page): when a line's closest participant has no veto or holdout reading yet, its row also counts the other participants' invalid runs of that part ("Holdout not replayed yet · 1 invalid"), with their names and causes in the tip.

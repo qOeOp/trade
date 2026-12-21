@@ -1,1 +1,0 @@
-- Setup: a failed `prepare`'s message keeps the end of the command's error, which follows compose's progress lines, instead of only its first 2000 characters (#5852).

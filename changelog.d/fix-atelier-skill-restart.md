@@ -1,1 +1,0 @@
-- Distribution: the plugin's bootstrap skill asks the user to restart the session when the status tool reports the services ready but no research tools are listed, as for an Agent (such as Codex) that started while the services were down and does not reread its tool list.
