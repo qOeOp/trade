@@ -264,7 +264,7 @@ COMMANDS = [
                 "running still seal and no other starts."),
     command(_line_close, "line", "close", "end a line with its summary", (
         "one line_close row holding the summary, which ends the line; the same summary again is a replay; then the "
-        "profile's backup is synced as a ledger export does",
+        "profile's backup directory, when it has one, is synced to that commit",
         "line, line_id, closed_at, ledger_commit, replayed, backup ({ledger_commit, backup_path}, null without a backup "
         "directory or when the sync was refused), backup_failed (the sync's refusal; the closing stands)"), LEDGER, MARKET,
          option("--line", required=True, help="an open line research_state lists under open_lines"),
