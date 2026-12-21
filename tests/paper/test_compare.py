@@ -19,7 +19,7 @@ import unittest
 from paper import compare
 from registration import seams as registration_seams
 from crosscheck import comparison as shared, equity, rerun
-from tests.helpers import refused
+from tests.helpers import assert_refused, refused
 
 
 MINUTE = shared.MINUTE_NS
@@ -409,6 +409,31 @@ class InputTests(unittest.TestCase):
                              [(f"trade-paper-compare-{key}-7-native",), (f"trade-paper-compare-{key}-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
+
+    def test_an_archive_that_does_not_cover_the_run_refuses_before_any_binance_read(self):
+        """#5890: a rate-limited Binance kept COMPARE_UNCOVERED waiting 22 minutes on the published settlements."""
+        from unittest import mock
+        from shared.refusals import refuse
+        row = {"config": {"candidate": "example@1", "leverage": "5"}, "symbols": ["BTCUSDT"], "market_day": "2026-10-25",
+               "source_sha256": "s" * 64, "image_ref": "image"}
+        uncovered = refuse("COMPARE_UNCOVERED", "the market holds the run's minutes only to nothing")
+        with mock.patch.object(compare.db, "connect"), \
+                mock.patch.object(compare.records, "read_paper_run", return_value=row), \
+                mock.patch.object(compare.records, "seal_of", return_value={"stopped_ns": START + 3 * MINUTE}), \
+                mock.patch.object(compare.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
+                mock.patch.object(compare.records, "paper_files", return_value={}), \
+                mock.patch.object(compare, "_journal", return_value=journal([], 3) + [
+                    {"kind": "position", "wall_ns": START + MINUTE, "ts_event": START + MINUTE, "type": "PositionOpened",
+                     "instrument_id": BTC, "position_id": "P-1", "signed_qty": "1"}]), \
+                mock.patch.object(compare, "window", return_value=(START, START + 3 * MINUTE)), \
+                mock.patch.object(rerun, "archive", side_effect=uncovered) as checked, \
+                mock.patch("market.files.open_market"), mock.patch("market.instrument.terms", return_value={}), \
+                mock.patch("market.sources._get", side_effect=AssertionError("a Binance read")), \
+                mock.patch("paper.runs.ledger_key", return_value="k"), \
+                mock.patch("paper.recovery.operation", return_value=nullcontext()), \
+                mock.patch("replay.seams.current"):
+            assert_refused(self, "COMPARE_UNCOVERED", compare.compare, object(), {}, None, 7, Path("/nonexistent"))
+        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE, "COMPARE_UNCOVERED"))
 
     def test_a_sealed_run_reads_its_native_order_events_and_a_running_one_has_none(self):
         """#5512: the trailing terms come from the seal's native events; an in-run comparison has none to read."""
