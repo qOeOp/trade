@@ -380,7 +380,7 @@ async def _status(entry: Entry) -> dict:
             line(parse(answer["newest_release"])) != line(parse(answer["newest_in_line"])):
         confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
-                              "ledger and Paper runs, so only the user starts it (§4.4)",
+                              "ledger and Paper runs, so only the user starts it",
             "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
             "runs first); the services then move once idle. Research goes on on this line meanwhile: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
@@ -552,8 +552,8 @@ STATUS = types.Tool(name="status", description=(
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 PREPARE = types.Tool(name="prepare", description=(
-    "Install, adopt or update the local services by the setup container (deploy/setup.py). The owner's own step "
-    "(§12.15): ask the owner in chat before calling it. It starts in the background and answers `starting`; call it "
+    "Install, adopt or update the local services by the setup container. The owner's own step: "
+    "ask the owner in chat before calling it. It starts in the background and answers `starting`; call it "
     "again for `running`, then the outcome once (`state` done, refused or failed, with `code` and `message`: a "
     "refusal says what to do). With the services running, the newest release of their line, its data directory and "
     "owner read from them; otherwise (a first install, or a deploy/update.sh deployment without mcp) the newest "
