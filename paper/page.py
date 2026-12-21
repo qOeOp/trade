@@ -12,6 +12,7 @@ the catalogue's words. Only next_actions change: the code, message, missing and 
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from runtime.pairing import in_image
 
@@ -51,7 +52,7 @@ PAGE: dict[str, tuple[str, ...]] = {
 }
 
 
-def steps(code: str, said: object) -> object:
+def steps(code: str, said: Any) -> Any:
     """The next steps the page shows for a refusal `code` whose own are `said` (its next_actions)."""
     if not in_image() or not isinstance(said, list):
         return said
