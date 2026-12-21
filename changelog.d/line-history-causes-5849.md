@@ -1,0 +1,1 @@
+- Fixed — `line history` (MCP `line_history`): an invalid segment it ran names its `causes`, as `research history` does (#5849).

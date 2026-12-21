@@ -380,8 +380,11 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     finally:
         if own:
             registration_inputs.cleanup(exported)
-    return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
-            "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
+    found = {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
+             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
+    if sealed["status"] == "invalid":  # what research history names for the same run
+        found["causes"] = report_history.causes(sealed["failure_reasons"])
+    return found
 
 
 def _progress(line: str, began: float) -> None:
@@ -490,7 +493,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     `engine_memory`) has room for their reservations. `runtime` moves the test to that image, or names the one it is
-    on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the invalid ones not
+    on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None; an invalid
+    run's `causes`, as research history names them), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. A segment refused before its run sealed (a Refusal: the
