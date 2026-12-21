@@ -15,9 +15,8 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   `status` and at those calls, one read serving ten minutes;
 - the services upgrade themselves (§15.2): when that read names a newer release of their line and none of their tasks
   is queued or running, the entry starts that release's service image as the setup container under its fixed name,
-  which moves them (deploy/setup.py); a running task is waited for, and meanwhile held (`task_hold`, listed to no
-  client): a `line history` starts no other segment, so a test of days ends and the services become idle (#5898).
-  Forward only. A later line moves only once the
+  which moves them (deploy/setup.py); a running task is waited for and held meanwhile (`task_hold`, listed to no
+  client: a `line history` starts no other segment, so a test of days ends, #5898). Forward only. A later line moves only once the
   user confirmed that release on the IDE's page (`status` gives its link, CONFIRM_IN_IDE), read here as the page
   wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
   services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release

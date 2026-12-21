@@ -12,7 +12,7 @@ Decision:
 - So a pending upgrade holds the test instead. While the entry finds a move due but the services busy, each watch
   calls the services' `task_hold` (listed to no client), which touches `upgrade-pending` in `TRADE_LOCKS`, the
   services' own file system. `line history` reads it before starting each segment: once it is there, no other
-  segment starts, the running ones seal, and the test ends with the rest in `left` and `held: true`. The services
+  segment starts, the running ones seal, and the test ends with the rest in `left` and `paused: true`. The services
   become idle, the move runs, and the recreated services have no marker; the next `line history` resumes from the
   segments left, as it already does.
 - Nothing running is stopped. A hold not renewed for six hours lapses (its release withdrawn, no session watching).

@@ -1313,12 +1313,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
                                        memory=self.memory(1))
         self.assertEqual((len(held["ran"]), held["left"]), (1, 2),
                          "the running segment seals; no other starts, and the rest is left")
-        self.assertTrue(held["held"])
+        self.assertTrue(held["paused"])
         self.assertEqual(held["ran"][0]["status"], "passed", "nothing running was interrupted")
         (folder / locks.HOLD).unlink()  # the upgrade recreates the services without it
         resumed = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
                                       memory=self.memory(1))
-        self.assertEqual((len(resumed["ran"]), resumed["left"], resumed["held"]), (2, 0, False))
+        self.assertEqual((len(resumed["ran"]), resumed["left"], resumed["paused"]), (2, 0, False))
 
     def test_concurrent_segments_seal_what_serial_ones_do(self):
         found = {}
