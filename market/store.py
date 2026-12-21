@@ -518,7 +518,7 @@ def _month_bars(market: files.Market, start_ms: int, end_ms: int, prepared: dict
 
 
 def _month_funding(market: files.Market, start_ms: int, end_ms: int,
-                   settlements: list[tuple[str, int, str]], dropped: set[str] = frozenset()) -> pa.RecordBatch:
+                   settlements: list[tuple[str, int, str]], dropped: frozenset[str] | set[str] = frozenset()) -> pa.RecordBatch:
     """The settlements stored before `end_ms` but those of `dropped` contracts, and the new ones, in key order. `end_ms`
     is the day after the bars held (the month's start when they hold none) and the new ones lie from there on: rows
     stored there are what an import that crashed between its renames placed, and come again."""

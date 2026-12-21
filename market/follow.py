@@ -187,10 +187,9 @@ def _bars(profile: dict, listing: dict, scope: Scope, cache: Path, today: date, 
 def _lacking(profile: dict, listing: dict, scope: Scope, memory: Memory) -> dict[date, list[str]]:
     """{month: the bar list's contracts it holds no bars of} of the stored months from the first configured one, past
     those an addition of the month as held found none of: the months tell nothing of a contract added after them."""
-    market = files.open_market(profile, "reader") if scope.bar_symbols else None
     for month, first_unheld in sorted(listing["bars"].items()) if scope.bar_symbols else ():
         if month >= scope.bars_from and memory.bars_held.get(month, (None,))[0] != first_unheld:
-            memory.bars_held[month] = (first_unheld, store.month_contracts(market, month))
+            memory.bars_held[month] = (first_unheld, store.month_contracts(files.open_market(profile, "reader"), month))
     return {month: absent for month in sorted(listing["bars"]) if month >= scope.bars_from and scope.bar_symbols
             and (absent := [name for name in scope.bar_symbols if name not in memory.bars_held[month][1]])}
 
