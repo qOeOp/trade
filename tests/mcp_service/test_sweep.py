@@ -85,11 +85,16 @@ class ContainerTests(unittest.TestCase):
 
         def run(command, **_):
             calls.append(command)
-            listed = (f"replay-a-trial-1-run\t{root}\nreplay-analysis-1\t{root}/mcp-call-x\n"
-                      f"replay-b-trial-2-run\t/var/other\nreplay-c\t{root}-other\n")
+            listed = (f"replay-a-trial-1-run\t{root}\t{own_volume},/data/x\nreplay-analysis-1\t{root}/mcp-call-x\t\n"
+                      f"replay-b-trial-2-run\t/var/other\t{other_volume}\nreplay-c\t{root}-other\n")
+            if command[1] == "ps":
+                self.assertIn("--no-trunc", command)  # else the Mounts column cuts each name to 15 characters
             return subprocess.CompletedProcess(command, 0, listed if command[1] == "ps" else "", "")
+        own_volume, other_volume = (f"trade-inputs-{owner}-{'0' * 32}" for owner in ("0123abcd", "4567cdef"))
         self.assertEqual(sweep.containers(root, run), 2)
-        self.assertEqual(calls[-1], ["docker", "rm", "--force", "replay-a-trial-1-run", "replay-analysis-1"])
+        # The inputs volume its own stage held goes after the stage: a killed guard could not remove it in use.
+        self.assertEqual(calls[1:], [["docker", "rm", "--force", "replay-a-trial-1-run", "replay-analysis-1"],
+                                     ["docker", "volume", "rm", own_volume]])
 
     def test_a_named_container_carries_the_temporary_root_it_was_run_from(self):
         from runtime import container

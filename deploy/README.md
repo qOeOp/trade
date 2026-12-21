@@ -48,6 +48,12 @@ Five services on one Docker engine:
   only those `runtime/container.py` builds ([`docker-api/`](docker-api/), image `ghcr.io/qoeop/trade-docker-api`).
   `docker-api-mcp`, a second instance of the same image in research mode (`--research`), is mcp's: replay stages and
   image probes only, without a network, mounting from `$TRADE_DATA/mcp-tmp` alone; it runs with mcp's profile.
+  Both also admit a replay's inputs volume (`trade-inputs-*`, `runtime/inputs.py`): on Docker Desktop an export is
+  copied once into one through a `-fill` container that is created and never started (its one mount, the volume, is
+  writable at `/reports`; `docker cp` writes it), and stages mount it read-only, since a stage reading its export
+  through the VirtioFS bind mount takes about twice as long (#5907). The name's `<owner>` part is a hash of the
+  creating process's temporary root, so each instance admits only volumes of its own roots. No other volume, and no start of a fill container
+  or of any container that would write such a volume, passes.
 
 The design is in [`docs/plans/paper-compose-deployment.zh.md`](../docs/plans/paper-compose-deployment.zh.md)
 and [`docs/plans/ledger-compose-service.zh.md`](../docs/plans/ledger-compose-service.zh.md); the market import's

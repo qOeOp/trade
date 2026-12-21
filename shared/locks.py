@@ -63,13 +63,13 @@ def held(folder: Path) -> bool:
 
 
 def _check(folder: Path) -> None:
-    kind = _mount_type(folder)
+    kind = mount_type(folder)
     if kind in NOT_EXCLUDING:
         raise refuse("LOCK_UNSAFE", f"{folder} is on a {kind} mount, where an flock does not exclude another "
                                     "process; nothing was locked", missing=(str(folder),))
 
 
-def _mount_type(folder: Path) -> str | None:
+def mount_type(folder: Path) -> str | None:
     """The type of the mount holding `folder` (the longest mount point above it), or None without a mount table."""
     try:
         lines = MOUNTINFO.read_text().splitlines()

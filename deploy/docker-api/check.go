@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,13 +21,20 @@ import (
 const (
 	maxBody = 1 << 20
 	reports = "/reports" // the one writable mount target (runtime/container.py)
+	// A fill container (runtime/container.py fill_commands) is created, never started: `docker cp` writes a replay's
+	// market export into its one mount, an inputs volume at /reports, which stages then mount read-only (#5907).
+	fillSuffix = "-fill"
 )
 
 var (
 	version     = regexp.MustCompile(`^/v[0-9]+(\.[0-9]+)?(/|$)`)
 	readable    = regexp.MustCompile(`^/(_ping|version|containers/json|networks|images/[a-zA-Z0-9][a-zA-Z0-9._/:@-]*/json)$`)
-	ofContainer = regexp.MustCompile(`^/containers/([a-zA-Z0-9][a-zA-Z0-9_.-]*)(/(json|logs|stats|attach|wait|stop|kill|start))?$`)
-	ofNetwork   = regexp.MustCompile(`^/networks/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
+	ofContainer = regexp.MustCompile(`^/containers/([a-zA-Z0-9][a-zA-Z0-9_.-]*)(/(json|logs|stats|attach|wait|stop|kill|start|archive))?$`)
+	ofVolume    = regexp.MustCompile(`^/volumes/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
+	// The one kind of named volume: a replay's market export, trade-inputs-<owner>-<id> (runtime/container.py
+	// INPUTS_VOLUME).
+	inputsVolume = regexp.MustCompile(`^trade-inputs-[0-9a-f]{8}-[0-9a-f]{32}$`)
+	ofNetwork    = regexp.MustCompile(`^/networks/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
 	// The containers paper names: its runs' runner and egress and a comparison's stages (paper/runs.py,
 	// paper/compare.py), and the image probes (runtime/image.py). None of these can be read as an ID.
 	ownedName = regexp.MustCompile(`^(trade-paper|runtime)-[a-zA-Z0-9_.-]+$`)
@@ -74,6 +83,9 @@ type rules struct {
 	// no paper container, and the engine's memory and any container's use, which its replays size their width by.
 	research bool
 	names    *regexp.Regexp // the container names its caller acts on: ownedName, or researchName
+	// The <owner> parts of the inputs volumes its caller made: each root's hash, as runtime/container.py names them
+	// from its temporary root, so one instance never fills, mounts or removes another's.
+	owners map[string]bool
 }
 
 func newRules(repository, user string, roots []string, research bool) (rules, error) {
@@ -93,7 +105,24 @@ func newRules(repository, user string, roots []string, research bool) (rules, er
 	if research {
 		names = researchName
 	}
-	return rules{repository, image, user, roots, research, names}, nil
+	owners := map[string]bool{}
+	for _, root := range roots {
+		owners[volumeOwner(root)] = true
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			owners[volumeOwner(real)] = true
+		}
+	}
+	return rules{repository, image, user, roots, research, names, owners}, nil
+}
+
+func volumeOwner(root string) string {
+	sum := sha256.Sum256([]byte(root))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+// ownVolume: an inputs volume its caller made.
+func (c rules) ownVolume(name string) bool {
+	return inputsVolume.MatchString(name) && c.owners[strings.Split(name, "-")[2]]
 }
 
 // admit decides one request. A create that passes leaves in r.Body what was checked, not what arrived.
@@ -113,6 +142,9 @@ func (p *proxy) admit(r *http.Request) error {
 		return nil // the engine's memory (mcp_service/tasks.py, replay/history.py engine_memory)
 	}
 	if found := ofContainer.FindStringSubmatch(route); found != nil && containerCalls[r.Method][found[3]] {
+		if found[3] == "archive" {
+			return p.rules.archive(found[1], r)
+		}
 		if read && p.rules.research && found[3] == "stats" {
 			return nil // what each running container holds: `docker stats` of them all (replay/history.py engine_memory)
 		}
@@ -120,6 +152,12 @@ func (p *proxy) admit(r *http.Request) error {
 			return nil // paper's memory accounting reads the Live runners beside it (paper/runs.py memory_state)
 		}
 		return p.owned(found[1], found[3] == "start")
+	}
+	if found := ofVolume.FindStringSubmatch(route); found != nil && r.Method == http.MethodDelete {
+		if !p.rules.ownVolume(found[1]) || len(r.URL.Query()) != 0 {
+			return fmt.Errorf("volume %q is not an inputs volume, or its removal has options", found[1])
+		}
+		return nil
 	}
 	if found := ofNetwork.FindStringSubmatch(route); found != nil && (read || r.Method == http.MethodDelete) {
 		if !paperNet.MatchString(found[1]) {
@@ -135,7 +173,8 @@ func (p *proxy) admit(r *http.Request) error {
 			if err := p.rules.named(r.URL.Query()); err != nil {
 				return err
 			}
-			return checked(r, p.rules.container)
+			fill := strings.HasSuffix(r.URL.Query().Get("name"), fillSuffix)
+			return checked(r, func(value object) (object, error) { return p.rules.container(value, fill) })
 		case "/networks/create":
 			return checked(r, network)
 		case "/networks/bridge/connect":
@@ -148,9 +187,28 @@ func (p *proxy) admit(r *http.Request) error {
 // What paper does to one container, by method and the path's last segment ("" for the container itself).
 var containerCalls = map[string]map[string]bool{
 	http.MethodGet:    {"json": true, "logs": true, "stats": true},
-	http.MethodHead:   {"json": true, "logs": true, "stats": true},
+	http.MethodHead:   {"json": true, "logs": true, "stats": true, "archive": true},
 	http.MethodPost:   {"attach": true, "wait": true, "stop": true, "kill": true, "start": true},
+	http.MethodPut:    {"archive": true},
 	http.MethodDelete: {"": true},
+}
+
+// archive admits `docker cp` into a fill container its caller names (by name, never an ID): the stat (HEAD) and
+// the upload (PUT) of /reports, the container's one mount, an inputs volume. Its body, a tar stream, is forwarded as
+// it arrives.
+func (c rules) archive(name string, r *http.Request) error {
+	if !c.names.MatchString(name) || !strings.HasSuffix(name, fillSuffix) {
+		return fmt.Errorf("container %q is not a fill container its caller names", name)
+	}
+	for key, values := range r.URL.Query() {
+		if len(values) != 1 || !(key == "path" || key == "noOverwriteDirNonDir" && r.Method == http.MethodPut) {
+			return fmt.Errorf("archive option %q is set", key)
+		}
+	}
+	if r.URL.Query().Get("path") != reports {
+		return fmt.Errorf("archive path %q is not %s", r.URL.Query().Get("path"), reports)
+	}
+	return nil
 }
 
 // route is the path without its API version. The engine decodes a path too, so one it could read
@@ -245,9 +303,10 @@ func empty(value any) bool {
 
 // container checks a create against what runtime/container.py builds: the pinned runtime image, a read-only
 // root, every capability dropped, no privilege escalation, a process and a memory limit, the deployment's own user, no
-// network or a paper run's own, and bind mounts under the roots with only /reports writable. What runs inside
+// network or a paper run's own, and bind mounts under the roots or read-only inputs volumes, with only /reports
+// writable; a fill container (`fill`) has exactly one mount, an inputs volume, writable at /reports. What runs inside
 // is not checked: the runtime image runs what it is told, and this decides only what that can reach.
-func (c rules) container(value object) (object, error) {
+func (c rules) container(value object, fill bool) (object, error) {
 	kept, err := keep(value, containerFields, "")
 	if err != nil {
 		return nil, err
@@ -322,9 +381,12 @@ func (c rules) container(value object) (object, error) {
 		source, _ := mount["Source"].(string)
 		target, _ := mount["Target"].(string)
 		readOnly, _ := mount["ReadOnly"].(bool)
-		if err := c.mount(kind, source, target, readOnly); err != nil {
+		if err := c.mount(kind, source, target, readOnly, fill); err != nil {
 			return nil, err
 		}
+	}
+	if fill && len(mounts) != 1 {
+		return nil, errors.New("a fill container has other mounts than its inputs volume")
 	}
 	return kept, nil
 }
@@ -385,23 +447,34 @@ func logging(value any) error {
 	return nil
 }
 
-// mount checks one bind mount. The source is checked as named and with its symlinks resolved, on the
+// mount checks one mount: an inputs volume, read-only (writable only at /reports in a fill container, `fill`, which
+// has no other mount), or a bind mount. A bind's source is checked as named and with its symlinks resolved, on the
 // directories this container sees at their own paths: mounted by the engine, a symlink under a root reaches
 // wherever it points.
-func (c rules) mount(kind, source, target string, readOnly bool) error {
+func (c rules) mount(kind, source, target string, readOnly, fill bool) error {
+	if kind == "volume" {
+		if !c.ownVolume(source) {
+			return fmt.Errorf("volume %q is not an inputs volume its caller made", source)
+		}
+		if !readOnly && !(fill && target == reports) {
+			return fmt.Errorf("volume %s is writable outside a fill container's %s", source, reports)
+		}
+		if fill && target != reports {
+			return fmt.Errorf("a fill container mounts its volume at %s, not %q", reports, target)
+		}
+		return c.target(target)
+	}
 	if kind != "bind" {
-		return fmt.Errorf("mount %s: type %q is not bind", source, kind)
+		return fmt.Errorf("mount %s: type %q is neither bind nor volume", source, kind)
+	}
+	if fill {
+		return fmt.Errorf("a fill container has a bind mount of %s", source)
 	}
 	if !readOnly && target != reports {
 		return fmt.Errorf("mount %s: only %s may be writable, not %q", source, reports, target)
 	}
-	if !path.IsAbs(target) || path.Clean(target) != target || target == "/" {
-		return fmt.Errorf("mount target %q is not a clean absolute path below /", target)
-	}
-	for _, system := range []string{"/proc", "/sys", "/dev"} {
-		if under(target, system) {
-			return fmt.Errorf("mount target %q lies in %s", target, system)
-		}
+	if err := c.target(target); err != nil {
+		return err
 	}
 	if !path.IsAbs(source) || path.Clean(source) != source {
 		return fmt.Errorf("mount source %q is not a clean absolute path", source)
@@ -417,6 +490,19 @@ func (c rules) mount(kind, source, target string, readOnly bool) error {
 		}
 	}
 	return fmt.Errorf("mount source %q (%q) lies outside %s", source, resolved, strings.Join(c.roots, ", "))
+}
+
+// target checks a mount's target: a clean absolute path below /, outside /proc, /sys and /dev.
+func (c rules) target(target string) error {
+	if !path.IsAbs(target) || path.Clean(target) != target || target == "/" {
+		return fmt.Errorf("mount target %q is not a clean absolute path below /", target)
+	}
+	for _, system := range []string{"/proc", "/sys", "/dev"} {
+		if under(target, system) {
+			return fmt.Errorf("mount target %q lies in %s", target, system)
+		}
+	}
+	return nil
 }
 
 func under(value, directory string) bool {

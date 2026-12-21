@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 
-from runtime import container
+from runtime import container, inputs as runtime_inputs
 
 
 def _copy(pipe, sink, failures: list[Exception]) -> None:
@@ -147,9 +147,11 @@ class Seams:
     run: Callable[[list[str], object, object, float | None], int]
     stop: Callable[[str], None]
     watch: Callable[..., Callable[[], None]]
+    inputs: Callable[..., object]  # a stage's market export mount source (runtime.inputs.mounted)
 
 
-DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch)
+DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch,
+                inputs=runtime_inputs.mounted)
 current = DEFAULT
 
 

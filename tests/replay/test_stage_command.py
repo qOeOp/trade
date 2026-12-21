@@ -1,8 +1,12 @@
 """Replay stage containers run only the layout's modules, with existing read-only inputs and one writable /reports."""
 
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +15,7 @@ from unittest.mock import patch
 
 from engine.config import RUNTIME_CONTRACT
 from replay import entry, seams
-from runtime import container
+from runtime import container, inputs as runtime_inputs
 from runtime.identity import LAYOUT
 from tests.helpers import refused
 
@@ -59,6 +63,37 @@ class StageCommandTests(unittest.TestCase):
             with self.subTest(why=why, mounts=mounts), self.assertRaisesRegex(ValueError, why):
                 self.command(mounts, **options)
 
+
+    def test_a_stage_reads_an_inputs_volume_only_read_only_and_only_that_kind(self):
+        """#5907: the export's volume is mounted read-only; any other volume, or a writable one, is a program error."""
+        reports = (self.root / "audit", "/reports", False)
+        volume = container.Volume(container.inputs_volume_name())
+        command = self.command([(volume, "/inputs/market", True), reports])
+        self.assertIn(f"type=volume,source={volume.name},target=/inputs/market,readonly", command)
+        for wrong, readonly in ((volume, False), (container.Volume("trade-ide_trade-ide-agent"), True),
+                                (container.Volume("trade-inputs-x"), True),
+                                (container.Volume(volume.name + ",readonly=false"), True)):
+            with self.subTest(volume=wrong.name, readonly=readonly), self.assertRaisesRegex(ValueError, "volume"):
+                self.command([(wrong, "/inputs/market", readonly), reports])
+        with self.assertRaisesRegex(ValueError, "read-only inputs volume"):  # a stage never writes it, not even at /reports
+            self.command([(volume, "/reports", False)])
+
+    def test_a_fill_container_is_created_never_started_with_its_volume_as_its_one_mount(self):
+        volume = container.Volume(container.inputs_volume_name())
+        create, copy, remove = container.fill_commands(IDENTITY, volume, self.root / "reports", "replay-x-native-fill")
+        self.assertEqual(create[:2], ["docker", "create"])
+        self.assertEqual([create[i + 1] for i, value in enumerate(create) if value == "--mount"],
+                         [f"type=volume,source={volume.name},target=/reports"])
+        for flag in ("--read-only", "--network", "--memory", "--memory-swap", "--pids-limit", "--user"):
+            self.assertIn(flag, create)
+        self.assertEqual(copy, ["docker", "cp", "--quiet", f"{(self.root / 'reports').resolve()}/.",
+                                "replay-x-native-fill:/reports"])
+        self.assertEqual(remove, ["docker", "rm", "--force", "replay-x-native-fill"])
+        for wrong in ((container.Volume("other"), self.root / "reports", "replay-x-native-fill"),
+                      (volume, self.root / "reports", "replay-x-native"),
+                      (volume, self.root / "missing", "replay-x-native-fill")):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                container.fill_commands(IDENTITY, *wrong)
 
     def test_a_stage_is_offline_with_its_memory_limit_without_swap_and_is_kept_for_its_exit_state(self):
         command = self.command([(self.root / "audit", "/reports", False)])
@@ -142,3 +177,124 @@ class RealContainerMemoryLimitTests(unittest.TestCase):
             self.assertEqual(caught.exit_code, 137)
             gone = subprocess.run(["docker", "inspect", name], capture_output=True, text=True)
             self.assertNotEqual(gone.returncode, 0, "the stage container is removed")
+
+
+class InputsVolumeTests(unittest.TestCase):
+    """#5907: on Docker Desktop each export is copied once into an inputs volume the stages read; elsewhere the
+    stages read the export itself."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.guards = []
+        self.enterContext(patch.object(runtime_inputs.leftovers, "guard", lambda *args: self.guards.append(args)))
+        self.enterContext(patch.object(runtime_inputs.leftovers, "end", lambda key: self.guards.append(("end", key))))
+
+    def test_off_docker_desktop_a_stage_reads_the_export_itself(self):
+        with patch.object(runtime_inputs, "wanted", lambda: False):
+            self.assertEqual(runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=self.fail), self.root)
+
+    def test_an_export_is_filled_once_for_its_concurrent_stages_and_its_volume_released_with_it(self):
+        import threading
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command[:2])
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(runtime_inputs, "wanted", lambda: True):
+            found = []
+            threads = [threading.Thread(target=lambda: found.append(runtime_inputs.mounted(
+                IDENTITY, self.root, "replay-x-native", run=run))) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(len(set(found)), 1)
+        self.assertEqual(calls, [["docker", "create"], ["docker", "cp"], ["docker", "rm"]])
+        volume, = set(found)
+        self.assertEqual(self.guards, [(volume.name, "runtime.inputs", "replay-x-native-fill", volume.name)])
+        runtime_inputs.release(self.root)
+        self.assertEqual(self.guards[-1], ("end", volume.name))
+
+    def test_a_docker_api_that_refuses_the_fill_leaves_the_stages_on_the_export(self):
+        """The docker-api image pinned before the inputs volumes refuses the fill: the stages read the export."""
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "Error response from daemon: DOCKER_API_REFUSED: x")
+
+        with patch.object(runtime_inputs, "wanted", lambda: True), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=run), self.root)
+            self.assertEqual(runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=self.fail), self.root)
+        self.assertIn("bind mount", said.getvalue())
+        self.assertEqual(self.guards[-1][0], "end")
+        runtime_inputs.release(self.root)
+        self.assertNotIn(str(self.root), runtime_inputs._held)
+
+    def test_a_failed_fill_ends_its_guard_and_holds_no_volume(self):
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1 if command[1] == "cp" else 0, "", "no space")
+
+        with patch.object(runtime_inputs, "wanted", lambda: True), self.assertRaisesRegex(RuntimeError, "no space"):
+            runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=run)
+        self.assertEqual(self.guards[-1][0], "end")
+        self.assertNotIn(str(self.root), runtime_inputs._held)
+
+
+@unittest.skipUnless(IMAGE, "needs Docker and a local ghcr.io/qoeop/trade-runtime image")
+class RealInputsVolumeTests(unittest.TestCase):
+    def setUp(self):
+        platform = subprocess.run(["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", IMAGE],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        self.identity = {**IDENTITY, "image_ref": IMAGE, "image_digest": IMAGE.split("@")[1], "platform": platform}
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / "export" / "BTCUSDT").mkdir(parents=True)
+        (self.root / "export" / "BTCUSDT" / "export.json").write_text("{}")
+        (self.root / "reports").mkdir()
+        self.enterContext(patch.object(runtime_inputs, "wanted", lambda: True))
+
+    def gone(self, volume: str, seconds: float = 60) -> bool:
+        import time
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if subprocess.run(["docker", "volume", "inspect", volume], capture_output=True).returncode != 0:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def test_a_stage_reads_the_filled_volume_read_only_and_release_removes_it(self):
+        name = f"replay-inputs-test-{self.root.name}".lower().replace("_", "-")
+        volume = runtime_inputs.mounted(self.identity, self.root / "export", name + "-native")
+        self.addCleanup(lambda: subprocess.run(["docker", "volume", "rm", "--force", volume.name], capture_output=True))
+        command = seams.current.container_command(self.identity, [(volume, "/inputs/market", True),
+                                                                  (self.root / "reports", "/reports", False)],
+                                                  LAYOUT["audit_module"], [], name + "-native")
+        command = command[:command.index(IMAGE) + 1] + ["-c", (
+            "import os, pathlib; p = pathlib.Path('/inputs/market/BTCUSDT/export.json'); print(p.read_text()); "
+            "open('/inputs/market/x', 'w')")]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        subprocess.run(["docker", "rm", "--force", name + "-native"], capture_output=True)
+        self.assertEqual(done.stdout.strip(), "{}")
+        self.assertIn("Read-only file system", done.stderr)
+        self.assertNotEqual(subprocess.run(["docker", "inspect", name + "-native-fill"], capture_output=True).returncode,
+                            0, "the fill container is removed")
+        runtime_inputs.release(self.root / "export")
+        self.assertTrue(self.gone(volume.name))
+
+    def test_a_killed_process_leaves_no_volume(self):
+        script = ("import json, pathlib, sys, time; from unittest.mock import patch; from runtime import inputs; "
+                  "patch.object(inputs, 'wanted', lambda: True).start(); "
+                  "v = inputs.mounted(json.loads(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]); "
+                  "print(v.name, flush=True); time.sleep(600)")
+        name = f"replay-inputs-kill-{self.root.name}".lower().replace("_", "-") + "-native"
+        child = subprocess.Popen([sys.executable, "-c", script, json.dumps(self.identity), str(self.root / "export"),
+                                  name], cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE, text=True,
+                                 start_new_session=True)
+        self.addCleanup(lambda: child.poll() is None and child.kill())
+        volume = child.stdout.readline().strip()
+        child.stdout.close()
+        self.addCleanup(lambda: subprocess.run(["docker", "volume", "rm", "--force", volume], capture_output=True))
+        self.assertTrue(container.INPUTS_VOLUME.fullmatch(volume))
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait(timeout=30)
+        self.assertTrue(self.gone(volume), "the guard removes the volume once its process is gone")

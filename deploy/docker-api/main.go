@@ -62,7 +62,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // run` attaches, waits and starts by the ID its create returned) is inspected and admitted when its container's
 // name is one. One unknown to the engine gets the engine's own answer.
 //
-// A start also has its bind mounts checked again: mount(2) follows symlinks when the engine starts the container,
+// A start also has its mounts checked again, and a fill container is never started. Its bind mounts are checked again: mount(2) follows symlinks when the engine starts the container,
 // not when it is created, and the daemon can write under the roots. This stops a swap made before the start; one
 // made between this check and the mount still wins (measured, docs/plans/paper-compose-deployment.zh.md §4.2).
 func (p *proxy) owned(name string, start bool) error {
@@ -86,8 +86,8 @@ func (p *proxy) owned(name string, start bool) error {
 	var found struct {
 		Name   string
 		Mounts []struct {
-			Type, Source, Destination string
-			RW                        bool
+			Type, Name, Source, Destination string
+			RW                              bool
 		}
 	}
 	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
@@ -99,8 +99,15 @@ func (p *proxy) owned(name string, start bool) error {
 	if !start {
 		return nil
 	}
+	if strings.HasSuffix(found.Name, fillSuffix) {
+		return fmt.Errorf("fill container %q is never started", strings.TrimPrefix(found.Name, "/"))
+	}
 	for _, mount := range found.Mounts {
-		if err := p.rules.mount(mount.Type, mount.Source, mount.Destination, !mount.RW); err != nil {
+		source := mount.Source
+		if mount.Type == "volume" { // a volume's Source is its directory in the engine; its Name is what was mounted
+			source = mount.Name
+		}
+		if err := p.rules.mount(mount.Type, source, mount.Destination, !mount.RW, false); err != nil {
 			return err
 		}
 	}
