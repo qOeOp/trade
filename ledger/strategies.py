@@ -43,8 +43,11 @@ def check_source(source: bytes, entry_class: str) -> None:
     try:
         tree = ast.parse(source.decode("utf-8"), filename="<strategy>")
         compile(tree, "<strategy>", "exec")
-    except (UnicodeDecodeError, SyntaxError, ValueError) as exc:
-        raise refuse("SOURCE_SYNTAX", f"the source is not valid UTF-8 Python ({type(exc).__name__})") from exc
+    except SyntaxError as exc:  # a NUL byte has no line
+        where = "" if exc.lineno is None else f" at line {exc.lineno}, column {exc.offset}"
+        raise refuse("SOURCE_SYNTAX", f"the source is not valid Python: {exc.msg}{where}") from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise refuse("SOURCE_SYNTAX", f"the source is not valid UTF-8 Python: {exc}") from exc
     found = sum(isinstance(node, ast.ClassDef) and node.name == entry_class for node in tree.body)
     if found != 1:
         raise refuse("ENTRY_CLASS_NOT_UNIQUE", f"{found} top-level classes are named {entry_class}",
