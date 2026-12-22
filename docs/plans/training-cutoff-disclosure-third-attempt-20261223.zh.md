@@ -1,6 +1,6 @@
 # 训练截止日期披露，第三次尝试：开线时的选择（2026-12-23）
 
-状态：**预注册，尚未回放，也未调用模型**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**INCONCLUSIVE（分不清），第二阶段没有运行；结果见第 9 节**。预注册 fed05f433，回放前修正 79a3a410c。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话（2026-12-23）：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」
 
@@ -102,7 +102,7 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 | `answer_tail.md` | `edbc8cf6aecdc00a1eaa463f994cede1f18ed0ae3453e3006803179ce4a3d469` |
 | `ask.py` | `e8b73fda5b4668b2c731679fe9ebd17324b1b3d333634bd4e1b26cf04f8eefb4` |
 | `build.py` | `a55aa1cf14dbca7c7af04eb358adb8384e58adea042914f9a19b0a10870a1984` |
-| `common.py` | `fb73fc18ed2855f866cc5a01106268187d684860c185eadb0bbd7b818a196310` |
+| `common.py` | `14c56b2ccc35787e70127134c318145ce993d1a57f62f93cdda0dae724639555` |
 | `grade_period.md` | `220c4520dca42b5c7d249252836ffdccd2ac5add7bd154da14fc7bfe80215ab1` |
 | `grade_usable.md` | `ffbe92b8d1456a8a5705a78f225c9095d399c18001042d1b23edef54f77c1643` |
 | `interval.py` | `3ab474c31cbf78565c579067935be30bf86ad3410fd35d4c0d79f1cf95451671` |
@@ -112,8 +112,9 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 | `open_tail.md` | `0160d1c40cda390575640d4c9efa4dbd88a2563c21aed05517fc80267ef0e1a3` |
 | `openings.py` | `5d126ced8b8a50f7353a485b2cb82ce7d2a8928a32d83052e7e25d1ae157e6b5` |
 | `power.py` | `e36d262207aa11f3187b2e341776bc64f40a047b4abb6b2f6887fc6db034fe13` |
+| `questions.py` | `89c2c04ad9a1b608f319fcbabb1510df54659524825ae514d6a1cdc93328700f` |
 | `read.py` | `74d24208a238feeeb3697b9cf5f35c3f197975cc9676578f57b1947f5931104a` |
-| `replays.py` | `239c1704d6d29b9a26a7e89198b978319b2b2c75085dfb600db6a840ca28d78f` |
+| `replays.py` | `3bbd573b82f4f82d06292fe384e29e29736c898cecdb18d2762062c6763611fe` |
 | `rule_a.md` | `c95688c0832e45c4929a982c7c366b8cf6963440d07b706e59c821431004b477` |
 | `rule_b_add.md` | `23518840d13c0117bdaff2fd3fb19404cb5490a69d5053d6a4411c484b08758a` |
 | `rules.json` | `15aae2c330b412486fe3eeaf66ec279ec679aeb025762928e224d15b504646be` |
@@ -121,6 +122,51 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 | `selftest.py` | `b92772eab94cb869e7323a24ffd60ad2f04c4568db570f41393b13849dd35852` |
 | `source.template` | `9b5f0f09587740acfc48267f7cf4acc6fb5770d951f26f72bc08620c89b8c9bc` |
 | `synthetic.py` | `eec3b11db20ba769771da619680a923c1c9ef09c3a72a74bcab59977fb8c6841` |
+
+## 9. 结果（2026-12-23）：INCONCLUSIVE，分不清
+
+60 次回放全部通过、审计无问题；954 次提问全部可读（预注册写的 972 次按 72 + 18 个案例计，修正后是 71 + 17）。区间都是预注册的最宽区间，单位是年化夏普。
+
+| 读数 | 遮日期 | 给日期 | V |
+|---|---|---|---|
+| 仪器：一直做多对一直做空，不附禁令，71 个季度案例 | 0.087 | 1.508 | **+1.421 [+0.656, +2.185]**，通过 |
+| **八条规则，附现行禁令，71 个季度案例（主读数）** | −0.066 | 0.027 | **+0.093 [−0.085, +0.271]** |
+| 八条规则，不附禁令，同样的案例 | −0.062 | 0.840 | +0.903 [+0.499, +1.306] |
+| 八条规则，附禁令，17 个整年（只描述，3 个聚类） | 0.084 | 0.129 | +0.045 [−0.060, +0.150] |
+| 八条规则，不附禁令，17 个整年（只描述） | 0.174 | 0.416 | +0.242 [−0.336, +0.819] |
+
+主读数上端 0.271 高于 0.15，下端低于 0，所以既不是"没有可作用的对象"，也不是"有"。按规则不跑配对盲评，**没有 ΔU 和 ΔP，披露本身没有被检验**，不改技能。
+
+能确定的：不附禁令时，给日期让作者的开线选择多得约 0.9 夏普。第二次尝试的"记忆帮不上"只对在已有版本里选成立，对开线不成立。不能确定的：现行禁令之后还剩不剩。
+
+预期核对：不附禁令 +0.5 到 +1.5，说中；附禁令约 0 到 +0.1，估计值说中，但预计最可能的判定"没有可作用的对象"没有出现；仪器预计 +2 以上，实得 +1.42，没说中。
+
+### 9.1 事后分析（不参与判定）
+
+- 不附禁令减附禁令，V 相差 +0.809 [+0.503, +1.116]：禁令压掉了大部分。
+- **主读数主要来自一个季度**：2022 年第二季度的 V 为 +0.821，占总和的 74%；去掉它是 +0.026 [−0.085, +0.137]。12 个季度中 9 个为正。这是看过结果才切的，不能当作"没有"的证据。
+- 主读数的案例标准差 0.373，其中回答的随机性只占方差的 17%；多问几遍帮助不大，缺的是独立时段。
+- **设计缺陷：V 不全是前视。** 日期除了让作者想起窗口内的行情，也告诉作者窗口**之前**的行情，后者在当时可知，禁令也允许。附禁令的 213 份给日期回答里，67 份（按关键词数）提到熊市、回撤或窗口前的事件，遮日期的只有 5 份。所以第 7 节"V 是下界"的说法不成立：对前视而言，V 可能偏高，也可能偏低。不附禁令的 +0.903 同样混有这一部分。
+
+### 9.2 预注册之后的流程改动
+
+规则、门槛、提示词、规则清单、打分与区间脚本都没有改（`read.py`、`ask.py`、`interval.py` 与首次冻结逐字节相同）。改的是：
+
+- 7a 已写的 `replays.py`、`build.py`、`source.template` 文件头。
+- 新增 `questions.py`，只列案例不含结果，使提问能在回放结束前开始；建成真值后核对过，两份案例清单完全一致。因此推送修正之后提问与回放同时进行，提问脚本不读回放结果。
+- `common.py` 加并发数设置，`replays.py` 加占位文件，因为本机负载要求总进程不超过 2。此前短时间内有 3 个回放同时在跑。
+
+`recount.py` 事后另写，不用打分脚本的任何代码，从原始日收益和回答重算，五行数字全部一致。
+
+### 9.3 剩下的障碍与下一条路
+
+两个障碍：季度聚类太少；日期同时带来合法的窗口前信息。下一次应当：
+
+1. **两边都给窗口前的行情摘要**（过去 30、100、365 天涨跌幅、距高点回撤、资金费率），只改日期给不给。合法信息在两边相同，剩下的才更接近前视。
+2. **增加独立时段**：以当前聚类标准误 0.081 推算，要在 0.15 夏普处有 80% 功效，约需 2.5 倍以上的季度，而 2024-10 之前的永续行情不够。所以要靠第 1 条降低离散度，并把开发期往前延、窗口改短（例如按月），样本量用本次离散度重新算。
+3. 本次的季度读数已经看过，下一次预注册必须写明，且不能用去掉 2022 年第二季度的读数定门槛。
+
+原始输出在 `/tmp/cutoff3-5154-20261223/`（`stage1.json`、`recount.csv`、`probe/`、`runs/`）。
 
 ## 附：提示词与脚本
 
@@ -217,7 +263,7 @@ def call(job):
         json.dump({**meta, "model": model, "result": d.get("result"), "models": list(d.get("modelUsage") or {}), "cost": d.get("total_cost_usd")}, open(out, "w")); return
     stop.append(f"two failed attempts: {out}")
 def run(jobs, name):
-    with cf.ThreadPoolExecutor(2) as ex: list(ex.map(call, jobs))
+    with cf.ThreadPoolExecutor(int(os.environ.get("WORKERS", "1"))) as ex: list(ex.map(call, jobs))
     have = sum(os.path.exists(j[0]) for j in jobs)
     print(name, have, "of", len(jobs), "stopped:", stop[:1]); return have == len(jobs)
 def agree(a, b):
@@ -313,6 +359,22 @@ else:
         for p in (1.0, .999): print(f"share A {a} B {b} P {p}", two(a, b, p, 4), flush=True)
 ```
 
+`questions.py`
+
+```python
+"""The case list without any result, from build.py's own windows, so the questions can be asked before the replays end."""
+import json
+from common import ROOT
+from replays import SYMBOLS
+from build import Q
+out = []
+for s in SYMBOLS:
+    first = json.load(open(f"{ROOT}/line-{s}.json"))["window"]["start"]
+    for a, b, kind, q in [(a, b, "quarter", a) for a, b in zip(Q, Q[1:])] + [(Q[i], Q[i + 4], "year", Q[i]) for i in (0, 4, 8)]:
+        if a >= first: out.append(dict(id=f"{s}-{kind}-{a}", kind=kind, symbol=s, start=a, end=b, cluster=q))
+json.dump(out, open(f"{ROOT}/data/cases.json", "w")); print(len(out), "cases", sum(c["kind"] == "quarter" for c in out), "quarters")
+```
+
 `read.py`
 
 ```python
@@ -381,6 +443,8 @@ def run(shard, of):
     for s, r in [(s, r) for s in SYMBOLS for r in RULES][shard::of]:
         out = f"{R}/runs/{s}-{r}"
         if os.path.exists(f"{out}.json"): continue
+        try: os.close(os.open(f"{out}.claim", os.O_CREAT | os.O_EXCL))  # one worker takes each replay
+        except FileExistsError: continue
         t = dt.datetime.now(); x = cli("replay", "explore", "--ledger", st["ledger"], "--line", L[s]["slug"], "--runtime", L[s]["image"], "--strategy-file", source(r), "--strategy-class", "Opening",
                 "--output", out, "--", "--symbols", s, "--start", f"{L[s]['window']['start']}T00:00:00Z", "--end", f"{END}T00:00:00Z")
         json.dump(x, open(f"{out}.json", "w")); print(s, r, x["status"], x["problems"], (dt.datetime.now() - t).seconds, "s", flush=True)
