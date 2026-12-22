@@ -738,7 +738,8 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_a_row_without_a_verdict_is_named_with_its_reason_before_the_line_closes(self):
         """#6022: a line whose control did not reproduce its run closed for good and nothing had said so. The reading
-        before `line close` names the row, what differs and that a closing is final, only once the test is whole."""
+        before `line close` names the row, what differs and that a closing is final. Segments still
+        left do not hide it: the reading plans on the market's newest day, `line close` on the line's own."""
         world = self.world
         line = world.line["line"]
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
@@ -757,7 +758,7 @@ class HistoryRunTests(unittest.TestCase):
         while not any(row["trade_start"] == datetime(2026, 1, 1) for row in lines.history_trials(
                 world.conn, world.line["line_id"])):
             history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)
-        self.assertEqual(steps(), [], "segments are left: line progress says to resume")
+        self.assertEqual(len(steps()), 1, "also while segments are left")
         history.run_history(world.profile, world.market, MARKET_DAY, line)
         (step,) = steps()
         for said in (ref, f"control trial {control()}", f"run {passed['trial_id']}", "differ in fills)", "cannot be redone",

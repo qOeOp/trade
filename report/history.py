@@ -352,7 +352,7 @@ def _control_reproduces(prints: Mapping[int, str | None], control: dict | None, 
 
 
 def _closing_steps(conn: db.LedgerConnection, name: str, rows: list[dict], controls: Mapping[str, dict]) -> list[str]:
-    """What the user must know before an open line with a whole test closes: each row whose control does not reproduce
+    """What the user must know before an open line closes: each row whose control does not reproduce
     its research run, so it has no verdict, and why (#6022). It refuses nothing."""
     steps = []
     for row in rows:
@@ -508,8 +508,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
             "image": image, "dev_start": record["dev_start"], "dev_end": record["dev_end"], "participants": len(every),
             "research_trials": research["n"] if research else 0, "discount": discount,
             "holdout_prior_trials": prior, "progress": progress,
-            "next_actions": [] if record["closed"] or progress["with_run"] < progress["segments"] else _closing_steps(
-                conn, record["name"], rows, controls),
+            "next_actions": [] if record["closed"] else _closing_steps(conn, record["name"], rows, controls),
             "rows": rows, "without_economic_evidence": without}
 
 
