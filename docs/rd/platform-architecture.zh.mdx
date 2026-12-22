@@ -57,7 +57,7 @@
 
 **市场**　市场数据不经 ledger 服务：它是宿主目录 `${TRADE_DATA}/market` 里的市场目录，由 market-import 写入（`market.write_file`、`market.place`）；paper 与 ide 只读挂载，宿主命令行直接读这个目录，都经市场命令（`market.read_table`）读取。市场目录只有这一份，丢了从交易所归档重算。导入锁是 fcntl 锁，只在共用一个内核、且承载 flock 的文件系统上互斥；Docker Desktop 的绑定挂载不承载，所以它放在 market-import 自己的卷里（`TRADE_LOCKS`），所有导入都在这个容器里跑；宿主上的市场写命令经 `docker compose exec`（或 `run`）在 market-import 服务里跑，宿主命令行不直接写市场目录。
 
-**Agent**　研究在用户自己的 Agent（Claude Code、Codex 等）里进行，经 MCP 服务（`mcp_service`，每个只读或写账本的产品命令一个工具）调用产品；IDE 不带聊天，只用来看结果和做用户自己的确认。研究图接口（/api/view、/api/events）只读，live 刷新与固定提交的区别见 [交易 IDE](/zh/docs/design-code-ide/)。部署步骤与环境变量见 [ide/README.md](https://github.com/qOeOp/trade/blob/main/ide/README.md)。
+**Agent**　研究在用户自己的 Agent（Claude Code、Codex 等）里进行，经 MCP 服务（`mcp_service`，研究用到的产品命令各一个工具）调用产品；IDE 不带聊天，只用来看结果和做用户自己的确认。研究图接口（/api/view、/api/events）只读，live 刷新与固定提交的区别见 [交易 IDE](/zh/docs/design-code-ide/)。部署步骤与环境变量见 [ide/README.md](https://github.com/qOeOp/trade/blob/main/ide/README.md)。
 
 ## 如何查阅
 
