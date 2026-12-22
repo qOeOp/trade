@@ -109,7 +109,7 @@ class LifecycleBarrierTests(unittest.TestCase):
     HOLDER = """import sys
 print("locked", flush=True)
 for number, line in enumerate(sys.stdin):
-    if number >= LASTS: sys.exit(3)
+    if number >= LASTS: sys.exit(0)  # the process ends well: only the ping tells
     print("held", flush=True)
 """
 
