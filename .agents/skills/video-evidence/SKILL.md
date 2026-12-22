@@ -70,9 +70,9 @@ Judge a step by its output file, never its exit code (`mlx_whisper` and `ffmpeg`
 - `check.json` reads `"ok": true`, or each failed check is named as a limitation; `ok` means only that what
   is there is consistent, so a usable bundle also shows `stages` media, asr and frames `present`.
 - Kept files hold no signed URL, IP, local path, account ID or cookie (the checker's leak scan); `W` is gone.
-- Before a claim is relied on outside this repository's research, a clean-context reviewer reruns the checker from `origin/main` (`checker_git_blob`
-  equals `git rev-parse origin/main:.agents/skills/video-evidence/assets/check_bundle.py`). If `origin/main` lacks it (no remote),
-  name the commit you ran and report that review as pending, never your own rerun.
+- Before a claim is relied on outside this repository's research, a clean-context reviewer reruns the checker from a
+  fresh copy of this skill's `assets/check_bundle.py` (`checker_git_blob` equals `git hash-object` of that copy).
+  Until then report that review as pending, never your own rerun.
 
 ## Do not
 
