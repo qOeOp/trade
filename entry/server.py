@@ -267,17 +267,9 @@ def _unmoved(ended: dict, release: str) -> dict | None:
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
     """Whether the services run the newest release of their line (§7): None when they do."""
-    try:
-        newest, _ = await anyio.to_thread.run_sync(entry.newest, services, abandon_on_cancel=True)
-    except Unlisted as error:
-        return refusal("RELEASE_NOT_LISTED", str(error), "Ask the user to set up the services from a listed release.")
-    except Withdrawn as error:
-        return refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
-                       "The services move to a newer release of their line by themselves when one is listed; otherwise tell "
-                       "the user.")
-    except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
-        return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
-                       "Check the network, then call the tool again; research waits for the list.")
+    newest, _, refused = await _newest(entry, services, "call the tool again; research waits for the list")
+    if newest is None:  # the list was not read, or names no release of the services' line
+        return refused
     if newest.version > parse(services):
         return _unmoved(await _outcome(entry), newest.text) or refusal(
             "UPGRADE_REQUIRED", f"release {newest.text} is newer than the services' {services}: research runs on the "
@@ -298,21 +290,23 @@ async def _services_version(entry: Entry) -> tuple[str | None, dict | None]:
     return listing.version, None
 
 
-async def _newest(entry: Entry, version: str) -> tuple[str | None, str | None, dict | None]:
-    """The newest release of `version`'s line and of any line, or Nones and the refusal that says why."""
+async def _newest(entry: Entry, version: str, again: str = "call `status` again") \
+        -> tuple[Release | None, Release | None, dict | None]:
+    """The newest release of `version`'s line and of any line, or Nones and the refusal that says why (whose hint
+    ends: Check the network, then `again`)."""
     try:
         found, any_line = await anyio.to_thread.run_sync(entry.newest, version, abandon_on_cancel=True)
-        return found.text, any_line.text, None
+        return found, any_line, None
     except Unlisted as error:
         return None, None, refusal("RELEASE_NOT_LISTED", str(error),
                                    "Ask the user to set up the services from a listed release.")
     except Withdrawn as error:
         return None, None, refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
-                                   "The services move to a newer release of their line by themselves when one is listed; otherwise tell "
-                       "the user.")
-    except Exception as error:  # noqa: BLE001
+                                   "The services move to a newer release of their line by themselves when one is "
+                                   "listed; otherwise tell the user.")
+    except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
         return None, None, refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
-                                   "Check the network, then call `status` again.")
+                                   f"Check the network, then {again}.")
 
 
 async def _status(entry: Entry) -> dict:
@@ -335,8 +329,9 @@ async def _status(entry: Entry) -> dict:
             else entry.version
         try:
             with anyio.fail_after(part):
-                found["newest_in_line"], found["newest_release"], found["release_refusal"] = \
-                    await _newest(entry, version)
+                in_line, any_line, found["release_refusal"] = await _newest(entry, version)
+            found["newest_in_line"], found["newest_release"] = (in_line.text if in_line else None), \
+                (any_line.text if any_line else None)
         except TimeoutError:
             found["newest_in_line"] = found["newest_release"] = None
             found["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list was not read within "

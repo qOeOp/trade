@@ -12,7 +12,8 @@ const IMAGE = /^ghcr\.io\/qoeop\/trade-ide@sha256:[0-9a-f]{64}$/;
 const SERVICE = /^ghcr\.io\/qoeop\/trade-service@sha256:[0-9a-f]{64}$/;
 const RUNTIME = /^ghcr\.io\/qoeop\/trade-runtime@sha256:[0-9a-f]{64}$/;
 const ownJobs = new Set(['release-ready', 'eligibility-tests']);
-const VERSION = /^v(\d+)\.(\d+)\.(\d+)$/;
+// A version tag, vX.Y.Z without leading zeros: the form the release workflow tags.
+const VERSION = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const STAGING = 'main-ready', PRODUCTION = 'deploy-ready';
 // The host never reports back, so the record says only what CI did.
 const ADMITTED = 'admitted to deploy-ready; the host switches on its next release tick';
@@ -151,6 +152,12 @@ function newer(a, b) {
 const compare = async (github, repo, before, after) =>
   forward(await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` }));
 
+// The release.json a channel commit holds.
+async function recordAt(github, repo, ref) {
+  const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref });
+  return JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+}
+
 // The highest version tag whose commit main contains, or null.
 async function version(github, repo, main) {
   const tags = await github.paginate(github.rest.repos.listTags, { ...repo, per_page: 100 });
@@ -167,8 +174,7 @@ async function channel(github, repo, branch) {
     previous = await github.rest.git.getRef({ ...repo, ref: `heads/${branch}` });
   } catch (error) { if (error.status !== 404) throw error; }
   if (!previous) return { previous, previousRecord: null };
-  const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: previous.data.object.sha });
-  const previousRecord = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+  const previousRecord = await recordAt(github, repo, previous.data.object.sha);
   if (!SHA.test(previousRecord.revision)) throw Error(`Invalid previous ${branch} eligibility source`);
   if (previousRecord.runtime != null && !RUNTIME.test(previousRecord.runtime)) throw Error(`Invalid previously admitted ${branch} runtime`);
   return { previous, previousRecord };
@@ -181,8 +187,7 @@ async function staged(github, repo, sha, built) {
   const commits = await github.paginate(github.rest.repos.listCommits, { ...repo, sha: STAGING, since: built.created_at, per_page: 100 });
   let last = null;
   for (const commit of commits.reverse()) {
-    const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
-    const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+    const record = await recordAt(github, repo, commit.sha);
     if (!SHA.test(record.revision)) throw Error(`Invalid ${STAGING} eligibility source`);
     if (record.revision === sha) last = record;
     else if (!await compare(github, repo, record.revision, sha)) break;
@@ -260,8 +265,7 @@ async function staging(job, subjectSha) {
 async function admittedBefore(github, repo, sha) {
   const commits = await github.rest.repos.listCommits({ ...repo, sha: STAGING, per_page: 100 });
   for (const commit of commits.data) {
-    const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
-    const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+    const record = await recordAt(github, repo, commit.sha);
     if (record.image && SHA.test(record.revision) && await compare(github, repo, record.revision, sha)) return record.revision;
   }
   return `the newest commit ${STAGING} admitted before it (the revision in its release.json)`;
@@ -338,5 +342,4 @@ module.exports = async function publish({ github, context, core, readArchive = a
   await production(job).catch((error) => errors.push(error));
   if (errors.length) throw errors[0];
 };
-module.exports.assess = decide;
-module.exports.pushRuns = pushRuns;
+Object.assign(module.exports, { assess: decide, pushRuns, compare, recordAt, SHA, VERSION, STAGING });
