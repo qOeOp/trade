@@ -86,14 +86,10 @@ def services_home(call: Callable[..., str]) -> tuple[Path, str]:
 
 
 def earlier_home(socket_path: str) -> tuple[Path, str] | None:
-    """The data directory and owner of a deployment whose services are down, as the containers Docker still holds name
-    them: mcp's, else an ended setup's `--data` and user; None when neither says (volumes name no host path)."""
-    call = _caller(socket_path)
+    """The data directory and owner of a deployment whose services are down, from the mcp container Docker still holds;
+    None when there is none (volumes name no host path)."""
     with suppress(Exception):
-        return services_home(call)
-    with suppress(Exception):
-        setup = json.loads(call("GET", f"/containers/{SETUP}/json"))["Config"]
-        return Path(setup["Cmd"][setup["Cmd"].index("--data") + 1]), setup["User"]
+        return services_home(_caller(socket_path))
     return None
 
 

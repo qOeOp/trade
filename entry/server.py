@@ -75,8 +75,8 @@ HOLD = "task_hold"  # the services' unlisted tool the entry alone calls (upgrade
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
-SET_UP = ("Call `check_environment`, first with no arguments, for what setting up or starting the services would do here, show it to the user, "
-          "and on their yes call `prepare` until it says `done`; then call `status`.")
+SET_UP = ("Call `check_environment`, first with no arguments, for what setting up or starting the services would do "
+          "here, show it to the user, and on their yes call `prepare` until it says `done`; then call `status`.")
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 
 

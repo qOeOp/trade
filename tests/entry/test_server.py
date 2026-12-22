@@ -899,6 +899,18 @@ class DockerReadTests(unittest.TestCase):
         self.assertEqual(self.read({}), (None, docker_api.IDE_PORT))
 
 
+class WiringTests(unittest.TestCase):
+    def test_every_docker_read_of_the_entry_is_the_one_it_is_named_for(self):
+        built = entry.Entry("0.9.0")
+        for name, call in (("setup_running", built.setup), ("finished_setup", lambda: built.finished("check")),
+                           ("start_setup", lambda: built.start(R("0.9.1"), "t")), ("confirmation", built.confirmed),
+                           ("upgrade_outcome", built.outcome), ("earlier_home", built.earlier),
+                           ("ide_port", built.port)):
+            with self.subTest(name), mock.patch.object(docker_api, name) as read:
+                call()
+                self.assertEqual(read.call_args.args[0], docker_api.SOCKET)
+
+
 class EarlierHomeTests(unittest.TestCase):
     """#6023: with the services down, `prepare` names the directory an earlier deployment left in Docker, else says to
     ask; an Agent that picks one of its own leaves the market data there unused."""
@@ -911,15 +923,11 @@ class EarlierHomeTests(unittest.TestCase):
         self.assertEqual((answer["code"], error), ("USAGE_ERROR", True))
         return answer["next_actions"][0]
 
-    def test_a_stopped_deployment_or_an_ended_setup_names_its_directory_else_the_user_is_asked(self):
+    def test_a_stopped_deployment_names_its_directory_else_the_user_is_asked(self):
         services = {"Config": {"User": "501:20", "Labels": {
             "com.docker.compose.project.environment_file": "/Users/u/trade/deploy/.env"}}}
-        ended = {"Config": {"User": "501:20", "Cmd": ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade",
-                                                      "--task", "t"]}}
-        for name, value in ((docker_api.SERVICES_CONTAINER, services), (docker_api.SETUP, ended)):
-            with self.subTest(name):
-                self.assertIn("/Users/u/trade, owner 501:20",
-                              self.step({f"/containers/{name}/json": (200, json.dumps(value))}))
+        self.assertIn("/Users/u/trade, owner 501:20", self.step(
+            {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services))}))
         self.assertIn("installed on this computer before", self.step({}))
 
 
