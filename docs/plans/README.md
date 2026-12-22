@@ -92,6 +92,7 @@
 - [研究流程变更验收规则：严格改进 vs 非劣效界的预注册实验（2026-12-19，不通过；之后所有者采用规则 A）](acceptance-rule-noninferiority-experiment-20261219.zh.md)
 - [用 Binance 原始成交归档补 aggTrades 序列缺口（2026-12-15，#5423）](agg-trade-gap-fill-20261215.zh.md)
 - [REVIEW_DUE 经济红队按规则 A 重跑（2026-12-19，不通过）](economic-red-team-review-due-rerun-20261219.zh.md)
+- [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
 - [liq-funding-dislocation 复盘后的四个改进方向（2026-12-15，提案）](liq-funding-retro-improvements-20261215.zh.md)
 - [改动的分类与各类的验收（2026-12-19，决定记录）](research-change-classes-20261219.zh.md)
