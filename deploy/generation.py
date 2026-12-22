@@ -49,7 +49,7 @@ import urllib.request
 
 from .durable import durable_json, sync_directory
 from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, JOURNAL_REFUSED, LEDGER, MARKET_IMPORT, NOTICE_TEXT,
-                           SERVICE_REF, WEB, read_journal)
+                           SERVICE_REF, VERSION, WEB, read_journal)
 from .refusals import ReleaseRefusal
 from .paper_host import read_only, runner_names
 from .services import Follow, images
@@ -77,7 +77,6 @@ ARCHIVE_SECONDS = 600  # the release host's archive renames and packs the Paper 
 API = "https://www.dolthub.com/api/v1alpha1/"
 HOST = "https://doltremoteapi.dolthub.com/"
 REPOSITORY = re.compile(re.escape(HOST) + r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\Z")
-VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")  # a product version, X.Y.Z (pyproject.toml)
 LINE = re.compile(r"v(?:0\.([0-9]+)|([1-9][0-9]*))\Z")  # a version line: v0.<minor> before 1.0, v<major> from 1.0
 TAG = "line/"  # a ledger's line tag, on its first commit
 LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(TAG)}) = '{TAG}'"
@@ -102,12 +101,17 @@ class OriginUnreadable(RuntimeError):
     """DoltHub's API did not answer about a repository."""
 
 
-def line(version: str) -> str:
-    """The line of product version `version`: `v0.<minor>` before 1.0, `v<major>` from 1.0."""
+def parse(version: str) -> tuple[int, int, int]:
+    """Product version `version`'s major, minor and patch: a later version compares greater."""
     found = VERSION.fullmatch(version)
     if found is None:
         raise ValueError(f"{version!r} is not X.Y.Z")
-    major, minor = int(found[1]), int(found[2])
+    return int(found[1]), int(found[2]), int(found[3])
+
+
+def line(version: str) -> str:
+    """The line of product version `version`: `v0.<minor>` before 1.0, `v<major>` from 1.0."""
+    major, minor, _ = parse(version)
     return f"v0.{minor}" if major == 0 else f"v{major}"
 
 

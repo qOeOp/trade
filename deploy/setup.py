@@ -45,6 +45,7 @@ import sys
 from . import generation
 from .durable import write_file
 from .images import ARCHITECTURES, write_env
+from .release_host import VERSION
 from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
 
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
@@ -98,7 +99,7 @@ def release_in(text: str, source: str) -> dict:
     if not isinstance(value, dict) or set(value) != set(KEYS):
         raise Refused("RELEASE_UNREADABLE", f"{source} names {sorted(value) if isinstance(value, dict) else value}, "
                                             f"not {list(KEYS)}")
-    if (not isinstance(value["version"], str) or not generation.VERSION.fullmatch(value["version"])
+    if (not isinstance(value["version"], str) or not VERSION.fullmatch(value["version"])
             or not isinstance(value["revision"], str) or not REVISION.fullmatch(value["revision"])
             or value["line"] != generation.line(value["version"])
             or not all(isinstance(value[key], str) and IMAGE.fullmatch(value[key]) and
@@ -112,12 +113,6 @@ def task_id(text: str) -> str:
     if not TASK.fullmatch(text):
         raise argparse.ArgumentTypeError(f"{text!r} is not a task id")
     return text
-
-
-def version_key(version: str) -> tuple[int, int, int]:
-    found = generation.VERSION.fullmatch(version)
-    assert found is not None  # release_of checked it
-    return int(found[1]), int(found[2]), int(found[3])
 
 
 class Progress:
@@ -226,7 +221,8 @@ def direction(before: dict | None, release: dict, finished: bool = True, confirm
     cutover to it ended before `current` moved."""
     if before is None:
         return "first"
-    if version_key(before["version"]) > version_key(release["version"]) and (finished or before["line"] != release["line"]):
+    if (generation.parse(before["version"]) > generation.parse(release["version"])
+            and (finished or before["line"] != release["line"])):
         raise Refused("NEWER_INSTALLED", f"version {before['version']} is installed here, newer than "
                                          f"{release['version']}; nothing moves back: a later release moves it on")
     if before["line"] != release["line"] and not confirmed:
@@ -257,7 +253,7 @@ def written(data: Path) -> list[dict]:
 
 def attempted(data: Path) -> dict | None:
     """The newest release a first install wrote and did not finish (no `current`), None when there is none."""
-    return max(written(data), key=lambda value: version_key(value["version"]), default=None)
+    return max(written(data), key=lambda value: generation.parse(value["version"]), default=None)
 
 
 def unfinished(data: Path, env: Path, before: dict) -> dict | None:
@@ -337,8 +333,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     ended = not (data / "deploy" / generation.JOURNAL).exists()  # read whatever this release's line (pending)
     crossed = max((value for value in written(data) if finished is not None and ended
                    and value["line"] != finished["line"]
-                   and version_key(value["version"]) > version_key(finished["version"])),
-                  key=lambda value: version_key(value["version"]), default=None)
+                   and generation.parse(value["version"]) > generation.parse(finished["version"])),
+                  key=lambda value: generation.parse(value["version"]), default=None)
     moved = crossed is not None and crossed["line"] == release["line"]
     agreed = pending is not None or moved or confirmed(data, release, crossed or before)
     try:
@@ -390,7 +386,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             docker("pull", "--quiet", image)
     target = data / "deploy" / release["revision"]
     stopped = unfinished(data, env, before) if how == "update" and before is not None else None
-    if stopped is not None and version_key(stopped["version"]) > version_key(release["version"]):
+    if stopped is not None and generation.parse(stopped["version"]) > generation.parse(release["version"]):
         raise Refused("UPDATE_UNFINISHED", f"an update to version {stopped['version']}, newer than this session's "
                                            f"{release['version']}, did not finish; nothing moves back: the next "
                                            f"release after {stopped['version']} moves it on")

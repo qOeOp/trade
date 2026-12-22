@@ -17,7 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))  # this checkout's deploy, whatever the cwd
-from deploy.generation import VERSION  # noqa: E402 - a product version, X.Y.Z
+from deploy.release_host import VERSION  # noqa: E402 - a product version, X.Y.Z
 FRAGMENTS = ROOT / "changelog.d"
 CHANGELOG = ROOT / "CHANGELOG.md"
 

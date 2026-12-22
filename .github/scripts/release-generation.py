@@ -25,6 +25,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # this checkout's deploy, whatever the cwd
 from deploy import generation  # noqa: E402 - the release host's versions and lines
+from deploy.release_host import VERSION  # noqa: E402
 
 SOURCES = {"ledger/db.py": {"SCHEMA_VERSION": int, "PAPER_SCHEMA_VERSION": int}, "market/universe.py": {"RULE": str}}
 NAMES = tuple(name for names in SOURCES.values() for name in names)
@@ -46,20 +47,13 @@ def generations(text: str, source: str = "ledger/db.py") -> dict[str, int | str]
     return found
 
 
-def parse(version: str) -> tuple[int, int, int]:
-    match = generation.VERSION.fullmatch(version)
-    if match is None:
-        raise SystemExit(f"{version} is not X.Y.Z")
-    return int(match[1]), int(match[2]), int(match[3])
-
-
 def refusal(version: str, previous: str, before: dict[str, int | str], after: dict[str, int | str]) -> str | None:
     """Why `version` may not follow `previous` with these generations, or None."""
     line = next_line(version, previous)
     if before == after or line is None:
         return None
     changed = ", ".join(f"{name} {before[name]} -> {after[name]}" for name in NAMES if before[name] != after[name])
-    part = "minor" if parse(previous)[0] == 0 else "major"
+    part = "minor" if generation.parse(previous)[0] == 0 else "major"
     return (f"{version} changes the data generation since v{previous} ({changed}), which starts a new data "
             f"generation on every deployment; {'until' if part == 'minor' else 'from'} 1.0 that needs a new {part} "
             f"version: release {line}")
@@ -69,7 +63,7 @@ def next_line(version: str, previous: str) -> str | None:
     """The version that starts the next line when `version` stays on `previous`'s, else None."""
     if generation.line(version) != generation.line(previous):
         return None
-    major, minor, _ = parse(previous)
+    major, minor, _ = generation.parse(previous)
     return f"0.{minor + 1}.0" if major == 0 else f"{major + 1}.0.0"
 
 
@@ -96,11 +90,12 @@ def git(*args: str) -> str:
 
 
 def main(version: str, ref: str = "HEAD") -> None:
-    parse(version)
-    tags = [tag for tag in git("tag", "-l", "v*").split() if generation.VERSION.fullmatch(tag[1:])]
+    if not VERSION.fullmatch(version):
+        raise SystemExit(f"{version} is not X.Y.Z")
+    tags = [tag for tag in git("tag", "-l", "v*").split() if VERSION.fullmatch(tag[1:])]
     if not tags:
         return
-    previous = max(tags, key=lambda tag: parse(tag[1:]))[1:]
+    previous = max(tags, key=lambda tag: generation.parse(tag[1:]))[1:]
     before = {key: value for source in SOURCES for key, value in generations(git("show", f"v{previous}:{source}"),
                                                                               source).items()}
     after = {key: value for source in SOURCES for key, value in generations(git("show", f"{ref}:{source}"),
