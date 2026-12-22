@@ -589,12 +589,21 @@ class SetupTests(unittest.TestCase):
                 {}, "same")
             self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-1")[1]["code"], "BUSY")
             self.docker.replays = []
-        for number, (runners, change) in enumerate((([RUNNER], {"states": ["stopping"]}), ([], {"starting": 1}))):
-            with self.subTest("by the lock", runners=runners), patch.object(setup, "Cutover") as cutover:
+        other = "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64
+        for number, (first, late) in enumerate((
+                ({"runners": [RUNNER]}, {"listing": {**quiet, "states": ["stopping"]}}),
+                ({}, {"listing": {**quiet, "starting": 1}}),
+                ({"runtime": other}, {"runners": [RUNNER]}),
+                ({}, {"replays": ["replay-x-native"]}))):
+            with self.subTest("by the lock", late=late), patch.object(setup, "Cutover") as cutover, \
+                    patch.multiple(self.docker, **{"runners": [], "replays": [], "listing": quiet, **first}):
                 cutover.return_value.assess.return_value = ({}, "same")
-                self.docker.runners, self.docker.listing = runners, dict(quiet)
-                self.docker.after_barrier = lambda change=change: self.docker.listing.update(change)
+                self.docker.after_barrier = lambda late=late: self.docker.__dict__.update(late)
                 self.assertEqual(self.prepare(release("0.8.6", NEWER), task=f"late-{number + 2}")[1]["code"], "BUSY")
+        with self.subTest("a controller that restarts"), patch.object(setup, "Cutover"):
+            self.docker.after_barrier = lambda: None
+            self.docker.containers["paper"]["state"] = "restarting"
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-9")[1]["code"], "BUSY")
         self.assertEqual(len(self.ups()), 1)
         self.assertEqual(self.env.read_text(), before)
 

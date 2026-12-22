@@ -52,7 +52,7 @@ from .images import ARCHITECTURES, write_env
 from .paper_host import profiles
 from .release_host import VERSION, identities, paper_runs
 from .update import (LEDGER, PROJECT, Cutover, Docker, clean, compose, hashes, in_progress, kept_references,
-                     kept_running, paper_busy, read_env, runners, services)
+                     kept_running, paper_busy, read_env, runners, services, settle)
 
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
@@ -282,7 +282,12 @@ def idle(docker: Docker, runtime: str | None, data: Path | None = None) -> bool:
     """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
     they can keep running through a move within the ledger's line to a release of runtime image `runtime`
     (update.kept_running; None: a cutover, which ends them). Whether there are such runs. With `data`, right before
-    the move, Paper's lifecycle lock is taken and released first, so an operation admitted before has finished."""
+    the move, Paper's lifecycle lock is taken and released first, so a run admitted before is among those listed."""
+    if data:
+        try:
+            settle(docker, profiles(docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip(), data))
+        except RuntimeError as error:  # a lock held past its wait
+            raise Refused("BUSY", f"not idle ({error}); prepare again once they end") from error
     open_runs = runners(docker)
     busy = paper_busy(docker)
     replays = docker("ps", "-q", "--filter", "label=trade.runtime.contract", "--filter", "name=replay-").split()
@@ -291,9 +296,8 @@ def idle(docker: Docker, runtime: str | None, data: Path | None = None) -> bool:
     why = None
     if keeps or not busy:
         try:
-            reader = profiles(docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip(), data) if data else None
-            why = kept_running(docker, "same", str(runtime), reader) if keeps else in_progress(docker, reader)
-        except RuntimeError as error:  # a lock held past its wait, or a controller that names no runtime image
+            why = kept_running(docker, "same", str(runtime), None) if keeps else in_progress(docker, None)
+        except RuntimeError as error:  # a controller that names no runtime image
             why = str(error)
     if keeps:
         if why is not None:

@@ -242,18 +242,26 @@ def kept_running(docker: Docker, how: str, runtime: str, reader: list[str] | Non
     return in_progress(docker, reader)
 
 
+def settle(docker: Docker, reader: list[str]) -> None:
+    """Take and release the Paper lifecycle lock (`reader` is `profiles`), so an operation admitted before has
+    finished and what is listed afterwards shows it."""
+    image = docker("inspect", "--format", "{{.Config.Image}}", PAPER, check=False).strip()
+    if not image:  # no Paper controller
+        return
+    with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as drained:
+        drained()
+    time.sleep(PAPER_LISTING_SECONDS)
+
+
 def in_progress(docker: Docker, reader: list[str] | None) -> str | None:
     """Which Paper operation the Paper controller has in progress (paper_host.quiet), or None. With `reader`
-    (`profiles`), the Paper lifecycle lock is taken and released first, so an operation admitted before has finished.
-    A controller that does not run has none, and the move's `up` starts it again: one an interrupted move left created
-    must not hold the next (#6015)."""
-    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() not in ("running", "paused"):
-        return None
+    (`profiles`), the Paper lifecycle lock is taken and released first (`settle`). A controller that is not there,
+    created or exited has none, and the move's `up` starts it again: one an interrupted move left so must not hold the
+    next (#6015). One that restarts may be amid one: it is asked, and refuses by not answering."""
     if reader is not None:
-        image = docker("inspect", "--format", "{{.Config.Image}}", PAPER).strip()
-        with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as drained:
-            drained()
-        time.sleep(PAPER_LISTING_SECONDS)
+        settle(docker, reader)
+    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in ("", "created", "exited"):
+        return None
     listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
                                check=False) or "{}")
     if listed.get("status") != 200 or listed.get("runs") is not True:
