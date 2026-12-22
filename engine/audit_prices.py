@@ -71,12 +71,12 @@ def commission_findings(fills: list[dict], coverage: dict) -> list[str]:
 
 
 def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple[str, int]],
-                        limits: dict[str, str]) -> list[str]:
+                        orders: list[dict]) -> list[str]:
     """engine.audit_prices.fill_price_findings: no replay fill is better than the market the replay offered it, a buy
     at or above `price_low` and a sell at or below `price_high` of its fill_volumes.csv row (engine.write_fill_volumes:
     the last execution bar's low and high, or the last quote's bid and ask). A worse price is the fill model's (a
     resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar) and
-    passes, but a limit-priced order (`limits`: its client order ID -> limit price) filled worse than the market at
+    passes, but a limit-priced order (of `orders`, the orders report) filled worse than the market at
     another price met a level the market no longer offered: rc7's book still holds an earlier minute's when an order
     reaches a contract before that contract's bar of the minute (#5317). The engine's own settlement fills (an EXPIRATION- order at a priced termination of its contract,
     `settlements`: (instrument, ts) of each InstrumentClose, engine.lifecycle_findings) take the settlement price
@@ -86,7 +86,7 @@ def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple
         return [f"FILL_BEYOND_MARKET: there is no {FILL_VOLUMES}"] if fills else []
     with path.open(newline="", encoding="utf-8") as stream:
         markets = {row["event_id"]: row for row in csv.DictReader(stream)}
-    findings = []
+    findings, limits = [], {row["client_order_id"]: row["price"] for row in orders if "LIMIT" in row["type"] and row.get("price")}
     for fill in fills:
         if fill["client_order_id"].startswith("EXPIRATION-") and \
                 (fill["instrument_id"], pd.Timestamp(fill["ts_event"]).value) in settlements:
