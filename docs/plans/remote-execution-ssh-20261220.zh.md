@@ -1,6 +1,6 @@
 # 远程执行主机走 SSH：实施设计（2026-12-20）
 
-状态：实施中。A、B、C 已合并；D 分两个 PR（D1 远程一侧、D2 本地一侧），同一版本发布。实施分为第 8 节的几个 PR，每个 PR 都基于 `main`。
+状态：实施中。A、B、C、D1（#5781）、D2（#5800）已合并，C2 未实施；E 的计划见 [`remote-execution-removal-20261220.zh.md`](remote-execution-removal-20261220.zh.md)。实施分为第 8 节的几个 PR，每个 PR 都基于 `main`。
 
 上位设计是 [`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 的 9.1–9.3、第 11 节第 5 步、12.17 和 15.4。本文只写怎么做，不改那里已经定的事。所有者的相关原话：
 
