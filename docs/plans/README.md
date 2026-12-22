@@ -95,7 +95,7 @@
 - [REVIEW_DUE 经济红队按规则 A 重跑（2026-12-19，不通过）](economic-red-team-review-due-rerun-20261219.zh.md)
 - [归因里的反后见之明条款（#5155，2026-12-23，规则 A，FAIL）](anti-hindsight-attribution-experiment-20261223.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
-- [REVIEW_DUE 时给失败原因漏斗，重跑（#5142，2026-12-23，规则 A，预注册）](failure-funnel-review-due-rerun-20261223.zh.md)
+- [REVIEW_DUE 时给失败原因漏斗，重跑（#5142，2026-12-23，规则 A，FAIL）](failure-funnel-review-due-rerun-20261223.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
 - [按瓶颈索引的教训与已证伪类别检验（#5155 #4287，2026-12-23，代理校准门没过，不定）](lessons-index-experiment-20261223.zh.md)
