@@ -23,7 +23,7 @@
 |---|---|---:|---|---|
 | 1 | 无 edge 安慰剂测试（FinRL） | 180 × 2 轮 | **R1 FAIL → R2 PASS**（12-22 更正：翻转对数收益会误报干净的只做多信号，见[复现记录](placebo-and-dev-only-c-reproduction-20261222.zh.md)） | 12-22 所有者批准，合入 `research-round`（必须 1-day 置换，禁用多日块置换） |
 | 2 | 前向 vs 当期 $R^2$ 符号稳定性 + 无变化基准（monte） | 180 | **FAIL** | 不改流程，不做门控规则，仅作描述性参考 |
-| 3 | 波动率缩放常数 `c` 仅用 dev 估计（#5161 Cederburg / Liu-Tang-Zhou） | 456 × 3 档上限 | **PASS**（12-22 更正：判据 1 在存续合约上不成立，见[复现记录](placebo-and-dev-only-c-reproduction-20261222.zh.md)） | 12-22 所有者批准，合入 `research-round` / `strategy-authoring`（冻结 `dev_c` + 1.5x 上限） |
+| 3 | 波动率缩放常数 `c` 仅用 dev 估计（#5161 Cederburg / Liu-Tang-Zhou） | 456 × 3 档上限 | **PASS**（12-22 更正：判据 1 在存续合约上不成立，见[复现记录](placebo-and-dev-only-c-reproduction-20261222.zh.md)） | 12-22 所有者选「只落 R3 部分」：只用开发期估计、不用全样本，合入 `research-round`；冻结优于滚动、杠杆上限留待规则 A 实验 |
 | 4 | 有效独立观测数 $\tau_{\text{int}} / N_{\text{eff}}$（ML4T） | 114 合约 + 200 模拟 | **PASS** | 待后续择机合入 `research-round` / `nautilus-report-analysis`（必须用 Geyer IPS） |
 | 5 | Skill 文本 `"Not for ..."` 负触发词（#5144 / #5163） | 24 题 × 6 盲评 | **FAIL** | 不改流程（现行正向描述在 `flash_lite` 上已达 100%） |
 | 6 | 相关性感知有效试验数与 RAS（ai-trading-strategy-agents / ML4T） | 300 线（9,000 变体） | **`cluster_0.7` / `eff_rank` PASS；`mp_rank` / `RAS` FAIL** | 现行 `mean_rho` 在聚类线上把真策略通过率压至 1%；`cluster_0.7`（+42 pp）与无超参 `eff_rank`（+34 pp）显著胜出 |
