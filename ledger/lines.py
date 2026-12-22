@@ -400,14 +400,15 @@ def trade_window(segment: Mapping, earliest: datetime, warmup: timedelta) -> dic
     control's is the research run's own: it trades the whole period (registration.register._check_window) after its
     `warmup`, which may lie before the coverage start (#6020). Another segment trades from its start, but no earlier
     than the first whole UTC day from `earliest` (the run's coverage start plus that warm-up), since a day traded in
-    part has no daily return (ledger.metrics.daily_returns); cut so, its input still starts at the coverage start.
-    None when nothing of the segment is left to trade."""
+    part has no daily return (ledger.metrics.daily_returns), or from `earliest` itself with under a day left; cut so,
+    its input still starts at the coverage start. None when nothing of the segment is left to trade."""
     start, end = (datetime.combine(segment[key], time()) for key in ("start", "end"))
     if segment["kind"] == "control" or earliest <= start:
         return {"input_start": start - warmup, "trade_start": start, "trade_end": end}
     whole = datetime.combine(earliest, time())
     whole += timedelta(days=whole < earliest)
-    return {"input_start": earliest - warmup, "trade_start": whole, "trade_end": end} if whole < end else None
+    return {"input_start": earliest - warmup, "trade_start": whole if whole < end else earliest,
+            "trade_end": end} if earliest < end else None
 
 
 def declared_holds(input_start: datetime, data_start: datetime, declared: Mapping[str, int]) -> datetime:
@@ -569,7 +570,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     `first_day` and its run_covered on `market` (registration.seams.coverage, `listed`: from the pool's first
     universe month, or its named contracts' listing, holding the data the run required), the first day when there
     is none: a year before it is no veto year to replay. A forward segment is covered by any history run trading from the holdout's end: its end moves with
-    the market. A veto segment's `uncovered` is true when the line's coverage (line_covered) holds its year whole but
+    the market. A closed line's segment is covered by the run it closed on, whatever window is planned now. A veto segment's `uncovered` is true when the line's coverage (line_covered) holds its year whole but
     the participant's does not: the run required data or named contracts the line's start did not, so that year
     reads nothing of it."""
     record = read_line(conn, line_id)
@@ -601,7 +602,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
                     holdout_end(dev_end), time())]
             else:
                 covering = [row for row in own if window is not None and row["image_ref"] == on
-                            and (row["trade_start"], row["trade_end"]) == (start, end)]
+                            and row["trade_end"] == end and (row["trade_start"] == start or record["closed"]
+                                                             and row["trade_start"].date() >= segment["start"])]
             done = next((row for row in covering if row["status"] is not None), None)
             attempt = next((row for row in covering if row["status"] is None
                             and row["trial_id"] > (done["trial_id"] if done else 0)), None)

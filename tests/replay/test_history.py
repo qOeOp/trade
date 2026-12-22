@@ -142,6 +142,8 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.window(*year, timedelta(minutes=1)), (self.COVERED, datetime(2023, 10, 2), end))
         self.assertEqual(self.window(*year, timedelta(days=21)), (self.COVERED, datetime(2023, 10, 22), end))
         self.assertEqual(self.window(*year, timedelta(days=21, hours=5)), (self.COVERED, datetime(2023, 10, 23), end))
+        self.assertEqual(self.window(*year, timedelta(days=365, minutes=1)),
+                         (self.COVERED, datetime(2024, 9, 30, 0, 1), end), "under a day left: still a year to replay")
         self.assertIsNone(self.window(*year, timedelta(days=366)), "nothing left to trade")
         for kind in ("holdout", "forward"):
             self.assertEqual(self.window(kind, date(2024, 1, 1), date(2025, 1, 1), timedelta(days=100, minutes=1)),
@@ -750,14 +752,18 @@ class HistoryRunTests(unittest.TestCase):
             return found if segment["kind"] != "control" else {
                 **found, "input_start": earliest - warmup, "trade_start": earliest}
 
+        def read():
+            return report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
+
         def control():
-            (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
-            return next(cell for cell in row["cells"] if cell["kind"] == "control")
+            return next(cell for cell in read()["rows"][0]["cells"] if cell["kind"] == "control")
         with patch.object(lines, "trade_window", shifted):
             history.run_history(world.profile, world.market, MARKET_DAY, line)
-            before = control()
+            before, whole = control(), read()
         self.assertEqual(before["trade_start"], "2026-01-02T00:00:00")
-        self.assertEqual(control(), before, "read, not replanned: what a closed line keeps")
+        self.assertEqual(read()["progress"]["with_run"], whole["progress"]["with_run"] - 1, "the open line's control is left")
+        with patch.object(lines, "read_line", lambda *args, real=lines.read_line: {**real(*args), "closed": True}):
+            self.assertEqual(read(), {**whole, "closed": True})
         (ran,) = history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"]
         self.assertEqual((ran["segment"], control()["superseded"]), ("development", [before["trial_id"]]))
         windows = world.conn.rows_in("SELECT input_start, trade_start, trade_end FROM trial WHERE trial_id IN ()",
