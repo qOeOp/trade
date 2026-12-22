@@ -296,12 +296,13 @@ Before `replay_precheck` of a source whose signal is new or changed, test the si
 mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the window's
 daily bars (`market_bars`), given to the signal as its own bars: put the days in random order one by one,
 never in blocks of days, and flip the sign of each day's simple return at random, its high and low mirrored
-with it, no day's return past 95% either way (never of the log return, which gives a clean long-only rule a
-positive mean). All contracts share one order and its flips; a cross-sectional signal takes its own per
-contract. On each placebo recompute everything the signal takes from data: normalisation, thresholds, side,
-contract choice. Take each position at a close, as the signal times it, and give it the close-to-close
-returns from there less the taker fee: an intraday fill keeps the real days' path and alarms on clean rules.
-Funding, open interest and other inputs have no placebo here; leave them to the source review. When the
+with it, none of the three past 95% of the previous close either way (never of the log return, which gives a
+clean long-only rule a positive mean). All contracts share one order and its flips; a cross-sectional signal
+takes its own per contract. On each placebo recompute everything the signal takes from data: normalisation,
+thresholds, side, contract choice. Take each position at a close, as the signal times it, and give it the
+close-to-close returns from there less the taker fee: an intraday fill keeps the real days' path and alarms
+on clean rules. Leave to the source review what this does not cover: funding, open interest and other
+inputs, and a rule whose exposure follows its own past gains or losses, which alarms though clean. When the
 placebos' mean annualised Sharpe is above 0.15 with a one-sided t-test p below 0.01, the signal looks ahead
 or is mechanically biased: fix the source first. The script computes no return on the real bars; a pass is
 no evidence of an edge and never replaces the deflated Sharpe.
