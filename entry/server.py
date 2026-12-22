@@ -628,11 +628,16 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
             failed, entry._starting, entry._start_error = entry._start_error, None, None
         if failed:
             return refusal("SETUP_FAILED", f"the setup container did not start: {failed}",
-                           "Call it again; if it persists, check Docker and the network."), True
+                           "Call it again; if it persists, check Docker, the network and that `data` still exists."), \
+                True
+    earlier = None
     try:
         found = await run(lambda: entry.finished(action))
         if found is None and await run(entry.setup):
             found = {"state": "running", "message": "the services' own upgrade runs"}
+        given = bool(found or arguments) or await _answering(entry)
+        if not given:
+            earlier = await run(entry.earlier)
     except Exception as error:  # noqa: BLE001 - Docker that cannot be asked
         return refusal("SERVICES_UNREACHABLE", f"Docker could not be asked: {error}",
                        "Check the plugin's Docker connection setting, then call it again."), True
@@ -648,8 +653,7 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
             return refusal("USAGE_ERROR", "`data` is the data directory's absolute host path, with `uid` and `gid` "
                                           "its owner's", "Give all three, or none while the services run."), True
         home = (Path(data), f"{uid}:{gid}")
-    elif not await _answering(entry):
-        earlier = await run(entry.earlier)
+    elif not given:
         step = f"Docker still names an earlier deployment's: {earlier[0]}, owner {earlier[1]} (uid:gid). Ask the user " \
             "whether to go on with it, then give it." if earlier else \
             "Ask the user whether Atelier was installed on this computer before, and for that directory: another one " \

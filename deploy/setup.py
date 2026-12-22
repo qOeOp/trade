@@ -51,6 +51,8 @@ from .release_host import identities, paper_runs
 from .update import (LEDGER, PROJECT, Cutover, Docker, clean, compose, hashes, in_progress, kept_references,
                      kept_running, paper_busy, read_env, runners, services, settle)
 
+LOST = ("where that directory or what it held is gone, it is to be restored; its containers, and the volume that holds its "
+        "ledger, are only the user's to remove")
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
 KEYS = release_list.FIELDS[:-1]  # all but whether it was withdrawn
 # Waited on; market-import starts with them, unwaited. live is among them: the IDE reads its socket (compose.yaml).
@@ -164,7 +166,8 @@ def manager(docker: Docker, env: Path) -> dict[str, dict]:
                     - {str(env.resolve())})
     if others:
         raise Refused("NOT_MANAGED_HERE", f"the {PROJECT} services here were started from {', '.join(others) or 'no env file'}, "
-                                          f"not {env}: composed by hand or by another manager, so nothing here moves it")
+                                          f"not {env}: composed by hand or by another manager, which nothing here "
+                                          f"moves, or set up in another data directory, which is the one to give; {LOST}")
     return services(docker)
 
 
@@ -348,7 +351,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if before is None and (running or pointer.exists() or (data / "dolt" / "service.json").exists()):
         # Containers from this env file, or a ledger's data, with no release written: not this code's to take over.
         raise Refused("NOT_MANAGED_HERE", f"{data} holds {PROJECT} containers, a definition or a ledger, but {pointer} "
-                                          "names no release the setup container installed")
+                                          "names no release the setup container installed" +
+                      (f": an earlier deployment's containers are still here; {LOST}" if running else ""))
     values = {key: release[key] for key in KEYS[3:]}
     if how == "same":
         assert before is not None  # direction() names "same" only from a release

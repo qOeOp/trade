@@ -447,7 +447,10 @@ class SetupTests(unittest.TestCase):
         self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
         _, state = self.prepare()
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        self.assertIn("only the user's to remove", state["message"], "the ledger is in their volume (#6056)")
         self.assertFalse(self.env.exists())
+        self.docker.containers["ledger"]["env"] = str(self.env.resolve())  # its directory lost and made again empty
+        self.assertIn("is to be restored", self.prepare(task="t1b")[1]["message"])
         self.docker.containers.clear()
         (self.data / "deploy" / "x").mkdir(parents=True)
         (self.data / "deploy" / "current").symlink_to("x")  # a definition the setup container did not install
