@@ -107,7 +107,7 @@
 SHA-256：
 
 - `extract.sh`：`46175a813d5804aa07f1c997de0fca0898bccca707f915173331f38baba66598`
-- `measure.py`：`325bbe15c94fcf08fc7871a14e7ad60d68588e2480dbfa33dc3e8d1b0a61a968`
+- `measure.py`：`65ba681df0289450b7bacfd1af914f9bb405dd53656f51103e719a7717291b04`
 - `euler_sim.py`：`80ac5b18596ad35e3b8b079a4930962df709cf5367a4cbe94b71e00434944b60`
 - `synth.py`：`956f49c6e8c2c59f8f5c56ae9aa64a1fa59169f6d32208313282f49df75d8672`
 - `smoke.py`：`68c533c231dbaea409205e54bfef17cdfc4548e5afa6d8fcab295843fb4b4bb2`
@@ -241,7 +241,7 @@ for g in GENS:
             for t in ep:
                 v = np.array(list(t["r"].values())); e["dev"].append(sr(v)); vols.append(float(np.std(v, ddof=1) * math.sqrt(365)))
                 hs = [h for h in hist[t["c"]] if day(h["s"]) >= de and (day(h["e"]) - day(h["s"])).days >= 700 and (day(h["s"]) - de).days < 5]
-                if hs: held.append(dict(list(hs[-1]["r"].items())[:730]))
+                if hs and sr(list(hs[-1]["r"].values())[:730]) is not None: held.append(dict(list(hs[-1]["r"].items())[:730]))
                 e["hold"].append(sr(list(hs[-1]["r"].values())[:730]) if hs else None)
                 ys = {}
                 for h in hist[t["c"]]:
@@ -818,3 +818,12 @@ for purpose, s, e in (("research", "2021-10-01", "2024-10-01"), ("history", "202
         Rr += [(tid, int((a + dt.timedelta(k)).timestamp() * 1e9), base[(a - d0).days + k + 400] + g.normal(.0005, .003)) for k in range((b - a).days)]
 w("trials", ["trial_id", "line_id", "purpose", "c", "reg", "s", "e"], T); w("ret", ["trial_id", "ts_event_ns", "native_return"], Rr)
 ```
+
+## 13. 账本测量与一处脚本更正（拟合之前提交）
+
+预注册提交 `0f2ec4f28f3bca9ac01417ca00ec0f666824a061`，推送之后才读账本。五代重新抽取的 CSV 与 `history.json` 都与第一次逐字节相同：14 条线、531 个研究运行、350 段；13 项历史读数因此也与第一次相同。
+
+- **更正**：`measure.py` 计算线间相关时没有剔除留出期收益全程不变的运行（没有交易，也没有夏普读数），留出期矩阵因此出现 NaN。现与读数用同一条件剔除。这是缺陷修复，不涉及目标、容差或模型；第 12 节的脚本与 SHA-256 是更正后的版本，预注册版本见上面的提交。
+- **线间日收益相关很小**：运行层面的误差相关，开发期平均 0.051、中位 0.014、最大 0.428；留出期平均 0.023、最大 0.318。与第 9 节的猜测一致，共有误差单独解决不了卡点。
+- **规则起作用的段**：能分两步的 15 段中，更正归类后 3 段已经局部细化，**12 段**两组不同，分布在 7 条线上（占 14 条线的一半）。按第一次的归类是 4 段。例外条款不适用。
+- 这 12 段里没有一段是一次登记完的，都跨 2 到 12 个登记；其中 8 段里，后来的登记动了之前没动过的常数。第 11 节第二条局限因此适用于全部 12 段。
