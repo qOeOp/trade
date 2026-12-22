@@ -139,8 +139,9 @@ services:
   mcp:
     <<: *product
     profiles: [mcp]
-    # At most four tool calls run at once (mcp_service/server.py), each a command of its own; the cap keeps them from
-    # the memory of ledger and paper. Over it the service is killed and restarts.
+    # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS) and six tasks (tasks.py RUNNING)
+    # at once, beside two temporary ledgers' Dolt servers (ledgers.py LIMIT); a replay's stages run in containers of
+    # their own. The cap keeps them from the memory of ledger and paper. Over it the service is killed and restarts.
     mem_limit: ${TRADE_MCP_MEMORY:-4g}
     memswap_limit: ${TRADE_MCP_MEMORY:-4g}
     pids_limit: 512

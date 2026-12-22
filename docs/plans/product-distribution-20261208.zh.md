@@ -195,14 +195,14 @@ Docker 里跑的东西分四类，生命周期各不相同：
 
 清单按各技能及其参考文件实际用到的命令逐条整理，实施时以这张对照表为准。目前已知需要：
 
-- 研究线：`line list`、`line select`、`line targets`、`line close`；`line history` 会运行多段历史检验回放，归入长任务；
+- 研究线：`line list`、`line progress`、`line select`、`line close`；`line history` 会运行多段历史检验回放，归入长任务；
 - 开题与审查：`source review`（没有它第一次登记会拒绝；2026-12-16 起 `line select` 只要一次干净完成的预检，见 ceremony audit B4）；
 - 候选：`candidate new`、`candidate publish`、`candidate show`、`candidate list`、`candidate export`；
-- 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay report`；
+- 登记与回放：`registration add`、`replay explore`、`replay precheck`、`replay run`、`replay reproduce`、`replay report`、`replay analyze`、`replay source`；
 - 研究状态：`research status`、`research state`、`research runs`、`research history`、`research counts`、`research unchanged`、`research comparison`、`research graph`、`research multiple-testing`、`hypothesis compare`；
 - 证据与判断：`evidence add`、`evidence export`、`judgment add`；
 - 账本：只读 `ledger sql`；`ledger temp` 与停止临时账本（技能用临时账本试运行，AGENTS.md 对临时账本不要求授权）；
-- 市场：`market coverage`、`market state`、`market bars`，以及设定导入范围的 `market_follow` 工具（长任务，4.5）；技能现在让 Agent 自己运行的 `market import`、`import-trades`、`import-klines`、`import-metrics` 改为由市场导入服务执行；
+- 市场：`market coverage`、`market state`、`market bars`、`market lifecycle`，以及设定导入范围的 `market_follow` 工具（长任务，4.5）；技能现在让 Agent 自己运行的 `market import`、`import-trades`、`import-klines`、`import-metrics` 改为由市场导入服务执行；
 - 只读查看运行时镜像里的源码与 Nautilus 存根（源码审查要求核对 API，技能也引用引擎文件），以及一次运行保留的原生文件（阶段日志、运行失败记录），供诊断；
 - 视频（第 6 节）、分析（5.5）、版本（5.6）。
 
@@ -214,7 +214,7 @@ Docker 里跑的东西分四类，生命周期各不相同：
 
 **临时目录。** MCP 服务用自己的 `TMPDIR`，指向数据目录下的一个目录，并作为 docker-api 的一个新挂载根，像 Paper 的临时目录那样按原路径挂载。回放代码里只有 `WORK_ROOT = "/tmp"` 是写死的，改为跟随 `TMPDIR`；其他地方本来就跟随 `tempfile.gettempdir()`。"输出必须在临时目录下"的检查不改，在用账本用的正是反过来的同一检查。临时目录不再由系统清理，所以导出缓存要有回收规则。
 
-**长任务。** 回放、历史检验、市场导入、视频转写都可能超过 MCP 单次调用能等的时间：提交后返回任务号，另有工具查询进度与取回结果。任务状态放在进程内，或从账本里的试验记录推出，不写进账本。MCP 服务重启时，正在运行的回放按回放现有的中断处理结束。同时运行的回放阶段按 Docker 引擎可用内存限制并发。
+**长任务。** 回放、历史检验、市场导入、视频转写都可能超过 MCP 单次调用能等的时间：提交后返回任务号，另有工具查询进度与取回结果。任务状态放在进程内，或从账本里的试验记录推出，不写进账本。MCP 服务重启时，正在运行的回放按回放现有的中断处理结束。服务同时运行的任务命令有固定上限；回放所需的 Docker 引擎内存由主机上的回放预留限制（`replay/room.py`），等不到内存的回放在自己的命令里排队。
 
 **大输出。** 有些命令的输出很大，技能现在让 Agent 把输出写到文件再用 `jq` 选读。MCP 工具同样把大输出写到工作区，只返回摘要和路径，避免塞满 Agent 的上下文。
 

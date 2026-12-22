@@ -1,6 +1,6 @@
 # 远程执行主机撤掉 Web、登录、对外入口、研究副本与研究镜像：计划（2026-12-20）
 
-状态：计划，未实施。每一步都有前提（第 3 节），前提满足之前不开始。主机上的改动都由所有者执行（第 6 节）。
+状态：E1 已合并（#5810），E2 至 E4 未实施。每一步都有前提（第 3 节），前提满足之前不开始。主机上的改动都由所有者执行（第 6 节）。
 
 上位设计：[`product-distribution-20261208.zh.md`](product-distribution-20261208.zh.md) 9.2、第 11 节第 5 步；[`ceremony-audit-20261212.zh.md`](ceremony-audit-20261212.zh.md) D1、D2、D5；[`remote-execution-ssh-20261220.zh.md`](remote-execution-ssh-20261220.zh.md) 第 8 节 E 行。所有者原话：
 
