@@ -162,7 +162,8 @@ def _probe_invalid(why: str):
     return refuse("RUNTIME_PROBE_INVALID", f"the runtime identity probe {why}")
 
 
-def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tuple[Path, str, bool]] = ()) -> dict:
+def inspect_runtime(identity: dict, runner_args: list[str],
+                    mounts: Sequence[tuple[Path | container.Volume, str, bool]] = ()) -> dict:
     """Run the identity probe inside the image of an identity runtime.resolve just read from it, which this does not
     check again (ceremony audit A5).
 

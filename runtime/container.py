@@ -152,8 +152,8 @@ def _check_mounts(mounts: Sequence[tuple[Path | Volume, str, bool]],
     return normalized
 
 
-def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], modules: set[str],
-         require_reports: bool, run_options: list[str]) -> list[str]:
+def _run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], module: str, argv: list[str],
+         modules: set[str], require_reports: bool, run_options: list[str]) -> list[str]:
     if module not in modules:
         raise _invalid(f"{module!r} is not a module the {identity['runtime_contract']} layout declares")
     head = _docker_run(identity, mounts, require_reports, run_options)
@@ -210,7 +210,7 @@ def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> li
             ["docker", "rm", "--force", name]]
 
 
-def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,
+def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], module: str, argv: list[str], *,
             name: str) -> list[str]:
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
     /reports (the probe writes nothing), with STAGE_MEMORY (docker-api refuses a container without a memory limit),

@@ -5,9 +5,10 @@ about twice its CPU time in wall time (#5907, measured with the owner's history 
 14 min for one 525-contract replay, 178 against 94 s for 66 contracts, the same CPU time). Where this process's
 TMPDIR is a Docker Desktop share (a macOS host, or a fakeowner bind mount in a container: mcp's), an export root is
 copied once into an inputs volume (runtime.container.INPUTS_VOLUME) through a fill container that is never started
-(`docker cp`, 30 s for 3.2 GB), and the stages mount that volume read-only. The segments of a history test that
-share an export share its volume. The volume goes when the export's last user releases it (registration.inputs
-cleanup), and when this process ends without that, however it ends (shared.leftovers runs this module's main).
+(`docker cp`, 30 s for 3.2 GB), and the identity probe and the stages mount that volume read-only. The segments of a
+history test that share an export share its volume. The volume goes when the export's last user releases it
+(registration.inputs cleanup), and when this process ends without that, however it ends (shared.leftovers runs this
+module's main).
 """
 
 from __future__ import annotations
