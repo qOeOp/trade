@@ -50,13 +50,13 @@ _window = {"offset": {"type": "integer", "minimum": 1, "description": "the first
                      "description": f"at most this many lines (default {LINES})"}}
 _source = ("a file of the product (a git-tracked path such as engine/run.py) or of the Nautilus package, "
            "under nautilus_trader/ (such as nautilus_trader/trading/__init__.pyi)")
-TOOLS = {
+TOOLS = {  # (description, input schema, what it does)
     "source_read": (f"Read {_source}: this service's product at its version, whose replay inputs are those of the "
                     "runtime new registrations pair with (a line registered on an older pair keeps that image), and "
                     "the Nautilus it calls (its `.pyi` stubs hold the compiled signatures). Answers the lines asked "
                     "for and the file's line count.",
                     {"type": "object", "properties": {"path": {"type": "string", "description": _source}, **_window},
-                     "required": ["path"], "additionalProperties": False}),
+                     "required": ["path"], "additionalProperties": False}, tools.READS),
     "source_search": ("Search the product's git-tracked files and the Nautilus package (`.pyi` stubs included) "
                       f"for a Python regular expression, line by line: at most {MATCHES} matches, each with its "
                       "path, line number and text.",
@@ -64,7 +64,7 @@ TOOLS = {
                           "pattern": {"type": "string", "description": "a Python regular expression"},
                           "path": {"type": "string", "description": "only files under this directory or this file "
                                                                     "(default: all; nautilus_trader for the package)"}},
-                       "required": ["pattern"], "additionalProperties": False}),
+                       "required": ["pattern"], "additionalProperties": False}, tools.READS),
     "run_files": ("List or read the files a failed replay kept for diagnosis (stage logs, the failure record): "
                   "`directory` is the replay-run-… name its stderr gave (task_status). Without `path` it lists the "
                   "files and their sizes; with one it reads its lines.",
@@ -72,7 +72,7 @@ TOOLS = {
                       "directory": {"type": "string", "pattern": "^replay-run-[A-Za-z0-9_]+$",
                                     "description": "the kept directory's name, replay-run-…"},
                       "path": {"type": "string", "description": "a file in it, relative to it"}, **_window},
-                   "required": ["directory"], "additionalProperties": False}),
+                   "required": ["directory"], "additionalProperties": False}, tools.READS),
 }
 
 

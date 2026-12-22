@@ -136,7 +136,7 @@ class Wording:
             if not given and not flag and index < len(words) and not words[index].startswith("--"):
                 value, given = words[index], "="
                 index += 1
-            arguments.append(f"{self._argument(option, tool)}={_value(value) if given else 'true'}")
+            arguments.append(f"{self._argument(option, tool)}={_value(value) if given else 'true' if flag or action is None else '...'}")
         return arguments
 
     # --- answers
