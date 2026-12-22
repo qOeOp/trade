@@ -69,8 +69,17 @@ class ReleaseList(unittest.TestCase):
             release_list.plugin(root, "0.9.0", entry)
             plugin = root / "plugins" / "atelier"
             server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["atelier"]
-            self.assertEqual((server["command"], server["args"][:3], server["args"][-1]),
-                             ("docker", ["run", "-i", "--rm"], entry))
+            # GUI apps on macOS start it with PATH=/usr/bin:/bin:/usr/sbin:/sbin, where docker is not (#5915)
+            self.assertEqual((server["command"], server["args"][2:6], server["args"][-1]),
+                             ("/bin/sh", ["docker", "run", "-i", "--rm"], entry))
+            minimal = {"PATH": str(root / "nothing"), "HOME": directory}  # no docker on PATH, as /usr/bin on macOS
+            bin_dir = root / ".docker" / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "docker").write_text('#!/bin/sh\necho "$@"\n')
+            (bin_dir / "docker").chmod(0o755)
+            ran = subprocess.run([server["command"], *server["args"][:2], "docker", "version"], env=minimal,
+                                 capture_output=True, text=True)
+            self.assertEqual((ran.returncode, ran.stdout), (0, "version\n"))
             # Antigravity reads its own manifest and mcp_config.json, and has no userConfig to fill the socket
             antigravity = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["atelier"]
             self.assertEqual(antigravity, {**server, "args": [arg.replace("${user_config.docker_socket}",
