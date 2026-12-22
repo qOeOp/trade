@@ -899,6 +899,30 @@ class DockerReadTests(unittest.TestCase):
         self.assertEqual(self.read({}), (None, docker_api.IDE_PORT))
 
 
+class EarlierHomeTests(unittest.TestCase):
+    """#6023: with the services down, `prepare` names the directory an earlier deployment left in Docker, else says to
+    ask; an Agent that picks one of its own leaves the market data there unused."""
+
+    def step(self, routes: dict) -> str:
+        path, _ = docker(self, routes)
+        built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=lambda action: None,
+                            earlier=lambda: docker_api.earlier_home(path))
+        answer, error = anyio.run(entry._prepare, built, {}, "check")
+        self.assertEqual((answer["code"], error), ("USAGE_ERROR", True))
+        return answer["next_actions"][0]
+
+    def test_a_stopped_deployment_or_an_ended_setup_names_its_directory_else_the_user_is_asked(self):
+        services = {"Config": {"User": "501:20", "Labels": {
+            "com.docker.compose.project.environment_file": "/Users/u/trade/deploy/.env"}}}
+        ended = {"Config": {"User": "501:20", "Cmd": ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade",
+                                                      "--task", "t"]}}
+        for name, value in ((docker_api.SERVICES_CONTAINER, services), (docker_api.SETUP, ended)):
+            with self.subTest(name):
+                self.assertIn("/Users/u/trade, owner 501:20",
+                              self.step({f"/containers/{name}/json": (200, json.dumps(value))}))
+        self.assertIn("installed on this computer before", self.step({}))
+
+
 class SetupContainerTests(unittest.TestCase):
     """What the setup container says, read over a Docker API socket: a wrong read tells research during an upgrade to
     set up the services, or loses how a setup ended."""

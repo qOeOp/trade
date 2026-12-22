@@ -75,7 +75,7 @@ HOLD = "task_hold"  # the services' unlisted tool the entry alone calls (upgrade
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
-SET_UP = ("Call `check_environment` for what setting up or starting the services would do here, show it to the user, "
+SET_UP = ("Call `check_environment`, first with no arguments, for what setting up or starting the services would do here, show it to the user, "
           "and on their yes call `prepare` until it says `done`; then call `status`.")
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 
@@ -130,6 +130,7 @@ class Entry:
     finished: Callable[[str], dict | None] = lambda action: docker_api.finished_setup(docker_api.SOCKET, action)
     confirmed: Callable[[], dict | None] = lambda: docker_api.confirmation(docker_api.SOCKET)
     outcome: Callable[[], dict | None] = lambda: docker_api.upgrade_outcome(docker_api.SOCKET)
+    earlier: Callable[[], tuple[Path, str] | None] = lambda: docker_api.earlier_home(docker_api.SOCKET)
     port: Callable[[], str] = lambda: docker_api.ide_port(docker_api.SOCKET)
     clock: Callable[[], float] = time.monotonic
     known: Listing | None = None  # the services' last listing, None while they do not answer
@@ -575,7 +576,7 @@ PREPARE = types.Tool(name="prepare", description=(
     "refusal says what to do). With the services running, the newest release of their line, its data directory and "
     "owner read from them; otherwise (a first install) the newest "
     "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
-    "`uid` and `gid` (`id -u`, `id -g`). It moves "
+    "`uid` and `gid` (`id -u`, `id -g`); called without them it says which directory to ask the user about. It moves "
     "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
     "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
@@ -648,9 +649,14 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
                                           "its owner's", "Give all three, or none while the services run."), True
         home = (Path(data), f"{uid}:{gid}")
     elif not await _answering(entry):
+        earlier = await run(entry.earlier)
+        step = f"Docker still names an earlier deployment's: {earlier[0]}, owner {earlier[1]} (uid:gid). Ask the user " \
+            "whether to go on with it, then give it." if earlier else \
+            "Ask the user whether Atelier was installed on this computer before, and for that directory: another one " \
+            "leaves its market data unused. For a new install suggest `~/.local/share/trade`, made first."
         return refusal("USAGE_ERROR", "the services do not answer, so their data directory cannot be read from them",
-                       "Give `data` (the data directory's absolute host path) with `uid` and `gid` (`id -u`, "
-                       "`id -g`), the owner's."), True
+                       step, "Give `data` (its absolute host path) with `uid` and `gid` (`id -u`, `id -g`), the "
+                             "owner's."), True
     try:
         listed = await run(entry.released)
         services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None

@@ -85,6 +85,18 @@ def services_home(call: Callable[..., str]) -> tuple[Path, str]:
     return data, user
 
 
+def earlier_home(socket_path: str) -> tuple[Path, str] | None:
+    """The data directory and owner of a deployment whose services are down, as the containers Docker still holds name
+    them: mcp's, else an ended setup's `--data` and user; None when neither says (volumes name no host path)."""
+    call = _caller(socket_path)
+    with suppress(Exception):
+        return services_home(call)
+    with suppress(Exception):
+        setup = json.loads(call("GET", f"/containers/{SETUP}/json"))["Config"]
+        return Path(setup["Cmd"][setup["Cmd"].index("--data") + 1]), setup["User"]
+    return None
+
+
 def confirmation(socket_path: str) -> dict | None:
     """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
     through the ledger's container, which mounts it; None when there is none or it cannot be read."""
