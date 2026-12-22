@@ -1,6 +1,6 @@
 # 按瓶颈索引的教训：配对选择实验（第三次尝试）预注册（2026-12-23）
 
-状态：预注册，没有数过案例，没有调用模型。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。变更类别 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**INCONCLUSIVE（案例不够，没有调用模型），不改**，结果见第 9 节。第 1–8 节是预注册，数案例之前写定并推送（提交 ca1a2b1a9），之后除本行外没有改动。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。变更类别 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话（2026-12-23）：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」；本次「启动」（由协调会话转达）。
 
@@ -231,6 +231,118 @@ import numpy as np, choice as c
 r = np.random.default_rng(1); C = [dict(id=str(i), line=str(i % 10), v=[float(r.normal(0, .2)), 0.0], first=i % 2 == 0, new=i % 20 < 10) for i in range(200)]
 for name, lift, pb in (("gain", .3, .1), ("none", 0.0, .5), ("harm", -.3, .1)):
     X = [dict(x, v=[x["v"][0], x["v"][0] + lift + float(r.normal(0, .1))]) for x in C]; P = {x["id"]: {a: [int(r.random() > q) for _ in range(3)] for a, q in (("A", .5), ("B", pb))} for x in X}; v, T = c.verdict(X, P); print(name, v, T["population"])
+```
+
+</details>
+
+## 9. 结果：INCONCLUSIVE，没有调用模型
+
+两条构造规则都达不到 80% 功效，按第 5 节停止。回答 0 个，没有 ΔU、ΔP。
+
+382 个提议里 341 个有 V。
+
+| | 要求 | 窄规则 | 宽规则 |
+|---|---|---|---|
+| 案例 | | 57 | 173 |
+| 其中的重复 / 线 | 线 ≥ 6 | 21 / 7，过 | 24 / 7，过 |
+| 两个提议 V 不同的案例 | | 28 | 87 |
+| V 差的标准差 | | 0.243 | 0.299 |
+| 误报（ΔU = 0） | ≤ 0.05 | 0.046，过 | 0.029，过 |
+| **功效（ΔU = 0.05）** | ≥ 0.80 | **0.38，不过** | **0.51，不过** |
+| 功效（ΔU = 0.02） | 只报告 | 0.15 | 0.17 |
+| 80% 功效能检出的 ΔU | | 到 0.30 也达不到（0.66） | 约 0.11 |
+| 达到 0.80 所需 | | 3 倍：21 条有案例的线、171 个案例（0.84） | 不到 2 倍：14 条有案例的线、346 个案例（0.90） |
+
+各线的案例数（窄 / 宽）：`price-action-trend-second-entry` 27 / 90，`hf-15m-vwap-reversion` 11 / 32，`hf-15m-vwap-broad-reversion` 3 / 12，`liq-funding-dislocation` 7 / 14，`cs-ctrend-ranker` 4 / 5，`cs-vol-managed-momentum` 2 / 4，`cs-funding-carry-v08` 3 / 16。其余 7 条线没有案例；宽规则有一半案例来自一条线。
+
+14 条线里只有一半给得出案例，所以按现在的规则等下去，大约要 28 条线。
+
+### 怎么读
+
+- **障碍是线数，不是案例数。** 宽规则把案例增加到 3 倍，功效只从 0.38 升到 0.51。
+- **结论不靠功效假设。** 事后改设 3 个回答相互独立（最乐观）、索引移动 15、30、45 个百分点的选择，功效最高 0.61（窄）与 0.72（宽），仍不到 0.80。
+- 没有读过、也没有输出过重复与对比提议之间 V 差的均值；下一次仍可以用这批案例。
+- 预测对了判决和线数；案例数 57 略低于预计的 60–130，功效 0.38 低于预计的 0.5–0.8。
+
+### 什么能增加案例（事后只数数量与功效，不看均值）
+
+| 做法 | 案例 / 线（宽规则） | 功效（ΔU = 0.05） |
+|---|---|---|
+| 现状 | 173 / 7 | 0.51 |
+| 补回放 41 个胜出但没有留出期读数的提议 | 195 / 8 | 约 0.51（0.43–0.57） |
+| **早先各代的尝试也算进"已证伪"** | **367 / 12** | **0.74** |
+| 两者都做 | 420 / 13 | 约 0.79（0.75–0.82） |
+
+第 2、4 行的 V 用已有胜出者的 V 随机填补 8 次估出，不是真实读数。
+
+### 下一条路
+
+1. 新的预注册把"已证伪"跨代累计。这也更接近索引的真实用法：`research-start` 开新线时读的就是早先各代的记录。
+2. 在 `ledger temp` 里补跑那 41 个提议的留出期回放（v0.6 的 20 个、v0.7 的 6 个、v0.8 的 15 个）。
+3. 两者合起来约 0.79，恰在门槛边上，所以还需要一两条新线。先重新算功效，到 0.80 才调用模型。跨代的规则是看过上表的数量后才选的，须在那份文档里写明。
+4. 即使跑成，也只能检出每次选择 0.05 夏普的改进；检出 0.02 时跨代累计的功效只有 0.24。
+
+### 执行记录
+
+- 冻结的脚本没有改动。数完后新增 `after.py` 与 `route.py`，不进判定。`after.py recount` 用另一段代码重建案例，得到相同的 57 / 173 个案例和 7 条线；它与主脚本共用 `gate3.py` 的读取。
+- `text`、`answers`、`score` 没有在账本数据上运行过，策略文件头与解读没有读。
+- 原始输出：`/tmp/lessons3-5155-20261223/out/`（`count.json`、`after-*.log`、`route-*.log`）。
+
+<details>
+<summary><code>after.py</code>（sha256 <code>aa313f74ede319ee830ee2d0b864e5ed1e0544f7297c339b456b30c8509b01af</code>）</summary>
+
+```python
+"""After the count, not in the verdict. Prints no mean value of repeats against others. usage: after.py mde | assume | fill | recount"""
+import sys, numpy as np, choice as c
+C, _ = c.g.cases(); w = sys.argv[1]
+def alt(X, delta, shift, k, sims=1000):
+    """power with k independent answers per arm and another assumed shift"""
+    c.SHIFT = shift; rng = c.np.random.default_rng; real = rng
+    class R:
+        def __init__(s, seed): s.r = real(seed)
+        def binomial(s, n, p, size): return s.r.binomial(k, p, size) / k
+        def __getattr__(s, n): return getattr(s.r, n)
+    c.np.random.default_rng = R
+    try: return c.power(X, delta, 1, sims)
+    finally: c.np.random.default_rng = real; c.SHIFT = .30
+if w == "mde":
+    for r in c.RULES: X = c.build(C, r); print("detectable", r, {z: round(c.power(X, z), 3) for z in (.10, .11, .12, .13, .20, .30)}, flush=True)
+if w == "assume":
+    for r in c.RULES: X = c.build(C, r); print("power at 0.05", r, {f"shift {s}, {k} independent": alt(X, .05, s, k) for s in (.15, .30, .45) for k in (1, 3)}, flush=True)
+if w == "fill":
+    pool = [x["V"] for x in C if x["win"] and x["V"] is not None]; print("adopted without a holdout reading", sum(x["V"] is None for x in C), {l: sum(x["V"] is None for x in C if x["line"] == l) for l in sorted({x["line"] for x in C if x["V"] is None})})
+    for r in c.RULES:
+        P = []
+        for s in range(8): q = np.random.default_rng(s); X = c.build([dict(x, V=float(q.choice(pool)) if x["V"] is None else x["V"]) for x in C], r); P.append(c.power(X, .05, 1, 400, s))
+        print("all adopted changes read", r, "cases", len(X), "lines", len({x["line"] for x in X}), "repeats", len({(x["r"]["gen"], x["r"]["reg"]) for x in X}), "power at 0.05 mean %.2f range %.2f-%.2f" % (np.mean(P), min(P), max(P)), flush=True)
+if w == "recount":
+    for name, n, key in (("narrow", 3, "line"), ("wide", 10, "cls")):
+        tot = 0; used = set()
+        for a in C:
+            got = []
+            for b in C:
+                if a["reg"] == b["reg"] and a["gen"] == b["gen"] or None in (a["V"], b["V"]) or (a["gen"], a[key]) != (b["gen"], b[key]): continue
+                t = min(a["at"], b["at"]); past = [e for e in C if (e["gen"], e["cls"]) == (a["gen"], a["cls"]) and e["done"] < t]; tried = {q for e in past for q in e["duties"]}; won = {q for e in past if e["win"] for q in e["duties"]}; dead = tried - won
+                if set(a["duties"]) <= dead and not set(b["duties"]) <= dead: got.append(b)
+            tot += min(n, len(got)); used |= {a["line"]} if got else set()
+        print("recount", name, "cases", tot, "lines", len(used))
+```
+
+</details>
+
+<details>
+<summary><code>route.py</code>（sha256 <code>7aeb2d35313bec055528a2b741040164c1e651f7e374dd611cc4f58c03215e37</code>）</summary>
+
+```python
+"""After the count, not in the verdict: cases if attempts of every earlier generation count too. Counts and power only, no mean value."""
+import sys, choice as c
+C, _ = c.g.cases(); D = sorted((dict(x, reg=(x["gen"], x["reg"]), gen="all") for x in C), key=lambda x: x["at"]); r = sys.argv[1]
+X = c.build(D, r); print("earlier generations count", r, "cases", len(X), "lines", len({x["line"] for x in X}), "repeats", len({x["r"]["reg"] for x in X}), "power at 0.05 %.3f at 0.02 %.3f size %.3f" % (c.power(X, .05), c.power(X, .02), c.power(X, 0)))
+import numpy as np
+if r == "wide":
+    pool = [x["V"] for x in D if x["win"] and x["V"] is not None]; P = []
+    for s in range(8): q = np.random.default_rng(s); X = c.build([dict(x, V=float(q.choice(pool)) if x["V"] is None else x["V"]) for x in D], r); P.append(c.power(X, .05, 1, 400, s))
+    print("and all adopted changes read: cases", len(X), "lines", len({x["line"] for x in X}), "power at 0.05 mean %.2f range %.2f-%.2f" % (np.mean(P), min(P), max(P)))
 ```
 
 </details>
