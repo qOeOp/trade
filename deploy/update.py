@@ -35,7 +35,7 @@ from .durable import write_file
 from .images import CHANNELS, admitted, architecture_of, channel_source, env_line, records, resolve, withheld, write_env
 from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, barrier_run, lifecycle_barrier, mismatch,
                          open_runs, profiles, quiet, read_only, runner_names, runtime_default, schema_check)
-from .release_host import Registry, answered
+from .release_host import Registry, answered, identities, paper_runs
 
 
 PROJECT = "trade-ide"
@@ -213,15 +213,6 @@ def clean(docker: Docker, references: list[str], now: datetime, remove: bool = T
 def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> list[str]:
     """The images an update never removes: the definition's, the env file's and the replay image `main` names."""
     return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
-
-
-def run_containers(docker: Docker) -> dict[str, dict]:
-    """Each Paper run's runner and egress container (paper/runs.py labels them with its ledger) by name: what a restart
-    would change (release_host.DockerHost.protected)."""
-    names = docker("ps", "--filter", "label=trade.paper.ledger", "--format", "{{.Names}}").split()
-    return {item["Name"].lstrip("/"): {"id": item["Id"], "running": item["State"]["Running"],
-                                       "started": item["State"]["StartedAt"], "oom": item["State"]["OOMKilled"],
-                                       "restarts": item["RestartCount"]} for item in docker.inspect("container", names)}
 
 
 def kept_running(docker: Docker, how: str, runtime: str, reader: list[str] | None) -> str | None:
@@ -684,14 +675,14 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     steps = plan(hashes(docker, base), running, args.env)
     print("\n".join(report(running, sha, ancestor, steps)), flush=True)
     docker(*base, "pull", "--quiet")
-    containers = run_containers(docker) if kept else {}
+    containers = identities(docker, paper_runs(docker)) if kept else {}
     docker(*base, "up", "-d")
     # A service started from another env file keeps its labels through `up -d` (the same hash): the setup container
     # then refuses the deployment as not managed here (deploy/setup.py manager), so it is recreated from this one.
     moved = sorted(service for service, step in steps.items() if step == MOVED)
     if moved:
         docker(*base, "up", "-d", "--no-deps", "--force-recreate", *moved)
-    now = run_containers(docker) if kept else {}
+    now = identities(docker, paper_runs(docker)) if kept else {}
     # One gone is a run that ended meanwhile (its seal removes it); compose never removes a container not its own.
     changed = sorted(name for name, identity in containers.items() if now.get(name) not in (None, identity))
     if changed:

@@ -13,7 +13,7 @@ import urllib.parse
 
 from deploy import generation, update
 from deploy.paper_host import CONTROLLER_PROBE, CONTROLLER_STOP, PaperHost, open_runs
-from deploy.release_host import Config
+from deploy.release_host import IDENTITY, Config
 from tests.deploy._fakes import version_image
 from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
                            clean, stale_replays)
@@ -293,10 +293,9 @@ class Workstation(Fake):
             return json.dumps({"status": 200, "runs": runs})
         if args[:2] == ("ps", "--filter"):
             return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
-        if args[:2] == ("container", "inspect"):
-            return json.dumps([{"Name": f"/{name}", "Id": f"{name}-{self.restart and self.started_up}",
-                                "RestartCount": 0, "State": {"Running": True, "StartedAt": "t", "OOMKilled": False}}
-                               for name in args[2:]])
+        if args[:2] == ("inspect", "--format") and args[2] == IDENTITY:
+            return json.dumps({"id": f"{args[3]}-{self.restart and self.started_up}", "running": True, "started": "t",
+                               "oom": False, "restarts": 0})
         if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Running}}":
             return f"{str(self.controller).lower()}\n"
         if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
