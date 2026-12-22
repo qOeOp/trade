@@ -116,6 +116,41 @@ class SegmentTests(unittest.TestCase):
             ("control", date(2026, 1, 1), date(2026, 2, 1)), ("holdout", date(2026, 2, 1), date(2026, 4, 1))])
 
 
+class WindowTests(unittest.TestCase):
+    """The window each segment replays (ledger.lines.trade_window) on inputs covered from 2023-10-01 (#6020)."""
+
+    COVERED = datetime(2023, 10, 1)
+
+    def window(self, kind, start, end, warmup):
+        found = lines.trade_window({"kind": kind, "start": start, "end": end}, self.COVERED + warmup, warmup)
+        return None if found is None else (found["input_start"], found["trade_start"], found["trade_end"])
+
+    def test_the_control_trades_the_period_whatever_the_coverage_and_the_warm_up(self):
+        for start in (date(2023, 10, 1), date(2025, 1, 1)):
+            for warmup in (timedelta(0), timedelta(minutes=1), timedelta(days=21), timedelta(days=200, minutes=1)):
+                with self.subTest(start=start, warmup=warmup):
+                    midnight = datetime.combine(start, datetime.min.time())
+                    self.assertEqual(self.window("control", start, date(2026, 1, 1), warmup),
+                                     (midnight - warmup, midnight, datetime(2026, 1, 1)))
+
+    def test_another_segment_cut_by_the_warm_up_trades_from_a_whole_day(self):
+        """A day traded in part has no daily return, so its profit broke the compounding of the others'. The input
+        still starts at the coverage start, which says whether a veto year is whole."""
+        year = ("veto", date(2023, 10, 1), date(2024, 10, 1))
+        end = datetime(2024, 10, 1)
+        self.assertEqual(self.window(*year, timedelta(0)), (self.COVERED, self.COVERED, end))
+        self.assertEqual(self.window(*year, timedelta(minutes=1)), (self.COVERED, datetime(2023, 10, 2), end))
+        self.assertEqual(self.window(*year, timedelta(days=21)), (self.COVERED, datetime(2023, 10, 22), end))
+        self.assertEqual(self.window(*year, timedelta(days=21, hours=5)), (self.COVERED, datetime(2023, 10, 23), end))
+        self.assertIsNone(self.window(*year, timedelta(days=366)), "nothing left to trade")
+        for kind in ("holdout", "forward"):
+            self.assertEqual(self.window(kind, date(2024, 1, 1), date(2025, 1, 1), timedelta(days=100, minutes=1)),
+                             (self.COVERED, datetime(2024, 1, 10), datetime(2025, 1, 1)))
+            self.assertEqual(self.window(kind, date(2024, 1, 1), date(2025, 1, 1), timedelta(minutes=1)),
+                             (datetime(2023, 12, 31, 23, 59), datetime(2024, 1, 1), datetime(2025, 1, 1)),
+                             "well after the coverage start nothing moves")
+
+
 class VerdictTests(unittest.TestCase):
     """The closing rule (sharpe-closing-rule-20261220.zh.md, owner 2026-12-20: 「选 0.5，批准设计」): the veto years and
     the holdout are judged apart, and a candidate passes when both do (3.7, user 2026-11-11, "否决和留出分开都要过"):
@@ -698,6 +733,22 @@ class HistoryRunTests(unittest.TestCase):
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], False)
         self.assertIsNone(row["summary"])
+
+    def test_a_control_replays_the_run_s_own_window_when_the_period_starts_at_the_coverage_start(self):
+        """#6020: the pool's first universe month is the period's first (the market's bars start earlier, so the run
+        read its warm-up before it), and the control traded one warm-up later than the run it must reproduce."""
+        world = self.world
+        line = world.line["line"]
+        world.market = Market({MARKET_DAY: months_rows(["2026-01", "2026-02", "2026-03"])})
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        history.run_history(world.profile, world.market, MARKET_DAY, line)
+        windows = {row["purpose"]: (row["input_start"], row["trade_start"], row["trade_end"]) for row in world.conn.dicts(
+            "SELECT purpose, input_start, trade_start, trade_end FROM trial WHERE trial_id = %s OR (purpose = 'history' "
+            "AND trade_end = '2026-02-01' AND trade_start >= '2026-01-01')", (passed["trial_id"],))}
+        self.assertEqual(windows["history"], windows["research"])
+        self.assertEqual(history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"], [])
 
     def test_an_interrupted_control_is_missing_not_a_reproduction_failure(self):
         """#3761: a control trial without a run (an interrupted `line history`) read as a control that does not

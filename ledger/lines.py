@@ -396,12 +396,18 @@ FUNDING_INTERVAL = timedelta(hours=8)  # Binance's usual funding interval; a sho
 
 
 def trade_window(segment: Mapping, earliest: datetime, warmup: timedelta) -> dict | None:
-    """The window history_plan replays `segment` (history_segments) in: the run's `warmup` before a trade start no
-    earlier than the segment's start or than `earliest` (the run's coverage start plus that warm-up), {input_start,
-    trade_start, trade_end}; None when nothing of the segment is left to trade."""
-    start = max(datetime.combine(segment["start"], time()), earliest)
-    end = datetime.combine(segment["end"], time())
-    return {"input_start": start - warmup, "trade_start": start, "trade_end": end} if start < end else None
+    """The window history_plan replays `segment` (history_segments) in, {input_start, trade_start, trade_end}. The
+    control's is the research run's own: it trades the whole period (registration.register._check_window) after its
+    `warmup`, which may lie before the coverage start (#6020). Another segment trades from its start, but no earlier
+    than the first whole UTC day from `earliest` (the run's coverage start plus that warm-up), since a day traded in
+    part has no daily return (ledger.metrics.daily_returns); cut so, its input still starts at the coverage start.
+    None when nothing of the segment is left to trade."""
+    start, end = (datetime.combine(segment[key], time()) for key in ("start", "end"))
+    if segment["kind"] == "control" or earliest <= start:
+        return {"input_start": start - warmup, "trade_start": start, "trade_end": end}
+    whole = datetime.combine(earliest, time())
+    whole += timedelta(days=whole < earliest)
+    return {"input_start": earliest - warmup, "trade_start": whole, "trade_end": end} if whole < end else None
 
 
 def declared_holds(input_start: datetime, data_start: datetime, declared: Mapping[str, int]) -> datetime:
@@ -553,9 +559,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
                  market: Mapping, participants: list[dict], image: str | None = None) -> list[dict]:
     """Every pair of participant and segment of the line's closing history test (`participants`: the
     history_participants the test replays; history_segments), participant by participant: the segment with the
-    participant's `source_sha256`, its research run `trial_id`, `window` (input_start, trade_start, trade_end: the
-    run's warm-up before a trade start no earlier than the segment's or than the run's coverage start plus that
-    warm-up; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
+    participant's `source_sha256`, its research run `trial_id`, `window` (trade_window's, by the run's warm-up and
+    coverage start; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
     covers it, or None), `status` (that run's), `attempt` (a later history trial covering it without a run, as
     history_trials gives it: one running, or one an interrupt left, else None), `image` (the one it replays on) and `moved` (not its run's own). That is the research run's, unless
     the test moves (`image`) or has moved (closing_image) to a corrected one: then every segment of every participant
