@@ -322,8 +322,8 @@ class HeldPositions:
 
     The cache hands out copies, each with every funding adjustment of its position, so copying every open position at
     every label made a year-long hold cost ever more (#5977). A copy is kept until its position can have changed: by a
-    fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement,
-    which is never stamped at a label (the cache shows an update of that instant before it settles)."""
+    fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement.
+    A settlement stamped after the label may still be due (the cache shows it first), so those copies serve one label."""
 
     def __init__(self) -> None:
         self.copies: list = []  # the open positions as last copied
@@ -347,17 +347,18 @@ class HeldPositions:
         """The time of each copy's contract's last funding settlement (two updates of one rate compare equal)."""
         return [(update := cache.funding_rate(held.instrument_id)) and update.ts_event for held in self.copies]
 
-    def _open(self, cache) -> list:
-        """cache.positions_open(), in its order."""
+    def _open(self, cache, ts: int) -> list:
+        """cache.positions_open(), in its order, at label ``ts``."""
         ids = set(cache.position_open_ids())
         fills = self._fills(cache) if ids else None
         if fills is None or (ids, fills, self._settled(cache)) != self.seen:
             self.copies = cache.positions_open()
-            self.seen = ids, fills, self._settled(cache)
+            settled = self._settled(cache)
+            self.seen = () if any(stamp and stamp > ts for stamp in settled) else (ids, fills, settled)
         return self.copies
 
     def at(self, cache, ts: int) -> list:
-        opened = self._open(cache)
+        opened = self._open(cache, ts)
         ids = {position.id for position in opened}
         self.closed -= ids  # a reopened ID: its next close is a new one
         cycles = list(opened)

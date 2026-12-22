@@ -87,7 +87,8 @@ class CapitalExposureTests(unittest.TestCase):
 
     def test_a_kept_copy_follows_every_fill_and_settlement(self):
         # The observer keeps its copy of a position while nothing changed it (#5977). Each row is the position rebuilt
-        # from its own events as of that label: over settlements at one repeated rate and a limit filled in parts.
+        # from its own events as of that label: over settlements at one repeated rate, one of them stamped at a label and
+        # read before that label's MARK (the cache shows it before it settles), and a limit filled in parts.
         from decimal import Decimal
         from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
         from nautilus_trader.common import LoggerConfig, LogLevel
@@ -129,17 +130,18 @@ class CapitalExposureTests(unittest.TestCase):
             for i, value in enumerate((100, 101, 102, 103, 105, 101, 106, 101, 101, 101)):
                 ts = native.START + (i + 1) * native.BAR_NS - 1_000_000
                 price = Price.from_str(f"{value:.2f}")
+                settled = {2: ts + 1_000_000, 3: ts + 1_000_000, 7: ts, 8: ts + 1_000_000}.get(i)
+                if settled:
+                    data.append(FundingRateUpdate(native.INSTRUMENT_ID, Decimal("0.001"), settled, settled,
+                                                  next_funding_ns=settled))
                 data += [MarkPriceUpdate(native.INSTRUMENT_ID, price, ts, ts),
                          Bar(native.BAR_TYPE, price, price, price, price, Quantity.from_str("16.000"), ts, ts)]
-                if i in (2, 3, 8):
-                    data.append(FundingRateUpdate(native.INSTRUMENT_ID, Decimal("0.001"), ts + 1_000_000,
-                                                  ts + 1_000_000, next_funding_ns=ts + 1_000_000))
             engine.add_data(data)
             engine.run()
             observer.finish(engine.cache)
             rows = list(csv.DictReader(io.StringIO(gzip.decompress(path.read_bytes()).decode())))
         position, = engine.cache.positions()
-        self.assertEqual((len(position.adjustments()), position.is_open), (3, True))
+        self.assertEqual((len(position.adjustments()), position.is_open), (4, True))
         self.assertGreater(len(position.events()), 3, "the limit filled in parts")
         held = [position_at(position, int(row["ts_event_ns"]), native.INSTRUMENT) for row in rows]
         self.assertEqual([row["realized_pnl"] for row in rows], [str(found.realized_pnl) for found in held])
