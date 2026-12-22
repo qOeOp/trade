@@ -10,7 +10,8 @@ Failed prechecks and invalid, failed or unfinished executions receive repair evi
 the original and the remedy, not performance interpretation or negative direction evidence; their
 trials still count. Publish repaired source, precheck and review again, then register anew with
 retry_of only if a registration was consumed. Root repair before its first report follows
-template.md. A retry a product defect blocks waits for its fix on main.
+template.md. A run a product defect ended (below) gets no strategy repair or cause; its retry, on the
+same source, waits for a service version that fixes it.
 
 ## Causal comparability
 
@@ -30,8 +31,11 @@ its account effect on drawdown is a reading.
 ## Product defects
 
 For a suspected product defect, attribution may remain unresolved. A defect is confirmed when the same call,
-repeated, answers against its tool's description or refusal contract. Write a confirmed one as a report the
-user can paste into an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), and leave filing it
-to them: the tool and arguments called, what it answered, the product contract it conflicts with (a tool's
-description or a refusal), the version `status` gives and what it blocks, without a credential, strategy
-source or ledger content the user has not made public.
+repeated, answers against its tool's description or refusal contract; a call that cannot be repeated
+(`replay_run` on a consumed grid point) by its one answer; a `TOOL_FAILED` naming no fault of the call's own
+(a full disk, an answer to narrow) by itself. Give the user a confirmed one at once as a report they can paste
+into an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), leave filing it to them, and state no
+cause its evidence does not show, there or in the ledger. The report holds the tool and arguments called,
+what it answered, the product contract it conflicts with (a tool's description or a refusal), the version
+`status` gives and what it blocks, without a credential, strategy source or ledger content the user has not
+made public.
