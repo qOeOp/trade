@@ -49,7 +49,7 @@ from ledger import db, server
 from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.refusals import refuse
-from shared.version import product_version, tag
+from shared.version import product_version
 
 
 PUBLISH_WAIT = 300  # seconds a publish waits for another publish of the database; a DoltHub push takes ~10 s
@@ -57,7 +57,7 @@ HOST = "https://doltremoteapi.dolthub.com/"
 REPOSITORY = r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+"  # owner/repository
 DOLTHUB = re.compile(re.escape(HOST) + REPOSITORY)  # the one DoltHub remote form: publish and the mirror accept it
 LINE = line(product_version())  # this code's version line: the line of the ledgers it publishes
-TAG = tag(LINE)  # db.line_tag()
+TAG = db.line_tag()  # the tag on the first commit of a ledger of LINE
 # What a fetch of main answers when origin does not hold it: no branch at all, or no main (Dolt 2.7.2).
 UNPUBLISHED = ("no branches found", "invalid ref spec")
 TRACKING = f"remotes/{server.REMOTE}/{db.BRANCH}"  # origin's main as last fetched
