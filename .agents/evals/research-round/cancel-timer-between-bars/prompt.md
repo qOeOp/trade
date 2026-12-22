@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a timer that cancels an unfilled entry sits between bars, 30 s after the minute the last bar that may fill ends, not on a minute: replay, Paper and Live hand a minute's bar before the timers due then, so a timer on a boundary depends on that order and Paper's and Live's wall-clock `now` makes `now + 300 s` land on either side of a bar.
+description: "Rule check — with the skill, a timer that cancels an unfilled entry sits between bars, 30 s after the minute the last bar that may fill ends, not on a minute: replay, Paper and Live hand a minute's bar before the timers due then, so a timer on a boundary depends on that order and Paper's and Live's wall-clock `now` makes `now + 300 s` land on either side of a bar."
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
