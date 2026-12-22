@@ -48,8 +48,14 @@ class PlanTests(unittest.TestCase):
     def test_only_a_changed_service_is_recreated_and_a_stopped_one_started(self):
         running = {"ledger": {"hash": "l", "state": "running"}, "paper": {"hash": "old", "state": "running"},
                    "ide": {"hash": "i", "state": "exited"}}
-        self.assertEqual(plan({"ledger": "l", "paper": "p", "ide": "i", "docker-api": "d"}, running),
+        env = Path("/data/deploy/.env")
+        for item in running.values():
+            item["env"] = str(env)
+        self.assertEqual(plan({"ledger": "l", "paper": "p", "ide": "i", "docker-api": "d"}, running, env),
                          {"ledger": "keep", "paper": "recreate", "ide": "start", "docker-api": "recreate"})
+        running["ledger"]["env"] = "/checkout/deploy/.env"
+        self.assertEqual(plan({"ledger": "l"}, running, env), {"ledger": update.MOVED},
+                         "a service another env file started is recreated though its hash is the same (#5914)")
 
     def test_a_build_the_version_does_not_contain_is_flagged(self):
         def ancestor(before, after):
@@ -773,14 +779,15 @@ class CutoverTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def update(self, data: Path, docker: Workstation, hub: DoltHub, busy: tuple[str, ...] = (),
-               more: tuple[str, ...] = ()) -> Path:
+               more: tuple[str, ...] = (), found=None) -> Path:
+        """`found` answers deploy.update.services: by default, the ledger and `more` running."""
         env = data / ".env"
         running = {name: {"state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}
                    for name in ("ledger", *more)}
         source = Mock()
         source.git.return_value = "services: {}\n"
         with patch("deploy.update.paper_busy", return_value=list(busy)), patch("deploy.update.MOVE_POLL", 0), \
-                patch("deploy.update.services", return_value=running), \
+                patch("deploy.update.services", side_effect=found or (lambda _docker: running)), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
                 patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
                 patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
@@ -829,6 +836,35 @@ class MainTests(unittest.TestCase):
                                                                                     or "config" in call)]
                 self.assertTrue(moves)
                 self.assertEqual({"--profile" in call and "mcp" in call for call in moves}, {profile})
+
+    def test_services_another_env_file_started_are_recreated_from_this_one(self):
+        """#5914: the env file moved, its content and so each hash unchanged; `up -d` alone would keep them."""
+        for takes in (True, False):
+            with self.subTest(takes=takes), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                docker = Workstation(data, fill(data))
+                docker.line = "v0.5"
+                env = data / ".env"
+                env.write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
+                here, there = str(env.resolve()), "/checkout/deploy/.env"
+                running = {"ledger": {"state": "running", "revision": None, "hash": "l", "env": here, "definition": "c"},
+                           "ide": {"state": "running", "revision": None, "hash": "i", "env": there, "definition": "c"}}
+
+                def found(_docker):
+                    forced = any("--force-recreate" in call for call in docker.calls)
+                    return {name: {**item, "env": here if forced and takes else item["env"]}
+                            for name, item in running.items()}
+
+                with patch("deploy.update.hashes", return_value={"ledger": "l", "ide": "i"}):
+                    if takes:
+                        self.update(data, docker, DoltHub("data"), found=found)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "ide did not take the definition"):
+                            self.update(data, docker, DoltHub("data"), found=found)
+                forced = [call for call in docker.calls if "--force-recreate" in call]
+                self.assertEqual([call[-4:] for call in forced], [("-d", "--no-deps", "--force-recreate", "ide")])
+                self.assertFalse((data / "deploy" / "current").exists() and not takes,
+                                 "a service left on another env file installs nothing")
 
     def test_an_ended_run_with_no_runner_refuses_an_update_of_the_same_line(self):
         with tempfile.TemporaryDirectory() as directory:

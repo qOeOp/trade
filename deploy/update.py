@@ -44,6 +44,7 @@ PAPER = f"{PROJECT}-paper-1"  # the Paper controller
 NETWORK = f"{PROJECT}_default"
 SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api", "mcp")
 VERSIONED = ("ide", "ledger", "market-import", "paper", "mcp")  # docker-api moves with its pin, not the revision
+MOVED = "recreate (another env file)"  # plan: a service whose labels name another env file
 PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml); a workstation running it has it moved too
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
 REVISION_LABEL = "org.opencontainers.image.revision"
@@ -96,14 +97,15 @@ def paper_busy(docker: Docker) -> list[str]:
 
 
 def services(docker: Docker) -> dict[str, dict]:
-    """The project's containers by service: state, revision label, compose config hash and definition file."""
+    """The project's containers by service: state, revision label, compose config hash, definition and env file."""
     ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
     found = {}
     for item in docker.inspect("container", ids):
         labels = item["Config"]["Labels"] or {}
         found[labels.get("com.docker.compose.service", item["Name"])] = {
             "state": item["State"]["Status"], "revision": labels.get(REVISION_LABEL), "hash": labels.get("com.docker.compose.config-hash"),
-            "definition": labels.get("com.docker.compose.project.config_files")}
+            "definition": labels.get("com.docker.compose.project.config_files"),
+            "env": labels.get("com.docker.compose.project.environment_file")}
     return found
 
 
@@ -115,12 +117,15 @@ def relation(running: str | None, admitted: str, ancestor) -> str:
     return "NOT IN THE ADMITTED VERSION"
 
 
-def plan(hashes: dict[str, str], running: dict[str, dict]) -> dict[str, str]:
-    """What `up -d` does to each service: compose recreates one whose hash differs and starts a stopped one."""
+def plan(hashes: dict[str, str], running: dict[str, dict], env: Path) -> dict[str, str]:
+    """What an update does to each service: compose recreates one whose hash differs and starts a stopped one; one
+    started from another env file is recreated too (MOVED), since its hash does not name the file (#5914)."""
     def step(service: str, value: str) -> str:
         item = running.get(service)
         if item is None or item["hash"] != value:
             return "recreate"
+        if item.get("env") != str(env.resolve()):
+            return MOVED
         return "keep" if item["state"] == "running" else "start"
 
     return {service: step(service, value) for service, value in hashes.items()}
@@ -128,7 +133,7 @@ def plan(hashes: dict[str, str], running: dict[str, dict]) -> dict[str, str]:
 
 def report(running: dict[str, dict], admitted: str, ancestor, steps: dict[str, str] | None = None) -> list[str]:
     lines = []
-    for service in SERVICES:
+    for service in (*SERVICES, *sorted(set(steps or {}) - set(SERVICES))):  # live's too, which nothing else here names
         item = running.get(service)
         if item is None:
             lines.append(f"{service}: not created")
@@ -643,7 +648,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             write_env(env, values)
             definition = Path(state) / "compose.yaml"
             definition.write_text(text)
-            steps = plan(hashes(docker, compose(env, definition, mcp)), running)
+            steps = plan(hashes(docker, compose(env, definition, mcp)), running, args.env)
             print("\n".join(report(running, sha, lambda before, _after: ancestors.get(before, False), steps)))
             references = kept_references(docker, compose(env, definition, mcp), values)
             for line in clean(docker, references, datetime.now(UTC), remove=False):
@@ -674,18 +679,24 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     if journal is not None:
         cutover.run(journal, base)
         running = services(docker)
-    steps = plan(hashes(docker, base), running)
+    steps = plan(hashes(docker, base), running, args.env)
     print("\n".join(report(running, sha, ancestor, steps)), flush=True)
     docker(*base, "pull", "--quiet")
     containers = run_containers(docker) if kept else {}
     docker(*base, "up", "-d")
+    # A service started from another env file keeps its labels through `up -d` (the same hash): the setup container
+    # then refuses the deployment as not managed here (deploy/setup.py manager), so it is recreated from this one.
+    moved = sorted(service for service, step in steps.items() if step == MOVED)
+    if moved:
+        docker(*base, "up", "-d", "--no-deps", "--force-recreate", *moved)
     now = run_containers(docker) if kept else {}
     # One gone is a run that ended meanwhile (its seal removes it); compose never removes a container not its own.
     changed = sorted(name for name, identity in containers.items() if now.get(name) not in (None, identity))
     if changed:
         raise RuntimeError(f"Paper run containers changed during the update: {', '.join(changed)}; see the Paper page")
     after, wanted = services(docker), hashes(docker, base)
-    stale = [service for service, value in wanted.items() if after.get(service, {}).get("hash") != value]
+    stale = [service for service, value in wanted.items() if after.get(service, {}).get("hash") != value
+             or after[service].get("env") != str(args.env.resolve())]
     if stale:
         raise RuntimeError(f"{', '.join(stale)} did not take the definition {target / 'compose.yaml'}")
     current = root / "current"

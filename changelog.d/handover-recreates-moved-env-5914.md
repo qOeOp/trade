@@ -1,0 +1,1 @@
+- Deploy: `deploy/update.sh` recreates a service whose containers another env file started, so the two documented commands hand a workstation to the setup container instead of looping on `NOT_MANAGED_HERE`; the setup container starts and moves `live` and `docker-api-live` with the other services (#5914).
