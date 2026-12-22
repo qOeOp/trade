@@ -37,20 +37,18 @@ print(json.dumps(out))
 """
 
 
+def reader_profiles(directory: Path) -> None:
+    """The research and Paper reader profiles a Web and a Live control read: the readers volume holds each database's
+    reader account. Live admission reads the Paper runs through its own (live/reconcile.py)."""
+    for name in ("research", "paper"):
+        durable_json(directory / f"{name}.json", {"name": name, "holds": name, "kind": None, "database": name,
+                                                  "service": "/run/trade/ledger-readers"})
+
+
 class WebHost(DockerHost):
     def prepare(self) -> None:
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        profiles = self.state / "profiles"
-        durable_json(
-            profiles / "research.json",
-            {"name": "research", "holds": "research", "kind": None, "database": "research", "service": "/run/trade/ledger-readers"},
-        )
-        # Live admission reads the Paper runs through it (live/reconcile.py); the readers volume holds each
-        # database's reader account.
-        durable_json(
-            profiles / "paper.json",
-            {"name": "paper", "holds": "paper", "kind": None, "database": "paper", "service": "/run/trade/ledger-readers"},
-        )
+        reader_profiles(self.state / "profiles")
 
     def create(self, name: str, image: str, live_socket: Path | None = None) -> None:
         """A release's Web. The release host runs no research: it stays on the workstation

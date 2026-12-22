@@ -243,6 +243,23 @@ class RequestTests(unittest.TestCase):
             "path": "/api/live/x", "body": {"a": 1}}}})
 
 
+    def test_the_control_is_ready_once_its_listing_answers_ok_and_refused_when_it_never_does(self):
+        answers = [RuntimeError("no socket yet"), {"status": 200, "body": {"ok": False}},
+                   {"status": 200, "body": {"ok": True, "data": {"credentials": {}}}}]
+
+        def request(*_args):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch.object(live_demo, "request", side_effect=request), patch("deploy.release_host.time.sleep"):
+            self.assertEqual(live_demo.ready(None, "c", Path("/x")), {"credentials": {}})
+        with patch.object(live_demo, "request", return_value={"status": 502, "body": {}}), \
+                patch.object(live_demo, "READY_SECONDS", 0), \
+                self.assertRaisesRegex(RuntimeError, "did not answer in 0 s; see `docker logs c`"):
+            live_demo.ready(None, "c", Path("/x"))
+
 class FakeVenue:
     """Binance Demo Trading for the probe: MEMEUSDT-like terms, fills every limit at once, refuses a MARKET order and a
     STOP_MARKET above the market cap (-4005) and triggers any other stop at its first read."""

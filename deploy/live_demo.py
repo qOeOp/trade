@@ -22,13 +22,14 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-import time
 
 from .live_configuration import LOCAL, READER, RUNTIME, SOCKET_CLIENT, local_snapshot
 from .images import env_line
 from .durable import durable_json
-from .release_host import READERS, UNPRIVILEGED
+from .live_host import CONTROL_RUNTIME
+from .release_host import READERS, until_ready
 from .update import NETWORK, Docker, read_env
+from .web_host import reader_profiles
 
 
 NAME = "trade-live-demo"
@@ -80,9 +81,7 @@ def install(directory: Path, values: dict[str, str], retire: Callable[[], None])
         os.close(os.open(staged / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
         os.rename(staged, root)
     socket.mkdir(mode=0o700, exist_ok=True)
-    for name in ("research", "paper"):  # what the release host writes beside its research reader (release_host.py)
-        durable_json(directory / "profiles" / f"{name}.json", {"name": name, "holds": name, "kind": None,
-                                                                 "database": name, "service": "/run/trade/ledger-readers"})
+    reader_profiles(directory / "profiles")  # as the release host's Web has them
     value = {"format": LOCAL, "root": str(root), "research_ledger": str(directory / READER),
              "market_root": str(market), "runtime": runtime, "socket": str(socket / "control.sock")}
     file = directory / "configuration.json"
@@ -103,10 +102,7 @@ def run_args(name: str, service: str, file: Path) -> list[str]:
     directory, root, market = file.parent, Path(value["root"]), Path(value["market_root"])
     socket = Path(value["socket"]).parent
     return ["run", "-d", "--name", name, "--init", "--restart", "unless-stopped", "--memory", "768m",
-            "--cpus", "0.75", "--user", "0:0", *UNPRIVILEGED, "--cap-add", "DAC_READ_SEARCH",
-            "--network", NETWORK, "--env", "TRADE_DOLT_HOST=ledger", "--env", "HOME=/tmp",
-            "--env", "DOCKER_CONFIG=/tmp/docker-public", "--env", "DOCKER_HOST=unix:///var/run/docker.sock",
-            "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
+            "--cpus", "0.75", "--user", "0:0", *CONTROL_RUNTIME, "--network", NETWORK,
             "--mount", f"type=bind,src={directory},dst={directory},readonly",
             "--mount", f"type=bind,src={root},dst={root}",
             # A volume: a Unix socket on a Docker Desktop host directory refuses its chmod (live/serve.py listener).
@@ -150,17 +146,16 @@ def request(docker: Docker, name: str, file: Path, method: str, path: str, body:
 
 
 def ready(docker: Docker, name: str, file: Path) -> dict:
-    deadline = time.monotonic() + READY_SECONDS
-    while True:
-        try:
-            answer = request(docker, name, file, "GET", "/api/live")
-            if answer["status"] == 200 and answer["body"]["ok"] is True:
-                return answer["body"]["data"]
-        except (RuntimeError, ValueError, KeyError):
-            pass
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"the Demo control did not answer in {READY_SECONDS} s; see `docker logs {name}`")
-        time.sleep(3)
+    def listing() -> dict:
+        answer = request(docker, name, file, "GET", "/api/live")
+        if answer["status"] != 200 or answer["body"]["ok"] is not True:
+            raise RuntimeError("not ready")
+        return answer["body"]["data"]
+
+    try:
+        return until_ready(listing, READY_SECONDS, 3, errors=(RuntimeError, ValueError, KeyError))
+    except (RuntimeError, ValueError, KeyError):
+        raise RuntimeError(f"the Demo control did not answer in {READY_SECONDS} s; see `docker logs {name}`") from None
 
 
 def save_key(docker: Docker, name: str, file: Path, listing: dict, key: tuple[str, str]) -> dict:
