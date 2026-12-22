@@ -4,6 +4,7 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -27,7 +28,7 @@ from cli import research_commands
 from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
-from replay import entry, history, seams as replay_seams
+from replay import entry, history, room, seams as replay_seams
 from report import closing_rule, graph, history as report_history, measures, runs, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
@@ -430,7 +431,7 @@ class ReservationTests(unittest.TestCase):
             self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
             self.assertGreater(reserved, peak, f"{size}: above even its page cache")
             self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
-        self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - history.MARGIN,
+        self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
     def test_docker_memory_is_its_total_less_its_containers(self):
@@ -438,13 +439,13 @@ class ReservationTests(unittest.TestCase):
 
         def run(argv, **kwargs):
             return subprocess.CompletedProcess(argv, 0, stdout=answers[argv[1]])
-        with patch.object(history.subprocess, "run", run):
-            self.assertEqual(history.engine_memory(), (67305488384, int(302.5 * 2**20) + int(1.5 * 2**30) + 42_000))
+        with patch.object(room.subprocess, "run", run):
+            self.assertEqual(room.engine_memory(), (67305488384, int(302.5 * 2**20) + int(1.5 * 2**30) + 42_000))
         answers["stats"] = "-- / --\n"
-        with patch.object(history.subprocess, "run", run):
-            self.assertEqual(history.engine_memory(), (0, 0), "an unreadable answer admits one replay at a time")
-        with patch.object(history.subprocess, "run", side_effect=OSError("no docker")):
-            self.assertEqual(history.engine_memory(), (0, 0))
+        with patch.object(room.subprocess, "run", run):
+            self.assertEqual(room.engine_memory(), (0, 0), "an unreadable answer admits one replay at a time")
+        with patch.object(room.subprocess, "run", side_effect=OSError("no docker")):
+            self.assertEqual(room.engine_memory(), (0, 0))
 
     def test_an_interrupt_stops_the_running_stages_and_starts_no_other(self):
         stopped, started = [], threading.Event()
@@ -481,7 +482,7 @@ class HistoryRunTests(unittest.TestCase):
     def setUp(self):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
-        self.enterContext(patch.object(history, "engine_memory", lambda: (3 * STAGE_MEMORY_BYTES + history.MARGIN, 0)))
+        self.enterContext(replay_seams.use(memory=lambda: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0)))
         self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
@@ -732,7 +733,7 @@ class HistoryRunTests(unittest.TestCase):
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
-        alone = lambda: (STAGE_MEMORY_BYTES + history.MARGIN, 0)  # noqa: E731 - one segment at a time
+        alone = lambda: (STAGE_MEMORY_BYTES + room.MARGIN, 0)  # noqa: E731 - one segment at a time
         history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1, memory=alone)
 
         def interrupt(*args, **kwargs):
@@ -1217,7 +1218,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     @staticmethod
     def memory(width):
-        return lambda: (width * STAGE_MEMORY_BYTES + history.MARGIN, 0)
+        return lambda: (width * STAGE_MEMORY_BYTES + room.MARGIN, 0)
 
     def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001]), market=None):
         world = ReplayWorld(name)
@@ -1292,7 +1293,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 waits.set()
             progress(line, began)
         done: list[dict] = []
-        with (patch.object(history, "POLL", 0.05, create=True), patch.object(history, "_progress", watched),
+        with (patch.object(room, "POLL", 0.05), patch.object(history, "_progress", watched),
               replay_seams.use(run=self.at_once(record))):
             test = threading.Thread(target=lambda: done.append(history.run_history(
                 world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))))
@@ -1305,6 +1306,92 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertFalse(test.is_alive())
         self.assertEqual((len(done[0]["ran"]), max(record)), (3, 1), "then every segment, one at a time")
         self.assertEqual(list(folder.glob("segment-*")), [], "the ended holders' files are removed, and the test's own")
+
+    def test_a_research_run_waits_for_room_other_processes_reserve(self):
+        """#5920: research replays from several sessions and line histories share one Docker engine; a research run
+        holds the whole stage limit in the host's reservations, waits (saying so) while another process's leave no
+        room, and starts once they do. If this fails, research replays start beside line history segments and other
+        replays whatever the engine's memory, or fail instead of waiting."""
+        world = ReplayWorld("research-room")
+        self.addCleanup(world.close)
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["waiting"])
+        folder = room.folder(world.profile)
+        holder = subprocess.Popen([sys.executable, "-c", (
+            "import fcntl, sys\n"
+            "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
+            "handle.write('1'); handle.flush(); print('held', flush=True); sys.stdin.read()"),
+            str(folder / "segment-other")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.enterContext(holder)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        waits, held, inner, done = threading.Event(), [], replay_seams.current.run, []
+
+        class Progress(io.StringIO):
+            def write(self, text):
+                if "waits for room" in text:
+                    waits.set()
+                return super().write(text)
+
+        def run(*args):
+            held.append(room.Reservations(world.profile).held())
+            return inner(*args)
+        trials = world.conn.rows("SELECT COUNT(*) FROM trial")
+        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
+              replay_seams.use(run=run, memory=self.memory(1))):
+            test = threading.Thread(target=lambda: done.append(entry.run(
+                world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)))
+            test.start()
+            self.assertTrue(waits.wait(30), "the research run waits for the other process's reservation")
+            self.assertEqual((held, world.conn.rows("SELECT COUNT(*) FROM trial")), ([], trials),
+                             "no stage started and no trial was written while it waited")
+            holder.kill()
+            holder.wait()
+            test.join(120)
+        self.assertFalse(test.is_alive())
+        self.assertEqual(done[0]["status"], "passed")
+        self.assertEqual(set(held), {STAGE_MEMORY_BYTES}, "each stage ran holding the whole stage limit")
+        self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
+
+    def test_a_waiting_replay_gets_room_before_later_takers(self):
+        """#5920 (change check): a line history's segments end and start one after another in one step; a replay
+        waiting for room holds a ticket, and nothing is reserved past it. If this fails, one line history keeps
+        every waiting research replay out for as long as it has segments queued."""
+        world = ReplayWorld("room-order")
+        self.addCleanup(world.close)
+        reservations, room_for = room.Reservations(world.profile), self.memory(1)
+        running = reservations.take(STAGE_MEMORY_BYTES, room_for)
+        ticket = reservations.ticket()
+        self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for, ticket), "no room yet")
+        reservations.release(running)
+        self.assertIsNone(reservations.take(STAGE_MEMORY_BYTES, room_for), "a later taker waits behind the ticket")
+        mine = reservations.take(STAGE_MEMORY_BYTES, room_for, ticket)
+        self.assertIsNotNone(mine, "the ticket's holder gets the room")
+        reservations.release(ticket)
+        reservations.release(mine)
+        (reservations.folder / "wait-0").write_text("")  # a ticket whose holder ended: no lock on it
+        self.assertIsNotNone(reservations.take(STAGE_MEMORY_BYTES, room_for),
+                             "an ended holder's ticket counts for nothing")
+        self.assertFalse((reservations.folder / "wait-0").exists())
+
+    def test_sigterm_ends_a_replays_wait_for_room_and_leaves_no_ticket(self):
+        """#5920 (change check): task_cancel sends SIGTERM to a replay still waiting for room; it ends as an interrupt
+        before its trial is written, and its ticket goes with it. If this fails, a cancelled replay keeps its place and
+        holds every later one back."""
+        world = ReplayWorld("room-cancel")
+        self.addCleanup(world.close)
+        reservations = room.Reservations(world.profile)
+        running = reservations.take(STAGE_MEMORY_BYTES, self.memory(1))
+        self.addCleanup(reservations.release, running)
+        timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+        self.addCleanup(timer.cancel)
+        with (patch.object(room, "POLL", 0.05), replay_seams.use(memory=self.memory(1)),
+              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ended):
+            timer.start()
+            with entry.admitted(world.profile, "the research run"):
+                self.fail("no room was free")
+        self.assertEqual(ended.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(list(reservations.folder.glob("wait-*")), [], "its ticket went with it")
 
     def test_a_pending_upgrade_starts_no_other_segment_and_the_next_call_resumes(self):
         """#5898: the services' upgrade waits for every task to end, and a line history of days started segment after
@@ -1437,7 +1524,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
                          "HISTORY_INCOMPLETE")
         with (patch.object(research_commands, "research_profile", lambda _: world.profile),
               patch.object(research_commands.profiles, "market", lambda _: world.market),
-              patch.object(history, "engine_memory", self.memory(1))):
+              replay_seams.use(memory=self.memory(1))):
             again, code = research_commands.line_history(SimpleNamespace(market=None, market_day=MARKET_DAY,
                                                                          line=line, limit=None, runtime=None))
         self.assertEqual((code, len(again["refused"])), (1, 3), "line history exits 1 while one refuses")
@@ -1702,10 +1789,11 @@ class ConcurrentHistoryTests(unittest.TestCase):
         def closing(*args, **kwargs):
             done = execute(*args, **kwargs)
             with patch.object(entry, "execute", execute):
-                history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+                history.run_history(world.profile, world.market, MARKET_DAY, line)
                 lines.close_line(world.profile, line, b"summary", lambda _: days)
             return done
-        with patch.object(entry, "execute", closing):
+        # Room for a segment beside the research run's own reservation, which it holds while the test runs.
+        with patch.object(entry, "execute", closing), replay_seams.use(memory=self.memory(2)):
             caught = refused(entry.run, world.profile, world.market, MARKET_DAY, refs[2], None, RUNNER_ARGV,
                              registration=registration)
         self.assertEqual(caught.code, "LINE_ENDED")

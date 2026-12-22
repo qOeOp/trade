@@ -1,5 +1,5 @@
 """The places replay starts containers: the isolated stage command (`runtime.container_command`),
-running and stopping a named container, and the watch that seals a trial whose process was killed
+running and stopping a named container, the engine's memory (replay.room.engine_memory), and the watch that seals a trial whose process was killed
 (`replay.watchdog`).
 
 `current` holds the implementations in force; tests swap them with `use(...)` (stand-in containers).
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 
+from replay import room
 from runtime import container, inputs as runtime_inputs
 
 
@@ -148,10 +149,11 @@ class Seams:
     stop: Callable[[str], None]
     watch: Callable[..., Callable[[], None]]
     inputs: Callable[..., object]  # a stage's market export mount source (runtime.inputs.mounted)
+    memory: Callable[[], tuple[int, int]]  # the engine's memory and what its containers hold (replay.room)
 
 
 DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch,
-                inputs=runtime_inputs.mounted)
+                inputs=runtime_inputs.mounted, memory=room.engine_memory)
 current = DEFAULT
 
 

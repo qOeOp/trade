@@ -24,8 +24,9 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 `reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
-line history on the host (_Reservations, #5662), and its own fit in the Docker engine's memory, less what its
-containers held when it was last read with no segment running on the host and `MARGIN`; it waits otherwise, and
+line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
+engine's memory, less what its containers held when it was last read with no replay running on the host and
+`room.MARGIN`; it waits otherwise, after the replays that waited before it, and
 starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
@@ -47,18 +48,16 @@ from datetime import date, timedelta
 import fcntl
 import json
 import math
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
 import time
-import uuid
 
 from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
 from registration import inputs as registration_inputs, seams as registration_seams
-from replay import entry, reproduce, seams
+from replay import entry, reproduce, room, seams
 from report import history as report_history, measures
 from runtime import container
 from shared import clock, locks
@@ -66,27 +65,11 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-# Docker's own memory beside its containers' (the engine, the VM kernel on Docker Desktop), kept free of replays.
-MARGIN = 2**30
 HEARTBEAT = 600.0  # seconds without a progress line at most while segments run
-POLL = 10.0  # seconds between looks at the host's reservations while a segment waits for room in them
 
 
 def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
     return measures.derive_measures(measures.run_facts(conn, trial_id), wanted=("sharpe_365",))["sharpe_365"]["value"]
-
-
-def engine_memory() -> tuple[int, int]:
-    """The bytes the Docker engine has (`docker info` MemTotal: the VM's on Docker Desktop, the host's on Linux) and
-    what its running containers hold now (`docker stats`); (0, 0) when Docker does not answer them."""
-    try:
-        total = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
-                               check=True, timeout=60).stdout
-        usage = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}"], capture_output=True,
-                               text=True, check=True, timeout=60).stdout
-        return int(total), sum(container.size_bytes(line.split("/")[0]) for line in usage.splitlines() if line.strip())
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0, 0
 
 
 # A segment's stages are limited to HEADROOM times their measured peak (runtime.container.stage_peak).
@@ -399,83 +382,18 @@ def _clock(began: float) -> str:
     return str(timedelta(seconds=round(time.monotonic() - began)))
 
 
-def _locks(ledger: db.LedgerProfile) -> Path:
-    """The directory of the history tests' locks (shared.locks): TRADE_LOCKS when set (compose's mcp, whose ledger
-    service directory is mounted read-only and whose every history test runs in its one container), else the ledger
-    service's own."""
-    return locks.directory(ledger.service_root / "locks")
-
-
 @contextlib.contextmanager
 def _line_lock(ledger: db.LedgerProfile, line_id: int) -> Iterator[None]:
     """Holds the line's history test for this call: a second call on the line while one runs is refused
     (HISTORY_RUNNING), since both would replay the same segments and stop each other's (#5538). An fcntl lock in the
-    lock directory (_locks): it holds between the processes of one kernel and goes with the one that held it."""
-    with open(_locks(ledger) / f"history-{ledger.database}-{line_id}", "a") as handle:
+    lock directory (replay.room.folder): it holds between the processes of one kernel and goes with the one that held it."""
+    with open(room.folder(ledger) / f"history-{ledger.database}-{line_id}", "a") as handle:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise refuse("HISTORY_RUNNING", f"another line history of line {line_id} of {ledger.name} is running; "
                                             "nothing was started") from None
         yield
-
-
-class _Reservations:
-    """The memory limits of the segments every line history on this host runs (#5662: tests of different lines run
-    in separate processes on one Docker engine). Each running segment holds one file, `segment-<token>` in the
-    lock directory (_locks), holding its limit and flocked by its holder, so it goes with the process that
-    held it; one more lock, `segments`, makes each look and each new file one step. That lock's file keeps what the
-    engine had and its containers held when last read with no reservation held (`memory`): read later, the
-    containers of running segments, already counted by their limits, would count twice."""
-
-    def __init__(self, ledger: db.LedgerProfile):
-        self.folder = _locks(ledger)
-
-    def take(self, need: int, memory: Callable[[], tuple[int, int]]) -> object | None:
-        """A held reservation of `need` bytes (release it with `release`) while those held on the host and `need`
-        fit in the engine's memory less what its other containers hold and MARGIN, or while none is held; None
-        otherwise, and nothing is held."""
-        with open(self.folder / "segments", "a+") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            held = self.held()
-            lock.seek(0)
-            read = lock.read().split()
-            if held and len(read) == 2:
-                total, other = map(int, read)
-            else:
-                total, other = memory()
-                lock.seek(0)
-                lock.truncate()
-                lock.write(f"{total} {other}")
-                lock.flush()
-            if held and held + need > total - other - MARGIN:
-                return None
-            handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            handle.write(str(need))
-            handle.flush()
-            return handle
-
-    def held(self) -> int:
-        """The bytes the running segments' reservations hold; a file whose holder ended is removed."""
-        held = 0
-        for path in self.folder.glob("segment-*"):
-            try:
-                with open(path) as reserved:
-                    try:
-                        fcntl.flock(reserved.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        held += int(reserved.read())
-                    else:
-                        path.unlink(missing_ok=True)
-            except FileNotFoundError:  # released while listed
-                continue
-        return held
-
-    @staticmethod
-    def release(handle) -> None:
-        with contextlib.closing(handle):
-            Path(handle.name).unlink(missing_ok=True)
 
 
 def _outcome(future: Future) -> str:
@@ -497,8 +415,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                 memory: Callable[[], tuple[int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
-    `engine_memory`) has room for their reservations. `runtime` moves the test to that image, or names the one it is
-    on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None; an invalid
+    replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
+    it is on (_moved_image). Returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None; an invalid
     run's `causes`, as research history names them), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
@@ -563,7 +481,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
             index if planned[index] is None else first[planned[index]], index))
         running: dict[Future, int] = {}  # running attempts' segments
         reserved: dict[Future, object] = {}  # their reservations
-        reservations, waited = _Reservations(ledger), None  # since when the next segment waits for room on the host
+        reservations, waited = room.Reservations(ledger), None  # since when the next segment waits for room on the host
+        ticket = None  # its place among the replays waiting on the host while it waits
         since: dict[int, float] = {}  # when each segment's latest attempt started
         exports = _Exports(Counter(key for key in planned if key is not None))
         paused = False
@@ -575,23 +494,28 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
               ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
             cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
             cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
+            cleanup.callback(lambda: ticket is not None and reservations.release(ticket))
             try:
                 while queue or running:
                     # The services' upgrade is pending (shared.locks.hold, #5898): start no other segment, let those
                     # running seal, and end with the rest left, which the next call replays after the upgrade.
-                    if not paused and queue and locks.held(_locks(ledger)):
+                    if not paused and queue and locks.held(room.folder(ledger)):
                         paused = True
                         _progress(f"the services' upgrade is pending: no other segment starts; {len(running)} "
                                   f"running finish, {len(queue)} queued are left for the next call", began)
                     while queue and not failed() and not paused:
-                        handle = reservations.take(needs[queue[0]], memory or engine_memory)
+                        handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
                         if handle is None:
+                            if ticket is None:
+                                ticket = reservations.ticket()
                             if waited is None:
                                 waited = time.monotonic()
                                 _progress(f"{chosen[queue[0]]['label']} of {chosen[queue[0]]['trial_id']} waits for "
                                           f"room in the host's reservations", began)
                             break
-                        index, waited = queue.pop(0), None
+                        if ticket is not None:
+                            reservations.release(ticket)
+                        index, waited, ticket = queue.pop(0), None, None
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
                                               planned[index], exports, stages, needs[index])
                         slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
@@ -600,10 +524,10 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                     if not running and (waited is None or failed() or paused):
                         break
                     if running:
-                        ended = wait(running, timeout=HEARTBEAT if waited is None else POLL,
+                        ended = wait(running, timeout=HEARTBEAT if waited is None else room.POLL,
                                      return_when=FIRST_COMPLETED).done
                     else:  # wait() returns at once on no futures
-                        time.sleep(POLL)
+                        time.sleep(room.POLL)
                         ended = set()
                     if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
                         if waited is not None:  # the next line while it still waits, HEARTBEAT later

@@ -207,8 +207,9 @@ class ReplayWorld(World):
                 inspect_runtime=inspect, require_ci_build=lambda identity, inspection: BUILD_REVISION,
                 declared_warmup=lambda identity, source, entry_class: {})
             self._inspect.__enter__()
+            # Room for one replay at a time, never Docker's own answer (replay.room).
             self._replay = seams.use(container_command=self.command, stop=self.stopped.append,
-                                     inputs=lambda identity, host, stage: host)
+                                     inputs=lambda identity, host, stage: host, memory=lambda: (0, 0))
             self._replay.__enter__()
             self._root = patch.object(entry, "WORK_ROOT", str(self.tmp))
             self._root.start()

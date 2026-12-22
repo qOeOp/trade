@@ -139,14 +139,14 @@ func (p *proxy) admit(r *http.Request) error {
 		return nil
 	}
 	if read && p.rules.research && route == "/info" {
-		return nil // the engine's memory (mcp_service/tasks.py, replay/history.py engine_memory)
+		return nil // the engine's memory (replay/room.py engine_memory)
 	}
 	if found := ofContainer.FindStringSubmatch(route); found != nil && containerCalls[r.Method][found[3]] {
 		if found[3] == "archive" {
 			return p.rules.archive(found[1], r)
 		}
 		if read && p.rules.research && found[3] == "stats" {
-			return nil // what each running container holds: `docker stats` of them all (replay/history.py engine_memory)
+			return nil // what each running container holds: `docker stats` of them all (replay/room.py engine_memory)
 		}
 		if read && !p.rules.research && (found[3] == "json" || found[3] == "stats") && liveName.MatchString(found[1]) {
 			return nil // paper's memory accounting reads the Live runners beside it (paper/runs.py memory_state)

@@ -1,7 +1,7 @@
 """The long tools as tasks: a call answers a task id at once, the command runs without the call's time limit, its
-progress and result are read by task tools, tasks start in order as the Docker engine's memory has room, a history
-test runs alone, and a cancel or a stop ends a running command with SIGTERM. If this fails, an Agent's replay either
-times out its client, cannot be followed or fetched, or starts more replays than Docker's memory holds."""
+progress and result are read by task tools, tasks start in order, a bounded number at once and a history
+test among them, and a cancel or a stop ends a running command with SIGTERM. If this fails, an Agent's replay either
+times out its client, cannot be followed or fetched, or holds back every other task behind one."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import mcp
 
 from cli.main import COMMANDS, build_parser
 from mcp_service import server, tasks, tools
-from runtime.container import STAGE_MEMORY_BYTES
 from shared import locks
 
 # A command that says it started, then waits for its release file, as a replay waits for its stages; on SIGTERM it
@@ -41,10 +40,6 @@ def registry() -> dict[str, tools.Tool]:
     return tools.registry(COMMANDS, build_parser())
 
 
-def memory(stages: int):
-    return lambda: tasks.MARGIN + stages * STAGE_MEMORY_BYTES
-
-
 class TaskTests(unittest.TestCase):
     def setUp(self) -> None:
         home = tempfile.TemporaryDirectory()
@@ -58,8 +53,8 @@ class TaskTests(unittest.TestCase):
         """The stand-in command, released by the file named as its first option (release)."""
         return [sys.executable, "-c", SCRIPT, str(self.home), line[2], *line]
 
-    def tasks(self, stages: int = 3) -> tasks.Tasks:
-        found = tasks.Tasks(self.home, memory=memory(stages))
+    def tasks(self, running: int = 3) -> tasks.Tasks:
+        found = tasks.Tasks(self.home, running=running)
         self.addCleanup(found.stop, 5)
         return found
 
@@ -119,8 +114,8 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(answer["argv"], ["replay", "run", "--candidate=a@1", "--registration=3", "--", "--start",
                                           "2024-01-01T00:00Z"])
 
-    def test_tasks_start_in_order_as_the_engines_memory_has_room(self) -> None:
-        found = self.tasks(stages=2)
+    def test_tasks_start_in_order_as_slots_free(self) -> None:
+        found = self.tasks(running=2)
         tool = registry()["replay_reproduce"]
         ids = [found.submit(tool, {"trial_id": index + 1, "output": f"out{index}"})[0]["task_id"]
                for index in range(3)]
@@ -129,22 +124,20 @@ class TaskTests(unittest.TestCase):
         self.until(lambda: self.state(found, ids[2])["state"] == "running")
         self.assertEqual(self.state(found, ids[0])["state"], "running")
 
-    def test_a_history_test_runs_alone(self) -> None:
-        found = self.tasks(stages=3)
+    def test_a_history_test_is_one_task_among_others(self) -> None:
+        """#5920: a line history's segments wait for room in the host's replay reservations (replay.room), as every
+        replay does. If this fails, one session's line history stalls every other session's tasks for hours."""
+        found = self.tasks(running=3)
         replay = found.submit(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"})[0]["task_id"]
         history = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
         later = found.submit(registry()["replay_reproduce"], {"trial_id": 2, "output": "out2"})[0]["task_id"]
-        self.until(lambda: self.state(found, replay)["state"] == "running")
-        time.sleep(0.3)
-        self.assertEqual([self.state(found, history)["state"], self.state(found, later)["state"]], ["queued", "queued"])
-        self.release("--trial-id=1")
-        self.until(lambda: self.state(found, history)["state"] == "running")
-        self.assertEqual(self.state(found, later)["state"], "queued", "a later task waits behind the history test")
-        self.release("--line=ema")
-        self.until(lambda: self.state(found, later)["state"] == "running")
+        self.until(lambda: [self.state(found, task_id)["state"] for task_id in (replay, history, later)]
+                   == ["running"] * 3)
+        for name in ("--trial-id=1", "--line=ema", "--trial-id=2"):
+            self.release(name)
 
     def test_a_cancel_ends_a_queued_task_before_it_starts_and_a_running_one_with_sigterm(self) -> None:
-        found = self.tasks(stages=1)
+        found = self.tasks(running=1)
         tool = registry()["replay_reproduce"]
         running = found.submit(tool, {"trial_id": 1, "output": "out"})[0]["task_id"]
         queued = found.submit(tool, {"trial_id": 2, "output": "out2"})[0]["task_id"]
@@ -168,7 +161,7 @@ class TaskTests(unittest.TestCase):
         self.assertEqual((answer["code"], error), ("TASK_LIMIT", True))
 
     def test_an_output_another_task_makes_or_that_exists_is_refused_at_submit(self) -> None:
-        found = self.tasks(stages=1)
+        found = self.tasks(running=1)
         tool = registry()["replay_reproduce"]
         self.assertFalse(found.submit(tool, {"trial_id": 1, "output": "out"})[1])
         (self.home / "made").mkdir()
@@ -186,18 +179,13 @@ class TaskTests(unittest.TestCase):
             self.assertEqual((answer["code"], error), ("TASK_UNKNOWN", True))
 
     def test_the_tasks_waiting_are_bounded(self) -> None:
-        found = self.tasks(stages=1)
+        found = self.tasks(running=1)
         with patch.object(tasks, "WAITING", 2):
             for index in range(2):
                 self.assertFalse(found.submit(registry()["replay_reproduce"],
                                               {"trial_id": index + 1, "output": f"o{index}"})[1])
             answer, error = found.submit(registry()["replay_reproduce"], {"trial_id": 3, "output": "o3"})
         self.assertEqual((answer["code"], error), ("TASK_LIMIT", True))
-
-    def test_slots_follow_the_engines_memory(self) -> None:
-        self.assertEqual(tasks.slots(0), 1)
-        self.assertEqual(tasks.slots(tasks.MARGIN + 3 * STAGE_MEMORY_BYTES + 1), 3)
-        self.assertEqual(tasks.slots(62 * 2**30), 3)  # the owner's Docker VM, 62.7 GiB
 
 
 class ServerTaskTests(unittest.TestCase):
@@ -206,7 +194,7 @@ class ServerTaskTests(unittest.TestCase):
     def test_a_long_tool_answers_a_task_the_task_tools_follow(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             script = "import json, sys; print(json.dumps({'argv': sys.argv[1:]}))"
-            found = tasks.Tasks(Path(home), memory=memory(1))
+            found = tasks.Tasks(Path(home), running=1)
 
             async def session():
                 async with mcp.Client(server.build(Path(home), tasks=found)) as client:
