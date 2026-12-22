@@ -339,7 +339,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted), or "
                      "forgot an old finished task: read what was recorded with `research runs`, then submit again "
                      "if needed.",),
-    "TASK_RUNNING": ("Call task_status for its progress, and task_result once it has finished.",),
+    "TASK_RUNNING": ("Call task_result again with wait_seconds, which answers as soon as it finishes; task_status "
+                     "for its progress.",),
     "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),
     "MARKET_IMPORT_UNREADABLE": ("Read it again in a minute; if it stays, restart market-import, which rewrites it each round.",),
     "MARKET_IMPORT_UNSET": ("This deployment runs no market-import service beside this one; import with the `market` "

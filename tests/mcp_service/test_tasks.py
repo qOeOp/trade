@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -150,6 +151,23 @@ class TaskTests(unittest.TestCase):
         answer, error = found.result(running)
         self.assertEqual((answer["code"], error), ("TASK_INTERRUPTED", True))
         self.assertIn("research runs", answer["next_actions"][0])
+
+    def test_a_read_with_wait_seconds_answers_once_the_task_ends(self) -> None:
+        # The service sends no notice when a task ends: an Agent that cannot wait reads blindly, and in one session
+        # read its tasks 78 minutes after they had ended (#5975).
+        found = self.tasks()
+        running = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
+        self.until(lambda: self.state(found, running)["progress"])
+        self.assertEqual(found.result(running, 0.2)[0]["code"], "TASK_RUNNING")
+        timer = threading.Timer(0.5, self.release, ("--line=ema",))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        answer, error = found.result(running, 20)
+        self.assertFalse(error, answer)
+        self.assertLess(time.monotonic() - started, 10, "the wait ran past the task's end")
+        self.assertEqual(found.status(running, 20)[0]["state"], "finished")
+        self.assertLessEqual(tasks.WAIT["maximum"], tools.TIMEOUT_SECONDS)
 
     def test_a_stop_ends_running_commands_with_sigterm(self) -> None:
         found = self.tasks()
