@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "atelier": {
+    "research": {
       "command": "/bin/sh",
       "args": ["-c", "PATH=\"$PATH:$HOME/.docker/bin:/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin\" exec docker \"$@\"",
                "docker", "run", "-i", "--rm", "--volume", "/var/run/docker.sock:/var/run/docker.sock", "@ENTRY@"]

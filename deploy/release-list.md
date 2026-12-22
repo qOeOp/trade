@@ -65,7 +65,7 @@ Withdrawing a version is the owner's decision: start the `release` workflow with
 ## The plugin
 
 The same push writes the Claude Code plugin beside the list, from [`deploy/atelier/`](atelier/): the marketplace
-(`.claude-plugin/marketplace.json`) and the plugin `atelier` (`plugins/atelier/`). Its MCP server runs
+(`.claude-plugin/marketplace.json`) and the plugin `atelier` (`plugins/atelier/`). Its MCP server `research` runs
 `docker run -i --rm` of the released commit's entry image by index digest, with the Docker connection the user
 configures (default `/var/run/docker.sock`). Its one skill checks Docker and the entry image, calls the status tool
 before work and states the distribution rules (plan §8). Research skills are not in it: the services serve them. Every

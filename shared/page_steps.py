@@ -24,7 +24,7 @@ from shared.code_place import in_image
 COMMAND = re.compile(r"`[a-z][\w-]* [a-z][\w-]*[^`]*`|(?<![\w-])--[a-z]|python3? -m ")
 AGENT = ("Ask your Agent to take this step with its Atelier tools: the same refusal reaches it worded as its "
          "tool calls.")
-PREPARE = "Ask your Agent to call the atelier `prepare` tool, which starts what stopped, then try again."
+PREPARE = "Ask your Agent to call the Atelier `prepare` tool, which starts what stopped, then try again."
 FOLLOWED = ("market-import imports each archived day of the contracts it follows by itself (Binance archives a day "
             "the day after); your Agent sets which with `market_follow`.")
 # The steps of each code a page action, or the services by themselves, answer, in the page's words.
