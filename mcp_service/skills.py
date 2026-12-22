@@ -17,6 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mcp_service import tools
+from shared.refusals import refuse
+
 EXTENSION = "io.modelcontextprotocol/skills"
 ROOT = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 SCHEME = "skill://"
@@ -25,7 +28,7 @@ CACHE_SCOPE = "public"  # the same for every caller: the skills are the image's
 TEXT = {".md": "text/markdown", ".py": "text/x-python", ".json": "application/json", ".jq": "text/plain",
         ".lua": "text/x-lua", ".swift": "text/x-swift", ".sh": "text/x-shellscript"}
 
-# The skill_read tool, beside the command tools: (description, input schema, writes).
+# The skill_read tool, beside the command tools: (description, input schema, what it does).
 TOOL = ("Read the research skills this service serves, for a client that does not load skills from MCP servers: "
         "without `skill`, each skill's name, description and files; with `skill`, one of its files (`path`, default "
         "SKILL.md) as text. Read a skill's SKILL.md before the work its description names, and a file it refers to "
@@ -33,7 +36,7 @@ TOOL = ("Read the research skills this service serves, for a client that does no
         {"type": "object", "properties": {
             "skill": {"type": "string", "description": "a skill's name"},
             "path": {"type": "string", "description": "a file of the skill, relative to it (default SKILL.md)"}},
-         "additionalProperties": False}, False)
+         "additionalProperties": False}, tools.READS)
 
 
 class Unknown(LookupError):
@@ -134,15 +137,22 @@ class Skills:
         return self._file(skill, path).content(skill.name)
 
     def tool(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """skill_read: the skills' list, or one file's text (base64 for a binary one)."""
+        """skill_read: the skills' list, or one file's text (base64 for a binary one); USAGE_ERROR for another skill or
+        file, naming those there are."""
         if "skill" not in arguments:
             return {"skills": [{"name": skill.name, "description": skill.frontmatter["description"],
                                 "files": [file.path for file in skill.files]} for skill in self.skills.values()]}
         skill = self.skills.get(arguments["skill"])
         if skill is None:
-            raise Unknown(f"no skill {arguments['skill']!r}; skills: {', '.join(self.skills)}")
-        content = self._file(skill, arguments.get("path", "SKILL.md")).content(skill.name)
-        return {"skill": skill.name, "path": arguments.get("path", "SKILL.md"),
+            raise refuse("USAGE_ERROR", f"skill_read: no skill {arguments['skill']!r}", missing=("skill",),
+                         expected=", ".join(self.skills))
+        path = arguments.get("path", "SKILL.md")
+        try:
+            content = self._file(skill, path).content(skill.name)
+        except Unknown as unknown:
+            raise refuse("USAGE_ERROR", f"skill_read: {unknown}", missing=("path",),
+                         expected=", ".join(file.path for file in skill.files)) from None
+        return {"skill": skill.name, "path": path,
                 **{key: content[key] for key in ("mimeType", "text", "blob") if key in content}}
 
     def _split(self, uri: str) -> tuple[Skill, str]:

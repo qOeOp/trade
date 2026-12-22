@@ -23,7 +23,7 @@ import mcp
 import uvicorn
 
 from cli.main import COMMANDS, REFUSES, build_parser
-from mcp_service import ledgers, temporary, server, tasks, tools, viewers
+from mcp_service import ledgers, market, temporary, server, tasks, tools, viewers
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -601,7 +601,7 @@ class CallTests(unittest.TestCase):
     def test_a_large_result_goes_to_the_workspace(self) -> None:
         result = {"rows": ["x" * 100] * 10}
         with tempfile.TemporaryDirectory() as workspace, patch.object(tools, "INLINE_BYTES", 200):
-            answer = tools._inline("ledger_sql", result, Path(workspace))
+            answer = tools._inline(registry()["ledger_sql"], result, False, Path(workspace))
             written = Path(workspace) / answer["output_file"]
             self.assertEqual(json.loads(written.read_text(encoding="utf-8")), result)
         self.assertEqual(answer["keys"], ["rows"])
@@ -609,7 +609,7 @@ class CallTests(unittest.TestCase):
 
     def test_a_small_result_is_answered_whole(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
-            self.assertEqual(tools._inline("ledger_sql", {"rows": []}, Path(workspace)), {"rows": []})
+            self.assertEqual(tools._inline(registry()["ledger_sql"], {"rows": []}, False, Path(workspace)), {"rows": []})
             self.assertFalse((Path(workspace) / "outputs").exists())
 
 
@@ -629,17 +629,49 @@ class ServerTests(unittest.TestCase):
                 return await body(client)
         return anyio.run(session)
 
-    def test_only_the_reads_are_listed_read_only(self) -> None:
+    def test_the_listing_says_which_tools_write_and_which_remove(self) -> None:
+        # A client that asks before a destructive call asks by these hints (#6006).
         listed = self.run_client(lambda client: client.list_tools())
         self.assertEqual({tool.name for tool in listed.tools}, {*registry(), *tasks.TOOLS, *ledgers.TOOLS,
                                                                 *viewers.TOOLS, "skill_read", "market_follow",
                                                                 "market_import_state"})
         for tool in listed.tools:
             writes = (registry()[tool.name].writes if tool.name in registry()
-                      else tasks.TOOLS[tool.name][2] if tool.name in tasks.TOOLS
-                      else tool.name in ("market_follow", *ledgers.TOOLS))
+                      else tool.name in ("task_cancel", "ledger_temp", "ledger_temp_stop", "market_follow"))
             self.assertEqual(tool.annotations.read_only_hint, not writes, tool.name)
-            self.assertFalse(tool.annotations.destructive_hint, tool.name)
+            self.assertEqual(tool.annotations.destructive_hint, tool.name == "ledger_temp_stop", tool.name)
+
+    def test_every_tool_refuses_a_wrong_argument_the_same_way(self) -> None:
+        # Six hand-written refusals named the wrong argument or none (#6001).
+        home = Path(self.home.name)
+        given = market.Market(home / "scope.json", home / "status.json", build_parser())
+
+        async def session():
+            async with mcp.Client(server.build(home, market=given)) as client:
+                return [(tool, await client.call_tool(tool.name, {"zzz": 1})) for tool in (await client.list_tools()).tools]
+        for tool, result in anyio.run(session):
+            with self.subTest(tool=tool.name):
+                answer = json.loads(result.content[0].text)
+                self.assertEqual((result.is_error, answer["code"]), (True, "USAGE_ERROR"))
+                self.assertTrue(answer["message"].startswith(f"{tool.name}: "), answer["message"])
+                self.assertEqual(answer["expected"], ", ".join(tool.input_schema["properties"]) or "no arguments")
+
+    def test_a_failure_of_the_services_own_tool_says_whether_it_may_have_written(self) -> None:
+        for name, arguments, owner, attribute, wrote in (
+                ("source_read", {"path": "engine/run.py"}, viewers, "read", "not_written"),
+                ("ledger_temp", {}, ledgers, "make", "unknown")):
+            with self.subTest(tool=name), patch.object(owner, attribute, side_effect=OSError(28, "No space left")):
+                result = self.run_client(lambda client, name=name, given=arguments: client.call_tool(name, given))
+                answer = json.loads(result.content[0].text)
+                self.assertEqual((result.is_error, answer["code"], answer["write_status"]), (True, "TOOL_FAILED", wrote))
+
+    def test_the_command_line_serves_the_market_files_it_is_given(self) -> None:
+        for given in ([], ["--market-scope", "scope.json", "--market-status", "status.json"]):
+            with patch.object(uvicorn, "run"), patch.object(server, "app") as app, patch.dict(os.environ):
+                server.main(["--workspace", self.home.name, *given])
+            served = app.call_args.args[-1]
+            self.assertEqual(served and (str(served.scope), str(served.status)),
+                             ("scope.json", "status.json") if given else None)
 
     def test_every_description_fits_what_a_client_keeps(self) -> None:
         # Claude Code keeps the first 4,096 characters of a tool description, and of the server's instructions, and

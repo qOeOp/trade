@@ -177,8 +177,8 @@ COMMANDS = [
         "measures"), LEDGER,
          option("--trial-id", type=int, help="trial holding a sealed result or original precheck (not an explore "
                                              "trial)"),
-         option("--directory", help="original cache with --trial-id (a precheck's, or the one replay run --output "
-                                    "kept); otherwise an unverified directory"),
+         option("--directory", help="original cache with --trial-id (a precheck's, or the one `replay run` kept at its "
+                                    "--output); otherwise an unverified directory"),
          AT, option("--tables", action="store_true",
                    help="add the drill-down tables (a passed run with economic evidence)"),
          option("--reproduction", help="the directory `replay reproduce` wrote"),
@@ -189,8 +189,8 @@ COMMANDS = [
                                  "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
                                  "input-coverage.json; no return, fee or PnL) to this new temporary path and "
                                  "return only its path"),
-         epilog="For a precheck, --directory verifies its original cache; for a run, the directory replay run "
-                "--output kept. When the cache is lost, run replay reproduce and pass its --reproduction "
+         epilog="For a precheck, --directory verifies its original cache; for a run, the directory `replay run` "
+                "kept at its --output. When the cache is lost, run replay reproduce and pass its --reproduction "
                 "directory and --reproduction-trial; a reproduction never replaces the original's failures. With "
                 "--directory alone no ledger is read."),
     command(replay_reproduce, "replay", "reproduce", "regenerate a sealed result's or precheck's reports into /tmp, recording an explore "

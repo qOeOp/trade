@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import jsonschema
 
@@ -90,6 +90,17 @@ NOTES = {("replay", "report"): frozenset({"brief.md"}),
 TASK_NOTE = ("Runs as a task: the call answers {task_id, state} at once; task_status shows its progress (the "
              "command's stderr as it runs), task_result its result, the command's own JSON or refusal; with "
              "wait_seconds either waits for the task's end.")
+
+
+# What a tool does to what is there, which its listing tells a client that asks before a call (server.list_tools).
+READS, ADDS, REMOVES = "reads", "adds", "removes"
+
+
+class Words(Protocol):
+    """wording.Wording, which imports this module."""
+
+    def text(self, text: str) -> str: ...
+    def answer(self, answer: Any, error: bool, tool: Tool | None = None) -> Any: ...
 
 
 Started = Callable[[subprocess.Popen, Any], None]  # (the command's process, its stderr file)
@@ -242,6 +253,13 @@ def argv(tool: Tool, arguments: dict[str, Any], service: dict[str, str] | None =
     return line
 
 
+def invalid(name: str, schema: dict[str, Any], why: Exception) -> tuple[dict[str, Any], bool]:
+    """The refusal of a call whose arguments the tool `name` does not take (outside `schema`, or no command line can
+    carry them), naming the tool and the arguments it does take."""
+    return refuse("USAGE_ERROR", f"{name}: {getattr(why, 'message', why)}",
+                  expected=", ".join(schema["properties"]) or "no arguments").as_dict(), True
+
+
 def _in_workspace(value: str, workspace: Path | None, action: argparse.Action) -> str:
     """`value` as an absolute path, refused unless it resolves (links followed) to a path strictly in `workspace`."""
     option = action.option_strings[-1]
@@ -261,11 +279,11 @@ class Staging:
     following a link and makes nothing over an existing name, so a link the Agent swaps in after _in_workspace
     resolved a path is refused, never followed with the service's access."""
 
-    def __init__(self, root: Path, limit: int = CALL_BYTES, notes: Callable[[str], str] | None = None,
+    def __init__(self, root: Path, limit: int = CALL_BYTES, words: Words | None = None,
                  noted: frozenset[str] = frozenset()) -> None:
         self.root = root
         self.limit = limit
-        self.notes = notes  # the rewrite of a note it copies out (wording.Wording.text), so the note names tools
+        self.words = words  # the rewrite of a note it copies out, so the note names tools
         self.noted = noted  # the names of the notes the product writes for this command (NOTES)
         self.outputs: list[tuple[Path, Path]] = []  # (the staged --output, the workspace path it becomes)
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
@@ -395,10 +413,10 @@ class Staging:
                     raise refuse("TOOL_FAILED", f"{name} changed while the output was copied")
                 descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
                 with os.fdopen(descriptor, "wb") as writer:
-                    if self.notes is not None and name in self.noted:  # counted in _measure, so bounded
+                    if self.words is not None and name in self.noted:  # counted in _measure, so bounded
                         data = reader.read()
                         with contextlib.suppress(UnicodeDecodeError):
-                            data = self.notes(data.decode("utf-8")).encode("utf-8")
+                            data = self.words.text(data.decode("utf-8")).encode("utf-8")
                         writer.write(data)
                     while chunk := reader.read(1 << 20):
                         writer.write(chunk)
@@ -466,13 +484,14 @@ def _walk(root: Path, parts: tuple[str, ...], option: str, *, create: bool) -> I
 
 
 def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None = None,
-         started: Started | None = None, notes: Callable[[str], str] | None = None) -> tuple[Any, bool]:
+         started: Started | None = None, words: Words | None = None) -> tuple[Any, bool]:
     """(the JSON the command printed, whether it is an error) for one call of `tool`; `started` is called with the
-    command's process and its stderr file once it runs (tasks.py); `notes` rewrites the notes the product writes for
-    the Agent (NOTES) as they are copied into the workspace (Staging)."""
+    command's process and its stderr file once it runs (tasks.py); `words` rewrites what the call writes into the
+    workspace for the Agent, a result too large to answer inline (_inline) and the product's notes (NOTES); the
+    server rewrites what is answered."""
     with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
         return _call(tool, arguments, workspace, service,
-                     Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes,
+                     Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, words,
                              NOTES.get((tool.noun, tool.verb), frozenset())), started)
 
 
@@ -492,12 +511,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
           staging: Staging, started: Started | None) -> tuple[Any, bool]:
     try:
         line = argv(tool, arguments, service, workspace, staging)
-    except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
-        return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
-                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
-    except jsonschema.ValidationError as invalid:
-        return refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
-                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
+    except (jsonschema.ValidationError, ValueError) as unfit:  # a ValueError: a NUL byte or a lone surrogate in a path
+        return invalid(tool.name, tool.schema, unfit)
     except Refusal as refusal:
         return refusal.as_dict(), True
     except OSError as lost:
@@ -507,33 +522,39 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         # --output is still made in its private directory, which lies in that TMPDIR.
         done = (_run(command(line), None, None, started) if tool.long
                 else _run(command(line), staging.root if tool.writes else None, TIMEOUT_SECONDS))
-    except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
-        return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
-                      expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
+    except ValueError as unfit:  # a NUL byte or a lone surrogate in a value
+        return invalid(tool.name, tool.schema, unfit)
     except Refusal as refusal:  # stopped at its time limit or answer size: what a write wrote by then is unknown
         return refuse(refusal.code, refusal.message, write_status="unknown" if tool.writes else "not_written"
                       ).as_dict(), True
     except OSError as lost:
         return tool_failed(tool, "running the command", lost, f"its output files in {OUTPUT_ROOT}"), True
-    for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
-        try:
-            printed = _last_json(stream)
-        except ValueError:
-            continue
-        try:
-            if not error:
-                staging.copy_out(workspace)
-            elif tool.long:  # a failed replay keeps its --output for diagnosis (replay/entry.py), which its refusal names
-                with contextlib.suppress(Refusal, OSError):  # the answer stays the command's refusal
-                    staging.copy_out(workspace, kept=True)
-            return _inline(tool.name, staging.rename(printed), workspace), error
-        except Refusal as refusal:  # a write that answered wrote what it answered, whatever its copy-out says
-            return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {})}, True
-        except OSError as lost:
-            return tool_failed(tool, "copying its output into the workspace", lost,
-                               staging.rename(str(staging.copying)), "unknown" if error else "written"), True
-    return tool_failed(tool, "reading its answer", f"it exited {done.returncode} without a JSON result: "
-                                                   f"{done.stderr[-2000:]}"), True
+    try:
+        printed, error = printed_json(done)
+    except ValueError as failed:
+        return tool_failed(tool, "reading its answer", str(failed)), True
+    try:
+        if not error:
+            staging.copy_out(workspace)
+        elif tool.long:  # a failed replay keeps its --output for diagnosis (replay/entry.py), which its refusal names
+            with contextlib.suppress(Refusal, OSError):  # the answer stays the command's refusal
+                staging.copy_out(workspace, kept=True)
+        return _inline(tool, staging.rename(printed), error, workspace, staging.words), error
+    except Refusal as refusal:  # a write that answered wrote what it answered, whatever its copy-out says
+        return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {})}, True
+    except OSError as lost:
+        return tool_failed(tool, "copying its output into the workspace", lost,
+                           staging.rename(str(staging.copying)), "unknown" if error else "written"), True
+
+
+def printed_json(done: subprocess.CompletedProcess[str]) -> tuple[Any, bool]:
+    """(the JSON a finished command printed, whether it is an error): on stdout, an error when it exited non-zero, or
+    else its refusal on stderr; a ValueError when it printed neither."""
+    with contextlib.suppress(ValueError):
+        return _last_json(done.stdout), done.returncode != 0
+    with contextlib.suppress(ValueError):
+        return _last_json(done.stderr), True
+    raise ValueError(f"it exited {done.returncode} without a JSON result: {done.stderr[-2000:]}")
 
 
 def _last_json(stream: str) -> Any:
@@ -602,13 +623,15 @@ def command(line: list[str]) -> list[str]:
     return [sys.executable, "-m", "cli.main", *line]
 
 
-def _inline(name: str, printed: Any, workspace: Path) -> Any:
+def _inline(tool: Tool, printed: Any, error: bool, workspace: Path, words: Words | None = None) -> Any:
     text = json.dumps(printed, ensure_ascii=False)
     if len(text.encode()) <= INLINE_BYTES:
         return printed
+    if words is not None:  # the file is what the Agent reads, so it names tools as an answer does
+        text = json.dumps(words.answer(printed, error, tool), ensure_ascii=False)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     outputs = workspace / "outputs"
-    path = outputs / f"{name}-{stamp}-{secrets.token_hex(4)}.json"
+    path = outputs / f"{tool.name}-{stamp}-{secrets.token_hex(4)}.json"
     try:
         with contextlib.suppress(FileExistsError):
             outputs.mkdir()

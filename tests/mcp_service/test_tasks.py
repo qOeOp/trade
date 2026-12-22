@@ -137,6 +137,21 @@ class TaskTests(unittest.TestCase):
         for name in ("--trial-id=1", "--line=ema", "--trial-id=2"):
             self.release(name)
 
+    def test_a_watch_takes_no_commands_slot(self) -> None:
+        found = self.tasks(running=1)
+        ended = threading.Event()
+        self.addCleanup(ended.set)
+        found.submit(registry()["line_history"], {"line": "w"}, work=lambda stopped: lambda: (ended.wait(20), False))
+        for bound in ("while the watch runs", "after it ended"):
+            first, second = (found.submit(registry()["line_history"], {"line": f"{line}-{len(bound)}"})[0]["task_id"]
+                             for line in ("a", "b"))
+            self.until(lambda: self.state(found, first)["progress"])
+            self.assertEqual(self.state(found, second)["state"], "queued", bound)
+            for line in ("a", "b"):
+                self.release(f"--line={line}-{len(bound)}")
+            self.until(lambda: self.state(found, second)["state"] == "finished")
+            ended.set()
+
     def test_a_cancel_ends_a_queued_task_before_it_starts_and_a_running_one_with_sigterm(self) -> None:
         found = self.tasks(running=1)
         tool = registry()["replay_reproduce"]
@@ -226,6 +241,9 @@ class ServerTaskTests(unittest.TestCase):
                         if status["state"] == "finished":
                             break
                         await anyio.sleep(0.05)
+                    await client.call_tool("line_history", {"line": "ema"})  # a finished task outlives the next submit
+                    cancelled = await client.call_tool("task_cancel", {"task_id": task_id})
+                    self.assertFalse(cancelled.is_error, cancelled.content[0].text)
                     return listed, submitted, await client.call_tool("task_result", {"task_id": task_id}), \
                         await client.call_tool("task_result", {"task_id": "nope"})
 
@@ -237,6 +255,9 @@ class ServerTaskTests(unittest.TestCase):
         self.assertFalse(listed["task_cancel"].annotations.read_only_hint)
         self.assertIn("task_status", listed["line_history"].description)
         self.assertFalse(submitted.is_error)
+        answer = json.loads(submitted.content[0].text)
+        self.assertIn(f"`task_result(task_id={answer['task_id']}, wait_seconds={tasks.WAIT_SECONDS})`",
+                      answer["next_actions"][0])
         self.assertFalse(result.is_error)
         self.assertEqual(json.loads(result.content[0].text)["argv"], ["line", "history", "--line=ema"])
         self.assertTrue(invalid.is_error)
