@@ -55,6 +55,15 @@ class LoadTests(unittest.TestCase):
             self.assertLessEqual(len(entry["resources"]), 512)
             self.assertLessEqual(sum(item["size"] for item in entry["resources"]), 16 * 2**20)
 
+    def test_bytecode_and_hidden_files_are_no_skill_files(self) -> None:
+        # The image compiles its skills' scripts (deploy/Dockerfile), so their directories hold __pycache__ there.
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("SKILL.md", "assets/run.py", "assets/__pycache__/run.cpython-314.pyc", ".DS_Store", ".cache/x.md"):
+                path = Path(root) / "x" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("---\nname: x\ndescription: d\n---\n")
+            self.assertEqual([file.path for file in skills.load(Path(root))["x"].files], ["SKILL.md", "assets/run.py"])
+
     def test_a_malformed_skill_stops_the_load(self) -> None:
         cases = {"no frontmatter": "# x\n", "nested": "---\nname: x\nmetadata:\n  a: b\n---\n",
                  "no description": "---\nname: x\n---\n", "another name": "---\nname: y\ndescription: d\n---\n",
@@ -155,6 +164,9 @@ class ToolTests(unittest.TestCase):
             answer, error = self.call(arguments)
             self.assertTrue(error, arguments)
             self.assertEqual(answer["code"], "USAGE_ERROR")
+            self.assertNotIn("--help", " ".join(answer["next_actions"]))  # an Agent over MCP has no command line (#6002)
+        files = [file.path for file in skills.load()["research-start"].files]
+        self.assertEqual(self.call({"skill": "research-start", "path": "no-such.md"})[0]["expected"], ", ".join(files))
 
 
 if __name__ == "__main__":

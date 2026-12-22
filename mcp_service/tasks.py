@@ -49,22 +49,22 @@ WAIT_SECONDS = 40
 WAIT = {"type": "integer", "minimum": 0, "maximum": WAIT_SECONDS,
         "description": f"seconds to wait for the task to finish before answering, at most {WAIT_SECONDS}; "
                        "it answers as soon as the task finishes (default 0: at once)"}
-# The tools that follow a task, beside the command tools.
+# The tools that follow a task, beside the command tools: (description, input schema, what it does).
 TOOLS = {
     "task_status": ("The state of one task, or of every task this service remembers: queued, running (with the end "
                     "of the command's stderr as progress) or finished (and whether its result is an error). With "
                     "task_id and wait_seconds it answers once the task finishes or the wait ends.",
                     {"type": "object", "properties": {"task_id": ID, "wait_seconds": WAIT},
-                     "additionalProperties": False}, False),
+                     "additionalProperties": False}, tools.READS),
     "task_result": ("A finished task's result: the command's own JSON, or its refusal as an error result; refused "
                     "TASK_RUNNING while it runs, after waiting up to wait_seconds for it to finish.",
                     {"type": "object", "properties": {"task_id": ID, "wait_seconds": WAIT}, "required": ["task_id"],
-                     "additionalProperties": False}, False),
+                     "additionalProperties": False}, tools.READS),
     "task_cancel": ("Stop a task: one still queued never starts (TASK_CANCELLED); a running command gets SIGTERM and "
                     "ends as its command line's interrupt does, a replay sealing its trial as interrupted "
                     "(TASK_INTERRUPTED unless the command answered). task_result then has its result.",
                     {"type": "object", "properties": {"task_id": ID}, "required": ["task_id"],
-                     "additionalProperties": False}, True),
+                     "additionalProperties": False}, tools.ADDS),
 }
 
 
@@ -82,7 +82,6 @@ class Task:
     started: str | None = None
     since: float | None = None  # monotonic, when it started
     finished: str | None = None
-    weight: int = 0  # 1 while its command holds a slot
     process: subprocess.Popen | None = None
     stderr: int | None = None  # a duplicate of its stderr file's descriptor, while it runs
     answer: Any = None
@@ -122,11 +121,10 @@ class Tasks:
 
     def __init__(self, workspace: Path, service: dict[str, str] | None = None, running: int = RUNNING) -> None:
         self.workspace, self.service, self.running = workspace, service, running
-        self.notes: Callable[[str], str] | None = None  # tools.call's `notes`, which the server sets (wording.py)
+        self.words: tools.Words | None = None  # tools.call's `words`, which the server sets
         self._lock = threading.Condition()
         self._tasks: dict[str, Task] = {}
         self._queue: list[Task] = []  # waiting, in submission order
-        self._held = 0
         self._threads: list[threading.Thread] = []
         self._stopping = False
 
@@ -141,13 +139,10 @@ class Tasks:
             outputs = frozenset(tools._in_workspace(arguments[action.dest], self.workspace, action)
                                 for action in tool.actions if "--output" in action.option_strings
                                 and action.dest in arguments)
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"{tool.name}: {invalid.message}",
-                          expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
         except Refusal as refusal:
             return refusal.as_dict(), True
-        except (ValueError, UnicodeError) as invalid:  # a NUL byte or a lone surrogate in a path
-            return refuse("USAGE_ERROR", f"{tool.name}: {invalid}").as_dict(), True
+        except (jsonschema.ValidationError, ValueError) as unfit:  # a ValueError: a NUL byte or a lone surrogate in a path
+            return tools.invalid(tool.name, tool.schema, unfit)
         with self._lock:
             # Checked here, not only when it starts: a task that ran would otherwise lose its result to PATH_EXISTS
             # when its output is copied in after another task's.
@@ -177,8 +172,8 @@ class Tasks:
         self._threads = [*[item for item in self._threads if item.is_alive()], thread]
         thread.start()
         return {**task.status(), "next_actions": [
-            f"task_result task_id={task.id} wait_seconds={WAIT_SECONDS}, again while it answers "
-            f"TASK_RUNNING; task_status task_id={task.id} for its progress"]}, False
+            f"`task_result(task_id={task.id}, wait_seconds={WAIT_SECONDS})`, again while it answers "
+            f"TASK_RUNNING; `task_status(task_id={task.id})` for its progress"]}, False
 
     def _run(self, task: Task) -> None:
         try:
@@ -189,7 +184,7 @@ class Tasks:
             else:
                 answer, error = tools.call(task.tool, task.arguments, self.workspace, self.service,
                                            started=lambda process, stderr: self._started(task, process, stderr),
-                                           notes=self.notes)
+                                           words=self.words)
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
             answer, error = tools.tool_failed(task.tool, "running the task", f"{type(failed).__name__}: {failed}"), True
         with self._lock:
@@ -200,7 +195,6 @@ class Tasks:
             if task.stderr is not None:
                 os.close(task.stderr)
             task.stderr, task.process = None, None
-            self._held -= task.weight
             self._finish(task, answer, error)
 
     def _wait(self, task: Task) -> bool:
@@ -209,10 +203,10 @@ class Tasks:
             while True:
                 if task.cancelled:
                     return False
-                if self._queue[0] is task and self._held < self.running:
+                commands = sum(other.state == "running" and other.work is None for other in self._tasks.values())
+                if self._queue[0] is task and commands < self.running:
                     self._queue.pop(0)
-                    self._held += 1
-                    task.weight, task.state, task.started, task.since = 1, "running", _now(), time.monotonic()
+                    task.state, task.started, task.since = "running", _now(), time.monotonic()
                     self._lock.notify_all()
                     return True
                 self._lock.wait()  # woken when a task ends, is cancelled or the service stops

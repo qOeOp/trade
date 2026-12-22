@@ -5,6 +5,7 @@ failed, or a call could read a file the service never meant to show (an env file
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -12,7 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_service import tools, viewers
+import anyio
+import mcp
+
+from mcp_service import server, tools, viewers
 from shared.errors import Refusal
 
 
@@ -50,6 +54,26 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, "TOOL_TIMEOUT")
 
 
+def served(name: str, arguments: dict) -> dict:
+    """The answer of one viewer through the server, as an Agent gets it (#6007)."""
+    async def session():
+        async with mcp.Client(server.build(Path(tempfile.gettempdir()))) as client:
+            return await client.call_tool(name, arguments)
+    result = anyio.run(session)
+    assert not result.is_error, result.content[0].text
+    return json.loads(result.content[0].text)
+
+
+class ServerTests(unittest.TestCase):
+    def test_a_file_is_read_from_its_first_line_and_a_match_names_its_line(self) -> None:
+        every = (tools.ROOT / "engine/run.py").read_text().splitlines()
+        found = served("source_read", {"path": "engine/run.py", "limit": 2})
+        self.assertEqual((found["offset"], found["lines"]), (1, every[:2]))
+        matches = served("source_search", {"pattern": "^import ", "path": "engine/run.py"})
+        self.assertEqual([(match["line"], match["text"]) for match in matches["matches"]],
+                         [(number, line) for number, line in enumerate(every, 1) if line.startswith("import ")])
+
+
 class RunFilesTests(unittest.TestCase):
     def setUp(self) -> None:
         own = tempfile.TemporaryDirectory()
@@ -69,7 +93,8 @@ class RunFilesTests(unittest.TestCase):
         os.symlink(secret, kept / "linked")
 
     def test_the_kept_files_are_listed_and_read(self) -> None:
-        listed = viewers.files({"directory": "replay-run-abc_1"})
+        listed = served("run_files", {"directory": "replay-run-abc_1"})
+        self.assertFalse(listed["truncated"])
         self.assertEqual(listed["files"], [{"path": "failure.json", "bytes": 3},
                                            {"path": "stages/run.stderr", "bytes": 14}])
         found = viewers.files({"directory": "replay-run-abc_1", "path": "stages/run.stderr", "offset": 2})
