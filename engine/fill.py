@@ -6,7 +6,7 @@ minute met volume another minute had. Sent at that bar's stamp, it now meets the
 its close leg, at the close, once per side; nothing in the thinner one. Otherwise it rests until a bar renews the
 level. A market order sent at a flat one's stamp meets what is left of its close leg there and the rest one tick worse,
 as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. A limit sent at a stamp before its own contract's bar of that
-minute (from another contract's bar or a timer) meets nothing at that stamp, so at the earliest that bar's close. The
+minute (from another contract's bar or a timer) meets that bar's own legs, never the previous minute's level. The
 stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and a source
 may neither read nor publish, so everything else, any other market order included, is the engine's own."""
 
@@ -75,7 +75,7 @@ class MinuteFillModel(FillModel):
 
     def get_orderbook_for_fill_simulation(self, _instrument, _order, _best_bid=None, _best_ask=None) -> OrderBook | None:
         try:
-            if self.before_own_bar(_instrument, _order):
+            if self.before_own_bar(_instrument, _order, _best_bid, _best_ask):
                 return OrderBook(_instrument.id, BookType.L2_MBP)
             level = self.levels.get(str(_instrument.id))
             return None if level is None else self.take(_instrument, _order, *level)
@@ -83,13 +83,15 @@ class MinuteFillModel(FillModel):
             execution_failure("fill_model", exc, None)
             raise
 
-    def before_own_bar(self, instrument, order) -> bool:
-        """Whether a limit-priced order is matched at the stamp it was sent, which is its contract's next bar's while
-        the book still holds the one before: the engine hands each bar to the venue before the cache, so this also
-        holds while that next bar is matched, and the order rests until a later bar."""
+    def before_own_bar(self, instrument, order, bid, ask) -> bool:
+        """Whether a limit-priced order sent at or after its contract's last bar is matched at the next bar's stamp
+        while the book still holds the last bar's close (`bid`, `ask`): sent from another contract's bar or a timer
+        before its own, or matched again on another contract's command. The engine hands each bar to the venue before
+        the cache, so the book's prices tell that next bar's own legs, which it meets, from the earlier level."""
         last = self.last_bar(instrument.id)
-        return (getattr(order, "price", None) is not None and order.ts_init == self.now() and last is not None
-                and last.ts_event + EXECUTION_BAR_MINUTES * MINUTE_NS == order.ts_init)
+        return (getattr(order, "price", None) is not None and last is not None and order.ts_init >= last.ts_event
+                and last.ts_event + EXECUTION_BAR_MINUTES * MINUTE_NS == self.now()
+                and bid in (None, last.close) and ask in (None, last.close))
 
     def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity],
              flat: bool) -> OrderBook | None:
