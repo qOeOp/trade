@@ -66,6 +66,37 @@ def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
     return Decimal(math.gcd(*(value for value in shared if value % grid == 0))).scaleb(-schema.TRADE_SCALE)
 
 
+class Unpushable(Exception):
+    """`quote` cannot push the stale side: `code` SCALE_LOSS (the increment is finer than the stored scale; `bid` and
+    `ask` are the crossed sides) or INCREMENT_TOO_COARSE (`bid`, the pushed bid, would be zero or below the ask
+    `ask`)."""
+
+    def __init__(self, code: str, bid: int, ask: int):
+        super().__init__(code)
+        self.code, self.bid, self.ask = code, bid, ask
+
+
+def quote(bid: int | None, ask: int | None, maker: bool, price: int, step: int | None) -> tuple[int | None, int | None]:
+    """The rule (RULE) on one trade: the best bid and ask after a trade at `price` (integers at the trade scale) whose
+    buyer was the maker (`maker`: it set the bid) or the taker (it set the ask), from the sides before it; a side not
+    yet traded is None. A stale side the fresh one crosses is pushed `step` (the increment at the trade scale; None when
+    finer than it) off the fresh side, or Unpushable is raised. The batch derivation (`derive`) and a live run's
+    inference call this one function, trade by trade."""
+    if maker:
+        bid = price
+    else:
+        ask = price
+    if bid is None or ask is None or bid < ask:
+        return bid, ask
+    if step is None:
+        raise Unpushable("SCALE_LOSS", bid, ask)
+    if maker:
+        return bid, bid + step
+    if ask <= step:
+        raise Unpushable("INCREMENT_TOO_COARSE", ask - step, ask)
+    return ask - step, ask
+
+
 @dataclass
 class State(aggtrades.State):
     """One contract's inference state carried from one day to the next."""
@@ -149,28 +180,21 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
         for begin in range(0, len(ids), CHUNK):
             for at, (maker, price) in enumerate(zip(makers[begin:begin + CHUNK].tolist(),
                                                     prices[begin:begin + CHUNK].tolist(), strict=True), begin):
-                if maker:
-                    bid = price
-                else:
-                    ask = price
-                if bid is None or ask is None:
-                    continue
-                if bid >= ask:
-                    if step is None:
-                        state.bid, state.ask = bid, ask
+                try:
+                    bid, ask = quote(bid, ask, maker, price, step)
+                except Unpushable as fault:
+                    if fault.code == "SCALE_LOSS":
+                        state.bid, state.ask = fault.bid, fault.ask
                         faults[3] = refuse("SCALE_LOSS",
                                            f"{label}: price increment {tick} has more than {schema.TRADE_SCALE} "
                                            "decimals", missing=(label,))
-                        break
-                    if not maker and ask <= step:
-                        faults[3] = refuse("INCREMENT_TOO_COARSE",
-                                           f"{label}: a stale bid would be pushed to {ask - step}, one price "
-                                           f"increment {tick} below the ask {ask}", missing=(label,))
-                        break
-                    if maker:
-                        ask = bid + step
                     else:
-                        bid = ask - step
+                        faults[3] = refuse("INCREMENT_TOO_COARSE",
+                                           f"{label}: a stale bid would be pushed to {fault.bid}, one price "
+                                           f"increment {tick} below the ask {fault.ask}", missing=(label,))
+                    break
+                if bid is None or ask is None:
+                    continue
                 if bid != last_bid or ask != last_ask:
                     changed.append(at)
                     bids.append(bid)
