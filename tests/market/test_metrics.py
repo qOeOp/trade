@@ -158,7 +158,7 @@ class ImportTests(unittest.TestCase):
     def test_export_gives_the_rows_visible_in_the_window_by_the_rule_only_on_request(self):
         import pyarrow.parquet as parquet
         from market import export, writers
-        from engine import run
+        from engine import load, run
         profile = self.market()
         with serving(self.exchange([JAN])):
             metrics.import_month(profile, JAN, self.cache, ["BTCUSDT"], log=lambda _: None)
@@ -183,7 +183,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(first.data, run.Metrics(row["instrument_id"], Decimal("1000.5"), Decimal("1.2502"),
                                                  Decimal("2.5"), Decimal("0.7501"), low + 5 * 60 * 10**9,
                                                  low + 10 * 60 * 10**9))
-        self.assertEqual(run.months_missing(row, "Metrics", low, high), [])
+        self.assertEqual(load.months_missing(row, "Metrics", low, high), [])
         noon = low + sources.DAY * 10**6 // 2
         later = export.export_catalogs(profile, None, ["BTCUSDT"], noon, high, fresh=True, root=self.cache, workers=1,
                                        include_metrics=True)

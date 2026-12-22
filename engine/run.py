@@ -75,6 +75,9 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
+    catalog_files,
+    file_bounds,
+    months_missing,
     episode_membership,
     load_strategy,
     read_market,
@@ -83,7 +86,7 @@ from engine.load import (
     terms_approximations,
     trading_end,
 )
-from engine import history, recovery, warmup
+from engine import held as held_replay, history, recovery, warmup
 from engine.strategy import Metrics, metrics_data_type
 
 
@@ -312,6 +315,10 @@ class CapitalObserver(DataActor):
             self._close_gap(instrument)
         self._writer.close()
 
+    def exposures(self) -> report.ExposureWriter:
+        """The exposure table it writes (engine.held moves a child's)."""
+        return self._writer
+
     def abandon(self) -> None:
         """Close the table of a replay refused before it ends; its rows are not a result."""
         self._writer.close()
@@ -383,62 +390,9 @@ def capital_observer(instrument_ids: tuple[str, ...], exposure_path: Path,
 
 STREAM_TYPES = ("MarkPriceUpdate", "QuoteTick", "TradeTick", "Metrics", "FundingRateUpdate", "Bar",
                 "InstrumentStatus", "InstrumentClose")
-DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick": "quotes", "TradeTick": "trades",
-                    "Metrics": "metrics"}
 RUN_ID = "r1-native-replay"
 SESSION_WINDOW_NS = 86_400 * 10**9  # one day of every contract's minutes in memory at a time
 SLOTS = 16  # a stream type's order slots: one per bar period (engine.warmup.PERIODS)
-
-
-def _files(row: dict, kind: str) -> list[str]:
-    root = Path(row["catalog_path"]) / "data" / DATA_DIRECTORIES[kind]
-    return [str(path) for path in sorted(root.glob("*/*.parquet"))]
-
-
-def _bounds(path: str) -> tuple[int, int] | None:
-    """The first and last ts_init of one Catalog file (sorted by ts_init), from its row group statistics."""
-    import pyarrow.parquet as parquet
-    metadata = parquet.ParquetFile(path).metadata
-    column = metadata.schema.names.index("ts_init")
-    found = [(group.column(column).statistics.min_raw, group.column(column).statistics.max_raw)
-             for group in (metadata.row_group(index) for index in range(metadata.num_row_groups)) if group.num_rows]
-    return (int(found[0][0]), int(found[-1][1])) if found else None
-
-
-def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
-    """The UTC months ("YYYY-MM") that intersect [start, end) and hold no exported `kind` event (QuoteTick,
-    TradeTick or Metrics) of the contract. Each is imported a month at a time, so a month without any is a month
-    the market does not hold. A metrics row counts toward the month of its create_time (ts_init less
-    METRICS_VISIBLE_NS), whose import holds it, so a month's last rows delivered just past its end never stand in
-    for the next month; a month is required only up to end less that delay, past which no row of it is delivered."""
-    import pyarrow as pa
-    import pyarrow.compute as compute
-    import pyarrow.parquet as parquet
-    delay = METRICS_VISIBLE_NS if kind == "Metrics" else 0
-    if end - delay <= start:
-        return []
-    held = set()
-    for path in _files(row, kind):
-        bounds = _bounds(path)
-        if bounds is None or bounds[1] < start or bounds[0] >= end:
-            continue
-        first, last = (datetime.fromtimestamp((max(at, low) - delay) // 10**9, UTC) for at, low in
-                       ((bounds[0], start), (min(bounds[1], end - 1), 0)))
-        if (first.year, first.month) == (last.year, last.month):
-            held.add(first.year * 100 + first.month)  # one month: the statistics suffice
-            continue
-        column = parquet.read_table(path, columns=["ts_init"])["ts_init"].cast(pa.int64())
-        inside = column.filter(compute.and_(compute.greater_equal(column, start), compute.less(column, end)))
-        stamps = compute.subtract(inside, delay).cast(pa.timestamp("ns", tz="UTC"))
-        held.update(compute.add(compute.multiply(compute.year(stamps), 100), compute.month(stamps)).unique().to_pylist())
-    first = datetime.fromtimestamp(start // 10**9, UTC)
-    last = datetime.fromtimestamp((end - delay - 1) // 10**9, UTC)
-    year, month, missing = first.year, first.month, []
-    while (year, month) <= (last.year, last.month):
-        if year * 100 + month not in held:
-            missing.append(f"{year:04d}-{month:02d}")
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    return missing
 
 
 def _small_events(row: dict, kind: str) -> list:
@@ -462,10 +416,12 @@ def _windowed(files: list[tuple], start: int, end: int):
         yield from heapq.merge(*parts, key=lambda event: event.ts_init)
 
 
-def _keyed(events, order: int):
-    """(ts_init, configuration order, sequence, event) of one source, lazily."""
+def _keyed(events, order: int, bound: tuple[int, int] | None = None):
+    """(ts_init, configuration order, sequence, event) of one source, lazily; with `bound`, only those in
+    [start, end) (a held replay's later cut streams its own day's: engine.held)."""
     for sequence, event in enumerate(events):
-        yield event.ts_init, order, sequence, event
+        if bound is None or bound[0] <= event.ts_init < bound[1]:
+            yield event.ts_init, order, sequence, event
 
 
 def trade_data_type(instrument_id) -> DataType:
@@ -477,29 +433,31 @@ def trade_data_type(instrument_id) -> DataType:
 
 
 METRICS_BATCH = 288  # rows read at a time: one day of a contract
-METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's metrics_rule (market.export)
 
 
 def _metrics_events(row: dict):
     """The exported metrics of one contract in ts_init order, lazily, file by file."""
     import pyarrow.parquet as parquet
     data_type, instrument_id = metrics_data_type(row["instrument_id"]), row["instrument_id"]
-    files = [(bounds, path) for path in _files(row, "Metrics") if (bounds := _bounds(path)) is not None]
+    files = [(bounds, path) for path in catalog_files(row, "Metrics") if (bounds := file_bounds(path)) is not None]
     for _, path in sorted(files):
         for batch in parquet.ParquetFile(path).iter_batches(batch_size=METRICS_BATCH):
             for item in batch.to_pylist():
                 yield CustomData(data_type, Metrics(instrument_id, **item))
 
 
-def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, periods: tuple[str, ...] = ()):
+def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, periods: tuple[str, ...] = (),
+                  held: bool = False):
     """Every input event of the replay in BacktestNode's order, streamed (see above); `start` and `end`
     bound the exported events' ts_init. A contract's bars of one ts_init come one-minute first, then Binance's klines of
     the declared `periods`, the shorter first (Paper and Live hold a kline for its minute: engine.paper_session). Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
-    likewise (the entry's --metrics), as metrics_data_type."""
+    likewise (the entry's --metrics), as metrics_data_type. Funding, status, close and metrics events are all the
+    export's (a recovered instance's funding history precedes `start`), or with `held` only those in [start, end)."""
     import heapq
+    bound = (start, end) if held else None
     bars, order, small, files = {}, {}, [], []
     wrapped: dict = {}
     for index, row in enumerate(rows):
@@ -514,15 +472,15 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
         if "trade" in row["counts"]:
             kinds.append(("TradeTick", NautilusDataType.TradeTick))
         for kind, native in kinds:
-            for path in _files(row, kind):
+            for path in catalog_files(row, kind):
                 if kind == "Bar" and BarType.from_str(unquote(Path(path).parent.name)) not in bars:
                     continue  # klines of an undeclared period, never replayed (names are %-encoded)
-                bounds = _bounds(path)
+                bounds = file_bounds(path)
                 if bounds is not None:
                     files.append((native, path, *bounds))
         if "metrics" in row["counts"]:
-            small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS))
-        small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS)
+            small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
+        small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
                      for kind in ("FundingRateUpdate", "InstrumentStatus", "InstrumentClose"))
     pending = heapq.merge(*small, key=lambda item: item[:3])  # each source is in file (ts_init) order
     following = next(pending, None)
@@ -568,7 +526,9 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
 def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
     shutdown a source requested during a chunk ends the feed (the engine already ended the run). A recovery check's
-    cut (engine.recovery.Cuts) ends a chunk and runs after it."""
+    cut (engine.recovery.Cuts) ends a chunk and runs after it. A held replay's cut (engine.held.Held) ends a chunk
+    too, before the next event is read (its next day's export may not exist yet): in the forked child it ends the
+    run there."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
@@ -576,8 +536,17 @@ def stream(engine: BacktestEngine, events, chunk_size: int, account_report: repo
         return 0
     start = None
     while following is not None:
+        if isinstance(following, held_replay.Held):  # a held replay's cut, after the events up to `start`
+            if following(start):
+                engine.end()
+                return consumed
+            following = next(iterator, None)
+            continue
         chunk, following, cut = [following], None, None
         for event in iterator:
+            if isinstance(event, held_replay.Held):
+                following = event
+                break
             if isinstance(event, recovery.Cuts):
                 following, cut = next(iterator, None), event
                 break
@@ -607,31 +576,6 @@ def funding_settlements(rows: list[dict], strategy: LoadedStrategy) -> dict[str,
     if not strategy.funding:
         return {}
     return {str(row["instrument_id"]): _small_events(row, "FundingRateUpdate") for row in rows}
-
-
-def history_stamps(rows: list[dict], window: Window, strategy: LoadedStrategy) -> dict[str, dict]:
-    """Per contract, the ts_event of each longer period's bars a declared history can come from (engine.warmup):
-    Binance's own klines. A contract piece holding no kline of a period gets none (a limitation);
-    KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it. The one-minute history comes from the
-    window's minutes, read a contract at a time as it is planned (plan_instances, #5395)."""
-    needed = [period for period, _ in strategy.warmup if period != "1-MINUTE"]  # a kline subscribed alone too
-    found = {str(row["instrument_id"]): {period: warmup.bar_stamps(row, period) for period in needed} for row in rows}
-    for period in needed:
-        if rows and not any(own[period] for own in found.values()):
-            raise Refusal("KLINE_INTERVAL_NOT_HELD", kline_import_text(
-                ", ".join(sorted({row["symbol"] for row in rows})), period, window, dict(strategy.warmup)[period]))
-    return found
-
-
-def kline_import_text(symbol: str, period: str, window: Window, count: int) -> str:
-    """What a replay lacks and the import that gives it: the months from the first bar of the declared history at the
-    trading start through the window's end."""
-    interval = warmup.INTERVALS[period]
-    first = warmup.history_range(window.trade_start_ns, period, count)[0] + warmup.MILLISECOND_NS - warmup.period_ns(
-        period)  # the open of the history's first bar
-    return (f"the export holds no {period} kline of {symbol}: the market does not hold the {interval} interval; "
-            f"run `market import-klines --month YYYY-MM --intervals {interval}` for each month from {utc_text(first)[:7]} "
-            f"through {utc_text(window.end_ns - 1)[:7]} (once held, market follow keeps it for every bar month)")
 
 
 def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
@@ -718,21 +662,56 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
         tick_scheme=made.tick_scheme, info=made.info)
 
 
+def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
+         metrics: bool) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
+    """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
+    of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
+    quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
+    TRADES_MISSING or METRICS_MISSING."""
+    stamps = warmup.history_stamps(rows, window, strategy)
+    settled = funding_settlements(rows, strategy)
+    planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
+    limitations += terms_approximations(rows, window.end_ns)
+    for kind, code, chosen in (("QuoteTick", "QUOTES_MISSING", "the quote environment is chosen"),
+                               ("TradeTick", "TRADES_MISSING", "trade ticks are exported"),
+                               ("Metrics", "METRICS_MISSING", "--metrics is given")):
+        missing = []
+        for row, trade_start in planned:
+            if not (quotes if kind == "QuoteTick" else metrics if kind == "Metrics" else "trade" in row["counts"]):
+                continue
+            months = months_missing(row, kind, trade_start, trading_end(row["episode"], window.end_ns))
+            if months:
+                missing.append(f"{row['symbol']} {', '.join(months)}")
+        if missing:
+            raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
+                                f"{'; '.join(missing)}")
+    inputs = [(row, StrategyInputs(
+        instrument_id=str(row["instrument_id"]),
+        trade_start_ns=trade_start,
+        strategy_id=row["strategy_id"],
+        universe_membership=[[max(low, trade_start), high] for low, high in
+                             episode_membership(pool[row["symbol"]], row["episode"]) if high > trade_start],
+        funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
+            settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
+    )) for row, trade_start in planned]
+    return inputs, limitations, settled, stamps
+
+
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
-           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, cuts=None):
+           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, cuts=None, held=None,
+           following=None):
     """engine.replay: one venue and engine of the `account` environment, each contract's one-minute bars, MARK
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
     observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
     trading month of an active contract must hold exported metrics; a recovery check's run is cut (`cuts`,
-    engine.recovery). Returns (Replay, instances by coin, limitations)."""
-    stamps = history_stamps(rows, window, strategy)
-    settled = funding_settlements(rows, strategy)
-    planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
-    # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
-    trade_start_by_strategy = {row["strategy_id"]: start for row, start in planned}
-    limitations += terms_approximations(rows, window.end_ns)
+    engine.recovery). A held replay (`held`, engine.held) stays at each cut for the next one's (rows, window), which
+    `following`(instruction) reads; its child ends the run there and returns. Returns (Replay, instances by coin,
+    limitations)."""
     quotes = account["execution"] == "quotes"
+    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics)
+    # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
+    trade_start_by_strategy = {given.strategy_id: given.trade_start_ns for _, given in inputs}
     engine = BacktestEngine(BacktestEngineConfig(
         trader_id=TraderId(account["trader_id"]),
         logging=LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False),
@@ -747,19 +726,6 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     ))
     add_venue(engine, fee_model(rows), account)
     rates = (account["initial_margin_rate"], account["maintenance_margin_rate"])
-    for kind, code, chosen in (("QuoteTick", "QUOTES_MISSING", "the quote environment is chosen"),
-                               ("TradeTick", "TRADES_MISSING", "trade ticks are exported"),
-                               ("Metrics", "METRICS_MISSING", "--metrics is given")):
-        missing = []
-        for row, trade_start in planned:
-            if not (quotes if kind == "QuoteTick" else metrics if kind == "Metrics" else "trade" in row["counts"]):
-                continue
-            months = months_missing(row, kind, trade_start, trading_end(row["episode"], window.end_ns))
-            if months:
-                missing.append(f"{row['symbol']} {', '.join(months)}")
-        if missing:
-            raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
-                                f"{'; '.join(missing)}")
     for row in rows:
         engine.add_instrument(with_margins(row["instrument"], rates))
     set_caps({str(row["instrument_id"]): (row["instrument"].info or {}).get(MARKET_CAP) for row in rows})
@@ -769,27 +735,26 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
                                             for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"))})
     if any(period != "1-MINUTE" for period, _ in strategy.warmup):
         engine.add_actor(history.WarmupActor())
-    for row, trade_start in planned:
-        engine.add_strategy(configure_strategy(strategy, StrategyInputs(
-            instrument_id=str(row["instrument_id"]),
-            trade_start_ns=trade_start,
-            strategy_id=row["strategy_id"],
-            universe_membership=[[max(low, trade_start), high] for low, high in
-                                 episode_membership(pool[row["symbol"]], row["episode"]) if high > trade_start],
-            funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
-                settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
-        )))
+    for _, given in inputs:
+        engine.add_strategy(configure_strategy(strategy, given))
     observer = capital_observer(tuple(str(row["instrument_id"]) for row in rows), output_dir / report.EXPOSURES,
                                 tuple(str(row["instrument_id"]) for row in rows if row["episode"] is not None))
     engine.add_actor(observer)
     account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
-    events = minute_levels(market_events(rows, window.start_ns, window.end_ns, quotes, periods),
-                           [] if quotes else rows, levels := [0])
+    first = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
+    if held is not None:
+        held.begin(rows, window, limitations, held_replay.holding(rows, inputs), (observer.exposures(), account_report))
+        first = held.feed(first, lambda instruction: held.advance(*following(instruction),
+                                                                  lambda found, at: market_events(found, at[0], at[1], quotes,
+                                                                                                  periods, held=True)))
+    events = minute_levels(first, [] if quotes else rows, levels := [0])
     if cuts is not None:
         events = cuts.mark(events, settled, trade_start_by_strategy.values())
-    del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
+    del stamps, settled, inputs  # read only to plan and construct: not held through the stream (#4792)
     stream(engine, events, account["chunk_size"], account_report)
+    if held is not None:  # the child, ending the run at its cut
+        rows, window, limitations = held.rows, held.window, held.limitations
     found = strategy_runtime.breaches()
     if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
@@ -850,16 +815,25 @@ def main(argv: list[str] | None = None) -> None:
         config.output.mkdir(parents=True, exist_ok=True)
         stage = "replay"
         account = execution_account(config.execution, config.margin_rates, config.starting_balance, config.leverage)
+        held = held_replay.Held(config.held, config.output) if config.held is not None else None
+        following = held_replay.Following(config, strategy, account, window, plan) if held is not None else None
         finished, strategies, limitations = replay(rows, window, strategy, universe, config.output, account,
-                                                   metrics=config.metrics, cuts=recovery.cuts(config.recovery_check))
+                                                   metrics=config.metrics, cuts=recovery.cuts(config.recovery_check),
+                                                   held=held, following=following)
+        output = config.output
+        if held is not None:  # the child at a cut writes in the cut's directory; a parent the run ended, in its own
+            rows, window = held.rows, held.window
+            if held.child:
+                output = held.cut_dir()
+                held_replay.KEPT.append((finished, strategies, rows))
         stage = "reports"
         identity = {
             **strategy_metadata(strategy), **runtime_source_metadata(), **executed,
             "effective_config_sha256": effective.digest,
             "engine_version": importlib.metadata.version("nautilus_trader"),
-            "market_day": config.market_day,
+            "market_day": following.market_day if following is not None else config.market_day,
         }
-        _, findings = report.write_native_reports(config.output, finished, strategies, rows, identity, window,
+        _, findings = report.write_native_reports(output, finished, strategies, rows, identity, window,
                                                   account, limitations, report.mark_timestamps(rows))
         if config.recovery_check and not findings and not strategy_runtime.FAILURES:
             stage = "recovery_check"
@@ -886,4 +860,5 @@ def main(argv: list[str] | None = None) -> None:
 if __name__ == "__main__":
     # Run inside the importable module, so the Node finds this process's strategy and observer registries.
     from engine.run import main as run_main
-    run_main()
+    from engine import held as held_child
+    held_child.run(run_main)
