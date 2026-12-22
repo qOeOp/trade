@@ -23,10 +23,7 @@ Commands are the research tools of the MCP server: the product command `<noun> <
 `--` on a command line go in `runner`, one word per item. Each tool's description states its
 arguments, what it writes and what it returns. A file a tool reads or a path it makes lies in the
 workspace the tools share with you (`$TRADE_DATA/workspace`; a relative path starts there), and a
-large answer is a workspace file (`output_file`). A tool whose description says it runs as a task
-(registration, source review, replays and their reports, `line_history`, `market_follow`) answers a
-`task_id`: `task_status` shows its progress, `task_result` its answer and `task_cancel` stops it.
-Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
+large answer is a workspace file (`output_file`). Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
 a new revision; the same refusal on that experiment again drops it with a priority judgment naming
 the code (its registration and trials stay counted). A `CONCURRENT_WRITE` wrote nothing: keep no
 evidence bundle for it. Give the line as `line` to every tool that takes it, even while it is the
@@ -126,7 +123,7 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 - Cite objects by bundle, trial or registration and ledger commit. Judgment bodies reference facts
   instead of copying measures, counts or eligibility; your message and working reports may display
   cited product values. To the user, name each object by its kind and product id (`trial N`, `recommendation
-  judgment N`, `STRATEGY@REVISION`), never a bare `#N`.
+  judgment N`, `STRATEGY@REVISION`).
 - Write every free text the ledger keeps (candidate descriptions and differences, conjectures,
   predictions, judgment, evidence and review bodies, line notes and summaries) in English, whatever
   language the conversation uses. Structure anything longer than two sentences for a reader who
@@ -151,6 +148,5 @@ Development data, including previously unused subsets, support conditional obser
 independent validation or claims of generalization or absence of overfitting. A Paper run is
 execution evidence (live fills and timing), never out-of-sample evidence.
 
-The product fixes the closing rule's gates (`research_history`'s description); annual return, MARK drawdown
-and the worst day are readings, never gates. A recommendation stays your judgment: cite the ledger
+The product fixes the closing rule's gates (`research_history`'s description). A recommendation stays your judgment: cite the ledger
 commit its readings were read at, since a candidate that passed can fail as trials grow.

@@ -42,8 +42,7 @@ follows `research-round`.
 - A non-empty `runs_behind_image` (a new replay image) stops nothing and needs no choice from the
   user: its runs move with `replay_reproduce` as research-round's
   [changes.md](../research-round/references/changes.md) says.
-- A line stays open until it is closed; selecting another line leaves it open, and several open
-  lines are normal. Close a line only when the user ends it, and never propose closing one beyond
+- A line stays open until it is closed; selecting another line leaves it open. Close a line only when the user ends it, and never propose closing one beyond
   research-round's one hint that `line_history` can judge its recommended candidate; a
   stopped line stays open. Closing one: [closing.md](references/closing.md). A session that ran or
   read a closing `line_history`, `research_history` or a summary designs, offers and researches no
@@ -88,8 +87,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
 When the user chooses, check readiness ([readiness.md](references/readiness.md)); a new root is then
 published, prechecked and reviewed (research-round's template.md, First report). `line_select`
 records a new line (a chosen open line is already recorded). When the `window` `line_select`
-returns is not the period you stated, tell the user both before registering anything. Line notes
-follow research-round's rule for ledger text (English, structured). The product fixes the
+returns is not the period you stated, tell the user both before registering anything. The product fixes the
 closing rule's gates: ask for no target or anything else (no sizing, budgets or stages).
 
 An idea the user adds with the choice is one ordinary hypothesis in the line (research-round's
