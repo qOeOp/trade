@@ -10,7 +10,6 @@ every checked main build (staging).
 
 import argparse
 import json
-import os
 from pathlib import Path
 import platform
 import sys
@@ -18,7 +17,8 @@ import tempfile
 
 from .source import GitSource
 from .registry import Registry
-from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE, sync_directory
+from .durable import write_file
+from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE
 
 
 # Field, env key and pattern.
@@ -124,18 +124,6 @@ def write_env(path: Path, values: dict) -> None:
     lines = path.read_text().splitlines() if path.exists() else []
     kept = [line for line in lines if (found := env_line(line)) is None or found[0] not in values]
     write_file(path, "\n".join([*kept, *(f"{key}={value}" for key, value in values.items())]) + "\n")
-
-
-def write_file(path: Path, text: str) -> None:
-    """Replace `path` with `text` in one step, keeping its mode (0600 for a new file)."""
-    temporary = path.with_name(path.name + ".pending")
-    with temporary.open("w") as out:
-        out.write(text)
-        os.fchmod(out.fileno(), path.stat().st_mode & 0o777 if path.exists() else 0o600)
-        out.flush()
-        os.fsync(out.fileno())
-    temporary.replace(path)
-    sync_directory(path.parent)
 
 
 def resolve(source: GitSource, registry: Registry, architecture: str, revision: str | None,

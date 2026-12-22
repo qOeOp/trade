@@ -43,7 +43,8 @@ import shutil
 import sys
 
 from . import generation
-from .images import ARCHITECTURES, write_env, write_file
+from .durable import write_file
+from .images import ARCHITECTURES, write_env
 from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
 
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)

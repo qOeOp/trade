@@ -191,7 +191,7 @@ class Notices(unittest.TestCase):
 
     def test_a_paper_run_that_ended_by_itself_is_sent_once_and_a_stop_the_user_asked_for_is_not(self):
         """Two runs ended at the same second on PAPER_CACHE_UNAVAILABLE (2026-11-20) and nothing was sent. The runs
-        are as the runs probe gives them (deploy/release_host.py PROBE)."""
+        are as the runs probe gives them (deploy/web_host.py PROBE)."""
         def run(paper_id, stop, ended=HOUR, reasons=None, state="sealed"):
             return {"id": paper_id, "candidate": "rsi2@3", "state": state, "containers": 0, "last": None,
                     "recovery": None, "unprotected": [], "stop_reason": stop,
@@ -548,7 +548,7 @@ class UnitFailure(Notices):
         environment = {"MONITOR_SERVICE_RESULT": "exit-code", "MONITOR_EXIT_STATUS": "1"}
         with patch.object(release.Config, "state", self.state), patch.object(release, "Notices", notices), \
                 patch.object(release.Config, "installed", side_effect=AssertionError("reads the env file")), \
-                patch.object(release, "DockerHost", side_effect=AssertionError("needs Docker")), \
+                patch.object(release, "WebHost", side_effect=AssertionError("needs Docker")), \
                 patch.dict(release.os.environ, environment), patch.object(release.sys, "argv", ["release", "failed"]):
             release.main()
         self.assertEqual(made, [self.state])
@@ -559,7 +559,7 @@ class Tick(unittest.TestCase):
     def test_a_tick_that_raised_after_its_notices_exits_noticed(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(release.Config, "installed", return_value=release.Config(state=Path(directory))), \
-                    patch.object(release, "DockerHost"), patch.object(release, "tick", side_effect=router_changed()), \
+                    patch.object(release, "WebHost"), patch.object(release, "tick", side_effect=router_changed()), \
                     patch.object(release.sys, "argv", ["release", "tick"]), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as ended:
                     release.main()

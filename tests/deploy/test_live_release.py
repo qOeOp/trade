@@ -17,7 +17,8 @@ from deploy.live_configuration import CONTROL, EXECUTION, PASSPHRASE_MOUNT
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, RELEASE_MEMORY_MIB
-from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
+from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
+from deploy.web_host import WebHost
 from deploy.refusals import ReleaseRefusal
 from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
@@ -271,7 +272,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.market = self.base / "data/market"
         self.market.mkdir(parents=True)
-        self.web = DockerHost(Config(state=self.base / "release", data=self.base / "data"))
+        self.web = WebHost(Config(state=self.base / "release", data=self.base / "data"))
         self.web.state.mkdir(mode=0o700)
         self.web.docker = Mock()
         self.web.pull = Mock(return_value=A)
@@ -445,7 +446,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
     def test_execution_image_admission_checks_actual_platform_source_revision_and_digest(self):
         image = {"Architecture": "amd64", "RepoDigests": [SERVICE], "Config": {"Labels": {
             "org.opencontainers.image.revision": B, "org.opencontainers.image.source": SOURCE}}}
-        host = DockerHost(self.web.config)
+        host = WebHost(self.web.config)
         host.docker = Mock(side_effect=lambda *args, **kwargs: json.dumps(image) if args[0] == "image" else "")
         self.assertEqual(host.pull(SERVICE, SERVICE_REF, B), B)
         variants = []

@@ -16,7 +16,8 @@ import shutil
 import subprocess
 import sys
 
-from .release_host import REVISION, SERVICE_REF, DockerHost, durable_copy, sync_directory
+from .durable import durable_copy, sync_directory
+from .release_host import REVISION, SERVICE_REF, DockerHost
 
 
 CONTROLS = "control"  # under the release state

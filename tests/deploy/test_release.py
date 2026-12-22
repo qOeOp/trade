@@ -28,10 +28,12 @@ from deploy.release_host import RELEASE_MEMORY_MIB
 from deploy.services import FOLLOW_RETRY_SECONDS
 from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
+from deploy import web_host
+from deploy.web_host import PROBE
 from deploy.paper_host import route_config as paper_route
 from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT,
-                                 WEB, Config, PROBE, DockerHost, Registry, moment, route_config, route_name)
+                                 WEB, Config, DockerHost, Registry, moment, route_config, route_name)
 from deploy.refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from tests.deploy._fakes import A, B, C, D, TARGET, Crash, IdleLive, WebHost, paper_release
 
@@ -559,7 +561,7 @@ class InstallTests(unittest.TestCase):
         self.live.prepare.assert_not_called()
 
 
-class FakeDocker(DockerHost):
+class FakeDocker(web_host.WebHost):
     """Answers the commands prune issues; the real Docker refusal for a used image is modelled too."""
 
     def __init__(self, rows, images, used):
@@ -591,7 +593,7 @@ class FakeDocker(DockerHost):
 
 class ProtectedTests(unittest.TestCase):
     def host(self, names):
-        host = DockerHost(Config(state=Path("/nonexistent")))
+        host = web_host.WebHost(Config(state=Path("/nonexistent")))
 
         def docker(*args, check=True, timeout=120):
             if args[0] == "ps":
@@ -980,7 +982,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_router_state_and_docker_lifecycle_reject_non_web_names(self):
         self.assertEqual(route_name(route_config(WEB + A)), WEB + A)
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         host.docker = Mock()
         for name in ("trade-ide-paper-1", "trade-paper-runner", "trade-ide-ledger-1", WEB + "invalid"):
             with self.assertRaises(RuntimeError):
@@ -997,7 +999,7 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=1\n")).live_execution_only)
         with self.assertRaisesRegex(RuntimeError, "TRADE_LIVE_EXECUTION_ONLY"):
             Config.installed(env, compose(base + "TRADE_LIVE_EXECUTION_ONLY=yes\n"))
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         host.docker, host.discard_failed = Mock(return_value=""), Mock()
         host.create(WEB + B, TARGET["image"])
         create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
@@ -1025,7 +1027,7 @@ class SelectionTests(unittest.TestCase):
     def test_web_reads_market_imports_status_file_as_the_workstations_ide_does(self):
         """#4248: deploy/compose.yaml gives the ide market-import's volume and --market-import; a remote Web had
         neither, so its status bar never showed whether the market lags."""
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         host.docker, host.discard_failed = Mock(return_value=""), Mock()
         host.create(WEB + B, TARGET["image"])
         create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
@@ -1039,7 +1041,7 @@ class SelectionTests(unittest.TestCase):
     def test_readiness_reads_the_line_list_instead_of_warming_a_graph(self):
         """The release host's Web serves no research graph (--execution-plane): readiness shows it reads the research
         mirror the version picker lists, an empty ledger included, and an unreadable one refuses."""
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         answers = {"/api/lines": {"status": 200, "lines": 0}}
         host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
         host.health(WEB + B, paper=False)
@@ -1055,7 +1057,7 @@ class RetryTests(unittest.TestCase):
     """Deleting a failed marker retries the revision: what the earlier attempt left must not refuse it."""
 
     def host(self, found):
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         removed = []
 
         def docker(*args, **kwargs):
@@ -1635,7 +1637,7 @@ class ReaderDiagnosisTests(unittest.TestCase):
         self.assertNotIn("daily_returns", found["runs"][1])
 
     def test_a_web_health_failure_names_the_reader_path_and_status(self):
-        host = DockerHost(Config())
+        host = web_host.WebHost(Config())
         host.probe = Mock(side_effect=lambda name, path, routed=False:
                           {"status": 503} if path == "/api/lines" else {"status": 200, "ok": True})
         with self.assertRaises(RuntimeError) as raised:
@@ -1659,7 +1661,7 @@ class ReaderDiagnosisTests(unittest.TestCase):
                          "Paper controller unhealthy at /api/paper/health: another runtime")
 
     def test_a_failed_docker_command_names_its_subcommand_status_and_caller_without_stderr(self):
-        host = DockerHost(Config(state=Path(tempfile.mkdtemp())))
+        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         failed = subprocess.CompletedProcess([], 1, "", self.SECRET)
         with patch("deploy.release_host.subprocess.run", return_value=failed):
@@ -1688,7 +1690,7 @@ class RecreateTests(unittest.TestCase):
     ENV = {"TRADE_SERVICE_IMAGE": TARGET["service"], "TRADE_DOCKER_API_IMAGE": PROXY}
 
     def test_compose_recreates_one_service_from_the_host_definition_with_the_digests_in_its_environment(self):
-        host = DockerHost(Config(state=Path(tempfile.mkdtemp())))
+        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch("deploy.release_host.subprocess.run", return_value=done) as run, \
@@ -1715,7 +1717,7 @@ class RecreateTests(unittest.TestCase):
 
     def test_a_service_not_healthy_after_compose_s_wait_did_not_start(self):
         # Compose's wait can time out and exit 0.
-        host = DockerHost(Config(state=Path(tempfile.mkdtemp())))
+        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         started = {"image": TARGET["service"], "running": True, "restarts": 0}
         with patch("deploy.release_host.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
@@ -1732,7 +1734,7 @@ class RecreateTests(unittest.TestCase):
             host.recreate("ledger", LEDGER, TARGET["service"], True, COMPOSE, self.ENV)
 
     def test_a_third_party_image_pinned_by_the_definition_is_pulled_by_compose(self):
-        host = DockerHost(Config(state=Path(tempfile.mkdtemp())))
+        host = web_host.WebHost(Config(state=Path(tempfile.mkdtemp())))
         self.addCleanup(shutil.rmtree, host.state)
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch("deploy.release_host.subprocess.run", return_value=done) as run, \

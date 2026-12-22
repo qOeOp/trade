@@ -26,7 +26,8 @@ import time
 
 from .live_configuration import LOCAL, READER, RUNTIME, SOCKET_CLIENT, local_snapshot
 from .images import env_line
-from .release_host import READERS, UNPRIVILEGED, durable_json
+from .durable import durable_json
+from .release_host import READERS, UNPRIVILEGED
 from .update import NETWORK, Docker, read_env
 
 

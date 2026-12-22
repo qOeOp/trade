@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from deploy.live_configuration import CONTROL, READER, ROOT
-from deploy.release_host import durable_json, route_config
+from deploy.durable import durable_json
+from deploy.release_host import route_config
 from live import authority, configuration, inventory, release, state
 
 WEB = "trade-release-web-" + "a" * 40

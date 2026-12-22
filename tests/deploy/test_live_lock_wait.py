@@ -458,7 +458,7 @@ class ReleaseDiagnosticTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(sys, "argv", ["deploy.release", "tick"]), \
                 patch("deploy.release_host.Config.installed", return_value=Config()), \
-                patch("deploy.release_host.DockerHost", side_effect=RuntimeError(secret)), \
+                patch("deploy.web_host.WebHost", side_effect=RuntimeError(secret)), \
                 redirect_stderr(output), self.assertRaises(SystemExit) as raised:
             runpy.run_module("deploy.release", run_name="__main__")
         self.assertEqual(raised.exception.code, 1)
