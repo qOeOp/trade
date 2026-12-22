@@ -69,8 +69,11 @@ The runner takes the strategy reference, the inputs, the window and the account,
   except in a minute that renews no level in the book, where rc7 would fill a limit from what an earlier minute left
   (#5317). One flat at the previous close offers a limit sent at its stamp its own close leg, once per side; one under
   four size steps of volume offers nothing. Any other limit there rests until the next bar that renews the level, or is
-  cancelled if IOC or FOK. A market order
-  still takes the old level. Paper has rc7's own behaviour there, as its Sandbox takes built-in models only. A
+  cancelled if IOC or FOK. A market order sent at a flat minute's stamp takes what limits left of its close leg and the
+  rest one tick worse, as the engine slips its own remainder; in a thinner minute it still takes the old level. A limit
+  sent at a stamp before its own contract's bar of that minute (from another contract's bar or a timer at the stamp)
+  meets nothing at that stamp, not the previous minute's level. Paper has rc7's own behaviour there, as its Sandbox
+  takes built-in models only. A
   resting limit fills at its price only when a bar trades through it (a touch alone never fills),
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
   close and the rest one tick worse). Each bar visits the extreme nearer its open first
