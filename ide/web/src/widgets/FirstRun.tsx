@@ -10,7 +10,7 @@ import { Typing } from "../ui/Typing";
 
 const POLL_MS = 1000;
 const PAPER_GRACE_MS = 60_000;  // compose starts paper once ledger reports healthy, which takes a while
-const UP = "docker compose -f deploy/compose.yaml up -d";
+const UP = 'docker compose --env-file "$TRADE_DATA/deploy/.env" -f deploy/compose.yaml up -d';
 
 export function Failure({ refusal }: { refusal: SetupRefusal }) {
   return (
@@ -136,7 +136,7 @@ export function FirstRun({ setup: initial, onReady, onOpen }: { setup: Setup; on
     <>
       <Answers repository={setup.repository} keyAdded={pressed} local={setup.local} />
       <Typing text={stepLine(setup.step)} busy className="text-value text-fg-muted" />
-      {silent && <p className="mt-3 text-fg-muted">The ledger service is not answering. This page keeps asking; <code className="font-mono">docker compose -f deploy/compose.yaml logs ledger</code> says why.</p>}
+      {silent && <p className="mt-3 text-fg-muted">The ledger service is not answering. This page keeps asking; <code className="font-mono">docker compose -p trade-ide logs ledger</code> says why.</p>}
     </>,
   );
 

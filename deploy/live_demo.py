@@ -28,7 +28,7 @@ from .images import env_line
 from .durable import durable_json
 from .live_host import CONTROL_RUNTIME
 from .release_host import READERS, until_ready
-from .update import NETWORK, Docker, read_env
+from .update import LEDGER, NETWORK, Docker, read_env
 from .web_host import reader_profiles
 
 
@@ -42,10 +42,21 @@ REQUEST = (SOCKET_CLIENT + "body=sys.stdin.buffer.read();"
 
 
 def main_checkout() -> Path:
-    """The main checkout (a worktree's too), whose `.env` and `deploy/.env` the workstation uses."""
+    """The main checkout (a worktree's too), whose `.env` names the Demo key."""
     common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=Path(__file__).parent,
                             capture_output=True, text=True, check=True).stdout.strip()
     return Path(common).parent
+
+
+def compose_env(docker: Docker) -> Path:
+    """The env file the workstation's services were started from, as compose labels the ledger's container: the setup
+    container's `$TRADE_DATA/deploy/.env`, or another a compose command named (deploy/README.md)."""
+    named = docker("inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.environment_file"}}',
+                   LEDGER, check=False).strip()
+    if not named:
+        raise RuntimeError(f"no container {LEDGER} names the deployment's env file: start the services, or name it "
+                           "with --env")
+    return Path(named)
 
 
 def demo_key(text: str, source: Path) -> tuple[str, str]:
@@ -72,7 +83,7 @@ def install(directory: Path, values: dict[str, str], retire: Callable[[], None])
         raise RuntimeError(f"{directory} must be an absolute path without symlinks")
     runtime, market = values.get("TRADE_RUNTIME_IMAGE", ""), Path(values["TRADE_DATA"]) / "market"
     if not RUNTIME.fullmatch(runtime):
-        raise RuntimeError("deploy/.env names no TRADE_RUNTIME_IMAGE by digest (deploy/README.md, Image versions)")
+        raise RuntimeError("the env file names no TRADE_RUNTIME_IMAGE by digest (deploy/README.md, Image versions)")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     root, socket = directory / "root", directory / "socket"
     if not os.path.lexists(root):
@@ -193,7 +204,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser.add_argument("action", choices=("up", "request", "down", "probe"))
     parser.add_argument("method", nargs="?", help="request: GET or POST; probe: the symbol")
     parser.add_argument("path", nargs="?", help="request: the API path, such as /api/live; probe: the quantity")
-    parser.add_argument("--env", type=Path, help="the compose env file (default: the main checkout's deploy/.env)")
+    parser.add_argument("--env", type=Path, help="the compose env file (default: the one the services run from)")
     parser.add_argument("--keys", type=Path, help="the file naming the Demo key (default: the main checkout's .env)")
     parser.add_argument("--state", type=Path, help="the control's directory (default: $TRADE_DATA/live-demo)")
     parser.add_argument("--name", default=NAME, help=f"the control's container (default: {NAME})")
@@ -201,9 +212,10 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
                         help="probe: which order probe (live.demo_probe)")
     args = parser.parse_args(argv)
     docker = docker or Docker()
-    values = read_env(args.env or main_checkout() / "deploy/.env")
+    env = args.env or compose_env(docker)
+    values = read_env(env)
     if not values.get("TRADE_DATA") or not values.get("TRADE_SERVICE_IMAGE"):
-        raise RuntimeError("deploy/.env names no TRADE_DATA or TRADE_SERVICE_IMAGE (deploy/README.md)")
+        raise RuntimeError(f"{env} names no TRADE_DATA or TRADE_SERVICE_IMAGE (deploy/README.md)")
     directory = args.state or Path(values["TRADE_DATA"]) / "live-demo"
     file = directory / "configuration.json"
     if args.action == "down":

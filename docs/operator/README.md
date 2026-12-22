@@ -11,7 +11,7 @@ repository included.
 
 1. Check that Binance answers from your host:
    `curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time` must print `200`.
-2. Follow [`deploy/README.md`](../../deploy/README.md) to the `docker compose ... up -d` line: it writes `deploy/.env`,
+2. Follow [`deploy/README.md`](../../deploy/README.md) to the `docker compose ... up -d` line: it writes `$TRADE_DATA/deploy/.env`,
    makes the directories under `TRADE_DATA` and names the images. On a server, follow
    [`deploy/remote/README.md`](../../deploy/remote/README.md) instead.
 3. Choose the market range in `TRADE_MARKET_ARGS` before `up`: the import starts 5 minutes later. The range
@@ -28,7 +28,7 @@ starts a new ledger; one holding a ledger continues it. `up -d` finishes by itse
 ([First start](../../deploy/README.md#first-start)).
 
 Then wait for the market: the status bar says **Market: caught up** when the import has the range you chose.
-`docker compose -f deploy/compose.yaml ps` shows `market-import` unhealthy while it is still importing or stopped.
+`docker compose -p trade-ide ps` shows `market-import` unhealthy while it is still importing or stopped.
 
 ## Start research
 
@@ -89,12 +89,12 @@ After a research session, refresh the local backup and check the ledger against 
 which the ledger container has and the host need not:
 
 ```bash
-docker compose -f deploy/compose.yaml exec -T ledger python -m cli.main ledger export
-docker compose -f deploy/compose.yaml exec -T ledger python -m cli.main ledger review   # HISTORY_UNCHECKED: no backup yet
+docker compose -p trade-ide exec -T ledger python -m cli.main ledger export
+docker compose -p trade-ide exec -T ledger python -m cli.main ledger review   # HISTORY_UNCHECKED: no backup yet
 ```
 
 There is no restore command. A new host with empty directories, given the same DoltHub repository on its first
-start, clones the ledger from it; writes not yet published are lost. Keep `deploy/.env` (it names the images and
+start, clones the ledger from it; writes not yet published are lost. Keep `$TRADE_DATA/deploy/.env` (it names the images and
 directories) and the DoltHub key directory `$TRADE_DATA/dolthub`.
 
 ## Update and roll back
