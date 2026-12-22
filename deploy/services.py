@@ -13,7 +13,6 @@ from datetime import datetime, UTC
 import io
 import json
 from pathlib import Path
-import re
 import subprocess
 import tarfile
 import time
