@@ -123,8 +123,7 @@ are left out (the export derives them)."""
         held = evidence.load_bundle(conn, extends)["files"] if extends else {}
     earlier = sorted(match.group(1) for name in held if (match := notices.FILE.fullmatch(name)))
     wanted = list(dict.fromkeys([*earlier, *(codes or ())]))
-    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted) if wanted else {},
-                                    market_day)
+    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted), market_day)
     if found["manifest"] is None:  # `missing` names every halted contract no notice covers, each needing a code
         raise refuse("LIFECYCLE_INPUT", "the notices cover no halted contract of the market day" + (
             "" if wanted else ": this ledger has no earlier lifecycle bundle and no --notice-code was given"),
