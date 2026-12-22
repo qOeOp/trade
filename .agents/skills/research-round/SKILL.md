@@ -128,7 +128,11 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
   language the conversation uses. Structure anything longer than two sentences for a reader who
   has not seen the conversation: a lead sentence, then short paragraphs or a `- ` list, one point
   each, separated by blank lines.
-- Correct evidence append-only with `evidence_add`: [diagnosis.md](references/diagnosis.md) (Corrections).
+- Correct evidence append-only with `evidence_add`: identify the original object and commit,
+  correction and reason. Present the original with its correction; working copies and session
+  memory do not replace either. When a run whose measures the user has seen loses economic
+  evidence (`research_status` lists it under `without_economic_evidence`), the next message to the
+  user names that run, the measures shown and the reason they no longer count.
 - Export candidate source into the workspace before editing and publish the change as a new candidate
   ([strategy-authoring.md](references/strategy-authoring.md), Publish and precheck).
 

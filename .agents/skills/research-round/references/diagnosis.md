@@ -35,11 +35,3 @@ user can paste into an issue of `qOeOp/trade` (not a product-doctor attach or ha
 to them: the tool and arguments called, what it answered, the product contract it conflicts with (a tool's
 description or a refusal), the version `status` gives and what it blocks, without a credential, strategy
 source or ledger content the user has not made public.
-
-## Corrections
-
-Correct evidence append-only with `evidence_add`: identify the original object and commit, correction and
-reason. Present the original with its correction; working copies and session memory do not replace either.
-When a run whose measures the user has seen loses economic evidence (`research_status` lists it under
-`without_economic_evidence`), the next message to the user names that run, the measures shown and the reason
-they no longer count.
