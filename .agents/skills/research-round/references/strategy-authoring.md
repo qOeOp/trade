@@ -249,8 +249,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   allocation rule. A rule merged from another version is still allocated in the same account and
   registered as one change. A ranking over the pool is computed by one instance subscribed to every
   contract and shared; N instances each following N contracts cost about N³.
-- A constant, normalisation or quantile that scales size is estimated on the development period only and
-  frozen in the file: the full sample is look-ahead.
+- A constant, normalisation or quantile fixed in the file that scales size is estimated on the development
+  period only: the full sample is look-ahead. One the source recomputes from past bars is not covered.
 - A cap on order size as a share of bar volume is a constant in the file. An entry is one order,
   so cap it on a volume window longer than one minute; a one-minute cap makes the position a random
   function of one minute's volume.
@@ -303,8 +303,8 @@ close-to-close returns from there less the taker fee: an intraday fill keeps the
 on clean rules. Leave to the source review what this does not cover: funding, open interest and other
 inputs, and a rule whose exposure follows its own past gains or losses, which alarms though clean. When the
 placebos' mean annualised Sharpe is above 0.15 with a one-sided t-test p below 0.01, the signal looks ahead
-or is mechanically biased: fix the source first. The script computes no return on the real bars; a pass is
-no evidence of an edge and never replaces the deflated Sharpe.
+or is mechanically biased: fix the source first. The script computes no return on the real bars; a pass
+shows neither an edge nor the absence of look-ahead, and never replaces the deflated Sharpe.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the
