@@ -35,6 +35,7 @@ repeated, answers against its tool's description or refusal contract; a call tha
 (`replay_run` on a consumed grid point) by its one answer; a `TOOL_FAILED` naming no fault of the call's own
 (a full disk, an answer to narrow) by itself. Give the user a confirmed one at once as a report they can paste
 into an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), leave filing it to them, and state no
-cause its evidence does not show, there or in the ledger. The report holds the tool and arguments called, what it answered, the product contract it conflicts with (a tool's
-description or a refusal), the version `status` gives and what it blocks, without a credential, strategy
-source or ledger content the user has not made public.
+cause its evidence does not show, there or in the ledger. The report holds the tool and arguments called,
+what it answered, the product contract it conflicts with (a tool's description or a refusal), the version
+`status` gives and what it blocks, without a credential, strategy source or ledger content the user has not
+made public.
