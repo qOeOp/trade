@@ -268,7 +268,7 @@ def _unmoved(ended: dict, release: str) -> dict | None:
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
     """Whether the services run the newest release of their line (§7): None when they do."""
     newest, _, refused = await _newest(entry, services, "call the tool again; research waits for the list")
-    if refused is not None:
+    if newest is None:  # the list was not read, or names no release of the services' line
         return refused
     if newest.version > parse(services):
         return _unmoved(await _outcome(entry), newest.text) or refusal(
