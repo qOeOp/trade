@@ -153,7 +153,9 @@ class Market:
         from market import history, universe
         market = self._open()
         symbols = sorted({symbol for _, symbol in universe.months_of(market, market_day)})
-        with ProcessPoolExecutor(4, mp_context=multiprocessing.get_context("spawn")) as pool:
+        # A worker holds one month's traded minutes of the pool, about 1 GiB at 550 contracts: two fit the MCP
+        # service's 4 GiB beside the service itself, four did not (#5929).
+        with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context("spawn")) as pool:
             return history.trade_halts(market, market_day, symbols, pool)
 
     def validate_lifecycle(self, body: dict, market_day: str, files: Mapping[str, bytes]) -> dict:

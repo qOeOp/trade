@@ -125,6 +125,7 @@ class ArgvTests(unittest.TestCase):
         self.assertIn("--lifecycle-bundle=lifecycle-2025-03-01", tools.argv(tool, {"lifecycle_bundle": "lifecycle-2025-03-01",
                                                          **self.required(tool, "lifecycle_bundle")}))
         self.assertIn("market_lifecycle", registry())
+        self.assertTrue(registry()["market_lifecycle"].long)  # the pool's halts outlast one call's 50 s (#5929)
 
     def test_no_tool_takes_a_service_path(self) -> None:
         for name in ("replay_report", "market_coverage", "research_graph"):
