@@ -14,8 +14,8 @@ plugin holds only this skill.
 1. **Docker.** Run `docker version`. When `docker` is not found, look for it outside your PATH (apps started from the
    macOS Dock get a short one): `/usr/local/bin`, `~/.docker/bin`, `/opt/homebrew/bin`,
    `/Applications/Docker.app/Contents/Resources/bin`; use the one you find. Only without any client, help the user
-   install Docker: Docker Desktop on macOS, Docker Engine (or Docker Desktop) on Linux; Windows is not supported. With a client but no server, ask the user to start
-   Docker Desktop or the Docker service, then check again. Never install or start it yourself without their yes.
+   install Docker: Docker Desktop on macOS, Docker Engine (or Docker Desktop) on Linux; Windows is not supported.
+   With a client but no server, ask the user to start Docker Desktop or the Docker service, then check again. Never install or start it yourself without their yes.
 2. **The entry image.** When the `atelier` tools are missing, run `docker image inspect @ENTRY@`. Without it, the
    first download can take longer than the Agent waits for an MCP server to start: ask the user to run
    `docker pull @ENTRY@` once, then restart the session (or run `/reload-plugins`).
