@@ -14,7 +14,7 @@ def plain_scalar_error(value):
     value = value.strip()
     if not value or value[0] in "'\"[{|>":
         return None
-    if value[0] in "-?:,]}#&*!%@`" and not re.fullmatch(r"-?\d+(\.\d+)?", value):
+    if value[0] in ",]}#&*!%@`" or (value[0] in "-?:" and value[1:2] in ("", " ")):
         return f"starts with {value[0]!r}"
     if ": " in value or value.endswith(":"):
         return "holds ': ' (quote the value)"
@@ -32,7 +32,7 @@ def frontmatter_errors(text):
     errors = []
     for number, line in enumerate(text[4:end].split("\n"), start=2):
         match = LINE.match(line)
-        if line.strip() and not line[0].isspace() and not match:
+        if line.strip() and not line[0].isspace() and not line.startswith(("- ", "#")) and not match:
             errors.append(f"line {number}: not `key: value`")
         elif match and match.group(2) and (error := plain_scalar_error(match.group(2))):
             errors.append(f"line {number}: {match.group(1)} {error}")
