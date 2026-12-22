@@ -1,6 +1,6 @@
 # 粗到细（Euler）网格：规则 A 校准模拟预注册（2026-12-22）
 
-状态：**预注册，尚未读任何账本数据，尚未运行**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Coarse-to-fine (Euler) grid refinement, each refinement counted in K"一行。2026-12-13 的实验 8（[记录](https://github.com/qOeOp/trade/issues/5352#issuecomment-7668891276)）判为通过，但它的通过规则写在规则 A 之前。按 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md)，这一条属于 S4，要按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 重做。只做实验：不改技能、产品代码、账本结构或收盘门槛；即使通过也只记录，是否采用由所有者决定。
+状态：**INCONCLUSIVE，不改**（校准关卡没过，没有做两组比较，见第 13 节）。第 1–12 节在读任何账本数据之前写定并推送（提交 829025467）。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Coarse-to-fine (Euler) grid refinement, each refinement counted in K"一行。2026-12-13 的实验 8（[记录](https://github.com/qOeOp/trade/issues/5352#issuecomment-7668891276)）判为通过，但它的通过规则写在规则 A 之前。按 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md)，这一条属于 S4，要按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 重做。只做实验：不改技能、产品代码、账本结构或收盘门槛；即使通过也只记录，是否采用由所有者决定。
 
 所有者原话（2026-12-22）：「不能因为麻烦或者有其他阻塞就直接不尝试」「都现在就做吧」；当天的派发：「B. 规则 A 重跑（class S）：N_eff（tau_int 有效独立观测数）；粗到细（Euler）网格」。
 
@@ -783,4 +783,101 @@ for purpose, s, e in (("research", "2021-10-01", "2024-10-01"), ("history", "202
         tid += 1; a, b = (dt.datetime.fromisoformat(x + "T00:00:00+00:00") for x in (s, e)); T.append((tid, 1, purpose, c, (1 if i == 0 else 2 if i < 3 else i) if purpose == "research" else "", s + " 00:00:00", e + " 00:00:00"))
         Rr += [(tid, int((a + dt.timedelta(k)).timestamp() * 1e9), base[(a - d0).days + k + 400] + g.normal(.0005, .003)) for k in range((b - a).days)]
 w("trials", ["trial_id", "line_id", "purpose", "c", "reg", "s", "e"], T); w("ret", ["trial_id", "ts_event_ns", "native_return"], Rr)
+```
+
+## 13. 结果：INCONCLUSIVE（校准关卡没过，没有做比较）
+
+预注册提交 `829025467b35658e7b863f3e18c662fb60304f8b`，2026-12-22 14:16 UTC 推送，之后才打开账本。除文首状态行外，第 1–12 节自那时起没有改动，脚本 SHA-256 与第 12 节一致。
+
+**判决**：校准的阈值停在 1.088，没有降到 1，接受向量 0 个（要求至少 50 个不同的）。按第 5 节关卡 1，结论不定，不做比较。所以**没有 ΔU、ΔP，没有最差格**；计划的 400,000 条总体线和 108 × 40,000 条格子线都没有跑。规则不加，#5352 这一行保持开放。2026-12-13 的"PASS"不是规则 A 下的通过。
+
+### 13.1 账本测量
+
+各代 HEAD：v0.4 `rah0i0u9ehq2besq95isujpun0lkqerm`、v0.5 `fdui41v1djgecbfhd02k46me8knl99qr`、v0.6 `jme298r9mot6kaqjhst7uhrger9lpnop`、v0.7 `3ip2ldi6cra2997f39evqhs3lpaodjkv`、v0.8 `331e8m0145c3g60kuqdqfeva4tjuj29c`。`extract.sh` 没有改列名。14 条线、531 个研究运行；v0.4、v0.5 各线运行数 44/37/28 与 34/83/62，与已发表的一致。
+
+- **多常用网格调参**：350 段中 298 段只有一个点，52 段有两个点以上，15 段大到能分两步。
+- **规则起作用的段**：15 段里 11 段按第 4 节归为已经局部细化，剩 4 段，分布在 3 条线上。
+- **这个归类偏宽**：某个常数在后来的登记里第一次变动时，它没有"较早的步长"，脚本按整个范围算，于是逐个常数轮流调的段也被归入。15 段里真正能受规则影响的介于 4 与 15 之间。这是预注册脚本自身的缺点，事后发现，没有改。它不影响校准，因为校准不读这个归类。
+- **曲面**：段内日收益相关均值 0.88；段内留出期对开发期夏普的斜率 0.68。相邻点与全部点对的均方差之比为 1.01，看不出平台；但多数段点少而维数高，"相邻"几乎就是"全部"，这个读数对 λ 的约束很弱。
+
+### 13.2 拟合
+
+搜索 30 代，从第 25 代起只剩 6 个不同的向量，不再移动。改用每向量 400 份账本重读时，留下的 600 个粒子全部不满足"各线开发期均值的标准差"，577 个另外不满足段内开发期标准差和留出期均值标准差。
+
+事后诊断（只报告，不影响判决，没有比较过两组）：
+
+- 换算法（差分进化）、换两个种子各重搜一次。各自最好的 40 个向量，用 400 份新账本重读，最大偏差最小为 1.27 和 1.14，没有一个 ≤ 1。80 个向量全部卡在同一项：各线开发期均值的标准差。所以不是第一次搜索的算法失灵。
+- 最大偏差 1.27 的那次搜索，其最近向量（1,000 份账本）：
+
+  | 读数 | 账本 | 模拟 2.5% / 50% / 97.5% |
+  |---|---|---|
+  | 段内开发期夏普标准差 | 0.355 | 0.340 / 0.404 / 0.486 |
+  | 段内留出期夏普标准差 | 0.411 | 0.330 / 0.401 / 0.491 |
+  | 段内斜率 | 0.679 | 0.330 / 0.597 / 0.817 |
+  | 相邻与全部点对之比 | 1.010 | 0.968 / 1.001 / 1.015 |
+  | 线内开发期夏普标准差 | **0.967** | 0.605 / 0.719 / 0.918 |
+  | 线内斜率 | 0.512 | −0.032 / 0.303 / 0.609 |
+  | 各线开发期均值的均值 | 0.979 | 0.723 / 1.094 / 1.498 |
+  | 各线开发期均值的标准差 | **0.396** | 0.456 / 0.726 / 1.060 |
+  | 各线留出期均值的均值 | −0.121 | −0.743 / −0.235 / 0.283 |
+  | 各线留出期均值的标准差 | 0.636 | 0.464 / 0.795 / 1.229 |
+  | 最佳者留出期分位 | 0.616 | 0.475 / 0.707 / 0.869 |
+  | 跨段日收益相关 | 0.582 | 0.536 / 0.583 / 0.633 |
+  | 重读可推荐的线数 | 2 | 0 / 3 / 5 |
+
+- **原因**：14 条线的开发期平均夏普彼此太接近。假如各线真实水平完全相同，只有各自独立的抽样误差，标准差的 2.5%–97.5% 也是 0.402–0.959（中位 0.646），账本的 0.396 比这还小。模型让各线的误差相互独立，所以参数怎么取都难以达到。各线共用同一段市场、Agent 都把开发期读数调到相近水平，都可能造成这种接近；这两种解释没有检验。
+
+### 13.3 对预测的核对
+
+第 9 节把"校准不过而不定"列为第二可能的结果。最可能的 FAIL 没有得到检验。能分两步的网格很少，这一条成立。
+
+### 13.4 局限与重做条件
+
+- 不定不等于无效：本次没有任何证据说两步网格更好或更差。
+- 重做要先写新的预注册，改模型结构，例如让各线共有一部分市场误差，或给开发期水平加上选择效应；并先修正"已经局部细化"的归类。
+- 现有历史里规则能起作用的段至多 15 个，所以即使校准成功，总体上的差别也只会出现在少数线上。
+
+原始输出：`/tmp/euler-rule-a-20261222/`（`data/` 账本抽取，`out/` 测量、拟合与诊断，`scripts/` 脚本）。
+
+### 13.5 事后诊断脚本（不在预注册内）
+
+#### diagnose.py
+
+SHA-256 `ea5b5b89f1c77cbad93df4f8b3192f3b458b661624785a52b537220d121b71a7`。
+
+```python
+"""POST HOC, reported only: why the calibration missed. Two independent searches (new seeds, wider moves, no acceptance use):
+minimise the scaled misfit from random starts by differential evolution on 100 ledgers, re-read the best vectors on 400 fresh ledgers.
+Usage: python diagnose.py W SEED [PROCS]   -> W/out/diagnose_SEED.json; no arm is ever compared."""
+import json, sys
+from concurrent.futures import ProcessPoolExecutor
+import numpy as np, euler_sim as S
+
+if __name__ == "__main__":
+    W, seed = sys.argv[1], int(sys.argv[2]); S.init(W); g = np.random.default_rng(seed); n, dim = 96, len(S.LO); c = [0]
+    with ProcessPoolExecutor(int(sys.argv[3]) if len(sys.argv) > 3 else 5, initializer=S.init, initargs=(W,)) as ex:
+        def run(V, R): c[0] += 1; return np.array([d for d, _ in ex.map(S.distance, [((9, seed, c[0], i), v, R) for i, v in enumerate(V)], chunksize=4)])
+        loss = lambda D: (np.minimum(D, 50) ** 4).sum(1) ** 0.25   # smooth stand-in for the maximum
+        X = S.LO + (S.HI - S.LO) * g.random((n, dim)); D = run(X, S.R_FIT); L = loss(D)
+        for it in range(45):
+            a, b = X[g.integers(0, n, n)], X[g.integers(0, n, n)]; best = X[np.argsort(L)[g.integers(0, n // 5, n)]]; f = g.uniform(0.3, 0.9, (n, 1))
+            Y = np.where(g.random((n, dim)) < 0.8, X + f * (best - X) + f * (a - b), X); Y = np.where((Y < S.LO) | (Y > S.HI), X, Y); E = run(Y, S.R_FIT); k = loss(E) < L; X[k], D[k], L[k] = Y[k], E[k], loss(E)[k]
+        top = X[np.argsort(L)[:40]]; F = run(top, S.R_LAST)
+    o = np.argsort(F.max(1)); res = dict(best_max_misfit=F.max(1)[o][:10].round(3).tolist(), reach_1=int((F.max(1) <= 1).sum()), of=len(top), median_misfit=dict(zip(S.GATED, np.median(F, 0).round(2).tolist())),
+        over_1=dict(zip(S.GATED, (F > 1).sum(0).tolist())), best_vector=dict(zip(S.NAMES, top[o[0]].round(3).tolist())), box_10_50_90={k: np.quantile(top[:, i], [.1, .5, .9]).round(3).tolist() for i, k in enumerate(S.NAMES)})
+    np.savez(f"{W}/out/diagnose_{seed}.npz", X=top, D=F); json.dump(res, open(f"{W}/out/diagnose_{seed}.json", "w"), indent=1); print(json.dumps(res))
+```
+
+#### fitread.py
+
+SHA-256 `5187f3179e6492bf0a799def9f6fe4b42c73f912dcb9c5fbb119b994bad7d8fd`。
+
+```python
+"""POST HOC, reported only: the closest vector's readings against the ledger's, and the between-line spread that sampling error alone gives. python fitread.py W"""
+import json, math, sys, numpy as np, euler_sim as S
+W = sys.argv[1]; S.init(W); H, ix, obs = S.G["hist"], S.G["ix"], S.G["obs"]; z = np.load(f"{W}/out/diagnose_12.npz"); v = z["X"][z["D"].max(1).argmin()]
+o = S.ledgers(H, ix, S.params(v, H, obs["rho_grid"]), 1000, np.random.default_rng(77)); r = {k: [round(obs[k], 3), *np.quantile(o[k], [.025, .5, .975]).round(3).tolist()] for k in S.GATED}
+se = np.array([math.sqrt(365 / l["dev_days"]) for l in H]); g = np.random.default_rng(5); sd = (g.standard_normal((200000, len(H))) * se).std(1, ddof=1)
+out = dict(closest_vector=dict(zip(S.NAMES, v.round(3).tolist())), readings=r, independent_error_alone_sd=np.quantile(sd, [.025, .5, .975]).round(3).tolist(), line_mean_dev={f"{l['gen']}/{l['name']}": round(float(np.mean([d for e in l["episodes"] for d in e["dev"]])), 2) for l in H})
+json.dump(out, open(f"{W}/out/fitread.json", "w"), indent=1); print(json.dumps(out))
 ```
