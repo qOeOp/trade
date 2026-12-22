@@ -25,7 +25,7 @@ import mcp
 from mcp.server.lowlevel import Server
 import mcp_types as types
 
-from deploy import setup
+from deploy.setup import Progress
 from entry import docker_api, releases as listing, server as entry
 
 
@@ -874,7 +874,8 @@ class SetupContainerTests(unittest.TestCase):
 
     def held(self, label: str, status: str = "exited", printed: str = "", code: int = 0) -> str:
         """A setup container that printed `printed` on stdout; the Docker API that holds it."""
-        value = {"Id": "p1", "Config": {"Labels": {docker_api.KIND: label}},
+        value = {"Id": "p1", "Config": {"Labels": {docker_api.KIND: label},
+                                        "Cmd": ["--release", json.dumps(R("0.9.1").release)]},
                  "State": {"Running": status == "running", "Status": status, "ExitCode": code}}
         log = b"".join(bytes([stream, 0, 0, 0]) + len(text).to_bytes(4, "big") + text for stream, text in
                        ((1, printed.encode()), (2, b"Cutover: a line\n")))
@@ -886,7 +887,7 @@ class SetupContainerTests(unittest.TestCase):
     def printed(action: str, state: str | None = None, code: str | None = None) -> str:
         """What the setup prints (deploy/setup.py Progress): its opening state, a step, then, unless killed, its end."""
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            progress = setup.Progress(f"{action}-0.9.1-1", action, "0.9.1")
+            progress = Progress(f"{action}-0.9.1-1", action, "0.9.1")
             progress.write()
             progress.step("ledger", state="running")
             if state:
@@ -925,12 +926,12 @@ class SetupContainerTests(unittest.TestCase):
 
     def test_a_setup_killed_partway_failed(self):
         """#6009: its log ends with the opening state, `running`, and a step."""
-        for printed in ("", self.printed("prepare")):
+        for printed in ("", self.printed("prepare")):  # "": killed before its first line
             found = docker_api.finished_setup(self.held("prepare", printed=printed, code=137), "prepare")
             self.assertEqual((found["state"], found["code"]), ("failed", "SETUP_FAILED"))
             self.assertIn("137", found["message"])
-        found = docker_api.upgrade_outcome(self.held("upgrade", printed=self.printed("upgrade"), code=137))
-        self.assertEqual((found["state"], found["version"]), ("failed", "0.9.1"), "UPGRADE_REFUSED names this release")
+            found = docker_api.upgrade_outcome(self.held("upgrade", printed=printed, code=137))
+            self.assertEqual((found["state"], found["version"]), ("failed", "0.9.1"), "UPGRADE_REFUSED names it")
 
 
 class ReleaseTests(unittest.TestCase):

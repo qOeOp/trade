@@ -9,6 +9,7 @@ from contextlib import suppress
 from datetime import datetime
 import http.client
 import io
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -214,7 +215,10 @@ def _ended(socket_path: str, held: dict) -> dict:
                   if isinstance(value, dict) and {"task", "state", "steps"} <= value.keys()), {})
     if found.get("state") in ("done", "refused", "failed"):
         return found
-    return {**found, "state": "failed", "code": "SETUP_FAILED",  # killed partway: its opening line says `running`
+    command = held["Config"].get("Cmd") or []  # start_setup's: the version, where not even the opening line came
+    sent = next((_json(value) for flag, value in pairwise(command) if flag == "--release"), None) or {}
+    return {"version": sent.get("version"), **found,  # killed partway: its opening line says `running`
+            "state": "failed", "code": "SETUP_FAILED",
             "message": f"{SETUP} exited with {held['State'].get('ExitCode')} before it said how it ended"}
 
 

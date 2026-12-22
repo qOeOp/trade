@@ -58,7 +58,6 @@ RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the c
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
-TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
 # Waited on; market-import starts with them, unwaited. live and docker-api-live are the definition's too (compose.yaml):
 # a deployment deploy/update.sh handed over runs them, and the IDE reads live's socket.
 FIRST = ("ide", "ledger", "paper", "docker-api", "mcp", "docker-api-live", "live")
@@ -113,12 +112,6 @@ def release_in(text: str, source: str) -> dict:
         raise Refused("RELEASE_UNREADABLE", f"{source} does not hold a version, a revision, its line and the three "
                                             "images by digest")
     return value
-
-
-def task_id(text: str) -> str:
-    if not TASK.fullmatch(text):
-        raise argparse.ArgumentTypeError(f"{text!r} is not a task id")
-    return text
 
 
 class Progress:
@@ -570,7 +563,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "check"))
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
-    parser.add_argument("--task", required=True, type=task_id, help="the task id its state carries")
+    parser.add_argument("--task", required=True, help="the task id its state carries")
     here = Path(__file__).resolve().parent
     parser.add_argument("--release", required=True, help="the release to install, as JSON: a release list entry "
                         "without `withdrawn` (deploy/release-list.md); an argument, since the container's root is "

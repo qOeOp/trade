@@ -311,8 +311,8 @@ def _list_refusal(error: Exception, again: str) -> dict:
     """A release list that was read and names nothing to run, or one that could not be read."""
     if isinstance(error, Unlisted):
         return refusal("RELEASE_NOT_LISTED", str(error),
-                       "Tell the user: registration, replays and the history test wait until the list names one, which "
-                       "no tool here changes. Research reads still run.")
+                       "Tell the user: services of a line the list does not name answer research reads only; "
+                       "registration, replays and the history test wait until it names one.")
     return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
                    f"Check the network, then {again}.")
 
