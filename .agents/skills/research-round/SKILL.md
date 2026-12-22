@@ -7,9 +7,11 @@ description: Advances strategy research on a user-selected research line through
 
 Work within the line selected through `research-start`: its starting candidate, development window
 and market day. Choose hypotheses, parents, controls and priorities within that scope. Stop and
-explain before what only the user does or authorizes: the real exchange account, the active ledger
-or market, stored records, a credential beyond `research-sources`' keys, a refusal or audit check, a
-stored field, the closing rule and host configuration.
+explain before what only the user does or authorizes: anything on the real exchange account (a Live
+run, an order, a credential), creating, switching or resetting the active ledger or market, deleting
+or rewriting stored records, reading any credential other than the research data keys
+`research-sources` names, weakening a refusal or audit check, adding a stored field, changing the
+closing rule's thresholds, and Docker or host configuration.
 Position size, per-plan risk and notional limits are your design variables, set in strategy source;
 changing them needs no authority. A sizing value you proposed stays your design variable when the
 user picks or repeats it, never a user constraint.
@@ -23,7 +25,8 @@ arguments, what it writes and what it returns. A file a tool reads or a path it 
 workspace the tools share with you (`$TRADE_DATA/workspace`; a relative path starts there), and a
 large answer is a workspace file (`output_file`). Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
 a new revision; the same refusal on that experiment again drops it with a priority judgment naming
-the code (its registration and trials stay counted). Give the line as `line` to every tool that takes it, even while it is the
+the code (its registration and trials stay counted). A `CONCURRENT_WRITE` wrote nothing: keep no
+evidence bundle for it. Give the line as `line` to every tool that takes it, even while it is the
 only open line: another session may open one at any time.
 
 A `references/` link resolves against this skill's base directory: Read that path directly, or,
@@ -108,7 +111,8 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 
 - Fills, costs, PnL and plan outcomes come only from product reports or `tables()`. Do not infer
   economic outcomes from signals or price touches, compute returns, PnL or drawdown of a rule that
-  never ran (to choose what to register either: explore or register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
+  never ran, rescaled stored returns included (to choose what to register either: explore or
+  register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
 - Your message with a recommendation or report gives the trials behind it from `research_status` (`multiple_testing`:
   `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline variants on the
   contract over an overlapping window), and names the other lines (open or closed) whose windows overlap. It gives

@@ -76,5 +76,6 @@ audit. A full one runs when the user names it or before a new version line.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim, spent against budget, and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
-   need repairs that held. Then stop the audit's own processes by the PIDs it kept (`doctor.py run` stops only what
-   stays in its process group) and remove its copies.
+   need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
+   markets and containers go; then, with each probe in its issue, stop the audit's own processes by the PIDs it kept
+   (`doctor.py run` stops only what stays in its process group), and remove its copies.
