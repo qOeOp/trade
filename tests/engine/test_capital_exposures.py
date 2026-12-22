@@ -127,7 +127,7 @@ class CapitalExposureTests(unittest.TestCase):
             observer = run.capital_observer((str(native.INSTRUMENT_ID),), path)
             engine.add_actor(observer)
             data = []
-            for i, value in enumerate((100, 101, 102, 103, 105, 101, 106, 101, 101, 101)):
+            for i, value in enumerate((100, 101, 102, 103, 101, 105, 106, 101, 101, 101)):
                 ts = native.START + (i + 1) * native.BAR_NS - 1_000_000
                 price = Price.from_str(f"{value:.2f}")
                 settled = {2: ts + 1_000_000, 3: ts + 1_000_000, 7: ts, 8: ts + 1_000_000}.get(i)
