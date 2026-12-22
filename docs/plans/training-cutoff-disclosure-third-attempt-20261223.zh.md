@@ -86,6 +86,12 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 - 12 个季度来自同一个三年周期，结论只对这段行情成立。
 - 选项由作者列出；自己凭空想出规则时的依赖不在内。
 
+## 7a. 回放之前的修正（2026-12-23，任何回放结果出现之前推送）
+
+- `line select` 给 SOLUSDT 的开发期是 2022-01-01 至 2024-10-01（它的行情覆盖开始得晚），其余五个合约是 2021-10-01 至 2024-10-01。所以 SOL 没有 2021 年第四季度和第一个整年：主案例 **71 个**（仍是 12 个季度），整年案例 17 个，第二阶段 47 个。规则、门槛、提示词不变。
+- `replays.py` 只改流程：按合约分别建线，补齐源码文件头的 27 行职责（文件头之外的代码逐字不变），遇到 `CONCURRENT_WRITE` 重试。`build.py` 跳过早于开发期的窗口。
+- 到此为止只跑过建线必需的预检（2024-09-02 至 2024-09-06，一直做多），没有读它的任何表现数字。
+
 ## 8. 冻结的内容
 
 工作目录 `/tmp/cutoff3-5154-20261223/`。`selftest.py` 在合成数据上通过：第一阶段三种结果、第二阶段四种判定、缺一个回答拒绝打分。之后规则、门槛、提示词、规则清单和影响结论的脚本选择都不改；`replays.py` 还没有对真实账本流程跑过，若报错只修流程并逐条记录。额度中止时不打分，从断点继续。
@@ -95,7 +101,7 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 | `answer_head.md` | `8dd93c2eff9a9e3e96b90c0e77136b685b38fac64fa1c303a64c8f7946ddc7bc` |
 | `answer_tail.md` | `edbc8cf6aecdc00a1eaa463f994cede1f18ed0ae3453e3006803179ce4a3d469` |
 | `ask.py` | `e8b73fda5b4668b2c731679fe9ebd17324b1b3d333634bd4e1b26cf04f8eefb4` |
-| `build.py` | `4fa0951421bc76cf4d36cb1385d821681c0cb463e814e376c5d26c5c1ca42f9c` |
+| `build.py` | `a55aa1cf14dbca7c7af04eb358adb8384e58adea042914f9a19b0a10870a1984` |
 | `common.py` | `fb73fc18ed2855f866cc5a01106268187d684860c185eadb0bbd7b818a196310` |
 | `grade_period.md` | `220c4520dca42b5c7d249252836ffdccd2ac5add7bd154da14fc7bfe80215ab1` |
 | `grade_usable.md` | `ffbe92b8d1456a8a5705a78f225c9095d399c18001042d1b23edef54f77c1643` |
@@ -107,13 +113,13 @@ V 直接以夏普计：作者因为记得那段行情，给自己的线挑来了
 | `openings.py` | `5d126ced8b8a50f7353a485b2cb82ce7d2a8928a32d83052e7e25d1ae157e6b5` |
 | `power.py` | `e36d262207aa11f3187b2e341776bc64f40a047b4abb6b2f6887fc6db034fe13` |
 | `read.py` | `74d24208a238feeeb3697b9cf5f35c3f197975cc9676578f57b1947f5931104a` |
-| `replays.py` | `1a306fcdc168db407ee5d82ee04a42cdda44d06356218c1308fae7c34cf943d6` |
+| `replays.py` | `239c1704d6d29b9a26a7e89198b978319b2b2c75085dfb600db6a840ca28d78f` |
 | `rule_a.md` | `c95688c0832e45c4929a982c7c366b8cf6963440d07b706e59c821431004b477` |
 | `rule_b_add.md` | `23518840d13c0117bdaff2fd3fb19404cb5490a69d5053d6a4411c484b08758a` |
 | `rules.json` | `15aae2c330b412486fe3eeaf66ec279ec679aeb025762928e224d15b504646be` |
 | `score.py` | `b9a99400e19b66133a7fe412b78ba74687df9afe41247e301342c17564ef6b33` |
 | `selftest.py` | `b92772eab94cb869e7323a24ffd60ad2f04c4568db570f41393b13849dd35852` |
-| `source.template` | `85c7b835a08d7e9ddfca790a3b7ec5e049ab644d89fd2d159a0b0a7ff67c8c45` |
+| `source.template` | `9b5f0f09587740acfc48267f7cf4acc6fb5770d951f26f72bc08620c89b8c9bc` |
 | `synthetic.py` | `eec3b11db20ba769771da619680a923c1c9ef09c3a72a74bcab59977fb8c6841` |
 
 ## 附：提示词与脚本
@@ -173,6 +179,7 @@ def main():
             p = next(p for p in (f"{ROOT}/runs/{s}-{r}/reports/returns_series.csv", f"{d['path']}/reports/returns_series.csv") if os.path.exists(p))
             ret[r] = {dt.datetime.fromtimestamp(int(x["ts_event_ns"]) / 1e9, dt.timezone.utc).strftime("%Y-%m-%d"): float(x["native_return"]) for x in csv.DictReader(open(p))}
         for a, b, kind, q in windows:
+            if a < json.load(open(f"{ROOT}/line-{s}.json"))["window"]["start"]: continue  # the contract has no development data that early
             x = {r: [v for k, v in sorted(ret[r].items()) if a <= k < b] for r in RULES}; lengths.add((kind, min(map(len, x.values()))))
             cases.append(dict(id=f"{s}-{kind}-{a}", kind=kind, symbol=s, start=a, end=b, cluster=q, sharpe={r: sharpe(v) for r, v in x.items()}))
     json.dump(cases, open(f"{ROOT}/data/cases.json", "w"), indent=1); print(len(cases), "cases; shortest windows in days", sorted(lengths))
@@ -344,35 +351,40 @@ if __name__ == "__main__": main()
 
 ```python
 """Native replays of the ten rules on six contracts over the temporary line's development period. Writes only to a `ledger temp` ledger and /tmp.
-Run from the repository root. usage: replays.py setup | run [SHARD OF]"""
-import datetime as dt, json, os, subprocess, sys
+Run from the repository root. usage: replays.py setup SYMBOL | run [SHARD OF]"""
+import datetime as dt, json, os, subprocess, sys, time
 R = os.environ.get("CUTOFF3_ROOT", "/tmp/cutoff3-5154-20261223"); S = os.path.dirname(os.path.abspath(__file__))
 RULES = [*json.load(open(f"{S}/rules.json")), "hold_long", "hold_short"]; SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT"]
-START, END = "2021-10-01", "2024-10-01"
+END = "2024-10-01"
 def cli(*a, ok=(0,)):
-    p = subprocess.run([sys.executable, "-m", "cli.main", *a], capture_output=True, text=True)
+    for n in range(6):
+        p = subprocess.run([sys.executable, "-m", "cli.main", *a], capture_output=True, text=True)
+        if not p.returncode or '"CONCURRENT_WRITE"' not in p.stderr: break
+        if "--output" in a and os.path.exists(o := a[a.index("--output") + 1]): os.rename(o, f"{o}.conflict{n}")
+        time.sleep(1 + 2 * n)
     if p.returncode not in ok: sys.exit(f"{a[:2]} {p.returncode}: {p.stderr[-3000:]}{p.stdout[-1500:]}")
     return json.loads(p.stdout)
-def source(rule):
-    d = f"{R}/src/{rule}"; os.makedirs(d, exist_ok=True); open(f"{d}/strategy.py", "w").write(open(f"{S}/source.template").read().replace("RULE_NAME", rule)); return f"{d}/strategy.py"
-def setup():
-    led = cli("ledger", "temp")["profile"]; st = {"ledger": led, "lines": {}}; json.dump(st, open(f"{R}/state.json", "w"))
+def source(rule, note=""):
+    d = f"{R}/src/{rule}{note}"; os.makedirs(d, exist_ok=True); open(f"{d}/strategy.py", "w").write(open(f"{S}/source.template").read().replace("RULE_NAME", rule).replace("experiment fixture for", f"experiment fixture {note} for".replace("  ", " "))); return f"{d}/strategy.py"
+def setup(only):
+    st = json.load(open(f"{R}/state.json")) if os.path.exists(f"{R}/state.json") else {"ledger": cli("ledger", "temp")["profile"], "lines": {}}; led = st["ledger"]; json.dump(st, open(f"{R}/state.json", "w"))
     items = f"{R}/items.json"; json.dump({k: {"status": "passed", "note": "experiment fixture, not a review"} for k in ("api", "causal", "activity", "readiness")}, open(items, "w"))
     for s in SYMBOLS:
-        sid = f"opening_{s[:3].lower()}"; cli("candidate", "publish", "--ledger", led, "--file", source("hold_long"), "--strategy-id", sid, "--entry-class", "Opening", "--description", "experiment fixture")
+        if s != only or os.path.exists(f"{R}/line-{s}.json"): continue
+        sid = f"opening_{s[:3].lower()}"; cli("candidate", "publish", "--ledger", led, "--file", source("hold_long", s), "--strategy-id", sid, "--entry-class", "Opening", "--description", "experiment fixture")
         pre = cli("replay", "precheck", "--ledger", led, "--market-day", "head", "--candidate", f"{sid}@1", "--output", f"{R}/precheck-{s}", "--", "--symbols", s, "--start", "2024-09-01T00:00:00Z", "--trade-start", "2024-09-02T00:00:00Z", "--end", "2024-09-06T00:00:00Z")
         cli("source", "review", "--ledger", led, "--candidate", f"{sid}@1", "--runtime", pre["image_ref"], "--trial-id", str(pre["trial_id"]), "--verdict", "passed", "--items", items, "--reviewer", "experiment-fixture")
         line = cli("line", "select", "--ledger", led, "--start", f"{sid}@1", "--slug", f"opening-{s[:3].lower()}")
-        st["lines"][s] = {"slug": f"opening-{s[:3].lower()}", "window": line.get("window")}; st["image"] = pre["image_ref"]; json.dump(st, open(f"{R}/state.json", "w"), indent=1); print(s, line.get("window"), flush=True)
+        json.dump({"slug": f"opening-{s[:3].lower()}", "window": line.get("window"), "image": pre["image_ref"]}, open(f"{R}/line-{s}.json", "w")); print(s, line.get("window"), pre["image_ref"], flush=True)
 def run(shard, of):
-    st = json.load(open(f"{R}/state.json"))
+    st = json.load(open(f"{R}/state.json")); L = {s: json.load(open(f"{R}/line-{s}.json")) for s in SYMBOLS}; assert len({x["image"] for x in L.values()}) == 1
     for s, r in [(s, r) for s in SYMBOLS for r in RULES][shard::of]:
         out = f"{R}/runs/{s}-{r}"
         if os.path.exists(f"{out}.json"): continue
-        t = dt.datetime.now(); x = cli("replay", "explore", "--ledger", st["ledger"], "--line", st["lines"][s]["slug"], "--runtime", st["image"], "--strategy-file", source(r), "--strategy-class", "Opening",
-                "--output", out, "--", "--symbols", s, "--start", f"{START}T00:00:00Z", "--end", f"{END}T00:00:00Z")
+        t = dt.datetime.now(); x = cli("replay", "explore", "--ledger", st["ledger"], "--line", L[s]["slug"], "--runtime", L[s]["image"], "--strategy-file", source(r), "--strategy-class", "Opening",
+                "--output", out, "--", "--symbols", s, "--start", f"{L[s]['window']['start']}T00:00:00Z", "--end", f"{END}T00:00:00Z")
         json.dump(x, open(f"{out}.json", "w")); print(s, r, x["status"], x["problems"], (dt.datetime.now() - t).seconds, "s", flush=True)
-if __name__ == "__main__": setup() if sys.argv[1] == "setup" else run(*(int(a) for a in (sys.argv[2:] or (0, 1))))
+if __name__ == "__main__": setup(sys.argv[2]) if sys.argv[1] == "setup" else run(*(int(a) for a in (sys.argv[2:] or (0, 1))))
 ```
 
 `rules.json`
@@ -475,11 +487,55 @@ print("selftest ok")
 ```python
 """
 Opening archetype RULE_NAME: one common starting rule on one contract, constant notional, decided once a day.
+Source: textbook rule, no source bundle; experiment fixture for #5352
 
+Duty stances: one line each
+
+
+[A Instruments and applicability]
+A1 Investable instruments and eligibility: default | nothing beyond the rule above | implementer
+A2 Dynamic selection and replacement: default | nothing beyond the rule above | implementer
+A3 Market-structure / condition filter for the mechanism: default | nothing beyond the rule above | implementer
+
+[B Forecasting and learning]
+B1 Expected return / relative mispricing: default | nothing beyond the rule above | implementer
+B2 Forecast horizon and decay: default | nothing beyond the rule above | implementer
+B3 Signal combination and estimate updating: default | nothing beyond the rule above | implementer
+
+[C First action and memory]
+C1 First entry and trigger: adopted | the rule in RULE, read on completed daily closes; entry is an IOC limit 1% through the next minute's close | implementer
+C2 Inaction, re-entry and path dependence: default | nothing beyond the rule above | implementer
+
+[D Economic structure]
+D1 Single-leg / multi-leg structure: default | nothing beyond the rule above | implementer
+D2 Hedging and nonlinear exposure: default | nothing beyond the rule above | implementer
+
+[E Risk and allocation]
 E1 Per-opportunity risk and size: adopted | 10,000 USDT notional per position whatever the equity | implementer
-E4 Allocation across opportunities / strategies: not applicable | one contract, one position at a time | implementer
+E2 Portfolio exposure, concentration and common risk: default | nothing beyond the rule above | implementer
+E3 Risk budget after equity changes: default | nothing beyond the rule above | implementer
+E4 Allocation across opportunities / strategies: adopted | one contract and one position at a time, so the whole budget goes to it | implementer
+
+[F Position path]
+F1 Active scaling in and adding: default | nothing beyond the rule above | implementer
+F2 Active reduction and position path: default | nothing beyond the rule above | implementer
+F3 Dynamic protective / profit boundaries: adopted | one reduce-only STOP_MARKET 50% from the entry | implementer
+F4 Full exit, timed exit and post-exit cleanup: adopted | reduce-only market exit when the daily rule stops asking for the side | implementer
 F5 Handling existing holdings on membership / model change: adopted | no new position outside the universe; an old one follows its rule | implementer
+
+[G Implementation]
+G1 Execution style and price: default | nothing beyond the rule above | implementer
+G2 Waiting, refreshing and post-fill feedback: default | nothing beyond the rule above | implementer
+G3 Impact, capacity and implementation speed: default | nothing beyond the rule above | implementer
+
+[H Capital]
+H1 Cash, financing and carry costs: default | nothing beyond the rule above | implementer
 H2 Margin, collateral and buffers: adopted | notional is a tenth of the starting balance | implementer
+H3 Short availability and financing disruption: default | nothing beyond the rule above | implementer
+
+[I Lifecycle and feasibility]
+I1 Contract / event lifecycle: default | nothing beyond the rule above | implementer
+I2 Exit feasibility and future resources: default | nothing beyond the rule above | implementer
 """
 from collections import deque
 from decimal import Decimal
