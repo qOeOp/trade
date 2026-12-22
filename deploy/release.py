@@ -203,7 +203,7 @@ class Release:
         if self.failed.joinpath(sha).exists():
             raise RuntimeError("this uncommitted revision is blocked from automatic retry")
         if revision(previous) == sha:
-            return
+            return None
         protected = self.host.protected()
         # Every release pairs: the candidate brings its own control and takes the account, only while Live is idle
         # (0.x keeps no compatibility between versions, the user 2026-11-14).
@@ -217,10 +217,10 @@ class Release:
                     pass
             except AccountLockBusy:
                 print("A Live operation holds the account lock; keeping the current Web/control pair", flush=True)
-                return
+                return None
             except LiveBusy as busy:
                 print(f"{busy}; the release waits until Live is idle", flush=True)
-                return
+                return None
         image = target["image"]
         paper = self.paper()
         paper_plan = None
@@ -243,7 +243,7 @@ class Release:
         # A new data generation first, the release follows next tick. It asks `ready` once the public ledger and Paper
         # runners allow it, before it changes anything: until then no other image is pulled (qOeOp/trade#3494).
         if self.generation().due(target, owner, ready) or not ready():
-            return
+            return None
         self.live.prepare(owner, target)
         try:
             with self.live.barrier(candidate, target["service"], idle=True) as held:
@@ -252,7 +252,7 @@ class Release:
                 self.journal(candidate, previous)
         except LiveBusy as busy:
             print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
-            return
+            return None
         except HostCondition as condition:
             self.wait(sha, condition)
             return None
