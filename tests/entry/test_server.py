@@ -924,8 +924,8 @@ class EarlierHomeTests(unittest.TestCase):
         return answer["next_actions"][0]
 
     def test_a_stopped_deployment_names_its_directory_else_the_user_is_asked(self):
-        services = {"Config": {"User": "501:20", "Labels": {
-            "com.docker.compose.project.environment_file": "/Users/u/trade/deploy/.env"}}}
+        services = {"Config": {"User": "501:20", "Env": ["A=1", "TMPDIR=/Users/u/trade/mcp-tmp"], "Labels": {
+            "com.docker.compose.project.environment_file": "/Users/u/checkout/deploy/.env"}}}
         self.assertIn("/Users/u/trade, owner 501:20", self.step(
             {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services))}))
         self.assertIn("installed on this computer before", self.step({}))
