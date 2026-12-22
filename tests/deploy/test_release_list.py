@@ -66,8 +66,7 @@ class ReleaseList(unittest.TestCase):
         entry = "ghcr.io/qoeop/trade-entry@sha256:" + "e" * 64
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = Path(release_list.__file__)  # as release.yml's job atelier runs it
-            done = subprocess.run([sys.executable, str(script), "plugin", str(root), "0.9.0", entry],
+            done = subprocess.run([sys.executable, str(SCRIPT), "plugin", str(root), "0.9.0", entry],
                                   capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             plugin = root / "plugins" / "atelier"

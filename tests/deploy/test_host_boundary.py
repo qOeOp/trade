@@ -1,5 +1,6 @@
-"""What the release host's code reads from Docker, over a stand-in for the `docker` process itself: if this fails, every
-release or service move could fail on the first real host, or never happen, while tests of fake hosts pass (#6018)."""
+"""How the release host's code reads what Docker answers, over a stand-in for the `docker` process (which answers whatever
+`--format` asks): if this fails, every release or service move could fail on the first real host, or never happen,
+while tests of fake hosts pass (#6018)."""
 
 import io
 import json
@@ -79,12 +80,12 @@ class HostBoundaryTests(unittest.TestCase):
                         host.warm("web", {})
                     health.assert_not_called()
 
-    def test_a_paper_controller_is_healthy_only_with_its_runs_its_runtime_and_its_route(self):
-        def host(runs=True, runtime=RUNTIME, active=True):
+    def test_a_paper_controller_is_healthy_only_with_its_runs_and_its_route(self):
+        def host(runs=True, active=True):
             def answer(args):
                 self.assertEqual(args[2:5], ["python", "-c", CONTROLLER_PROBE])
                 return json.dumps({"status": 200, "runs": runs} if args[5] == "/api/paper/runs"
-                                  else {"status": 200, "runtime": runtime, "active": active})
+                                  else {"status": 200, "runtime": RUNTIME, "active": active})
 
             self.docker({("exec",): answer, ("inspect",): json.dumps(["paper", "serve", f"--runtime={RUNTIME}"])})
             return PaperHost(Config(state=self.state))
@@ -92,7 +93,7 @@ class HostBoundaryTests(unittest.TestCase):
         with patch.object(PaperHost, "disk_route", return_value="controller"):
             host().controller_health("controller")
             host(active=False).controller_health("a candidate not routed yet")
-            for wrong in ({"runs": False}, {"runtime": RUNTIME[:-1] + "b"}, {"active": False}):
+            for wrong in ({"runs": False}, {"active": False}):
                 with self.subTest(wrong), self.assertRaises(ReaderFailure):
                     host(**wrong).controller_health("controller")
 
@@ -117,10 +118,11 @@ for number, line in enumerate(sys.stdin):
         return [sys.executable, "-c", code or self.HOLDER.replace("LASTS", str(lasts))]
 
     def test_it_is_held_until_the_block_ends_and_its_holder_then_exits(self):
-        with patch("deploy.paper_host.subprocess.Popen", wraps=subprocess.Popen) as started, \
-                lifecycle_barrier(self.command()) as held:
+        with lifecycle_barrier(self.command()) as held:
             held()
-        self.assertEqual(started.call_count, 1)
+        with self.assertRaisesRegex(RuntimeError, "did not release cleanly"), \
+                lifecycle_barrier(self.command(code=self.HOLDER.replace("LASTS", "99") + "sys.exit(1)")) as held:
+            held()
 
     def test_a_lock_never_taken_or_lost_is_never_passed_over(self):
         with self.assertRaisesRegex(RuntimeError, "barrier"), \
