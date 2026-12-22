@@ -17,7 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))  # this checkout's deploy, whatever the cwd
-from deploy.release_host import VERSION  # noqa: E402 - a product version, X.Y.Z
+from deploy.release_host import FORM, VERSION  # noqa: E402 - a product version, X.Y.Z
 FRAGMENTS = ROOT / "changelog.d"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
@@ -36,7 +36,7 @@ def entries(text: str) -> list[str]:
 
 def newest(text: str) -> tuple[re.Match[str], int]:
     """The newest version section's heading and where the section ends."""
-    marker = re.search(r"^## (\d+\.\d+\.\d+) \(", text, re.M)
+    marker = re.search(rf"^## ({FORM}) \(", text, re.M)
     if marker is None or "## Unreleased\n" not in text[: marker.start()]:
         raise SystemExit("CHANGELOG.md has no Unreleased section before its newest version")
     following = re.search(r"^## ", text[marker.end() :], re.M)
