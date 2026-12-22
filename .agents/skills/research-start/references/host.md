@@ -23,8 +23,9 @@
   on, end the turn to wait for their completion notice (with the host's `blocked` state or wait
   tool, if it has one). Never poll their status or output, and end a continuation that comes
   before the notice without reading either. A task (`task_id`) sends no notice: while nothing else
-  can go on, wait with the host's wait tool between `task_status` reads, doubling the wait from one
-  minute up to 30 minutes.
+  can go on, read it with `task_result` and `wait_seconds` 40, which answers once it ends; while it
+  answers `TASK_RUNNING`, wait with the host's wait tool between reads, doubling from one minute up
+  to 10 minutes.
 
 ## Pausing
 

@@ -42,14 +42,23 @@ GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (c
 
 HOLD = "task_hold"  # unlisted, the entry's alone: its upgrade is pending (shared.locks.hold)
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
+# The longest wait of a task read: the service sends no notice when a task ends, so without it an Agent learns of the
+# end only by reading again (#5975). The entry answers a forwarded call within 55 s, its join and checks included
+# (entry/server.py CALL_SECONDS), under a client's 60 s per call.
+WAIT_SECONDS = 40
+WAIT = {"type": "integer", "minimum": 0, "maximum": WAIT_SECONDS,
+        "description": f"seconds to wait for the task to finish before answering, at most {WAIT_SECONDS}; "
+                       "it answers as soon as the task finishes (default 0: at once)"}
 # The tools that follow a task, beside the command tools.
 TOOLS = {
     "task_status": ("The state of one task, or of every task this service remembers: queued, running (with the end "
-                    "of the command's stderr as progress) or finished (and whether its result is an error).",
-                    {"type": "object", "properties": {"task_id": ID}, "additionalProperties": False}, False),
+                    "of the command's stderr as progress) or finished (and whether its result is an error). With "
+                    "task_id and wait_seconds it answers once the task finishes or the wait ends.",
+                    {"type": "object", "properties": {"task_id": ID, "wait_seconds": WAIT},
+                     "additionalProperties": False}, False),
     "task_result": ("A finished task's result: the command's own JSON, or its refusal as an error result; refused "
-                    "TASK_RUNNING while it runs.",
-                    {"type": "object", "properties": {"task_id": ID}, "required": ["task_id"],
+                    "TASK_RUNNING while it runs, after waiting up to wait_seconds for it to finish.",
+                    {"type": "object", "properties": {"task_id": ID, "wait_seconds": WAIT}, "required": ["task_id"],
                      "additionalProperties": False}, False),
     "task_cancel": ("Stop a task: one still queued never starts (TASK_CANCELLED); a running command gets SIGTERM and "
                     "ends as its command line's interrupt does, a replay sealing its trial as interrupted "
@@ -167,8 +176,9 @@ class Tasks:
         thread = threading.Thread(target=self._run, args=(task,), name=task.id, daemon=True)
         self._threads = [*[item for item in self._threads if item.is_alive()], thread]
         thread.start()
-        return {**task.status(), "next_actions": [f"task_status task_id={task.id} for its progress, task_result "
-                                                  f"task_id={task.id} once it has finished"]}, False
+        return {**task.status(), "next_actions": [
+            f"task_result task_id={task.id} wait_seconds={WAIT_SECONDS}, again while it answers "
+            f"TASK_RUNNING; task_status task_id={task.id} for its progress"]}, False
 
     def _run(self, task: Task) -> None:
         try:
@@ -217,21 +227,28 @@ class Tasks:
         task.answer, task.error, task.state, task.finished = answer, error, "finished", _now()
         self._lock.notify_all()
 
-    def status(self, task_id: str | None = None) -> tuple[Any, bool]:
+    def status(self, task_id: str | None = None, wait: float = 0) -> tuple[Any, bool]:
+        """The state of `task_id` once it has finished or `wait` seconds passed; of every task, at once."""
         with self._lock:
             if task_id is None:
                 return {"tasks": [task.status() for task in self._tasks.values()]}, False
+            self._wait_finished(task_id, wait)
             task = self._tasks.get(task_id)
             return (self._unknown(task_id), True) if task is None else (task.status(), False)
 
-    def result(self, task_id: str) -> tuple[Any, bool]:
+    def result(self, task_id: str, wait: float = 0) -> tuple[Any, bool]:
         with self._lock:
+            self._wait_finished(task_id, wait)
             task = self._tasks.get(task_id)
             if task is None:
                 return self._unknown(task_id), True
             if task.state != "finished":
                 return refuse("TASK_RUNNING", f"task {task_id} is {task.state}").as_dict(), True
             return task.answer, task.error
+
+    def _wait_finished(self, task_id: str, wait: float) -> None:
+        """Wait, holding the lock, until `task_id` is finished or unknown, at most `wait` seconds (_finish notifies)."""
+        self._lock.wait_for(lambda: getattr(self._tasks.get(task_id), "state", "finished") == "finished", wait)
 
     def cancel(self, task_id: str) -> tuple[Any, bool]:
         with self._lock:

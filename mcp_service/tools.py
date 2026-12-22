@@ -83,7 +83,8 @@ NOTES = {("replay", "report"): frozenset({"brief.md"}),
          ("candidate", "new"): frozenset({"AGENTS.md", "strategy-header.md"}),
          ("candidate", "export"): frozenset({"AGENTS.md", "strategy-header.md"})}
 TASK_NOTE = ("Runs as a task: the call answers {task_id, state} at once; task_status shows its progress (the "
-             "command's stderr as it runs), task_result its result, the command's own JSON or refusal.")
+             "command's stderr as it runs), task_result its result, the command's own JSON or refusal; with "
+             "wait_seconds either waits for the task's end.")
 
 
 Started = Callable[[subprocess.Popen, Any], None]  # (the command's process, its stderr file)
