@@ -120,6 +120,15 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(probe.call_args.args[2],
                                  [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
 
+    def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
+        from unittest import mock
+        from runtime import inputs as runtime_inputs
+        with mock.patch.object(runtime_inputs, "mounted", side_effect=RuntimeError("docker cp failed: no space left")):
+            caught = refused(seams._inspect_runtime, {key: f"<{key}>" for key in IDENTITY_FIELDS}, [],
+                             {"identity": {"market_day": "c" * 32}, "root": "/x", "membership_file": "/x/m.json"})
+        self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
+        self.assertIn("no space left", caught.message)
+
     def test_the_engine_configuration_is_comparable(self):
         from engine import config
         args = config.parse_configuration(["--describe", "--market-root", "/x/market", "--market-day", "a" * 32,
