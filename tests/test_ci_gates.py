@@ -596,6 +596,37 @@ class ReplayPairTests(unittest.TestCase):
         self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", name)
         return self.git("rev-parse", "HEAD")
 
+    def test_an_index_is_read_through_the_deploy_registry_and_a_wrong_digest_or_kind_is_refused(self):
+        """#5722: the CI scripts read GHCR with deploy/registry.py's client, not their own."""
+        from deploy.registry import Registry
+        configs = {arch: {"architecture": arch, "os": "linux", "rootfs": {"diff_ids": [arch]},
+                          "config": {"Labels": {"org.opencontainers.image.revision": self.built}}}
+                   for arch in ("amd64", "arm64")}
+        index = {"mediaType": self.pair.INDEX_KINDS[0], "manifests": [
+            {"digest": f"sha256:{arch}", "platform": {"architecture": arch}} for arch in ("amd64", "arm64")]}
+
+        def answer(body, announced=None):
+            raw = json.dumps(body).encode()
+            digest = announced or f"sha256:{hashlib.sha256(raw).hexdigest()}"
+            def fetch(_registry, url, _headers):
+                path = url.split("/v2/o/trade-runtime/", 1)[-1]
+                found = ({"token": "t"} if "/token?" in url else body if path == "manifests/main"
+                         else {"config": {"digest": f"sha256:c-{path.rsplit(':', 1)[1]}"}} if path.startswith("manifests/")
+                         else configs[path.rsplit("-", 1)[1]])
+                return json.dumps(found).encode() if found is not body else raw, {"Docker-Content-Digest": digest}
+            return unittest.mock.patch.object(Registry, "fetch", fetch)
+
+        with answer(index):
+            digest, revision, content = self.pair.index(self.IMAGE, "main")
+        self.assertEqual(revision, self.built)
+        self.assertEqual(digest, f"sha256:{hashlib.sha256(json.dumps(index).encode()).hexdigest()}")
+        self.assertNotIn(self.built, content, "the content leaves out the revision label")
+        with answer(index, announced="sha256:" + "0" * 64), self.assertRaisesRegex(ValueError, "announced"):
+            self.pair.index(self.IMAGE, "main")
+        with answer({**index, "mediaType": "application/vnd.oci.image.manifest.v1+json"}), \
+                self.assertRaisesRegex(ValueError, "no manifest index"):
+            self.pair.index(self.IMAGE, "main")
+
     BUILDING = [("changes", "completed", "success"), ("replay-image (amd64, ubuntu-24.04)", "in_progress", None)]
 
     def runs(self, *listings):
