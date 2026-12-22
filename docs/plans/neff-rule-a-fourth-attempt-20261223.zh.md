@@ -483,3 +483,83 @@ for fb in neff4.FALLBACK:
         o = arms(.3, A, fallback=fb, cost=c); print(fb, c, 'replays', [round(float(x['live'].sum(1).mean()), 2) for x in o], 'tries', [round(float(x['tried'].mean()), 2) for x in o])
 print('one try and replay anyway: differs on', diff(arms(.3, A, dict(I, variants=[[1]]))), '; budget never exceeded', all((x['live'].sum(1) + .5 * x['tried'] <= runs + 1e-6).all() for x in arms(.3, A, cost=.5)))
 ```
+
+## 9. 量到的输入（模拟前提交）
+
+`recorded4.py` 与预注册一致，没有改动。
+
+- **变体数**：107 条未被取代的 `search_exposure` 都写了变体数，其中 85 条是 0。K ≥ 1 的只有 22 条，来自 5 条线，中位 1，90% 分位 4.9，最大 21。记录里很少在回放之外比较多个变体，远不是前三次假设的每位置 20 次。**第 7 节预测的中位 3–12 是错的。**
+- **成本**：22 条可用，每个信号的中位是 0.16 次回放，两个设定为 0.0016 与 0.199。
+- **信号类别**：两位读者 100 条里 96 条一致。F 14.5，P 10，I 7.5，没有新信号 68。
+- **O 类的差占区间半宽的比例**：0.03–0.70。
+- K 中位为 1 时，"总回放"的两个设定里两臂在大多数位置上没有区别，（甲）的作用比第 5 节推算的更小。
+
+## 10. 推送预注册后收到的审计意见（模拟前写下）
+
+第三次的独立审计把那次 PASS 降为 INCONCLUSIVE，并提出三条。预注册已推送（09350fde4），判决规则不改：
+
+1. **格子的区间该按不同的向量聚类**（400 次是从 257 个里有放回抽的）。`neff4.py` 有同样的缺陷，**没能纳入判决**；另报按不同向量聚类的读数和它会得出的判决。总体不受影响，每个向量只用一次。
+2. **重试不能免费，并报告每次回放的 U**。重试成本已在预注册的判决里。每 100 次回放的 U **没能纳入判决**，另行报告。
+3. **判决须在 kappa 的接受范围内成立**。已在预注册里：两个设定 0.1 与 0.9 覆盖接受集的 10%–90%（0.12–0.90），变号即 INCONCLUSIVE。
+
+第 1、2 条由 `raw4.py` 报告：它原样运行 `neff4.run`，另存每个任务的结果；假输入上两者的输出文件逐字节相同。
+
+步骤顺序：预注册推送 → 抽取与读者归类 → 本节提交并推送 → 开始模拟。
+
+### 脚本 raw4.py（3df45a6d480ba70f2ecea832719d5036f146f0602d8431acd59d9301ace4cd72）
+
+```python
+"""neff4.run unchanged, with every job's result kept, plus report-only readings asked for after the preregistration:
+cells clustered on the distinct parameter vector, and U per 100 replays used. Usage: raw4.py W [--smoke]"""
+import glob, json, os, sys
+from collections import defaultdict
+import numpy as np
+import neff, neff4
+W = sys.argv[1]; plain, score_, load_ = neff4.one, neff4.score, neff4.load
+
+
+def score(o):
+    return dict(score_(o), runs=o['live'].sum(1).astype(float))
+
+
+def one(job):
+    r = plain(job)
+    with open(f'{W}/out/raw-{os.getpid()}.jsonl', 'a') as fh:
+        fh.write(json.dumps([r[0], r[1], int(job[3]), r[2], r[3], r[4], r[5]]) + '\n')
+    return r
+
+
+def load(w):
+    neff4.score = score; load_(w)
+
+
+def report():
+    by = defaultdict(lambda: defaultdict(list))
+    for f in glob.glob(f'{W}/out/raw-*.jsonl'):
+        for s in open(f):
+            si, key, vec, _, diff, _, x = json.loads(s); by[si, key][vec].append((x, diff))
+    neff4.load(W); out = []
+    for si, st in enumerate(neff4.ST):
+        table = {}
+        for key in sorted(k for s, k in by if s == si):
+            g = by[si, key].values(); every = [x for v in g for x, _ in v]
+            def ratio(x, weight):                          # mean over all jobs, standard error clustered on the vector
+                n = sum(map(len, weight)); m = sum(map(sum, x)) / n; e = np.array([sum(a) - m * len(a) for a in x])
+                h = 1.96 * np.sqrt(len(e) / (len(e) - 1) * (e ** 2).sum()) / n; return [float(m), float(m - h), float(m + h)]
+            d = lambda k: ratio([[x[k][1] - x[k][0] for x, _ in v] for v in g], [v for v in g])
+            m = lambda k, a: float(np.mean([x[k][a] for x in every]))
+            per = [100 * m('U', a) / m('runs', a) for a in (0, 1)]
+            jack = []                                      # U per 100 replays: jackknife over vectors
+            U = np.array([[sum(x['U'][a] for x, _ in v) for a in (0, 1)] for v in g]); R = np.array([[sum(x['runs'][a] for x, _ in v) for a in (0, 1)] for v in g])
+            j = 100 * (U.sum(0) - U) / (R.sum(0) - R); j = j[:, 1] - j[:, 0]; h = 1.96 * np.sqrt((len(j) - 1) / len(j) * ((j - j.mean()) ** 2).sum())
+            table[key] = dict(vectors=len(g), different=sum(y for v in g for _, y in v), dU=d('U'), dP=d('P'), runs=[m('runs', 0), m('runs', 1)], U_per_100=per, dU_per_100=[float(per[1] - per[0] + s * h) for s in (0, -1, 1)])
+        v, unmet = neff4.judge(table); out.append(dict(setting=st, verdict=v, unmet=unmet, table=table))
+        p = table['population']; print(st, v, 'runs', np.round(p['runs'], 3), 'U/100 runs', np.round(p['U_per_100'], 5), 'difference', np.round(p['dU_per_100'], 6), 'lowest cell dU', round(min(t['dU'][1] for k, t in table.items() if k != 'population'), 4))
+    parts = {p: neff4.part_verdict([r for r in out if r['setting']['part'] == p]) for p in 'ab'}
+    json.dump(dict(parts=parts, settings=out), open(f'{W}/out/report4.json', 'w'), indent=1); print('report only, clustered on the vector:', parts)
+
+
+if __name__ == '__main__':
+    neff4.one, neff4.load = one, load
+    neff4.run(W); report()
+```
