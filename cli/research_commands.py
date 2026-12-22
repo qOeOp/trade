@@ -431,7 +431,7 @@ COMMANDS = [
         "verdicts are re-read under it for display and decide nothing, Live included), image (the corrected one the test moved to, or null), "
         "dev_start, dev_end, participants, research_trials, "
         "progress {segments (the planned ones with something to trade), with_run, invalid}, next_actions (before "
-        "an open line closes: rows without a verdict, why, what to do), rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
+        "an open line closes: rows whose control does not reproduce, why, what to do), rows [{source_sha256, candidate (ID@N), run, development (the research run's cell), cells [{trial_id, kind (veto, control, "
         "holdout or forward), label, trade_start, trade_end, status, whole_year, short (under short_days "
         "left to trade after the warm-up), untradable (a veto run refused because no contract held the declared WARMUP), measures {annual_return, "
         "mark_max_drawdown, sharpe_365, cycles, plan_win_rate, worst_day_return (the lowest daily-close return)} (passed runs only), null_reasons {measure: why it is null} (passed runs only), passes (on the cells a verdict "

@@ -801,13 +801,18 @@ class HistoryRunTests(unittest.TestCase):
 
         def control():
             return next(cell for cell in read()["rows"][0]["cells"] if cell["kind"] == "control")
+        same, world.fingerprint = world.fingerprint, {
+            **world.fingerprint, "fills": {"rows": 3, "sha256": "1" * 64, "by_utc_day": {}}}
         with patch.object(lines, "trade_window", shifted):
             history.run_history(world.profile, world.market, MARKET_DAY, line)
             before, whole = control(), read()
+        world.fingerprint = same
+        self.assertEqual(len(whole["next_actions"]), 1)
+        self.assertEqual(read()["next_actions"], [], "a control left to replay again is no reason yet (#6022)")
         self.assertEqual(before["trade_start"], "2026-01-02T00:00:00")
         self.assertEqual(read()["progress"]["with_run"], whole["progress"]["with_run"] - 1, "the open line's control is left")
         with patch.object(lines, "read_line", lambda *args, real=lines.read_line: {**real(*args), "closed": True}):
-            self.assertEqual(read(), {**whole, "closed": True})
+            self.assertEqual(read(), {**whole, "closed": True, "next_actions": []})
         (ran,) = history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"]
         self.assertEqual((ran["segment"], control()["superseded"]), ("development", [before["trial_id"]]))
         windows = world.conn.rows_in("SELECT input_start, trade_start, trade_end FROM trial WHERE trial_id IN ()",
