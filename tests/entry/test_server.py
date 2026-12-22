@@ -463,7 +463,8 @@ class EntryTests(unittest.TestCase):
         ended: list = [None]
         built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.11.0", withdrawn=True)],
-                            start=lambda *args: started.append(args), finished=lambda action: ended[0])
+                            start=lambda *args: started.append(args), finished=lambda action: ended[0],
+                            earlier=lambda: None)
         refused = self.call(built, "prepare")
         self.assertEqual((refused[0], refused[1]["code"]), (True, "USAGE_ERROR"), "no services to read the data from")
         for wrong in ({"data": "relative/path", "uid": 1, "gid": 1}, {"data": "/Users/o/data"},
@@ -542,6 +543,7 @@ class EntryTests(unittest.TestCase):
         failed = self.call(built, "prepare")
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
+        self.assertIn("`data` still exists", failed[1]["next_actions"][0], "Docker refuses a mount that is gone")
 
     def test_prepare_says_a_list_it_read_names_nothing_to_run_never_to_check_the_network(self):
         home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
@@ -915,20 +917,32 @@ class EarlierHomeTests(unittest.TestCase):
     """#6023: with the services down, `prepare` names the directory an earlier deployment left in Docker, else says to
     ask; an Agent that picks one of its own leaves the market data there unused."""
 
-    def step(self, routes: dict) -> str:
+    def answer(self, routes: dict) -> dict:
         path, _ = docker(self, routes)
         built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=lambda action: None,
                             earlier=lambda: docker_api.earlier_home(path))
         answer, error = anyio.run(entry._prepare, built, {}, "check")
-        self.assertEqual((answer["code"], error), ("USAGE_ERROR", True))
+        self.assertTrue(error)
+        return answer
+
+    def step(self, routes: dict) -> str:
+        answer = self.answer(routes)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
         return answer["next_actions"][0]
 
     def test_a_stopped_deployment_names_its_directory_else_the_user_is_asked(self):
-        services = {"Config": {"User": "501:20", "Env": ["A=1", "TMPDIR=/Users/u/trade/mcp-tmp"], "Labels": {
+        services = {"Config": {"User": "501:20", "Cmd": ["-m", "mcp_service", "--workspace=/Users/u/trade/workspace"], "Labels": {
             "com.docker.compose.project.environment_file": "/Users/u/checkout/deploy/.env"}}}
         self.assertIn("/Users/u/trade, owner 501:20", self.step(
             {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services))}))
         self.assertIn("installed on this computer before", self.step({}))
+        compose = (Path(entry.__file__).parents[1] / "deploy/compose.yaml").read_text()
+        self.assertIn('"--workspace=${TRADE_DATA}/workspace"', compose, "what names the directory above")
+
+    def test_a_deployment_that_cannot_be_read_is_never_taken_for_none(self):
+        """#6056: the user would be offered a new install beside the one Docker failed to show."""
+        answer = self.answer({f"/containers/{docker_api.SERVICES_CONTAINER}/json": (500, "{}")})
+        self.assertEqual(answer["code"], "SERVICES_UNREACHABLE")
 
 
 class SetupContainerTests(unittest.TestCase):
