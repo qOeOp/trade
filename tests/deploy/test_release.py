@@ -1828,6 +1828,7 @@ class DriftTests(unittest.TestCase):
                               f"{service} differs from the definition of the active version {A[:12]}",
                               facts[f"drift:{service}:{A}"])
                 self.host.services[name] = running(wanted()[service]["image"], AFTER, service)
+                self.host.services[name]["created"] = hours_after_web(2.7)[0]  # past the release's own retries
                 self.assertEqual(self.drift(), {}, "recreated by hand from the version's files")
                 self.now = services.epoch(moment(AFTER)) + 1
 
