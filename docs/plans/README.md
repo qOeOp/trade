@@ -115,4 +115,5 @@
 - [唯一的否决年只看回撤（2026-12-16，不通过）](veto-year-drawdown-only-20261216.zh.md)
 - [跨谱系取样与"大胆想法"指令（#5160，2026-12-23，代理校准门没过，不定）](cross-lineage-bold-idea-experiment-20261223.zh.md)
 - [跨谱系取样与"大胆想法"指令，第二次尝试：规则 A 校准模拟（#5160，2026-12-23，无法校准，不定）](cross-lineage-bold-idea-second-attempt-20261223.zh.md)
+- [跨谱系取样与"大胆想法"指令，第三次尝试：带上限的规则 A 校准模拟（#5160，2026-12-23，校准未达标，不定）](cross-lineage-bold-idea-ceiling-simulation-20261223.zh.md)
 - [训练截止日期披露，第二次尝试：给日期与遮日期的静默依赖测量（#5154，2026-12-23，没有可作用的对象，不定）](training-cutoff-disclosure-second-attempt-20261223.zh.md)
