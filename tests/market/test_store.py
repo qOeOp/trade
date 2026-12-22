@@ -490,6 +490,17 @@ class ImportTests(unittest.TestCase):
         first_mark = next(event for event in streamed if type(event).__name__ == "MarkPriceUpdate")
         self.assertEqual(str(first_mark.value), f"{100 + (day_ms(MAR) // MINUTE) % 997 / 100:.2f}345678")
         self.assertEqual(report.mark_timestamps(rows), 2880)
+        split = tempdir(self.addCleanup, prefix="market-export-test-") / "split"
+        shutil.copytree(done["root"], split)
+        import pyarrow.parquet as parquet
+        for path in [*split.glob("*/data/bars/*-1-MINUTE-*/*.parquet"), *split.glob("*/data/mark_prices/*/*.parquet")]:
+            whole = parquet.read_table(path)  # each stream in three Catalog files, all in one window
+            path.unlink()
+            for offset in range(0, whole.num_rows, 1000):
+                parquet.write_table(whole.slice(offset, 1000), path.with_name(f"{offset}.parquet"))
+        rows = read_market(split, ["BTCUSDT"], self.market_days[MAR], start, end)
+        self.assertEqual([repr(event) for event in run.market_events(rows, start, end)],
+                         [repr(event) for event in streamed])
         self.assertRaises(Refusal, export.export_catalogs, self.profile, None, ["BTCUSDT"], start + 1, end)
         for code, args in (("INTERVAL_INVALID", (["BTCUSDT"], end, start)), ("EMPTY_SYMBOLS", (["BTCUSDT", "BTCUSDT"], start,
                                                                                                 end))):

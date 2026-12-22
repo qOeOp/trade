@@ -655,10 +655,11 @@ class StreamTests(unittest.TestCase):
                                   utc_text(END * 10**6))
             rows = read_market(root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
             universe = read_universe(None, symbols)
-            chunk, session = ACCOUNT_CONTRACT["chunk_size"], run.SESSION_WINDOW_NS
-            ACCOUNT_CONTRACT["chunk_size"], run.SESSION_WINDOW_NS = 1, 6 * 3_600_000_000_000
+            chunk, session, held = ACCOUNT_CONTRACT["chunk_size"], run.SESSION_WINDOW_NS, run.SESSION_EVENTS
+            ACCOUNT_CONTRACT["chunk_size"], run.SESSION_WINDOW_NS, run.SESSION_EVENTS = 1, 6 * 3_600_000_000_000, 1
             self.addCleanup(ACCOUNT_CONTRACT.__setitem__, "chunk_size", chunk)
             self.addCleanup(setattr, run, "SESSION_WINDOW_NS", session)
+            self.addCleanup(setattr, run, "SESSION_EVENTS", held)
             (root / "node").mkdir()
             (root / "stream").mkdir()
             node = node_replay(rows, window, loaded, universe, root / "node", 1)

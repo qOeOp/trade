@@ -16,42 +16,39 @@ still meets the earlier minute's level: rc7 gives no point between that bar's le
 meet the bar's close, and a limit kept back until then fills at its own price as a maker. The audit refuses such a
 limit fill beyond the minute's range (engine.audit_prices.fill_price_findings) or above its volume."""
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable
 
 from nautilus_trader.common import DataActor
 from nautilus_trader.execution import DefaultFillModel, FillModel
 from nautilus_trader.model import (
-    Bar, BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, OrderType, Price, Quantity, QuoteTick,
+    BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, OrderType, Price, Quantity, QuoteTick,
     TimeInForce,
 )
 
-from engine.config import EXECUTION_BAR_MINUTES
 from engine.strategy import MINUTE_LEVEL, execution_failure
-from engine.warmup import bar_type
 
 
-def minute_levels(events: Iterable, rows: Iterable[dict], count: list[int]) -> Iterator:
-    """The replay's events with a MINUTE_LEVEL before each bar of the contracts of `rows`: for a bar that renews no
-    level in the book, what it offers a limit on either side (its close and its close leg's size, 0 under four size
-    steps), otherwise one without a price. `count[0]` grows by the levels given."""
-    steps = {bar_type(row["instrument_id"], f"{EXECUTION_BAR_MINUTES}-MINUTE"): row["instrument"].size_increment
-             for row in rows}
-    closes: dict = {}
-    for event in events:
-        if type(event) is Bar and (step := steps.get(event.bar_type)) is not None:
-            kind, close = event.bar_type, event.close
-            size, price, offered = event.volume.raw // step.raw, close, 0
-            if size >= 4:
-                if closes.get(kind) == close and event.open == event.high == event.low == close:
-                    offered = (size - 3 * (size // 4)) * step.raw
-                else:
-                    price = Price.from_raw(0, close.precision)
-            closes[kind] = close
-            quantity = Quantity.from_raw(offered, event.volume.precision)
-            count[0] += 1
-            yield CustomData(DataType(MINUTE_LEVEL), QuoteTick(
-                kind.instrument_id, price, price, quantity, quantity, event.ts_event, event.ts_init))
-        yield event
+def minute_levels(bars: list, step: Quantity, carried: list, count: list) -> list:
+    """One contract's one-minute bars in stream order, each after a MINUTE_LEVEL: for a bar that renews no level in the
+    book, what it offers a limit on either side (its close and its close leg's size, 0 under four size steps),
+    otherwise one without a price. `carried[0]` is the contract's last close before these bars (None at its first),
+    updated; `count[0]` grows by the levels given."""
+    out, last, unit = [], carried[0], step.raw
+    for event in bars:
+        close = event.close
+        size, price, offered = event.volume.raw // unit, close, 0
+        if size >= 4:
+            if last == close and event.open == event.high == event.low == close:
+                offered = (size - 3 * (size // 4)) * unit
+            else:
+                price = Price.from_raw(0, close.precision)
+        last, quantity = close, Quantity.from_raw(offered, event.volume.precision)
+        out.append(CustomData(DataType(MINUTE_LEVEL), QuoteTick(
+            event.bar_type.instrument_id, price, price, quantity, quantity, event.ts_event, event.ts_init)))
+        out.append(event)
+    carried[0] = last
+    count[0] += len(bars)
+    return out
 
 
 class MinuteFillModel(FillModel):
