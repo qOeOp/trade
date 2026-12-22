@@ -17,8 +17,8 @@ name: release
 # repository qOeOp/atelier with the ATELIER_DEPLOY_KEY secret, a deploy key with write access to that repository only,
 # which the owner chose (2026-12-20). A job of its own, so that a failed push is rerun without releasing again. Started
 # with `withdraw`, the workflow releases nothing: it marks the version withdrawn there and puts back the plugin of the
-# newest version that is not, and release-ready then withholds the version on deploy-ready: the owner's decision
-# (docs/plans/product-distribution-20261208.zh.md §4.7).
+# newest version that is not, and release-ready, which the end of this run wakes, withholds the version on
+# deploy-ready: the owner's decision (docs/plans/product-distribution-20261208.zh.md §4.7).
 
 on:
   workflow_dispatch:
@@ -277,8 +277,7 @@ jobs:
               if [ -z "$released" ]; then
                 echo "::error::no commit 'release: v$newest' to take the plugin of the newest version from"; exit 1
               fi
-              git ls-files -z | grep -zvx releases.json | xargs -0 -r git rm -q --
-              git checkout -q "$released" -- . ':!releases.json'
+              git checkout -q --no-overlay "$released" -- . ':!releases.json'
             fi
             message="withdraw: v$VERSION"
           else
@@ -299,17 +298,3 @@ jobs:
             commit -qm "$message"
           git push -q origin HEAD:main
           echo "$message"
-
-  # A withdrawal also keeps the release host off the version (the owner, 2026-12-23): release-ready reads the list the
-  # job above pushed and withholds the version on deploy-ready. The push to another repository wakes nothing here.
-  withhold:
-    needs: atelier
-    if: ${{ !cancelled() && inputs.withdraw && needs.atelier.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write  # start release-ready
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run release-ready.yml --repo "$GITHUB_REPOSITORY" --ref main

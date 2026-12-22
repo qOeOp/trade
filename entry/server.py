@@ -315,14 +315,15 @@ def _list_refusal(error: Exception, again: str) -> dict:
         return refusal("RELEASE_NOT_LISTED", str(error),
                        "Tell the user: services of a line the list does not name answer research reads only; "
                        "registration, replays and the history test wait until it names one.")
-    return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
+    return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {str(error) or type(error).__name__}",
                    f"Check the network, then {again}.")
 
 
 async def _status(entry: Entry) -> dict:
     """Each part on its own bound, side by side, so one that hangs neither hides nor delays the other's answer. The
-    newest releases are of the services' line, or this entry's while the services give no version."""
+    newest releases are of the services' line: by the version they gave last, else this entry's."""
     part = CALL_SECONDS * 0.9  # within the call's own bound, which stays the backstop
+    last = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
     found: dict[str, Any] = {"release_refusal": None}
 
     async def services() -> None:
@@ -358,7 +359,8 @@ async def _status(entry: Entry) -> dict:
     unknown = _version_refusal(found["services"]) if found["services"] is not None else None
     in_line = any_line = None
     if found["release_refusal"] is None:  # by the version the services gave in this very call (#6017)
-        in_line, any_line, found["release_refusal"] = await _newest(entry, None if unknown else found["services"])
+        in_line, any_line, found["release_refusal"] = await _newest(
+            entry, None if unknown else found["services"] or last)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
                               "newest_in_line": in_line.text if in_line else None,
                               "newest_release": any_line.text if any_line else None}

@@ -33,8 +33,7 @@ class Released:
                 request = Request(self.url, headers={"User-Agent": "trade-ide"})
                 with self.opener(request, timeout=10) as response:
                     kept = [str(item["version"]) for item in json.load(response)["releases"] if not item["withdrawn"]]
-                if kept and VERSION.fullmatch(kept[-1]):
-                    self.value = kept[-1]
+                self.value = kept[-1] if kept and VERSION.fullmatch(kept[-1]) else None
             except Exception:
                 pass  # unknown this hour: the page says nothing rather than something wrong
             finally:

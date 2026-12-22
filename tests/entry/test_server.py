@@ -273,6 +273,22 @@ class EntryTests(unittest.TestCase):
         status = self.call(self.entry("0.9.1", own="0.9.0", released=listed), "status")[1]
         self.assertEqual(status["release_refusal"]["code"], "RELEASE_WITHDRAWN", "the services run it")
 
+    def test_services_of_a_later_line_that_stop_answering_are_still_judged_by_their_line(self):
+        """Else a 0.9.0 plugin's `status` asks the user to confirm a move to the line the services already run."""
+        joins = [lambda: None, down]
+        built = self.entry("0.10.0", own="0.9.0", released=lambda: [R("0.9.0"), R("0.10.0")],
+                           join=lambda: joins[0]())
+        self.assertEqual(self.call(built, "status")[1]["services"], "0.10.0")
+        joins.pop(0)
+        status = self.call(built, "status")[1]
+        self.assertEqual((status["services"], status["newest_in_line"], status.get("upgrade_refusal")),
+                         (None, "0.10.0", None))
+
+    def test_a_release_list_not_read_in_time_says_so(self):
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            status = self.call(self.entry(released=lambda: time.sleep(1) or [R("0.9.0")]), "status")[1]
+        self.assertTrue(status["release_refusal"]["message"].endswith("TimeoutError"), status["release_refusal"])
+
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
         built = self.entry(released=lambda: reads.append(1) or [R("0.9.0")])

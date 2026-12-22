@@ -551,7 +551,8 @@ class ReleasedTests(unittest.TestCase):
         def listed(*versions):
             return json.dumps({"releases": [{"version": version, "withdrawn": withdrawn}
                                             for version, withdrawn in versions]}).encode()
-        answers = [listed(("0.4.2", False), ("0.4.3", False), ("0.4.4", True)), OSError("offline"), b"{}"]
+        answers = [listed(("0.4.2", False), ("0.4.3", False), ("0.4.4", True)), OSError("offline"), b"{}",
+                   listed(("0.4.3", True))]
         calls = []
 
         def opener(request, timeout):
@@ -562,12 +563,12 @@ class ReleasedTests(unittest.TestCase):
             return io.BytesIO(answer)
 
         released = serve.Released("https://example.invalid/list", every=0, opener=opener)
-        self.assertEqual([released(), released(), released()], ["0.4.3", "0.4.3", "0.4.3"])
-        self.assertEqual(len(calls), 3)
+        self.assertEqual([released() for _ in range(4)], ["0.4.3"] * 3 + [None], "none is left")
+        self.assertEqual(len(calls), 4)
         answers.append(listed(("1.0.0", False)))
         hourly = serve.Released("https://example.invalid/list", every=3600, opener=opener)
         self.assertEqual((hourly(), hourly()), ("1.0.0", "1.0.0"))
-        self.assertEqual(len(calls), 4, "the second read waits for the interval")
+        self.assertEqual(len(calls), 5, "the second read waits for the interval")
 
 
 class HttpTests(unittest.TestCase):
