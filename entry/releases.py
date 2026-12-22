@@ -12,13 +12,14 @@ import urllib.request
 
 RELEASES = "https://raw.githubusercontent.com/qOeOp/atelier/main/releases.json"  # deploy/release-list.md
 RELEASE_SECONDS = 600  # one read of the release list serves the calls of the next ten minutes
+# A list entry's fields but `withdrawn`: the release the setup container installs (deploy/setup.py KEYS).
 RELEASE_KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 LIST_SECONDS = 15  # a read of the release list, at most; less when the call has less time left
 # When the call in progress must have answered (a time.monotonic() value): the Docker join and the release read cap
 # their socket timeouts at the time left, so a thread a timed-out call leaves behind ends with it (anyio copies this
 # into the worker thread). A DNS lookup takes no timeout and can outlast it.
 DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
-VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")  # deploy.release_host.FORM; entry imports no product package
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")  # deploy.release_host.FORM; entry imports no product package
 
 
 def parse(version: str) -> tuple[int, int, int]:

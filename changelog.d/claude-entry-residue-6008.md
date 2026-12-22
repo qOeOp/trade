@@ -1,0 +1,2 @@
+- Removed — plugin: the entry's `--docker-socket`/`TRADE_DOCKER_SOCKET` and `--version`/`TRADE_VERSION`, which no launcher passes (the plugin mounts the configured socket at `/var/run/docker.sock`; the image's VERSION file names the version), and a leading `v` in a listed version, which nothing writes (#6008).
+- Fixed — plugin: the skill says that the standing rules come with the `research` server's instructions once it has started, and gives the rule for Docker and Atelier's containers that holds until then (#6012).
