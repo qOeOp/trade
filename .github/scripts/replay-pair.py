@@ -28,13 +28,13 @@ import re
 import subprocess
 import sys
 import time
-from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("replay_changed", HERE / "replay-changed.py")
 assert _spec is not None and _spec.loader is not None
 selector = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(selector)
+from deploy.registry import MANIFESTS, Registry  # noqa: E402  (the selector put the checkout on the path)
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -55,35 +55,22 @@ def git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], check=False, capture_output=True, text=True)
 
 
-def _open(url: str, token: str, accept: str | None = None):
-    headers = {"Authorization": f"Bearer {token}", **({"Accept": accept} if accept else {})}
-    return urlopen(Request(url, headers=headers), timeout=60)
-
-
 def index(image: str, tag: str) -> tuple[str, str, str]:
     """The manifest index digest `image:tag` names, the revision label of its amd64 image, and its content: both
     native platforms' configuration, root filesystem, architecture and OS without the revision label, as
-    publish-platform-image.sh compares them. Reads the registry anonymously, as replay-changed.py does."""
-    registry, name = image.split("/", 1)
-    with urlopen(f"https://{registry}/token?scope=repository:{name}:pull", timeout=60) as response:
-        token = json.load(response)["token"]
-    with _open(f"https://{registry}/v2/{name}/manifests/{tag}", token, selector.ACCEPT) as response:
-        raw = response.read()
-        announced = response.headers.get("Docker-Content-Digest")
+    publish-platform-image.sh compares them. Reads the registry anonymously (deploy/registry.py)."""
+    registry = Registry()
+    raw, headers = registry.read(image, f"manifests/{tag}", MANIFESTS)
+    announced = headers.get("Docker-Content-Digest")
     digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
     if announced and announced != digest:
         raise ValueError(f"{image}:{tag} announced {announced} for a manifest whose digest is {digest}")
     manifest = json.loads(raw)
     if manifest.get("mediaType") not in INDEX_KINDS or not isinstance(manifest.get("manifests"), list):
         raise ValueError(f"{image}:{tag} is no manifest index of native platforms")
-    platforms = {}
-    for arch in ("amd64", "arm64"):
-        child = next(item["digest"] for item in manifest["manifests"]
-                     if item.get("platform", {}).get("architecture") == arch)
-        with _open(f"https://{registry}/v2/{name}/manifests/{child}", token, selector.ACCEPT) as response:
-            config = json.load(response)["config"]["digest"]
-        with _open(f"https://{registry}/v2/{name}/blobs/{config}", token) as response:
-            platforms[arch] = json.load(response)
+    platforms = {arch: registry.config(image, next(item["digest"] for item in manifest["manifests"]
+                                                   if item.get("platform", {}).get("architecture") == arch))
+                 for arch in ("amd64", "arm64")}
     revision = platforms["amd64"]["config"]["Labels"]["org.opencontainers.image.revision"]
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise ValueError(f"{image}:{tag} has no valid revision label")

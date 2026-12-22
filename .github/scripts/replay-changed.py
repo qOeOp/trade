@@ -14,22 +14,16 @@ builds: Live backs a run only with replays whose `dependency_lock_sha256` equals
 (live/admission.py REPLAY_CODE).
 """
 
-import json
 import os
 import shlex
 from pathlib import Path
 import subprocess
 import sys
 import tomllib
-from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from deploy.registry import Registry  # noqa: E402  (stdlib only)
 from engine.config import runtime_lock  # noqa: E402  (stdlib only; the image's own reading of uv.lock)
-
-
-ACCEPT = ", ".join(f"application/vnd.{kind}+json" for kind in (
-    "oci.image.index.v1", "oci.image.manifest.v1",
-    "docker.distribution.manifest.list.v2", "docker.distribution.manifest.v2"))
 
 
 WORKFLOW = ".github/workflows/runtime-image.yml"
@@ -53,26 +47,16 @@ def pathspec(path: str) -> str:
     return f":(top,glob,exclude){path[1:]}" if path.startswith("!") else f":(top,glob){path}"
 
 
-def _get(url: str, token: str, accept: str | None = None) -> dict:
-    headers = {"Authorization": f"Bearer {token}", **({"Accept": accept} if accept else {})}
-    with urlopen(Request(url, headers=headers), timeout=60) as response:
-        return json.load(response)
-
-
 def built_from(image: str) -> str | None:
-    """The revision label of `image` (registry/name:tag), read anonymously; None when it cannot be read."""
-    registry, rest = image.split("/", 1)
-    name, tag = rest.rsplit(":", 1)
+    """The revision label of `image` (ghcr.io/name:tag; its amd64 image), read anonymously; None when it cannot be
+    read."""
+    name, tag = image.rsplit(":", 1)
     try:
-        with urlopen(f"https://{registry}/token?scope=repository:{name}:pull", timeout=60) as response:
-            token = json.load(response)["token"]
-        manifest = _get(f"https://{registry}/v2/{name}/manifests/{tag}", token, ACCEPT)
-        if "manifests" in manifest:
-            child = next(item["digest"] for item in manifest["manifests"]
-                         if item.get("platform", {}).get("architecture") == "amd64")
-            manifest = _get(f"https://{registry}/v2/{name}/manifests/{child}", token, ACCEPT)
-        config = _get(f"https://{registry}/v2/{name}/blobs/{manifest['config']['digest']}", token)
-        revision = config["config"]["Labels"]["org.opencontainers.image.revision"]
+        registry = Registry()
+        manifest = registry.manifest(name, tag)
+        child = next(item["digest"] for item in manifest["manifests"]
+                     if item.get("platform", {}).get("architecture") == "amd64") if "manifests" in manifest else tag
+        revision = registry.config(name, child)["config"]["Labels"]["org.opencontainers.image.revision"]
     except (OSError, ValueError, KeyError, StopIteration, TypeError):
         return None
     return revision if isinstance(revision, str) else None
