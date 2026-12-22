@@ -366,11 +366,13 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
 
 
 def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path, timeout: float | None = None,
-            number: int | None = None, since: int | None = None, until: int | None = None) -> dict:
+            number: int | None = None, since: int | None = None, until: int | None = None,
+            held: Path | None = None) -> dict:
     """live compare: replay one trading start of a Live run (the latest by default) up to `until` (its last minute by
     default) on the archive and write comparison.json, with its measures over [since, until). Its result also lists
     the decisions the comparison could not explain (cause unexplained, at the decision stage), so a caller never
-    reads comparison.json. The replay runs on the run's runtime image."""
+    reads comparison.json. The replay runs on the run's runtime image; with `held` (Live's daily comparison) it
+    continues the replay held in that directory (replay.held)."""
     pack, numbered = segment(read_pack(state.directory(root, run_id)), number)
     if until is not None:
         pack = cut(pack, until)
@@ -387,7 +389,8 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
-        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout, terms_day=manifest["market"]["market_day"])
+        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout, terms_day=manifest["market"]["market_day"],
+        held=held)
     environment = manifest["config"]["environment"]
     result = {"format": shared.FORMAT, "kind": "live", "run_id": run_id, "environment": environment,
               "note": DEMO_NOTE if environment == "demo" else None, "candidate": manifest["candidate"],

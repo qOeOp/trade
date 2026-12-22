@@ -658,6 +658,9 @@ Once an hour from 00:30 UTC the Live control starts a comparison container of it
 removed when it exits) that replays each run's previous day on the market directory and keeps a summary in
 `LIVE_ROOT/runs/<run>/compare.json`; its replay stages have the research replay's memory limit and work in
 `LIVE_ROOT/compare-tmp/` ([daily comparison](../../docs/plans/live-continuous-step7b-daily-compare-20261113.zh.md)).
+Each trading start of a running run keeps one replay stage container that stays at the last day's cut and replays only
+the next day ([held replay](../../docs/plans/held-replay-daily-compare-20261222.zh.md)): it runs all day, with that
+stage's memory limit, its state under `LIVE_ROOT/compare-held/<run>/`, and goes when the run ends.
 A Live contract outside `TRADE_MARKET_ARGS` is never covered, so its comparison waits.
 
 The host's Web serves the execution plane only (`ide.py serve --execution-plane`): Paper, Live, the line list and each
