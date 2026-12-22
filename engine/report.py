@@ -16,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from nautilus_trader.analysis import SharpeRatio
-from nautilus_trader.model import ClientOrderId, Position, Venue
+from nautilus_trader.model import ClientOrderId, OrderType, Position, Venue
 
 from engine.config import (ACCOUNT_LOOKBACK_MINUTES, EXECUTION_BAR_MINUTES, MARK_CARRY_MAX_MINUTES, MINUTE_NS,
                            AccountContract, Refusal, Window, utc_text)
@@ -28,6 +28,7 @@ from engine.native_csv import refusal_reasons
 EXPOSURE_COLUMNS = ("ts_event_ns", "position_id", "notional_value", "unrealized_pnl", "realized_pnl")
 EXPOSURES = "exposures.csv.gz"
 ORDER_EVENTS = "order_events.jsonl.gz"
+TRAILING = frozenset({OrderType.TRAILING_STOP_MARKET, OrderType.TRAILING_STOP_LIMIT})
 FILL_VOLUMES = "fill_volumes.csv"
 FILL_VOLUME_COLUMNS = ("event_id", "instrument_id", "ts_event_ns", "bar_ts_open_ns", "bar_volume", "price_low",
                        "price_high")
@@ -313,19 +314,54 @@ def position_at(position, ts: int, instrument):
     return held if held.is_open else None
 
 
+def settled_at(cache, position) -> int | None:
+    """The time of the last funding settlement of the position's contract (two updates of one rate compare equal)."""
+    update = cache.funding_rate(position.instrument_id)
+    return None if update is None else update.ts_event
+
+
 class HeldPositions:
     """The positions held at each label T, read in label order once T's events are complete: every open position, every
     one closed since the last label and, when there are new ones, every native snapshot (a HEDGING position ID closed
     and reopened by an order naming it keeps its earlier cycle only as a snapshot), each as it stood at T
-    (position_at). Cycles of one ID do not overlap, so at most one of them is held at T."""
+    (position_at). Cycles of one ID do not overlap, so at most one of them is held at T.
+
+    The cache hands out copies, each with every funding adjustment of its position, so copying every open position at
+    every label made a year-long hold cost ever more (#5977). A copy is kept until its position can have changed: by a
+    fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement."""
 
     def __init__(self) -> None:
+        self.copies: dict = {}  # open position ID -> (its copy, its contract's last settlement time when copied)
+        self.fills: tuple | None = None  # the fills seen when they were copied (_fills)
+        self.trailing: set = set()  # the trailing orders seen open
         self.closed: set = set()  # the closed position IDs seen at a label
         self.opened: set = set()  # the open position IDs at the last label
         self.snapshots = 0  # the native position snapshots seen at a label
 
+    def _fills(self, cache) -> tuple | None:
+        """Differs after any fill; None while a trailing order is open, whose copy grows with each move of its stop."""
+        ids = cache.client_order_ids_open()
+        orders = [cache.order(identity) for identity in ids] if self.trailing.isdisjoint(ids) else []
+        self.trailing.update(order.client_order_id for order in orders if order.order_type in TRAILING)
+        if not self.trailing.isdisjoint(ids):
+            return None
+        return cache.orders_closed_count(), {order.client_order_id: order.filled_qty for order in orders}
+
+    def _open(self, cache) -> list:
+        """cache.positions_open(), in its order."""
+        ids = set(cache.position_open_ids())
+        fills = self._fills(cache) if ids else None
+        if fills is None or fills != self.fills or ids != self.copies.keys():
+            self.copies = {position.id: (position, settled_at(cache, position)) for position in cache.positions_open()}
+        else:
+            for identity, (position, settled) in self.copies.items():
+                if (latest := settled_at(cache, position)) != settled:
+                    self.copies[identity] = cache.position(identity), latest
+        self.fills = fills
+        return [position for position, _ in self.copies.values()]
+
     def at(self, cache, ts: int) -> list:
-        opened = cache.positions_open()
+        opened = self._open(cache)
         ids = {position.id for position in opened}
         self.closed -= ids  # a reopened ID: its next close is a new one
         cycles = list(opened)
