@@ -2,8 +2,7 @@
 
 The channel admits amd64 digests. This host may be arm64, so each admitted digest must sit in its
 build's published platform manifest, and the env file gets this CPU's image from that manifest.
-Everything read is public and read with no credential. Nothing is pulled or recreated; a workstation's
-deploy/update.sh (deploy/update.py) also keeps the admitted revision's own compose.yaml and moves the services.
+Everything read is public and read with no credential. Nothing is pulled or recreated.
 The default channel, deploy-ready, admits versions (production; a server runs this too); main-ready admits
 every checked main build (staging).
 """
@@ -50,17 +49,6 @@ def admitted(history, revision: str | None = None) -> dict:
         elif sha not in withheld and record.get("service") and record.get("runtime") and revision in (None, sha):
             return record
     raise RuntimeError(f"no admitted record for {revision or 'any revision'} names all three images")
-
-
-def withheld(history) -> set:
-    """The revisions the channel withholds above its newest admitted record (the one `admitted` picks)."""
-    held = set()
-    for record in history:
-        if record.get("image") is None:
-            held.add(record.get("revision"))
-        elif record.get("revision") not in held:
-            break
-    return held
 
 
 def native(registry: Registry, reference: str, pattern, architecture: str, revision: str | None,
