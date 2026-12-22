@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from ledger import db, execution, problems, sealed_runs, strategies, trials
 from shared import clock, paths
@@ -28,7 +29,7 @@ def _iso(moment: datetime) -> str:
 
 
 def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: datetime,
-                       trade_end: datetime) -> tuple[dict, list[str], dict[str, bool]]:
+                       trade_end: datetime) -> tuple[dict, list[str], dict[str, Any]]:
     """(recorded input identity, runner argv, the include_* keyword arguments of registration.inputs.market_inputs)
     that replay a stored trial's capture (`stored`: its trial and capture) by its identity over another window."""
     start = stored["capture"]["start"]

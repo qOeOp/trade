@@ -139,12 +139,13 @@ def _built(identity: Mapping) -> dict:
 
 
 def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research,
-            membership_end: int | None = None) -> tuple[dict, dict]:
+            membership_end: int | None = None, terms_day: str | None = None) -> tuple[dict, dict]:
     """(runner inputs {window, selection, lifecycle_bundle}, exported inputs) of one replay."""
     runner = registration_runner.runner_inputs(list(runner_argv))
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
-                                                     membership_end=membership_end, **runner["tracks"])
+                                                     membership_end=membership_end, terms_day=terms_day,
+                                                     **runner["tracks"])
 
 
 def _prepare(workdir: Path, source: bytes, entry_class: str, source_sha256: str, identity: Mapping,
@@ -455,30 +456,32 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 
 def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
                       output: Path, name: str, timeout: float | None = None, membership_end: int | None = None,
-                      research: db.LedgerProfile | None = None, memory: int | None = None) -> dict:
+                      research: db.LedgerProfile | None = None, memory: int | None = None,
+                      terms_day: str | None = None) -> dict:
     """Replay a source into `output` (a new temporary directory) as every replay does (pinned image, exported
     inputs, probed configuration, coverage receipt, runner and auditor), but as no trial: nothing reaches a
     ledger. crosscheck.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
-    is read from (registration.inputs.market_inputs); each stage's memory limit is `memory` bytes (default
+    is read from (registration.inputs.market_inputs), `terms_day` the market day of its contract terms (a Live
+    run's own, market.export_catalogs); each stage's memory limit is `memory` bytes (default
     runtime.container.STAGE_MEMORY), and a stage killed below the whole limit is replayed again at once at it, into
     `output`-full, as a research history test's segment is (replay.history). SIGTERM stops the running stage as
     SIGINT does."""
     try:
         return _unrecorded(market, at, source, entry_class, runtime, runner_argv, output, name, timeout,
-                           membership_end, research, memory)
+                           membership_end, research, memory, terms_day=terms_day)
     except Refusal as exc:
         if exc.code != "STAGE_MEMORY_LIMIT" or memory is None or memory >= container.STAGE_MEMORY_BYTES:
             raise
     return _unrecorded(market, at, source, entry_class, runtime, runner_argv, output.with_name(output.name + "-full"),
-                       name, timeout, membership_end, research, None)
+                       name, timeout, membership_end, research, None, terms_day=terms_day)
 
 
 def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
                 output: Path, name: str, timeout: float | None, membership_end: int | None,
-                research: db.LedgerProfile | None, memory: int | None) -> dict:
+                research: db.LedgerProfile | None, memory: int | None, terms_day: str | None = None) -> dict:
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
     with _terminate_as_interrupt():
@@ -486,7 +489,7 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
         try:
             # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
             # directory persists.
-            _, exported = _export(market, at, runner_argv, True, research, membership_end)
+            _, exported = _export(market, at, runner_argv, True, research, membership_end, terms_day)
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
             _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
                                        inspection, exported, runner_argv)

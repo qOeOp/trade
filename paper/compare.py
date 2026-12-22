@@ -298,7 +298,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-            output, name, timeout, existing=preliminary)
+            output, name, timeout, existing=preliminary, terms_day=str(row["market_day"]))
         result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
                   "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),

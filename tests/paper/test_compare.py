@@ -349,7 +349,8 @@ class InputTests(unittest.TestCase):
         argv: list[str] = []
 
         def replayed(market, commit, source, entry_class, image, given, output, name, timeout, membership_end,
-                     memory=None):
+                     memory=None, terms_day=None):
+            self.assertEqual(terms_day, row["market_day"])  # the run's own terms (#5082)
             argv.extend(given)
             reports = Path(output) / entry.REPORTS
             reports.mkdir(parents=True)
@@ -509,7 +510,7 @@ class InputTests(unittest.TestCase):
         from shared.refusals import refuse
         sizes, workers = [], []
 
-        def killed(*args):
+        def killed(*args, terms_day=None):
             sizes.append(container.memory_size(args[-1]))
             workers.append(export.__dict__.get("MOST_WORKERS"))
             raise refuse("STAGE_MEMORY_LIMIT", "killed")

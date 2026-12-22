@@ -201,7 +201,8 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
 
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, include_quotes: bool = True, include_trades: bool = False,
-                  include_metrics: bool = False, membership_end: int | None = None) -> dict:
+                  include_metrics: bool = False, membership_end: int | None = None,
+                  terms_day: str | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
@@ -210,7 +211,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     is no part of the identity); the membership path handed to the strategy is the
     membership file, cut to the input window, or from its start to `membership_end` when a comparison's replay
     gives the strategy the membership its Paper or Live run had (crosscheck.rerun.replay), whose contracts also
-    stay whole across a halt, as the run traded them. The export receipts stay under root (<symbol>/RECEIPT).
+    stay whole across a halt, as the run traded them; `terms_day` the market day whose contract terms the instruments
+    take (market.export_catalogs), a Live run's own. The export receipts stay under root (<symbol>/RECEIPT).
     """
     universe = isinstance(selection, Mapping) and selection.get("universe") is True
     symbols = selection.get("symbols") if isinstance(selection, Mapping) else None
@@ -238,7 +240,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
                                        lifecycle_files, fresh, include_quotes=include_quotes,
                                        include_trades=include_trades, include_metrics=include_metrics,
-                                       split_halts=membership_end is None)
+                                       split_halts=membership_end is None, terms_day=terms_day)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}
     try:
         receipts = exported["receipts"]

@@ -175,10 +175,10 @@ class Compare(unittest.TestCase):
         given: dict = {}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None):
+                     output, name, timeout, received, memory=None, terms_day=None):
             given.update(source=source, entry_class=entry_class, image_ref=image_ref, symbols=symbols, start=start,
                          end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received),
-                         memory=memory)
+                         memory=memory, terms_day=terms_day)
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:
@@ -212,7 +212,9 @@ class Compare(unittest.TestCase):
                                  # its three warm-up minutes before T, which the replay builds its history from
                                  "history": START - 3 * MINUTE,
                                  # a research replay's stage limit for one contract and its two fills, not 16 GiB (#4929)
-                                 "memory": history.reservation(1, 1, 2, False)})
+                                 "memory": history.reservation(1, 1, 2, False),
+                                 # on the terms of the run's manifest, which it traded on, not the market day's newest
+                                 "terms_day": "2026-11-10"})
         self.assertEqual((result["kind"], result["starting_balance_usdt"]), ("live", "57.5"))
 
     def test_the_metrics_live_received_are_compared_with_the_archives(self):
@@ -539,7 +541,7 @@ class Compare(unittest.TestCase):
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None):
+                     output, name, timeout, received, memory=None, terms_day=None):
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:
