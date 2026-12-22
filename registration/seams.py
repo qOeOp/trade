@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 import functools
 from pathlib import Path
+import uuid
 
 from runtime.identity import IDENTITY_FIELDS
 from shared import paths
@@ -33,12 +34,17 @@ def _resolve_runtime(reference: str | None) -> dict:
 
 
 def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) -> dict:
-    """The probe report for the container arguments of these inputs."""
+    """The probe report for the container arguments of these inputs. The probe opens every file of the export, so on
+    Docker Desktop it reads the inputs volume the stages then read (runtime.inputs, #6053), not its bind mount."""
     from registration import runner
-    from runtime import image
+    from runtime import image, inputs as runtime_inputs
+    pinned = {key: identity[key] for key in IDENTITY_FIELDS}
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
+    name = f"runtime-inputs-{uuid.uuid4().hex}"
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
-    return image.inspect_runtime({key: identity[key] for key in IDENTITY_FIELDS}, argv, mounts)
+    return image.inspect_runtime(pinned, argv, [
+        (runtime_inputs.mounted(pinned, host, name) if target == runner.MARKET_ROOT else host, target, readonly)
+        for host, target, readonly in mounts])
 
 
 def _probe_runtime(identity: dict, argv: list[str]) -> dict:
