@@ -58,15 +58,15 @@ Five services on one Docker engine:
 The design is in [`docs/plans/paper-compose-deployment.zh.md`](../docs/plans/paper-compose-deployment.zh.md)
 and [`docs/plans/ledger-compose-service.zh.md`](../docs/plans/ledger-compose-service.zh.md); the market import's
 rules are in [`market/README.md`](../market/README.md) ("Unattended upkeep"). The
-host directories are mounted at their own paths. `.env` beside the compose file names them and the
-user the services run as:
+host directories are mounted at their own paths. The env file `$TRADE_DATA/deploy/.env` (`.env` below), where the setup
+container keeps it too, names them and the user the services run as:
 
 ```bash
+D="$HOME/.local/share/trade"; mkdir -p "$D/deploy" "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/market-scope" "$D/paper-tmp"
 printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(id -u)" "$(id -g)" \
-  "$HOME/.local/share/trade" "--bars-from 2020-01" > deploy/.env
-D="$HOME/.local/share/trade"; mkdir -p "$D/dolt/paper" "$D/ledgers" "$D/dolt-backups" "$D/dolthub" "$D/market" "$D/market-scope" "$D/paper-tmp"
-uv run --frozen python -m deploy.images --env deploy/.env   # names the images: see Image versions
-docker compose -f deploy/compose.yaml up -d   # waits for the first start: open http://127.0.0.1:8765/
+  "$D" "--bars-from 2020-01" > "$D/deploy/.env"
+uv run --frozen python -m deploy.images --env "$D/deploy/.env"   # names the images: see Image versions
+docker compose --env-file "$D/deploy/.env" -f deploy/compose.yaml up -d   # waits for the first start: open http://127.0.0.1:8765/
 ```
 
 CI runs these steps from an empty host to one replay on each image build ([`.github/scripts/fresh-install.sh`](../.github/scripts/fresh-install.sh),
@@ -108,15 +108,15 @@ puts on `main`. To skip the page, name the repository before
 `up -d` with
 `TRADE_RESEARCH_ORIGIN=https://doltremoteapi.dolthub.com/OWNER/REPOSITORY` in `.env`, and put a copy of a `dolt login`
 `~/.dolt` at `$D/dolthub` (`TRADE_DOLTHUB` names another directory). A key directory holding anything is never written.
-Later starts read neither. `docker compose -f deploy/compose.yaml logs ledger` shows each step and refusal.
+Later starts read neither. `docker compose -p trade-ide logs ledger` shows each step and refusal.
 
-The page only reports what pressing again cannot fix. Fix it, run `docker compose -f deploy/compose.yaml restart ledger`,
+The page only reports what pressing again cannot fix. Fix it, run `docker compose -p trade-ide restart ledger`,
 and reload:
 
 - `BOOTSTRAP_REFUSED`: there is no `service.json`, yet the service, data or profile directory holds files. `TRADE_DATA`
   may name the wrong directory, or `service.json` was lost, so look before removing anything. A bootstrap killed
   midway leaves files too. When you are sure no ledger lived there (a published one stays on DoltHub), run
-  `docker compose -f deploy/compose.yaml down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
+  `docker compose -p trade-ide down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
   trade-ide_trade-dolt-data`, and make the directories again. Move `$D/dolt-backups/paper` aside when it
   exists, and keep it: it belongs to the Paper database that went with the volume, and backing the new one up into it
   is refused (`BACKUP_DIVERGED`, only in the ledger service's log).
@@ -219,7 +219,7 @@ only reads. So these directories must exist and belong to `TRADE_UID` (setup mak
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace" "$TRADE_DATA/mcp-tmp" "$TRADE_DATA/notice-requests" "$TRADE_DATA/notices"
-docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
+docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
   up -d --no-deps docker-api-mcp mcp
 ```
 
@@ -248,7 +248,7 @@ after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for t
 `host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
 `/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
 `EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
-Register before the IDE's first start, or run `docker compose up -d ide` after the first registration: Docker makes an
+Register before the IDE's first start, or run `docker compose -p trade-ide restart ide` after the first registration: Docker makes an
 empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
 IDE keeps the directory it mounted. Registering again
 replaces the files inside that directory, which a running IDE reads.
@@ -371,7 +371,7 @@ created from a checkout, a worktree or a deleted directory (`--no-deps` keeps on
 ledger):
 
 ```bash
-docker compose -p trade-ide --env-file deploy/.env -f "$TRADE_DATA/deploy/current/compose.yaml" up -d --no-deps paper
+docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" up -d --no-deps paper
 ```
 
 A version's images are admitted some minutes after its tag, once CI has checked it; until then the command resolves the
