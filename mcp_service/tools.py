@@ -499,8 +499,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                       expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
     except Refusal as refusal:
         return refusal.as_dict(), True
-    except OSError as error:
-        return tool_failed(tool, "copying its inputs from the workspace", error, workspace, "not_written"), True
+    except OSError as lost:
+        return tool_failed(tool, "copying its inputs from the workspace", lost, workspace, "not_written"), True
     try:
         # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
         # --output is still made in its private directory, which lies in that TMPDIR.
@@ -512,8 +512,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
     except Refusal as refusal:  # stopped at its time limit or answer size: what a write wrote by then is unknown
         return refuse(refusal.code, refusal.message, write_status="unknown" if tool.writes else "not_written"
                       ).as_dict(), True
-    except OSError as error:
-        return tool_failed(tool, "running the command", error, f"its output files in {OUTPUT_ROOT}"), True
+    except OSError as lost:
+        return tool_failed(tool, "running the command", lost, f"its output files in {OUTPUT_ROOT}"), True
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
             printed = _last_json(stream)
