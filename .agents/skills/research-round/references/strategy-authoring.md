@@ -293,15 +293,18 @@ with `skill_read` and written there first), and
 "/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.
 Before `replay_precheck` of a source whose signal is new or changed, test the signal for look-ahead and
-mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the
-window's daily bars (`market_bars`), given to the signal as its own bars: put the days in random order
-one by one, never in blocks of days, and flip the sign of each day's simple return at random, its high
-and low mirrored with it, no day's return past 95% either way (never of the log return, which gives a
-clean long-only rule a positive mean). All contracts share one order and its flips; a cross-sectional signal takes its own per contract. On each
-placebo recompute everything the signal takes from data: normalisation, thresholds, side, contract
-choice. Charge the taker fee. When the placebos' mean annualised Sharpe is above 0.15 with a one-sided
-t-test p below 0.01, the signal looks ahead or is mechanically biased: fix the source first. The script
-computes no return on the real bars; a pass is no evidence of an edge and never replaces the deflated Sharpe.
+mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the window's
+daily bars (`market_bars`), given to the signal as its own bars: put the days in random order one by one,
+never in blocks of days, and flip the sign of each day's simple return at random, its high and low mirrored
+with it, no day's return past 95% either way (never of the log return, which gives a clean long-only rule a
+positive mean). All contracts share one order and its flips; a cross-sectional signal takes its own per
+contract. On each placebo recompute everything the signal takes from data: normalisation, thresholds, side,
+contract choice. Take each position at a close, as the signal times it, and give it the close-to-close
+returns from there less the taker fee: an intraday fill keeps the real days' path and alarms on clean rules.
+Funding, open interest and other inputs have no placebo here; leave them to the source review. When the
+placebos' mean annualised Sharpe is above 0.15 with a one-sided t-test p below 0.01, the signal looks ahead
+or is mechanically biased: fix the source first. The script computes no return on the real bars; a pass is
+no evidence of an edge and never replaces the deflated Sharpe.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the
