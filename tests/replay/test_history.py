@@ -1370,8 +1370,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         reservations.release(ticket)
         reservations.release(mine)
         (reservations.folder / "wait-0").write_text("")  # a ticket whose holder ended: no lock on it
-        self.assertIsNotNone(reservations.take(STAGE_MEMORY_BYTES, room_for),
-                             "an ended holder's ticket counts for nothing")
+        after = reservations.take(STAGE_MEMORY_BYTES, room_for)
+        self.assertIsNotNone(after, "an ended holder's ticket counts for nothing")
+        reservations.release(after)
         self.assertFalse((reservations.folder / "wait-0").exists())
 
     def test_sigterm_ends_a_replays_wait_for_room_and_leaves_no_ticket(self):
