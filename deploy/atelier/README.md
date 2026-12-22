@@ -28,6 +28,12 @@ Atelier's research services on your computer, which serve the research tools. Th
 Once `prepare` has set up the services, the IDE serves the pages where you act yourself (Paper, Research, History,
 Live, confirming a new version line) at <http://127.0.0.1:8765/> (another port: the deployment's `TRADE_IDE_PORT`).
 
+## Updates
+
+Every Atelier release publishes a new version of this plugin. You need not install each one: the research services
+move to new versions of their line by themselves, whichever plugin version runs. Update the plugin when the status tool
+asks for it (`PLUGIN_UPDATE`).
+
 ## What is here
 
 - `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration (`.mcp.json` for
