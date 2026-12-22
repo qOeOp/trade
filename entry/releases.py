@@ -18,7 +18,7 @@ LIST_SECONDS = 15  # a read of the release list, at most; less when the call has
 # their socket timeouts at the time left, so a thread a timed-out call leaves behind ends with it (anyio copies this
 # into the worker thread). A DNS lookup takes no timeout and can outlast it.
 DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
-VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
+VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")  # deploy.release_host.FORM; entry imports no product package
 
 
 def parse(version: str) -> tuple[int, int, int]:

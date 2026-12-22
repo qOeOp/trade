@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 # `gh release create vX.Y.Z`); a deployment whose version is older is told so (`/api/about`).
 RELEASES = "https://api.github.com/repos/qOeOp/trade/releases/latest"
 RELEASE_SECONDS = 3600.0
-VERSION = re.compile(r"v(\d+\.\d+\.\d+)")
+VERSION = re.compile(r"v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))")  # deploy.release_host.FORM; ide imports no product package
 
 
 class Released:
