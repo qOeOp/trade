@@ -4,7 +4,8 @@
 linux/arm64 or linux/amd64 Docker engine. `.github/workflows/ide-image.yml` builds and exercises
 all three images on each native CPU, then publishes a shared platform manifest. The Dockerfile selects
 the checksum-pinned Dolt 2.7.2 binary for that architecture; no CPU emulation is used.
-Five services on one Docker engine:
+Seven services on one Docker engine with no profile named, and mcp with its own docker-api under the `mcp` profile
+([The research tools over MCP](#the-research-tools-over-mcp)):
 
 - **ide**: the trade IDE page and the Market page's overview ([`ide/`](../ide/README.md)). Image `ghcr.io/qoeop/trade-ide`. It reads ledger with the
   reader account only, and the market directory through a read-only mount: its profiles (compose configs, `kind` null) name the reader-only
@@ -54,6 +55,11 @@ Five services on one Docker engine:
   through the VirtioFS bind mount takes about twice as long (#5907). The name's `<owner>` part is a hash of the
   creating process's temporary root, so each instance admits only volumes of its own roots. No other volume, and no start of a fill container
   or of any container that would write such a volume, passes.
+- **live**: the Live control (`live serve`) in its research-only form: for a remote host's Live, it reads candidates and
+  their evidence, replays at a wallet, the closing history test and Paper reconciliation, which the IDE asks for through
+  its socket. It holds no exchange key and takes no account action. Same image; its memory is capped at 2 GiB.
+- **docker-api-live**: live's only way to Docker, a third instance with docker-api's rules, mounting from
+  `$TRADE_DATA/live-admission` alone.
 
 The design is in [`docs/plans/paper-compose-deployment.zh.md`](../docs/plans/paper-compose-deployment.zh.md)
 and [`docs/plans/ledger-compose-service.zh.md`](../docs/plans/ledger-compose-service.zh.md); the market import's
@@ -150,8 +156,11 @@ contracts, 2026-11-07:
 | quotes | none: inferred from the aggTrades at export | stored until 0.8 (23 GB for the same 3 contracts) |
 | ledger volume | 2.09 GB after 2,358 trials | about 0.9 MB a trial |
 
-In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. Paper runs share a 3.5 GiB
-budget, each runner limited to 512 MiB plus 8 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored, a few GB of archive cache
+In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. A Paper run
+reserves 512 MiB plus 8 MiB a contract, rounded up to 64 MiB, and 64 MiB for its egress proxy. A new one starts when that
+fits the memory the host has available, less what running Paper and Live containers may still grow by, paused runs
+take back, a Live comparison takes and a release needs; `TRADE_PAPER_MEMORY` caps the runs' total. Where the host's
+memory cannot be read, that cap alone counts, 3.5 GiB unless it is set (`paper/runs.py` `memory_state`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored, a few GB of archive cache
 while a month imports, and days of importing; it has never been run whole. A pool replay needs far more memory than one over
 a few contracts (214 contracts over a year exhausted 48 GB).
 
