@@ -6,8 +6,9 @@ released, and the images each one runs. The entry container reads it (`entry/rel
 network): it checks by it that the services run the newest release of their line before research writes, and
 upgrades them to that release by starting its `TRADE_SERVICE_IMAGE` as the setup container with the entry, without
 `withdrawn`, as the release to install. It reads the list whole and refuses one not of this format. The IDE shows
-a newer version by it (`ide/research_graph/released.py`). A release host does not read it: it follows
-`deploy-ready` ([README](remote/README.md)).
+a newer version by it (`ide/research_graph/released.py`). CI reads it
+for the release host: `release-ready` withholds a withdrawn version on `deploy-ready`
+([README](remote/README.md#withdrawing-a-version)).
 
 ## Where
 
@@ -63,6 +64,7 @@ Withdrawing a version is the owner's decision: start the `release` workflow with
 (`gh workflow run release.yml -f version=X.Y.Z -f withdraw=true`). It releases nothing: it sets that entry's
 `withdrawn` to `true` and puts back the plugin of the newest version that is not withdrawn, from the commit that
 released it there. It refuses a version the list does not hold.
+It then starts `release-ready`, which keeps the release host off the version.
 
 ## The plugin
 

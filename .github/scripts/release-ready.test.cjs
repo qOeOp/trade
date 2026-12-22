@@ -19,7 +19,7 @@ const dockerfile = fs.readFileSync(path.resolve(__dirname, '../../engine/runtime
 function fixture() {
   // previous/records are main-ready; production/deployed are deploy-ready, which only version tags move.
   const f = { records: [], previous: { revision: A, image: digest, service, runtime },
-    production: { revision: A, image: digest, service, runtime }, deployed: [], tags: [], deployments: [], parents: {},
+    production: { revision: A, image: digest, service, runtime }, deployed: [], tags: [], listed: [], deployments: [], parents: {},
     runs: [run('quality', 1), run('ide-image', 2, { created_at: BUILT })], staged: [],
     checks: [{ name: 'quality', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success' }],
     artifact: { id: 7, name: 'web-image-amd64-2', expired: false, workflow_run: { head_sha: B } },
@@ -112,7 +112,12 @@ function fixture() {
       const [before, after] = basehead.split('...');
       return { data: { status: before === after ? 'identical' : before < after ? 'ahead' : 'behind' } };
     },
-    async getContent({ ref }) {
+    async getContent({ repo, path: name, ref }) {
+      if (repo === 'atelier') {
+        assert.equal(name, 'releases.json');
+        if (!f.listed) throw Error('the release list cannot be read');
+        return { data: { content: Buffer.from(JSON.stringify({ releases: f.listed })).toString('base64') } };
+      }
       if (ref.startsWith('staged-')) f.calls.staged++;
       const record = ref.startsWith('staged-') ? f.staged[Number(ref.slice('staged-'.length))]
         : { 'main-ready-tip': f.previous, 'deploy-ready-tip': f.production }[ref];
@@ -491,6 +496,25 @@ test('a version whose commit has a red check is withheld from deploy-ready and r
   const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.production = null;
   g.runs.push(run('ide-web', 3, { conclusion: 'failure' }));
   await g.go(); assert.deepEqual(g.deployed, [withheld]); assert.deepEqual(g.deployments, []);
+});
+
+test('a withdrawn version is withheld from deploy-ready, stays so, and holds back no later version', async () => {
+  // Admitted before its withdrawal: the host reads an empty record and never installs it (deploy/source.py choose).
+  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.production = admitted; f.context.payload = {};
+  f.listed = [{ version: '0.1.0', withdrawn: false }, { version: '0.2.0', withdrawn: true }];
+  await f.go(); assert.deepEqual(f.deployed, [withheld]); assert.deepEqual(f.deployments, []);
+  // A later build of main decides again, all green, and changes nothing.
+  f.production = withheld; f.context.payload = { workflow_run: run('quality', 21, { head_sha: C }) };
+  await f.go(); assert.deepEqual(f.deployed, [withheld]);
+  // The next good version is admitted; withdrawing an older one than it changes nothing.
+  f.tags.push(tag('v0.3.0', C)); await f.go();
+  assert.deepEqual(f.deployed, [withheld, { ...admitted, revision: C }]); assert.equal(f.deployments[0].ref, 'v0.3.0');
+});
+
+test('an unreadable release list leaves deploy-ready as it is and fails the run', async () => {
+  const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.listed = null;
+  await assert.rejects(f.go(), /release list cannot be read/);
+  assert.deepEqual(f.deployed, []); assert.deepEqual(f.records, [admitted], 'main-ready does not read it');
 });
 
 test('a version on a commit that built no image fails the run and names the admitted commit to release instead', async () => {
