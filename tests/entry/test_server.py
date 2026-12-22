@@ -116,6 +116,8 @@ class EntryTests(unittest.TestCase):
 
     def test_its_instructions_name_the_tools_it_lists_while_the_services_are_down(self):
         self.assertTrue(all(f"`{name}`" in entry.INSTRUCTIONS for name in OWN))
+        self.assertIn(entry.RULES, entry.INSTRUCTIONS)  # a bare MCP client gets the rules only here (#5827)
+        self.assertLessEqual(len(entry.INSTRUCTIONS), 4096)  # what Claude Code keeps (#5832)
 
     def test_a_first_listing_waits_only_briefly_for_the_services(self):
         built = self.entry(join=lambda: time.sleep(3))
