@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+from deploy import setup
 from deploy.release_host import COMPOSE
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
@@ -44,6 +45,10 @@ class Hardening(unittest.TestCase):
         self.assertEqual(set(self.services(*COMPOSE, profiles=())),
                          {"ledger", "docker-api", "ide-router", "paper-router", "oauth2", "edge"})
         self.assertIn("exec", self.services(*COMPOSE, profiles=("exec",)))
+
+    def test_the_setup_container_starts_every_service_the_workstation_runs_by_default(self):
+        """A service it never names stays on the version deploy/update.sh left (#5914: live and docker-api-live)."""
+        self.assertLessEqual(set(self.services("compose.yaml", profiles=())), {*setup.FIRST, setup.MARKET_IMPORT})
 
 
 if __name__ == "__main__":

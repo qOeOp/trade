@@ -51,7 +51,9 @@ KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE",
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
-FIRST = ("ide", "ledger", "paper", "docker-api", "mcp")  # waited on; market-import starts with them, unwaited
+# Waited on; market-import starts with them, unwaited. live and docker-api-live are the definition's too (compose.yaml):
+# a deployment deploy/update.sh handed over runs them, and the IDE reads live's socket.
+FIRST = ("ide", "ledger", "paper", "docker-api", "mcp", "docker-api-live", "live")
 MARKET_IMPORT = "market-import"
 LEDGER_SERVICE = "ledger"  # its compose service; LEDGER is its container
 # README.md here; mcp's workspace, its temporary directory and the market range it writes too (compose.yaml), which
