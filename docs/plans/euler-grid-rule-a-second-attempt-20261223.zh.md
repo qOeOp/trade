@@ -1,6 +1,6 @@
 # 粗到细（Euler）网格：规则 A 第二次尝试预注册（2026-12-23）
 
-状态：预注册，尚未读账本、尚未拟合。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Coarse-to-fine (Euler) grid refinement, each refinement counted in K"一行。[第一次尝试](euler-grid-rule-a-experiment-20261222.zh.md)（PR #5982）校准没过，两组没有比较过。按 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md) 属于 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验：不改技能、产品代码、账本结构或收盘门槛；通过也只记录。
+状态：**FAIL，不改**（第 14 节）。校准通过。但这个 FAIL 依赖网格点的摆法：事后换一种摆法，总体差值变为很小的正数，所以这一行还不能当作已被否定。第 1–12 节在读账本之前写定并推送（提交 0f2ec4f28）；第 12 节的脚本含第 13 节写明的一处更正。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Coarse-to-fine (Euler) grid refinement, each refinement counted in K"一行。[第一次尝试](euler-grid-rule-a-experiment-20261222.zh.md)（PR #5982）校准没过，两组没有比较过。按 [change-classes.md](../../.agents/skills/product-doctor/references/change-classes.md) 属于 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md) 判。只做实验：不改技能、产品代码、账本结构或收盘门槛；通过也只记录。
 
 所有者原话：2026-12-23「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」；2026-12-22「不能因为麻烦或者有其他阻塞就直接不尝试」「都现在就做吧」「B. 规则 A 重跑（class S）：N_eff（tau_int 有效独立观测数）；粗到细（Euler）网格」。
 
@@ -827,3 +827,131 @@ w("trials", ["trial_id", "line_id", "purpose", "c", "reg", "s", "e"], T); w("ret
 - **线间日收益相关很小**：运行层面的误差相关，开发期平均 0.051、中位 0.014、最大 0.428；留出期平均 0.023、最大 0.318。与第 9 节的猜测一致，共有误差单独解决不了卡点。
 - **规则起作用的段**：能分两步的 15 段中，更正归类后 3 段已经局部细化，**12 段**两组不同，分布在 7 条线上（占 14 条线的一半）。按第一次的归类是 4 段。例外条款不适用。
 - 这 12 段里没有一段是一次登记完的，都跨 2 到 12 个登记；其中 8 段里，后来的登记动了之前没动过的常数。第 11 节第二条局限因此适用于全部 12 段。
+
+## 14. 结果：FAIL，不改
+
+**校准通过**，这一行第一次真正比较了两组。总体上新规则没有提高 U，条款 1 不过，而且 δ = 0.02 的改进被排除；108 格里 7 格的 ΔU 下端低于 −δ，条款 2 也不过。规则不加。
+
+### 14.1 校准
+
+- 阈值第 21 代降到 1；最后 800 个粒子里 556 个在两次独立重读中都 13 项全中，其中 **552 个不同**（要求 50）。全部接受向量都有 a·√φ_g ≥ 0.1，两道关卡都过。
+- 第一次的卡点解决了：各线开发期均值的标准差，账本 0.396，接受集的模拟中位在 0.41–0.61（10%–90% 分位），账本值仍在每个接受向量的 95% 区间之内，但都偏低。线内开发期标准差 0.967，模拟 0.80–1.01。
+- 线间相关很小，所以起作用的看来主要是"改进随水平递减"（没有逐处去掉再拟合来证实）：κ 的 10% 分位是 0.317，接受集基本排除了 κ = 0。
+
+| 读数 | 账本 | 接受集模拟中位的 10% / 50% / 90% |
+|---|---|---|
+| 段内开发期标准差 | 0.355 | 0.359 / 0.380 / 0.405 |
+| 段内留出期标准差 | 0.411 | 0.358 / 0.378 / 0.403 |
+| 段内斜率 | 0.679 | 0.443 / 0.501 / 0.572 |
+| 相邻与全部点对之比 | 1.010 | 0.999 / 1.000 / 1.001 |
+| 线内开发期标准差 | 0.967 | 0.795 / 0.891 / 1.014 |
+| 线内斜率 | 0.512 | 0.443 / 0.582 / 0.666 |
+| 各线开发期均值的均值 | 0.979 | 0.738 / 0.929 / 1.178 |
+| 各线开发期均值的标准差 | 0.396 | 0.409 / 0.515 / 0.608 |
+| 各线留出期均值的均值 | -0.121 | -0.613 / -0.274 / 0.136 |
+| 各线留出期均值的标准差 | 0.636 | 0.816 / 0.944 / 1.064 |
+| 最佳者留出期分位 | 0.616 | 0.655 / 0.709 / 0.755 |
+| 跨段日收益相关 | 0.582 | 0.548 / 0.576 / 0.611 |
+| 重读可推荐的线数 | 2.000 | 1.000 / 2.000 / 4.000 |
+
+接受集参数 10% / 50% / 90%：m -0.769 / -0.35 / 0.296；s 0.213 / 0.484 / 0.801；bF 0.35 / 1.056 / 1.878；sF 0.312 / 0.862 / 1.364；tau 0.127 / 0.315 / 0.527；phi_c 0.114 / 0.328 / 0.558；a 0.398 / 0.522 / 0.636；lam 0.728 / 1.086 / 1.396；phi_g 0.744 / 0.855 / 0.962；rho_c 0.174 / 0.491 / 0.736；kap 0.317 / 0.474 / 0.684；T 0.395 / 0.904 / 1.429；pb 0.043 / 0.126 / 0.325；B 0.829 / 1.291 / 2.001；h 0.372 / 0.57 / 0.707；n 0.212 / 0.356 / 0.529。
+
+### 14.2 比较
+
+| 总体 | 线数 | 两组不同的线 | ΔU（新 − 现行）[95%] | ΔP [95%] |
+|---|---|---|---|---|
+| **校准总体** | 404,768 | 6.7% | **-0.0004 [-0.0009, +0.0001]** | **-0.0003 [-0.0007, +0.0001]** |
+| 只报告：第一次的归类（4 段） | 404,768 | 2.0% | -0.0006 [-0.0009, -0.0003] | -0.0004 [-0.0007, -0.0002] |
+| 只报告：15 段全算 | 404,768 | 7.2% | -0.0004 [-0.0010, +0.0001] | -0.0003 [-0.0007, +0.0002] |
+| 只报告：留出期另计 250 个试验 | 404,768 | 3.9% | -0.0003 [-0.0008, +0.0002] | -0.0000 [-0.0004, +0.0003] |
+| 事后：只看有这种段的 7 条线 | 202,384 | 13.4% | -0.0007 [-0.0018, +0.0003] | -0.0006 [-0.0014, +0.0003] |
+
+- 现行组 U 0.2121、P 0.1569；推荐率两组都是 24.4%，推荐了真实样本外夏普 ≤ 0 的线都约占 1.0%。
+- 条款 1：U 的区间上端 +0.0001 < δ，分辨得清；ΔP 估计 < 0，半宽 0.0004，也分辨得清。
+- 条款 2：每格 40,000 条线，半宽最大 0.0063。**最差格**（真实优势 1、延续 0.3、波动 15%、平台、K = 9、D = 2）：ΔU -0.0345 [-0.0383, -0.0307]，ΔP -0.0140 [-0.0177, -0.0103]。不过的 7 格全是平台、K = 9、D = 2。
+
+各曲面与预算（12 格平均的 ΔU；括号内为最低到最高）：
+
+| 曲面 | K = 5, D = 1 | K = 9, D = 2 | K = 25, D = 2 |
+|---|---|---|---|
+| 平 | -0.0001（-0.0004 到 +0.0002）| +0.0033（-0.0000 到 +0.0062）| -0.0003（-0.0015 到 +0.0008）|
+| 平台 | +0.0010（-0.0005 到 +0.0035）| -0.0209（-0.0345 到 -0.0134）| +0.0026（-0.0023 到 +0.0122）|
+| 尖峰 | +0.0012（-0.0034 到 +0.0043）| +0.0052（+0.0011 到 +0.0112）| -0.0041（-0.0138 到 +0.0038）|
+
+### 14.3 事后检查：结论依赖网格点的摆法（不改变判决）
+
+不过的格子都集中在一种预算上，所以看了比较结果之后查了原因。预注册的 3×3 网格包含范围两端（0、0.5、1），而两步法在 K = 9 时先取 0.25 与 0.75 的 2×2，再在其周围取 5 个不碰边的点，始终到不了角上。平台曲面的最好点常在边角，于是现行组占便宜。所以这项损失看来主要来自点的覆盖范围，不是分不分两步。
+
+把两组、两步的所有网格都拉到触及各自范围两端，其余不变，换新种子重跑总体和 36 个 K = 9 的格子（`extent.py`）：
+
+| | 预注册的摆法 | 拉到两端 |
+|---|---|---|
+| 总体 ΔU | -0.0004 [-0.0009, +0.0001] | +0.0018 [+0.0012, +0.0025] |
+| 总体 ΔP | -0.0003 [-0.0007, +0.0001] | +0.0011 [+0.0006, +0.0016] |
+| 12 个平台、K = 9 格的 ΔU 估计 | −0.0345 到 −0.0134 | +0.0006 到 +0.0154 |
+| 36 个 K = 9 格里 ΔU、ΔP 下端的最低值 | -0.0383 | -0.0042 |
+
+- 符号翻转了：拉到两端后，总体满足条款 1，这 36 格也满足条款 2。K = 5 和 K = 25 的格子没有用这种摆法重跑，所以**不能说它会通过**。
+- 这种摆法是看到结果之后才选的，不能用来改判。它说明预注册的 FAIL 有一部分来自我选的网格画法。
+- 两种摆法都排除了总体上 δ = 0.02 的改进：最乐观也只有约 +0.002。规则 A 的条款 1 只要求严格大于 0，所以这么小的改进仍可能通过。
+- 账本里的网格坐标按定义缩放到各自试过的最小值与最大值，所以现行组的真实网格总是触及两端。拉到两端的摆法更接近账本，这是下次采用它的理由。
+
+### 14.4 对预测的核对
+
+- 说中：校准能成（事先估一半）、线间相关约 0.1 以下且不足以单独解决卡点、总体 |ΔU| < 0.005 且上端 < δ、判决 FAIL。
+- 没说中：以为损失会在尖峰格、K 越大越明显。实际尖峰格最低的估计为 -0.0138，没有一格不过；不过的全是平台、K = 9。
+
+### 14.5 局限
+
+- 参数（15 个）多于读数（13 项）；接受集很宽，"改进随水平递减"只是与账本相容，没有被单独证实。它是看过第一次的读数之后选的结构。
+- 若干读数的账本值虽在区间内，但偏向一侧：各线开发期、留出期均值的标准差都低于模拟中位，段内斜率高于模拟中位。
+- 12 段全都跨多个登记，现行组却按一次跑完的固定粗网格模拟；其余见第 11 节。
+- 第 14.3 节只看了一种替代摆法。
+
+### 14.6 下一步
+
+若继续，写新的预注册，只改一处：两组网格都触及范围两端，理由是账本坐标的定义。其余照旧：校准模型、目标、108 格、δ、通过规则。校准不读网格画法，552 个接受向量可以原样沿用；比较用新种子。必须写明已经看过第 14.3 节的总体与 K = 9 结果。更有说服力的是同时加一个按账本逐批跟进方式走的现行组。即使通过，预期收益也只有每条线约 0.002 的 U，是否值得写进技能由所有者决定。
+
+原始输出：`/tmp/euler-rule-a2-20261223/`（`data/` 抽取与线间相关，`out/fit.json`、`fit.npz`、`fit.log` 拟合，`out/compare.json`、`population*.npz`、`cells.npz` 逐条线结果，`out/extent.json` 事后检查，`scripts/` 脚本）。临时目录会被清理，脚本全文在本文。
+
+### 14.7 事后脚本 extent.py（不在预注册内）
+
+SHA-256 `0bcd5b885ca049a57d3b4ad717fd4615a29bc5b19e93a04649070525cbbed0bd`。
+
+```python
+"""POST HOC, reported only: is the plateau K=9 loss the two stages, or the designs' reach? Every design (both arms, both stages)
+is stretched to touch the ends of its range; everything else as registered, fresh seeds. Also splits the registered population by
+lines with and without an episode the rule changes. Usage: python extent.py W [PROCS]  -> W/out/extent.json"""
+import json, math, sys
+from concurrent.futures import ProcessPoolExecutor
+import numpy as np, euler_sim as S
+
+registered = S.design
+def stretched(n, D):
+    x = np.array(registered(n, D), float)
+    return x if n == 1 else (x - x.min(0)) / (x.max(0) - x.min(0))
+if "--registered" not in sys.argv: S.design = stretched
+def pair(job): return S.pair(job)
+
+if __name__ == "__main__":
+    W = sys.argv[1]; S.init(W); H = S.G["hist"]; A = np.load(f"{W}/out/fit.npz")["accepted"]; ps = [S.params(v, H, S.G["obs"]["rho_grid"]) for v in A]
+    per = math.ceil(S.POP_LINES / len(ps) / len(H)); med = json.load(open(f"{W}/out/compare.json"))["cell_base"]; res = {}
+    acts = np.repeat([any(e["eligible"] for e in l["episodes"]) for l in H], per); g = np.random.default_rng([S.SEED, 91])
+    def summary(x):
+        o = {}
+        for k, n in ((0, "dU"), (1, "dP")):
+            vm, vs = x[..., k].mean(1), x[..., k].std(1, ddof=1) / math.sqrt(x.shape[1]); i = g.integers(0, len(vm), (S.BOOT, len(vm)))
+            o[n] = [float(vm.mean()), *map(float, np.quantile((vm[i] + vs[i] * g.standard_normal(i.shape)).mean(1), [.025, .975]))]
+        return dict(o, lines=int(x.shape[0] * x.shape[1]), differ=float(x[..., 2].mean()))
+    x = np.load(f"{W}/out/population.npz")["x"]; res["registered_lines_with_episode"] = summary(x[:, acts]); res["registered_lines_without"] = summary(x[:, ~acts])
+    with ProcessPoolExecutor(int(sys.argv[2]) if len(sys.argv) > 2 else 6) as ex:
+        x = np.stack(list(ex.map(pair, [(l, p, per, [S.SEED, 92, i, j], 0) for i, p in enumerate(ps) for j, l in enumerate(H)], chunksize=16))).reshape(len(ps), len(H) * per, -1)
+        res["stretched_population"] = summary(x); res["stretched_lines_with_episode"] = summary(x[:, acts])
+        cs = {n: c for n, c in S.cells(med).items() if "K=9" in n}; B = 10
+        x = np.stack(list(ex.map(pair, [(st, p, S.CELL_LINES // B, [S.SEED, 93, c, b], 0) for c, (st, p) in enumerate(cs.values()) for b in range(B)]))).reshape(len(cs), S.CELL_LINES, -1)
+        res["stretched_cells"] = {n: dict(dU=S.ci(y[:, 0]), dP=S.ci(y[:, 1])) for n, y in zip(cs, x)}
+    json.dump(res, open(f"{W}/out/extent.json", "w"), indent=1)
+    for k, v in res.items():
+        if k != "stretched_cells": print(k, json.dumps(v))
+    for n, c in res["stretched_cells"].items(): print(n, np.round(c["dU"], 4).tolist(), np.round(c["dP"], 4).tolist())
+```
