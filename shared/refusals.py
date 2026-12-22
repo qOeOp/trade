@@ -321,8 +321,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                            "report the stage and its measured peak so the limit can be retuned.",),
     "REPLAY_TIMEOUT": ("Rerun with a longer --timeout-seconds or a shorter interval.",),
     # Live's daily comparison held at each day's cut (replay/held.py): the next comparison replays from the start
-    "HELD_REPLAY_FAILED": ("Read the message's container log tail; the next comparison replays the segment from its "
-                           "start again.",),
+    "HELD_REPLAY_FAILED": ("Read the message's Docker error; the next comparison starts the segment's held replay "
+                           "again.",),
     "HELD_REPLAY_DIVERGED": ("Report the message: the held replay and the replay from the start disagree, an engine "
                              "defect (#5082); the next comparison replays the segment from its start again.",),
     # Runtime (runtime/image.py)

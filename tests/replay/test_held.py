@@ -16,6 +16,7 @@ from tests.engine.test_held import export
 from tests.engine.test_stream import DAY, START
 
 NS = 10**6
+INSTRUCT = held._instruct
 DAY_ONE = (START + DAY) * NS
 
 
@@ -83,6 +84,7 @@ class Replays(unittest.TestCase):
             self.enterContext(patch)
         self.differs = None
         self.calls = 0
+        self.interrupt = False
 
     def tearDown(self):
         self.temp.cleanup()
@@ -119,6 +121,14 @@ class Replays(unittest.TestCase):
         status = {"rebuild": "terms"} if self.rebuild and cut > 1 else {"cut": cut, "exit": 0}
         (out / "status.json").write_text(json.dumps(status))
 
+    def instructed(self, base, cut, exported, end):
+        if self.interrupt:
+            self.interrupt = False
+            raise KeyboardInterrupt
+        INSTRUCT(base, cut, exported, end)
+        if self.running:
+            self.answer(None, cut)
+
     def from_start(self, *args, **kwargs):
         self.full.append(args[6])
         return {"status": "passed", "path": str(args[6])}
@@ -127,8 +137,8 @@ class Replays(unittest.TestCase):
         self.calls += 1
         argv = ["--symbols", "AAAUSDT", "--start", "2026-01-01T00:00:00Z", "--end", f"2026-01-{end:02d}T00:00:00Z"]
         state = held.read_state(self.directory)
-        with mock.patch.object(held, "_next", side_effect=lambda base, cut, *args: self.answer(None, cut)):
-            return held.replay({}, None, b"src", "S", "image", argv, self.root / f"out-{self.calls}", "n", None,
+        with mock.patch.object(held, "_instruct", side_effect=self.instructed):
+            return held.replay({}, None, b"src", "S", "image", argv, self.root / f"out-{self.calls}", "n", 30,
                                None, None, None, self.directory) | {"before": state}
 
     def test_a_later_day_continues_the_held_container_and_checks_it_at_ages_two_and_four(self):
@@ -152,6 +162,26 @@ class Replays(unittest.TestCase):
         self.day(5)
         self.assertEqual((len(self.started), held.read_state(self.directory)["started"]),
                          (4, "the engine holds otherwise: terms"))
+
+    def test_a_run_that_ends_in_the_engine_is_replayed_from_the_start_with_what_it_refused(self):
+        self.day(2)
+        self.running.clear()  # its container exited at cut 2 without a cut: a breach, a shutdown, METRICS_NOT_SERVED
+        with mock.patch.object(held, "_running", side_effect=[True, False]):
+            self.day(3)
+        self.day(4)
+        self.assertEqual([path.name for path in self.full], ["out-2", "out-3"])
+        self.assertEqual(held.read_state(self.directory)["why"], "the run ended before cut 2")
+
+    def test_an_interrupt_before_the_next_instruction_starts_the_held_replay_again(self):
+        self.day(2)
+        self.interrupt = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.day(3)
+        self.day(3)
+        self.assertEqual((len(self.started), held.read_state(self.directory)["started"]),
+                         (2, "its last instruction was never written"))
+        self.day(4)
+        self.assertEqual((len(self.started), held.read_state(self.directory)["cut"]), (2, 2))
 
     def test_a_held_replay_unlike_the_replay_from_the_start_is_refused_and_starts_again(self):
         self.day(2)

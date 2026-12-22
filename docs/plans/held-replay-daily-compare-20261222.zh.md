@@ -123,7 +123,9 @@ tick 变小后的新价格会让整段历史按更细的精度重新导出。12 
 - 截点目录的报告复制进本次的工作目录，审计阶段照旧审计，对账照旧比较。
 - 常驻第 2、4、8……个截点时另做一次从头重放，`engine.compare_reports` 不同就判
   `HELD_REPLAY_DIVERGED`，并清掉常驻状态，下一次从头来。镜像里没有 `engine/held.py` 的旧运行照旧从头重放；
-  常驻容器被内存杀掉时本次从头重放（照旧有整限额重试）。
+  常驻容器被内存杀掉时本次从头重放（照旧有整限额重试）；运行在截点前于引擎里结束（越限、停机、`METRICS_NOT_SERVED`
+  这类拒绝）时，这一天和这个段以后的天都照旧从头重放，`crosscheck.rerun` 照旧读拒绝（如带 `--metrics` 重放）。
+- 先记下新截点再写指令：中断在两者之间时，下一次发现指令缺失就重起常驻容器；上次中断留下的截点目录被替换。
 - Live 控制进程直接用主机的 Docker socket（`deploy/live_host.CONTROL_RUNTIME`），docker-api 不经手，不改任何检查。
 - 内存：常驻容器的限额就是该段阶段的限额（`rerun.stage_memory`，每个截点按新窗口 `docker update`）；
   `room_mib` 读主机可用内存，已扣除常驻容器。

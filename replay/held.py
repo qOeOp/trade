@@ -17,7 +17,8 @@ A later window continues the held container when the inputs are the same, the co
 later, and the new export gives every day already streamed byte for byte as the previous one did (`same_days`);
 anything else starts it again from the window's start. At ages of 2, 4, 8, ... cuts the window is also replayed from
 the start and the two must report the same (engine.compare_reports), or HELD_REPLAY_DIVERGED. An image without
-engine/held.py replays from the start each time.
+engine/held.py, and a run that ended before a cut in the engine (a breach, a shutdown, a refusal), replay from the
+start each time, as they did before.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ def _write_state(directory: Path, value: dict) -> None:
 
 
 def stop(directory: Path) -> None:
-    """Remove a held replay: its container and everything in `directory` but a note that its image cannot hold."""
+    """Remove a held replay: its container and everything in `directory` but a note that it replays from the start."""
     state = read_state(directory)
     if state.get("container"):
         docker(["rm", "--force", state["container"]])
@@ -76,7 +77,8 @@ def stop(directory: Path) -> None:
             if path.name != STATE:
                 shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
     if directory.is_dir():
-        _write_state(directory, {"unsupported": state["unsupported"]} if state.get("unsupported") else {})
+        _write_state(directory, {key: state[key] for key in ("from_start", "why") if state.get(key)}
+                     if state.get("from_start") else {})
 
 
 def _value(argv: list[str], option: str) -> str:
@@ -145,8 +147,9 @@ def _running(name: str) -> bool:
 
 
 def _wait(directory: Path, base: Path, cut: int, name: str, deadline: float | None, timeout: float | None) -> dict:
-    """The status engine.held writes for `cut` in `base`; the container's end or the deadline before it is a
-    refusal."""
+    """The status engine.held writes for `cut` in `base`, or {"ended": why} when the container ended before it
+    (the run ended in the engine's parent: a breach, a shutdown, a refusal such as METRICS_NOT_SERVED); a memory
+    kill or the deadline is a refusal."""
     path = base / OUT / f"cut-{cut}" / "status.json"
     while not path.is_file():
         if deadline is not None and time.monotonic() > deadline:
@@ -155,19 +158,19 @@ def _wait(directory: Path, base: Path, cut: int, name: str, deadline: float | No
                          write_status="not_written")
         if not _running(name) and not path.is_file():
             killed = docker(["inspect", "--format", "{{.State.OOMKilled}}", name]).stdout.strip() == "true"
-            logs = docker(["logs", "--tail", "40", name])
             stop(directory)
             if killed:  # replay.entry.replay_unrecorded replays it again from the start at the whole limit
                 raise refuse("STAGE_MEMORY_LIMIT", f"the held replay {name} exceeded its memory limit at cut {cut}",
                              write_status="not_written")
-            raise refuse("HELD_REPLAY_FAILED", f"the held replay {name} ended before cut {cut}: "
-                                           f"{(logs.stdout + logs.stderr)[-1500:]}")
+            return {"ended": f"the run ended before cut {cut}"}
         time.sleep(POLL_SECONDS)
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _move(exported: Mapping, target: Path) -> None:
-    """The export's root and membership into `target` (market/, membership.json); cleanup removes what is left."""
+    """The export's root and membership into `target` (market/, membership.json), in place of what an interrupted
+    move left there; cleanup removes what is left."""
+    shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
     shutil.move(str(exported["root"]), str(target / "market"))
     shutil.copy2(exported["membership_file"], target / "membership.json")
@@ -198,14 +201,18 @@ def _start(directory: Path, identity: Mapping, exported: Mapping, workdir: Path,
     return directory
 
 
-def _next(directory: Path, cut: int, exported: Mapping, end: str, name: str, memory: int | None) -> None:
-    """The next cut's export into inputs/cut-<cut>/ and its instruction (engine.held); the cut before's export goes,
-    but the first's, whose paths the runner was started on."""
+def _place(directory: Path, cut: int, exported: Mapping, name: str, memory: int | None) -> None:
+    """The next cut's export into inputs/cut-<cut>/; the cut before's export goes, but the first's, whose paths the
+    runner was started on."""
     _move(exported, directory / INPUTS / f"cut-{cut}")
     shutil.rmtree(directory / INPUTS / f"cut-{cut - 1}", ignore_errors=True)
     if memory is not None:
         size = container.memory_size(memory)
         docker(["update", "--memory", size, "--memory-swap", size, name])
+
+
+def _instruct(directory: Path, cut: int, exported: Mapping, end: str) -> None:
+    """The instruction (engine.held) to replay to `end` on the export _place put at cut `cut`."""
     at = f"{INPUTS_MOUNT}/cut-{cut}"
     instruction = {"market_root": f"{at}/market", "market_day": exported["identity"]["market_day"], "end": end,
                    "universe": f"{at}/membership.json"}
@@ -254,7 +261,7 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
     def from_start(path: Path, stage: str) -> dict:
         return entry.replay_unrecorded(market, at, source, entry_class, runtime, runner_argv, path, stage, timeout,
                                        membership_end, memory=memory, terms_day=terms_day)
-    if state.get("unsupported") == wanted:
+    if state.get("from_start") == wanted:
         return from_start(output, name)
     output = paths.temporary_path(output)
     deadline = None if timeout is None else time.monotonic() + timeout
@@ -265,20 +272,24 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
             if HELD_SOURCE not in (inspection.get("source_files_sha256") or {}):
                 stop(directory)
-                _write_state(directory, {"unsupported": wanted})
+                _write_state(directory, {"from_start": wanted})
             else:
                 _, argv, mounts = entry._prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(),
                                                  identity, inspection, exported, runner_argv)
                 cut, held_name = state.get("cut", 0), state.get("container", "")
                 base = directory / state.get("base", "-")
-                why = (state.get("why", "none is held") if not cut else "it replays other inputs" if state.get("key") != wanted
-                       else "it ended later" if state["end"] > end else "its container is gone"
-                       if not _running(held_name) else None)
+                why = (state.get("why", "none is held") if not cut else "it replays other inputs"
+                       if state.get("key") != wanted else "it ended later" if state["end"] > end
+                       else "its last instruction was never written"
+                       if cut > 1 and not (base / INSTRUCTIONS / f"next-{cut}.json").is_file()
+                       else "its container is gone" if not _running(held_name) else None)
+                placed = False
                 if why is None and state["end"] < end:
                     why = same_days(_export_of(base, cut), Path(exported["root"]), state["end"])
                     if why is None:
                         cut += 1
-                        _next(base, cut, exported, _value(runner_argv, "--end"), held_name, memory)
+                        _place(base, cut, exported, held_name, memory)
+                        placed = True
                 going = why is None
                 if not going:
                     cut, held_name = 1, f"{name}-held"
@@ -287,8 +298,10 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
                          "checked": state.get("checked") if going else None,
                          "started": state.get("started") if going else why}
                 _write_state(directory, state)
+                if placed:  # after the state names its cut: an interrupt before it leaves no instruction behind
+                    _instruct(base, cut, exported, _value(runner_argv, "--end"))
                 status = _wait(directory, base, cut, held_name, deadline, timeout)
-                if "rebuild" not in status:
+                if not {"rebuild", "ended"} & set(status):
                     reports = output / entry.REPORTS
                     shutil.rmtree(reports)
                     shutil.copytree(base / OUT / f"cut-{cut}", reports)
@@ -296,7 +309,9 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
                     result = entry.audited(identity, output, name, status["exit"], deadline, timeout, memory)
         finally:
             registration_inputs.cleanup(exported)
-    if read_state(directory).get("unsupported") == wanted:
+    if "ended" in status:  # what a replay from the start gives, refusals included (crosscheck.rerun reads them)
+        _write_state(directory, {"from_start": wanted, "why": status["ended"]})
+    if read_state(directory).get("from_start") == wanted:
         shutil.rmtree(output, ignore_errors=True)
         return from_start(output, name)
     if "rebuild" in status:  # the engine holds other terms than the export gives (engine.held.holding)
