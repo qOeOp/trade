@@ -50,13 +50,13 @@ READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("ca
              ("market", "bars"), ("research", "state"))
 # The writes that run Docker (a replay's stages, a runtime image's probe), and so may outlast a client's wait for one
 # call (§5.7): each runs as a task. So does replay report, which writes nothing to the ledger but reads a replay's
-# directory (a long run's native reports are hundreds of MB, read for tens of seconds) and writes a source reviewer's.
+# directory (a long run's native reports are hundreds of MB, read for tens of seconds) and writes a source reviewer's,
+# and market lifecycle, which reads every month's bars of the pool (about 90 s for the full market).
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"),
-        ("replay", "analyze"), ("replay", "source"))
+        ("replay", "analyze"), ("replay", "source"), ("market", "lifecycle"))
 WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
-          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"),
-          ("market", "lifecycle"), *LONG)
+          ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
 # else. A read-only tool takes none of them, so it changes no file either.
 INPUTS = frozenset({"--summary", "--file", "--body", "--source", "--strategy-file", "--items", "--directory",
