@@ -4,15 +4,22 @@ rc7 leaves the L1 level of an earlier bar in the book after a bar that puts no s
 size steps of volume, whose quarter rounds to zero, or a flat one at the previous close. A limit-priced order in such a
 minute met volume another minute had. Sent at that bar's stamp, it now meets the bar's own: the size a flat one leaves
 its close leg, at the close, once per side; nothing in the thinner one. Otherwise it rests until a bar renews the
-level. The stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and
-a source may neither read nor publish, so everything else, market orders included, is the engine's own."""
+level. A market order sent at a flat one's stamp meets what is left of its close leg there and the rest one tick worse,
+as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. The
+stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and a source
+may neither read nor publish, so everything else, any other market order included, is the engine's own. An order sent
+at a stamp before its own contract's bar of that minute (from another contract's bar or a timer) still meets the
+earlier minute's level: rc7 gives no point between that bar's legs and the next data where it could meet the bar's
+close, and a limit kept back until then fills at its own price as a maker. The audit refuses such a limit fill beyond
+the minute's range (engine.audit_prices.fill_price_findings) or above its volume."""
 
 from collections.abc import Callable, Iterable, Iterator
 
 from nautilus_trader.common import DataActor
 from nautilus_trader.execution import DefaultFillModel, FillModel
 from nautilus_trader.model import (
-    Bar, BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, Price, Quantity, QuoteTick, TimeInForce,
+    Bar, BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, OrderType, Price, Quantity, QuoteTick,
+    TimeInForce,
 )
 
 from engine.config import EXECUTION_BAR_MINUTES
@@ -51,11 +58,12 @@ def minute_levels(events: Iterable, rows: Iterable[dict], count: list[int]) -> I
 
 class MinuteFillModel(FillModel):
     """Nautilus's default fill model with both probabilities 0 (a touch alone never fills a limit, no slippage), except
-    that while a contract has a MINUTE_LEVEL a limit-priced order meets that level, or nothing, instead of the book's."""
+    that while a contract has a MINUTE_LEVEL a limit-priced order meets that level, or nothing, instead of the book's,
+    and a market order sent at a flat one's stamp meets what is left of it."""
 
     def __init__(self):
-        # contract -> the bar's stamp, its close, what each side can still take
-        self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity]]] = {}
+        # contract -> the bar's stamp, its close, what each side can still take, whether its minute traded (flat)
+        self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity], bool]] = {}
         self.now: Callable[[], int] = lambda: 0  # the replay's time, from MinuteLevels
 
     def is_limit_filled(self) -> bool:
@@ -75,21 +83,34 @@ class MinuteFillModel(FillModel):
             execution_failure("fill_model", exc, None)
             raise
 
-    def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity]) -> OrderBook | None:
-        """The book a limit meets, its quantity taken from what the level still offers: nothing unless it is sent and
-        matched at the bar's stamp, nor for a FOK order the level cannot fill whole. A market order keeps the engine's own book,
-        and what it fills is no longer offered."""
+    def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity],
+             flat: bool) -> OrderBook | None:
+        """The book an order meets, its quantity taken from what the level still offers. A limit meets nothing unless
+        it is sent and matched at the bar's stamp, nor for a FOK order the level cannot fill whole. A market order sent
+        at a flat minute's stamp meets the rest one tick worse, as the engine slips its own remainder, or nothing once
+        the leg is taken, which the engine rejects; any other keeps
+        the engine's own book. What either fills is no longer offered."""
         book, buys, left = OrderBook(instrument.id, BookType.L2_MBP), order.side == OrderSide.BUY, offered[order.side]
         limit, quantity = getattr(order, "price", None), min(left, order.leaves_qty)
+        at_stamp = order.ts_init == stamp == self.now()
         if limit is not None and (
-                quantity.is_zero() or not order.ts_init == stamp == self.now()
+                quantity.is_zero() or not at_stamp
                 or (price.raw > limit.raw if buys else price.raw < limit.raw)
                 or order.time_in_force == TimeInForce.FOK and left < order.leaves_qty):
             return book
         offered[order.side] = Quantity.from_raw(left.raw - quantity.raw, left.precision)
+        side = OrderSide.SELL if buys else OrderSide.BUY
         if limit is None:
-            return None
-        book.add(BookOrder(OrderSide.SELL if buys else OrderSide.BUY, price, quantity, 1), 0, 1, 0)
+            if not (flat and at_stamp and order.order_type == OrderType.MARKET):
+                return None
+            if quantity.is_zero():  # the engine rejects a market order that finds its level taken (#5209)
+                return book
+            rest, step = order.leaves_qty.raw - quantity.raw, instrument.price_increment.raw
+            worse = price.raw + step if buys else price.raw - step
+            if rest > 0 and worse > 0:
+                book.add(BookOrder(side, Price.from_raw(worse, price.precision),
+                                   Quantity.from_raw(rest, quantity.precision), 2), 0, 2, 0)
+        book.add(BookOrder(side, price, quantity, 1), 0, 1, 0)
         return book
 
 
@@ -113,7 +134,8 @@ class MinuteLevels(DataActor):
             self.model.levels.pop(str(level.instrument_id), None)
         else:
             self.model.levels[str(level.instrument_id)] = (
-                level.ts_init, level.bid_price, {OrderSide.BUY: level.ask_size, OrderSide.SELL: level.bid_size})
+                level.ts_init, level.bid_price, {OrderSide.BUY: level.ask_size, OrderSide.SELL: level.bid_size},
+                not level.bid_size.is_zero())
 
 
 def fill_model(account) -> DefaultFillModel:

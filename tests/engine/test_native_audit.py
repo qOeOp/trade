@@ -351,6 +351,18 @@ class NativeAuditTests(unittest.TestCase):
         values["markets"] = {"event-entry": ("100", "100")}
         self.assertIn("FILL_BEYOND_MARKET", codes(self.check(values)))  # the close has no market
 
+    def test_a_limit_filled_past_its_market_off_its_own_price_is_refused(self):
+        """#5317: a buy limit at 105 filled at 100 in a minute that traded 90 to 99 met an earlier minute's level
+        (rc7 keeps it for an order that reaches its contract before that contract's bar); at its own 100 it rested
+        and the bar gapped through it."""
+        for limit, refused in (("105", True), ("100", False)):
+            values = reports()
+            values["orders"][0]["price"] = limit
+            values["markets"] = {"event-entry": ("90", "99"), "event-close": ("110", "110")}
+            found = [item for item in self.check(values)["findings"] if item.startswith("FILL_BEYOND_MARKET")]
+            with self.subTest(limit=limit):
+                self.assertEqual(bool(found), refused, found)
+
     def test_a_stop_past_the_account_is_refused(self):
         """#5182: a long's stop accepted where its quantity would lose more than the balance protects nothing."""
         for trigger, refused in (("90", False), ("0.01", True)):

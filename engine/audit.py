@@ -1009,7 +1009,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 findings += audit_prices.open_equity_findings(run_dir, live, final_balance, summary)
             if summary.get("clock") != "live":
                 findings += audit_prices.fill_price_findings(fills, run_dir, {(item["instrument_id"], item["ts_event"]) for item in
-                                                              lifecycle if item["type"] == "InstrumentClose"})
+                                                              lifecycle if item["type"] == "InstrumentClose"}, orders)
             if any(row["account_id"] != accounts[0]["account_id"] for row in [*orders, *fills, *positions, *accounts]
                    if row["account_id"]):
                 ledger(finding("ACCOUNT_REPORT_INCONSISTENT", "the reports span different accounts"))

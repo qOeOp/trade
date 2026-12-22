@@ -25,7 +25,8 @@ FINDINGS: dict[str, str] = {
     "COMMISSION_RATE_MISMATCH": "A fill's commission differs from its quantity x price x the export receipt's maker "
                                 "or taker rate, or its liquidity side or contract has no rate.",
     "FILL_BEYOND_MARKET": "A replay's buy filled below the low, or its sell above the high, of the bar or quote in force "
-                          "(fill_volumes.csv), or the reports name no market for a fill.",
+                          "(fill_volumes.csv), a limit-priced order filled past the other side of it at a price "
+                          "not its own limit (#5317), or the reports name no market for a fill.",
     "FILL_ABOVE_BAR_VOLUME": "In bars execution, a limit-priced order's fills at one timestamp exceed four quarters "
                              "of its bar's volume, each rounded up to the size step (#5209).",
     "STOP_BEYOND_ACCOUNT": "A working reduce-only stop would close its quantity only after a loss larger than the "
@@ -69,12 +70,15 @@ def commission_findings(fills: list[dict], coverage: dict) -> list[str]:
     return findings
 
 
-def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple[str, int]]) -> list[str]:
+def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple[str, int]],
+                        orders: list[dict]) -> list[str]:
     """engine.audit_prices.fill_price_findings: no replay fill is better than the market the replay offered it, a buy
     at or above `price_low` and a sell at or below `price_high` of its fill_volumes.csv row (engine.write_fill_volumes:
     the last execution bar's low and high, or the last quote's bid and ask). A worse price is the fill model's (a
     resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar) and
-    passes. The engine's own settlement fills (an EXPIRATION- order at a priced termination of its contract,
+    passes, but a limit-priced order (of `orders`, the orders report) filled worse than the market at
+    another price met a level the market no longer offered: rc7's book still holds an earlier minute's when an order
+    reaches a contract before that contract's bar of the minute (#5317). The engine's own settlement fills (an EXPIRATION- order at a priced termination of its contract,
     `settlements`: (instrument, ts) of each InstrumentClose, engine.lifecycle_findings) take the settlement price
     and are not held to the market. One finding per fill."""
     path = run_dir / FILL_VOLUMES
@@ -82,7 +86,7 @@ def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple
         return [f"FILL_BEYOND_MARKET: there is no {FILL_VOLUMES}"] if fills else []
     with path.open(newline="", encoding="utf-8") as stream:
         markets = {row["event_id"]: row for row in csv.DictReader(stream)}
-    findings = []
+    findings, limits = [], {row["client_order_id"]: row["price"] for row in orders if "LIMIT" in row["type"] and row.get("price")}
     for fill in fills:
         if fill["client_order_id"].startswith("EXPIRATION-") and \
                 (fill["instrument_id"], pd.Timestamp(fill["ts_event"]).value) in settlements:
@@ -95,6 +99,11 @@ def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple
         elif (price < Decimal(low)) if fill["order_side"] == "BUY" else (price > Decimal(high)):
             findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}, {fill['order_side']} "
                             f"{fill['order_type']}) at {price} at {fill['ts_event']}, the market offered {low} to {high}")
+        elif (limit := limits.get(fill["client_order_id"])) and Decimal(limit) != price and (
+                (price > Decimal(high)) if fill["order_side"] == "BUY" else (price < Decimal(low))):
+            findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}, {fill['order_side']} "
+                            f"{fill['order_type']} at {limit}) at {price} at {fill['ts_event']}, past the market's "
+                            f"{low} to {high} and not at its limit")
     return findings
 
 

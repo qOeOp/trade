@@ -208,6 +208,14 @@ class ThinMinuteTests(unittest.TestCase):
         self.assertEqual((fills, statuses), ([("SELL", "7.000", "100.00"), ("SELL", "3.000", "100.00")],
                                              ["FILLED", "PARTIALLY_FILLED"]))
 
+    def test_a_market_order_meets_what_a_limit_left_of_a_flat_minute_and_the_rest_one_tick_worse(self):
+        """As in a minute with a range (#5209), not on bar 1's 100 at 100.00."""
+        market = (OrderSide.SELL, "30.000", None, {})
+        self.assertEqual(self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "10.000", "99.00", {}), market)),
+                         ([("SELL", "10.000", "100.00")], ["FILLED", "REJECTED"]))
+        self.assertEqual(self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "4.000", "99.00", {}), market))[0],
+                         [("SELL", "4.000", "100.00"), ("SELL", "6.000", "100.00"), ("SELL", "24.000", "99.99")])
+
     def test_a_market_order_and_an_immediate_limit_there(self):
         self.assertEqual(self.fills((MOVED, "0.000"), orders=((OrderSide.SELL, "10.000", None, {}),
                                                               (OrderSide.SELL, "10.000", None, {}))), (
@@ -269,6 +277,10 @@ class ThinMinuteTests(unittest.TestCase):
         self.assertEqual(self.other_contract(True, 2, traded, thin, thin, thin), ("ACCEPTED", "0.000"))
         with self.subTest("sent before its own flat bar, matched a minute later"):
             self.assertEqual(self.other_contract(False, 3, traded, flat, flat, thin), ("ACCEPTED", "0.000"))
+        with self.subTest("sent before its own bar that trades, it still meets bar 1's 100 at 100.00"):
+            # rc7 matches it at once on the book's old level; the audit refuses that fill (FILL_BEYOND_MARKET)
+            self.assertEqual(self.other_contract(False, 2, traded, (RANGED, "40.000"), (NEXT, "44.000")),
+                             ("PARTIALLY_FILLED", "141.000"))
 
     def test_an_error_in_the_model_fails_the_run(self):
         self.addCleanup(strategy.clear_failures)
