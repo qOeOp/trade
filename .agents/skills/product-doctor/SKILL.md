@@ -7,8 +7,7 @@ description: Diagnoses what is wrong or unreasonable in the product and its proj
 
 Find what is wrong (it does not do what it should) and what is unreasonable (it does, but simpler,
 faster, steadier or cheaper was possible). Diagnose only: the result is issues, never a repair.
-Research conclusions and experiment choice belong to `research-round`. This skill's text changes only for a defect
-its method could not reach, found outside it or by its `self` or `governance` lens.
+Research conclusions and experiment choice belong to `research-round`.
 
 ## Boundaries
 
@@ -47,10 +46,8 @@ audit. A full one runs when the user names it or before a new version line.
    item (`--item`), whose control must give the other reading, on `origin/main` as the directory pinned it; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
    copy is a commit of a worktree of this repository, its `--tree`. State with contents comes from the tests' builders,
-   which a probe imports from its tree: `tests/registration/world.py` and `tests/replay/world.py` (a temporary ledger
-   with lines, registrations and run rows; runtime, market and runner stand in), `tests/live/test_runs.py`'s
-   `LiveFixture` (Live's run state on a fake host), `tests/live_loopback/` (a venue), `ide/web/scripts/load.mjs` (the
-   IDE's modules). What a builder stands in for is not examined; a consumer is fed its producer's real output. Only
+   which a probe imports from its tree; what a builder stands in for is not examined; a consumer is fed its producer's
+   real output. Only
    `shown` proves code's behaviour; otherwise say unverified. Findings of use, words or growth (**value**,
    **size**, **delivery**, **agents**, **burden**, **governance**) are claimed from located counts, quotes or a
    removal run and refuted from their sources; those passes judge, not only count. A help call or a script alone is
@@ -60,8 +57,7 @@ audit. A full one runs when the user names it or before a new version line.
    source, is *not examined*: a `doctor.py unexamined` row with what stopped it; a mention in the pass's summary is
    not enough. A stand-in, a passing unit test or reading the code does not examine it, unless the lens asks for a
    fake. Any such row makes the audit partial: never `pass`, `clean` or `full`. Exchange behaviour is reachable
-   on Binance Demo (`python3 -m deploy.live_demo`), never by its key; the real account and any change to the release
-   host are outside every audit.
+   on Binance Demo (`python3 -m deploy.live_demo`).
 5. **Challenge quiet choices**: [audit.md](references/audit.md).
 6. **Refute.** After the passes, fresh sub-agents get the recorded claims, step 5's included, at most eight each and those
    of one object together, as object, trigger, expected and observed, without their proof (your own guesses are not
@@ -70,8 +66,7 @@ audit. A full one runs when the user names it or before a new version line.
    test states it on purpose (not enough alone against a step 5 claim); then a run of its own (code's behaviour
    through `doctor.py probe --refutes`, a removal or count by `doctor.py run` under the claim's subject). Confirmed, by design (cite where; not when its stated reason no longer
    holds), false, duplicate or undecided; reading alone leaves code's behaviour undecided. Confirmed reaches an
-   issue; report its count and the overturned ones. A defect is minor when it takes a hand-damaged file, or a call
-   that nothing in the product makes.
+   issue; report its count and the overturned ones.
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
@@ -79,9 +74,7 @@ audit. A full one runs when the user names it or before a new version line.
    record or order safety, their tests, a test bar or a CI gate is an `authority` item: ask the user; adding or
    tightening a refusal, audit, test, test bar or CI gate, or a restatement keeping every outcome, is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
-   verbatim, spent against budget (time at least its evidence span; tokens the host
-   hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
+   verbatim, spent against budget, and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
-   need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
-   markets and containers go; then, with each probe in its issue, stop the audit's own processes by the PIDs it kept
-   (`doctor.py run` stops only what stays in its process group), and remove its copies.
+   need repairs that held. Then stop the audit's own processes by the PIDs it kept (`doctor.py run` stops only what
+   stays in its process group) and remove its copies.
