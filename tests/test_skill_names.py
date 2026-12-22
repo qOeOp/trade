@@ -67,6 +67,45 @@ class CommandLineCallTests(unittest.TestCase):
                 self.assertIsNone(self.check(span))
 
 
+class ToolNameTests(unittest.TestCase):
+    """If this fails, a skill can send an Agent to an MCP tool or argument the service does not have (#6005)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tools, cls.unserved = names.served_tools()
+
+    def check(self, text):
+        return [reason for _, _, reason in names.check_tools(text, self.tools, self.unserved, {"research_trials"})]
+
+    def test_served_tools_their_arguments_and_other_names_pass(self):
+        for text in ("Read `research_status` with `line`.", "`research_state` with `line` and `history` again",
+                     "`research_history` with `line` and `holdout: true`, with `discount`'s `trials`",
+                     "`research_state(line=l, full=true)`", "`ledger_sql(line=l, query=\"select a, b=1\")`",
+                     "`ledger_sql(line=l, query='select a, b=1')`",
+                     "`skill_read` with\n`skill` and `path`", "the `research_trials` rows",
+                     "`closing_order_tag`", "`replay_report` with `trial_id` and `hypothesis_compare` with `registration`"):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(text), [])
+
+    def test_a_tool_or_argument_the_service_does_not_list_is_refused(self):
+        self.assertIn("ledger_init", self.unserved)
+        for text, reason in (("`research_statuz`", "no tool `research_statuz`"), ("`ledger_init`", "no tool `ledger_init`"), ("`paper_start`", "no tool `paper_start`"),
+                             ("`research_statuz(line=l)`", "no tool `research_statuz`"),
+                             ("`research_state(line=l,ful=true)`", "the tool `research_state` takes no ful"),
+                             ("`research_state` with `line` or `ful=true`", "the tool takes no ful"),
+                             ("`research_state` with `line` and\n`histori`", "the tool takes no histori")):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(text), [reason])
+
+    def test_the_gate_reads_tool_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "SKILL.md"
+            path.write_text("Read `research_state` with `lines`, then `research_statuz`.\n", encoding="utf-8")
+            self.assertEqual(names.rule_one([path]), [
+                f"{path}:1: research_statuz: no tool `research_statuz`",
+                f"{path}:1: research_state: the tool takes no lines"])
+
+
 class RepositoryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

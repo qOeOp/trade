@@ -2,8 +2,9 @@
 (docs/plans/skill-continuous-audit.zh.md).
 
 Rule 1, on the checked-out tree: a command-line call written in a skill (a code span, or a fenced line starting
-`python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; a
-relative link or references/, templates/ or assets/ path in a skill names a file, and a link's #fragment a heading
+`python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; an
+MCP tool it names is one the service lists, and an argument it gives one (`tool(arg=...)`, or `tool` with `arg`) is
+in that tool's schema; a relative link or references/, templates/ or assets/ path in a skill names a file, and a link's #fragment a heading
 of the Markdown file it names.
 Rule 2, with --base: no name that skill or eval text cites stops occurring in the repository's other files
 between the base commit and HEAD (a rename or removal that leaves the skills behind); names of the external host
@@ -24,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Iterator
+import functools
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 
 SKILLS = ".agents/skills/"
 EVALS = ".agents/evals/"
@@ -147,6 +150,50 @@ def check_call(span: str, tree: dict[str, dict[str, set[str]]], runners: set[str
     return None
 
 
+TOOL = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")
+TOOL_CALL = re.compile(rf"({TOOL.pattern})\((.*)\)")
+ARGUMENT = r"`[a-z_]+(?:(?:: |=)[^`]*)?`"  # `line`, or with its value `holdout: true`, `holdout=true`
+GIVEN = re.compile(rf"`({TOOL.pattern})`\s+with\s+({ARGUMENT}(?:(?:,\s+(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){ARGUMENT}(?!\s+with\s))*)")
+
+
+def served_tools() -> tuple[dict[str, set[str]], set[str]]:
+    """Each tool the MCP service lists to a client with its arguments, and the product commands it does not serve,
+    under the names their tools would have."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    import anyio
+    import mcp
+    from cli.main import COMMANDS
+    from mcp_service import server
+
+    async def listed() -> dict[str, set[str]]:
+        async with mcp.Client(server.build(Path(tempfile.gettempdir()))) as client:
+            return {tool.name: set(tool.input_schema["properties"]) for tool in (await client.list_tools()).tools}
+    tools = anyio.run(listed)
+    return tools, {f"{command.noun}_{command.verb}".replace("-", "_") for command in COMMANDS} - set(tools)
+
+
+def check_tools(text: str, tools: dict[str, set[str]], unserved: set[str], words: set[str]) -> Iterator[tuple[int, str, str]]:
+    """(line, span, reason) of each tool or argument the service does not list. A name whose first word starts a
+    tool's (`research_...`) is taken as a tool's unless the repository's code (`words`) holds it as something else (a
+    column); the name of a command the service does not serve is refused either way. What follows `tool` with is taken as its arguments: other text is worded another way."""
+    nouns = {name.split("_")[0] for name in tools}
+    for line, span in spans(text):
+        call = TOOL_CALL.fullmatch(span)
+        name = call[1] if call else span
+        if name in tools:
+            bad = [given for given in re.findall(r"(?:^|,)\s*([a-z_]+)=", re.sub(r"""(["']).*?\1""", "", call[2]) if call else "")
+                   if given not in tools[name]]
+            if bad:
+                yield line, span, f"the tool `{name}` takes no {', '.join(bad)}"
+        elif name in unserved or (TOOL.fullmatch(name) and name.split("_")[0] in nouns and name not in words):
+            yield line, span, f"no tool `{name}`"
+    body = unfenced(text)
+    for match in GIVEN.finditer(body):
+        bad = [given for given in re.findall(r"`([a-z_]+)", match[2]) if given not in tools.get(match[1], {given})]
+        if bad:
+            yield body.count("\n", 0, match.start()) + 1, match[1], f"the tool takes no {', '.join(bad)}"
+
+
 def anchors(text: str) -> set[str]:
     """The fragments a Markdown file's headings answer to, as GitHub renders them: the heading text without its
     markup, lowercased, punctuation dropped, spaces turned into hyphens, a repeat suffixed -1, -2; plus explicit
@@ -199,6 +246,8 @@ def fenced_calls(text: str) -> Iterator[tuple[int, str]]:
 
 def rule_one(files: Iterable[Path]) -> list[str]:
     tree, runners, runner_options, required = command_tree()
+    tools, unserved = served_tools()
+    words = words_at("HEAD", tests=False)  # a test names tools that do not exist
     findings = []
     for source in files:
         text = source.read_text(encoding="utf-8")
@@ -212,6 +261,7 @@ def rule_one(files: Iterable[Path]) -> list[str]:
                 reason = check_path(span, source)
             if reason:
                 findings.append(f"{source}:{line}: {span}: {reason}")
+        findings += [f"{source}:{line}: {span}: {reason}" for line, span, reason in check_tools(text, tools, unserved, words)]
         findings += links(source, text)
     return findings
 
@@ -244,13 +294,14 @@ def outside_skill_text(path: str) -> bool:
     return not path.endswith(".md") or path.startswith("cli/templates/")
 
 
-def words_at(commit: str) -> set[str]:
-    """Every identifier, dotted name and long option in the commit's files outside skill text."""
+@functools.cache
+def words_at(commit: str, tests: bool = True) -> set[str]:
+    """Every identifier, dotted name and long option in the commit's files outside skill text, `tests` or not."""
     batch = ""
     for entry in git("ls-tree", "-r", "-z", commit).split("\0"):
         if entry:
             meta, path = entry.split("\t", 1)
-            if meta.split()[1] == "blob" and outside_skill_text(path):
+            if meta.split()[1] == "blob" and outside_skill_text(path) and (tests or not path.startswith("tests/")):
                 batch += meta.split()[2] + "\n"
     blobs = subprocess.run(["git", "cat-file", "--batch"], input=batch.encode(), check=True, capture_output=True).stdout
     words: set[str] = set()
