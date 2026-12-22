@@ -736,18 +736,33 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_a_control_replays_the_run_s_own_window_when_the_period_starts_at_the_coverage_start(self):
         """#6020: the pool's first universe month is the period's first (the market's bars start earlier, so the run
-        read its warm-up before it), and the control traded one warm-up later than the run it must reproduce."""
+        read its warm-up before it), and the control traded one warm-up later than the run it must reproduce. A test
+        sealed so far on that later window replays its control once more; a line closed on it reads as it did."""
         world = self.world
         line = world.line["line"]
         world.market = Market({MARKET_DAY: months_rows(["2026-01", "2026-02", "2026-03"])})
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
-        history.run_history(world.profile, world.market, MARKET_DAY, line)
-        windows = {row["purpose"]: (row["input_start"], row["trade_start"], row["trade_end"]) for row in world.conn.dicts(
-            "SELECT purpose, input_start, trade_start, trade_end FROM trial WHERE trial_id = %s OR (purpose = 'history' "
-            "AND trade_end = '2026-02-01' AND trade_start >= '2026-01-01')", (passed["trial_id"],))}
-        self.assertEqual(windows["history"], windows["research"])
+
+        def shifted(segment, earliest, warmup, window=lines.trade_window):
+            found = window(segment, earliest, warmup)
+            return found if segment["kind"] != "control" else {
+                **found, "input_start": earliest - warmup, "trade_start": earliest}
+
+        def control():
+            (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
+            return next(cell for cell in row["cells"] if cell["kind"] == "control")
+        with patch.object(lines, "trade_window", shifted):
+            history.run_history(world.profile, world.market, MARKET_DAY, line)
+            before = control()
+        self.assertEqual(before["trade_start"], "2026-01-02T00:00:00")
+        self.assertEqual(control(), before, "read, not replanned: what a closed line keeps")
+        (ran,) = history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"]
+        self.assertEqual((ran["segment"], control()["superseded"]), ("development", [before["trial_id"]]))
+        windows = world.conn.rows_in("SELECT input_start, trade_start, trade_end FROM trial WHERE trial_id IN ()",
+                                     [passed["trial_id"], ran["history_trial_id"]])
+        self.assertEqual(windows[0], windows[1])
         self.assertEqual(history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"], [])
 
     def test_an_interrupted_control_is_missing_not_a_reproduction_failure(self):
