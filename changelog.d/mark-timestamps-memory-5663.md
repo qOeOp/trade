@@ -1,0 +1,1 @@
+- Fixed — replay: the runner counts the MARK timestamps it must have valued one exported file at a time. It used to hold every contract's timestamps at once after the stream ended, which took 3.6 GiB of a 638-contract two-year replay's 8.3 GiB peak. The count and the reports are unchanged (#5663).

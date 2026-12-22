@@ -585,7 +585,9 @@ class Replay:
 def mark_timestamps(rows: list[dict]) -> int:
     """engine.report.mark_timestamps: distinct MARK update times over every contract, from the exported Parquet
     files' ts_event column. Updates stamped on a minute close (the export's) fill one bitmap over the
-    files' minute range; any other stamp is counted exactly on its own."""
+    files' minute range; any other stamp is counted exactly on its own. The files are read one at a time, twice (their
+    range, then the bitmap): holding every column at once took 8 bytes per contract minute at the run's end, 3.6 GiB of
+    a 638-contract two-year replay's 8.3 GiB peak (#5663)."""
     import numpy as np
     import pyarrow.parquet as parquet
     paths = []
@@ -595,13 +597,16 @@ def mark_timestamps(rows: list[dict]) -> int:
             raise Refusal("EXPORT_MARKS_UNREADABLE", f"{row.get('symbol')}: the receipt counts MARK updates but "
                                                      "no MARK file exists")
         paths += found
-    columns, low, high = [], None, None
-    for path in paths:
+
+    def stamps(path):
         try:
-            values = parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy().astype(np.int64)
+            return parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy().astype(np.int64)
         except Exception as exc:
             raise Refusal("EXPORT_MARKS_UNREADABLE", f"{path}: {type(exc).__name__}: {exc}") from exc
-        columns.append(values)
+
+    low, high = None, None
+    for path in paths:
+        values = stamps(path)
         if len(values):
             low = values.min() if low is None else min(low, values.min())
             high = values.max() if high is None else max(high, values.max())
@@ -610,7 +615,8 @@ def mark_timestamps(rows: list[dict]) -> int:
     base = low - low % MINUTE_NS
     seen = np.zeros((high - base) // MINUTE_NS + 1, dtype=bool)
     other = []
-    for values in columns:
+    for path in paths:
+        values = stamps(path)
         closes = (values + 1_000_000) % MINUTE_NS == 0
         seen[(values[closes] - base) // MINUTE_NS] = True
         if not closes.all():
