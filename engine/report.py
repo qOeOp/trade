@@ -314,12 +314,6 @@ def position_at(position, ts: int, instrument):
     return held if held.is_open else None
 
 
-def settled_at(cache, position) -> int | None:
-    """The time of the last funding settlement of the position's contract (two updates of one rate compare equal)."""
-    update = cache.funding_rate(position.instrument_id)
-    return None if update is None else update.ts_event
-
-
 class HeldPositions:
     """The positions held at each label T, read in label order once T's events are complete: every open position, every
     one closed since the last label and, when there are new ones, every native snapshot (a HEDGING position ID closed
@@ -331,8 +325,8 @@ class HeldPositions:
     fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement."""
 
     def __init__(self) -> None:
-        self.copies: dict = {}  # open position ID -> (its copy, its contract's last settlement time when copied)
-        self.fills: tuple | None = None  # the fills seen when they were copied (_fills)
+        self.copies: list = []  # the open positions as last copied
+        self.seen: tuple = ()  # their IDs, the fills (_fills) and their contracts' last settlements when copied
         self.trailing: set = set()  # the trailing orders seen open
         self.closed: set = set()  # the closed position IDs seen at a label
         self.opened: set = set()  # the open position IDs at the last label
@@ -348,18 +342,18 @@ class HeldPositions:
             return None
         return cache.orders_closed_count(), {order.client_order_id: order.filled_qty for order in orders}
 
+    def _settled(self, cache) -> list:
+        """The time of each copy's contract's last funding settlement (two updates of one rate compare equal)."""
+        return [(update := cache.funding_rate(held.instrument_id)) and update.ts_event for held in self.copies]
+
     def _open(self, cache) -> list:
         """cache.positions_open(), in its order."""
         ids = set(cache.position_open_ids())
         fills = self._fills(cache) if ids else None
-        if fills is None or fills != self.fills or ids != self.copies.keys():
-            self.copies = {position.id: (position, settled_at(cache, position)) for position in cache.positions_open()}
-        else:
-            for identity, (position, settled) in self.copies.items():
-                if (latest := settled_at(cache, position)) != settled:
-                    self.copies[identity] = cache.position(identity), latest
-        self.fills = fills
-        return [position for position, _ in self.copies.values()]
+        if fills is None or (ids, fills, self._settled(cache)) != self.seen:
+            self.copies = cache.positions_open()
+            self.seen = ids, fills, self._settled(cache)
+        return self.copies
 
     def at(self, cache, ts: int) -> list:
         opened = self._open(cache)
