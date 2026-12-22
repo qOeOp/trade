@@ -95,6 +95,7 @@
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
+- [按瓶颈索引的教训与已证伪类别检验（#5155 #4287，2026-12-23，预注册）](lessons-index-experiment-20261223.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
 - [liq-funding-dislocation 复盘后的四个改进方向（2026-12-15，提案）](liq-funding-retro-improvements-20261215.zh.md)
 - [改动的分类与各类的验收（2026-12-19，决定记录）](research-change-classes-20261219.zh.md)
