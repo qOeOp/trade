@@ -316,7 +316,7 @@ class EntryTests(unittest.TestCase):
 
     def test_a_refused_move_is_said_by_status_and_the_release_check_and_tried_at_the_next_read(self):
         """#5828: the setup container refused the services' move to their line's newest release (a schema change
-        within a line, or BUSY while a Paper run runs). If this fails, `status` says ready while registration and
+        within a line, or BUSY while a replay runs). If this fails, `status` says ready while registration and
         replays wait for a move that never comes, or a refusal that passed is never tried again."""
         started: list = []
         listed = [[R("0.9.0"), R("0.9.1")]]

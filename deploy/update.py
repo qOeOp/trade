@@ -244,7 +244,11 @@ def kept_running(docker: Docker, how: str, runtime: str, reader: list[str] | Non
 
 def in_progress(docker: Docker, reader: list[str] | None) -> str | None:
     """Which Paper operation the Paper controller has in progress (paper_host.quiet), or None. With `reader`
-    (`profiles`), the Paper lifecycle lock is taken and released first, so an operation admitted before has finished."""
+    (`profiles`), the Paper lifecycle lock is taken and released first, so an operation admitted before has finished.
+    A controller that does not run has none, and the move's `up` starts it again: one an interrupted move left created
+    must not hold the next (#6015)."""
+    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() not in ("running", "paused"):
+        return None
     if reader is not None:
         image = docker("inspect", "--format", "{{.Config.Image}}", PAPER).strip()
         with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as drained:
@@ -636,10 +640,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             refused = refusal(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}",
                               "update once they end, or stop them on the Paper page first (a run with no end runs "
                               "until stopped)", args.check)
-        # With no runner running, the running controller this recreates may still be resuming or sealing an ended run;
-        # a stopped one has nothing in progress and `up -d` starts it again.
-        stirring = in_progress(docker, reader) if not busy and how not in ("cutover", "pending") and docker(
-            "inspect", "--format", "{{.State.Running}}", PAPER, check=False).strip() == "true" else None
+        # With no runner running, the controller this recreates may still be resuming or sealing an ended run.
+        stirring = in_progress(docker, reader) if not busy and how not in ("cutover", "pending") else None
         if stirring is not None:
             refused = refusal(f"Paper is not idle: {stirring}", "update once it is", args.check)
         if args.check:

@@ -83,9 +83,13 @@ class Engine:
         if args[0] == "top":
             return "1 2 python -m cli.main paper compare 7\n" if self.comparing else "1 1 paper serve\n"
         if args[0] == "exec" and CONTROLLER_PROBE in args:
+            if self.containers["paper"]["state"] != "running":
+                return ""
             return json.dumps(self.listing)
         if args[:3] == ("inspect", "--format", IDENTITY):
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
+        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
+            return self.containers.get("paper", {}).get("state", "")
         if args == ("inspect", "--format", "{{json .Config.Cmd}}", PAPER):
             return json.dumps(["paper", "serve", f"--runtime={self.runtime}"])
         if args[:2] == ("image", "ls"):
@@ -540,6 +544,19 @@ class SetupTests(unittest.TestCase):
         self.assertLess(self.docker.barriers[0], up, "an operation admitted before has finished")
         self.assertFalse([call for call in self.docker.calls if RUNNER in call and "inspect" not in call])
 
+    def test_a_move_interrupted_before_paper_started_again_goes_on_around_its_open_run(self):
+        """`up` replaced the controller and waits for the ledger to start it: it lists nothing until a move does."""
+        self.prepare()
+        self.docker.runners = [RUNNER]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            for health in ("unhealthy", "healthy"):
+                with self.subTest(ledger=health):
+                    self.docker.health, self.docker.containers["paper"]["state"] = health, "created"
+                    _, state = self.prepare(release("0.8.6", NEWER), task=f"t-{health}")
+                    self.assertEqual(state["code"], None if health == "healthy" else "SERVICES_FAILED", state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
     def test_a_first_install_resumed_goes_ahead_around_an_open_paper_run(self):
         self.docker.health = "unhealthy"
         self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
@@ -572,11 +589,12 @@ class SetupTests(unittest.TestCase):
                 {}, "same")
             self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-1")[1]["code"], "BUSY")
             self.docker.replays = []
-        with self.subTest("a stop meanwhile"), patch.object(setup, "Cutover") as cutover:
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.docker.runners = [RUNNER]
-            self.docker.after_barrier = lambda: self.docker.listing.update(states=["stopping"])
-            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-2")[1]["code"], "BUSY")
+        for number, (runners, change) in enumerate((([RUNNER], {"states": ["stopping"]}), ([], {"starting": 1}))):
+            with self.subTest("by the lock", runners=runners), patch.object(setup, "Cutover") as cutover:
+                cutover.return_value.assess.return_value = ({}, "same")
+                self.docker.runners, self.docker.listing = runners, dict(quiet)
+                self.docker.after_barrier = lambda change=change: self.docker.listing.update(change)
+                self.assertEqual(self.prepare(release("0.8.6", NEWER), task=f"late-{number + 2}")[1]["code"], "BUSY")
         self.assertEqual(len(self.ups()), 1)
         self.assertEqual(self.env.read_text(), before)
 

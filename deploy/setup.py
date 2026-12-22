@@ -278,29 +278,30 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     return None
 
 
-def idle(docker: Docker, running: dict[str, dict], runtime: str | None, data: Path | None = None) -> bool:
+def idle(docker: Docker, runtime: str | None, data: Path | None = None) -> bool:
     """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
     they can keep running through a move within the ledger's line to a release of runtime image `runtime`
     (update.kept_running; None: a cutover, which ends them). Whether there are such runs. With `data`, right before
-    the move, Paper's lifecycle lock is taken and released first where runs stay open."""
+    the move, Paper's lifecycle lock is taken and released first, so an operation admitted before has finished."""
     open_runs = runners(docker)
     busy = paper_busy(docker)
     replays = docker("ps", "-q", "--filter", "label=trade.runtime.contract", "--filter", "name=replay-").split()
     busy += ["a replay"] * len(replays)
-    if busy and busy == open_runs and runtime is not None:
+    keeps = bool(busy) and busy == open_runs and runtime is not None
+    why = None
+    if keeps or not busy:
         try:
-            user = docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip() if data else ""
-            why = kept_running(docker, "same", runtime, profiles(user, data) if data else None)
+            reader = profiles(docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip(), data) if data else None
+            why = kept_running(docker, "same", str(runtime), reader) if keeps else in_progress(docker, reader)
         except RuntimeError as error:  # a lock held past its wait, or a controller that names no runtime image
             why = str(error)
+    if keeps:
         if why is not None:
             raise Refused("BUSY", f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; "
                                   "prepare again once they end, or stop them on the Paper page first (a run with no "
                                   "end runs until stopped)")
         return True
-    if not busy and running.get("paper", {}).get("state") == "running":
-        stirring = in_progress(docker, None)
-        busy += [stirring] if stirring else []
+    busy += [why] if why is not None else []
     if busy:
         raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
     return False
@@ -429,7 +430,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     within = pending is None and (before is None or (crossed or before)["line"] == release["line"])
     runtime = release["TRADE_RUNTIME_IMAGE"] if within else None
     if moving:
-        idle(docker, running, runtime)
+        idle(docker, runtime)
     if how == "adopt" and not check:
         # Adoption reads the ledger with this release's own code first, as it stands: never a cutover (deploy/update.sh
         # moves a line under the owner's own authority), and nothing an earlier update left unfinished.
@@ -486,7 +487,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
                     databases, placed = cutover.assess(running)
                     if placed == "cutover" and agreed:  # its checks before it writes anything; its journal
-                        idle(docker, running, None)  # whatever the releases' lines said: it ends the open runs
+                        idle(docker, None)  # whatever the releases' lines said: it ends the open runs
                         journal = cutover.begin(databases, check=False)
             except Refused:
                 raise
@@ -503,8 +504,9 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                      if check and how == "update" and not resumed_update and ledger != "running" else {}))
     if check:
         return how
-    # Asked again right before the move: reading the ledger took a while. A cutover asked before its journal.
-    kept = moving and journal is None and idle(docker, services(docker), runtime, data)
+    # Asked again right before the move: reading the ledger took a while. A cutover asked before its journal. The lock
+    # is the ledger's, so one that does not run healthy has none to take.
+    kept = moving and journal is None and idle(docker, runtime, data if ready(docker, services(docker)) else None)
     runs = identities(docker, paper_runs(docker)) if kept else {}
     owned = volumes(docker) if moving else set()
     if how == "first":

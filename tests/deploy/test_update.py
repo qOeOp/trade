@@ -296,8 +296,8 @@ class Workstation(Fake):
         if args[:2] == ("inspect", "--format") and args[2] == IDENTITY:
             return json.dumps({"id": f"{args[3]}-{self.restart and self.started_up}", "running": True, "started": "t",
                                "oom": False, "restarts": 0})
-        if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Running}}":
-            return f"{str(self.controller).lower()}\n"
+        if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Status}}":
+            return "running\n" if self.controller else "exited\n"
         if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
             return json.dumps(["python", "-m", "cli.main", "paper", "serve", f"--runtime={self.runtime}"])
         if args[:2] == ("exec", PAPER) and CONTROLLER_PROBE in args:
