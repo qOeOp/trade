@@ -15,14 +15,14 @@
 # The ledger is the runner's own, new and empty: never a person's ledger. A replay is recorded on a research line,
 # so the script opens one first from the candidate template (publish, precheck, review, line select).
 #
-# FRESH_ENV (default deploy/.env), TRADE_DATA (default ~/.local/share/trade) and COMPOSE_PROJECT_NAME move it
+# FRESH_ENV (default $TRADE_DATA/deploy/.env), TRADE_DATA (default ~/.local/share/trade) and COMPOSE_PROJECT_NAME move it
 # elsewhere on a workstation, with TRADE_IDE_PORT and TRADE_LEDGER_PORT beside a running deployment. It refuses
 # an existing env file or data directory, and removes what it made when it ends.
 set -euo pipefail
 
 ide="$1" service="$2" runtime="$3"
-env_file="${FRESH_ENV:-deploy/.env}"
 D="${TRADE_DATA:-$HOME/.local/share/trade}"
+env_file="${FRESH_ENV:-$D/deploy/.env}"
 compose=(docker compose -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
 # Research in the image runs on the runtime it pairs with: a main build's pair is `trade-runtime:main`'s index
 # (.github/scripts/replay-pair.py), whose amd64 image this job named. A pull request's or a branch's build pairs none
@@ -53,6 +53,7 @@ step() { echo "::group::$*"; }
 done_() { echo "::endgroup::"; }
 
 step "deploy/README.md: .env, the host directories, the images"
+mkdir -p "$D/deploy"
 printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(id -u)" "$(id -g)" \
   "$D" "--bars-from 2020-01" > "$env_file"
 for name in TRADE_IDE_PORT TRADE_LEDGER_PORT; do

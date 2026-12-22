@@ -175,9 +175,7 @@ class SetupTests(unittest.TestCase):
             code = setup.main(["check" if check else "prepare", "--data", str(self.data), "--task", task,
                                "--release", json.dumps(value or release()), "--definition", str(image / "compose.yaml")],
                               self.docker)
-        state = json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
-        self.assertEqual(json.loads(printed.getvalue().splitlines()[-1]), state, "its last line: what `prepare` reads")
-        return code, state
+        return code, json.loads(printed.getvalue().splitlines()[-1])  # what the entry's `prepare` reads
 
     def ups(self, every: bool = False) -> list[tuple]:
         """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
@@ -643,14 +641,14 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
         self.assertFalse((self.data / "deploy" / "current").exists())
 
-    def test_an_unreadable_release_still_says_why_in_its_task_file(self):
+    def test_an_unreadable_release_still_says_why(self):
         image = self.images / "broken"
         image.mkdir()
         (image / "compose.yaml").write_text("services: {}\n")
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as printed:
             code = setup.main(["prepare", "--data", str(self.data), "--task", "t1", "--release", "{}",
                                "--definition", str(image / "compose.yaml")], self.docker)
-        state = json.loads((self.data / "deploy" / "setup" / "t1.json").read_text())
+        state = json.loads(printed.getvalue().splitlines()[-1])
         self.assertEqual((code, state["state"], state["code"]), (2, "refused", "RELEASE_UNREADABLE"))
 
     def test_the_same_release_never_moves_services_an_unfinished_newer_update_left(self):
@@ -894,8 +892,6 @@ class SetupTests(unittest.TestCase):
                 file.flush()
                 with self.assertRaises(setup.Refused):
                     setup.release_of(Path(file.name))
-        with self.assertRaises(ValueError):
-            setup.Progress(self.data, "../x", "prepare", "0.8.5")
 
 
 if __name__ == "__main__":

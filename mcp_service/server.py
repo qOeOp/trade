@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -36,21 +37,10 @@ from shared.version import product_version
 
 PORT = 13340
 CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent cannot start any number of commands
-INSTRUCTIONS = ("Research tools of trade-research: each tool is one product command, with its options as "
-                "arguments and its JSON result or refusal (code, message, expected, next_actions) as the answer. "
-                "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
-                "taken from the workspace); a large result is written to the workspace and the answer names its file. "
-                "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
-                "call answers a task_id at once, task_status shows its progress and task_result its result, either "
-                "waiting up to wait_seconds for its end. "
-                "The research skills are served too: as MCP skills, and by skill_read. "
-                "market_follow sets the range the market-import service keeps imported; market_import_state reads "
-                "it and its last round. ledger_temp makes a temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
-                "the replayed source and Nautilus's stubs; run_files a failed replay's kept files.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
 ENTRY_EXTENSION = "io.github.qoeop/entry"
-MIN_ENTRY_VERSION = "0.9.0"
+MIN_ENTRY_VERSION = "0.9.1"  # the first entry that calls task_hold (#5898)
 INVALID_PARAMS = -32602
 
 
@@ -62,69 +52,67 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     calls = anyio.CapacityLimiter(CALLS)
     tasks = tasks or long_tasks.Tasks(workspace, service)
     skills = skills or served_skills.Skills(served_skills.load())
-    names = [*registry, *long_tasks.TOOLS, *ledgers.TOOLS, *viewers.TOOLS, "skill_read", follower.name,
-             market_import.STATE]
+    # The service's own tools, beside the command tools: their listing, and below what answers each.
+    own = {**long_tasks.TOOLS, **ledgers.TOOLS, **viewers.TOOLS, "skill_read": served_skills.TOOL,
+           follower.name: (follower.description, follower.schema, tools.ADDS),
+           market_import.STATE: market_import.STATE_TOOL}
+    names = [*registry, *own]
     words = wording.Wording(registry, names, COMMANDS)
-    tasks.notes = words.text
-
-    def annotations(writes: bool) -> types.ToolAnnotations:
-        return types.ToolAnnotations(read_only_hint=not writes, destructive_hint=False, open_world_hint=False)
+    tasks.words = words
 
     async def list_tools(context, params) -> types.ListToolsResult:
-        listed = await listed_tools(context, params)
-        return types.ListToolsResult(tools=[tool.model_copy(update={
-            "description": words.text(tool.description or "", registry.get(tool.name)),
-            "input_schema": words.schema(tool.input_schema, registry.get(tool.name))})
-                                            for tool in listed.tools])
-
-    async def listed_tools(context, params) -> types.ListToolsResult:
+        listed = {**{tool.name: (tool.description, tool.schema, tools.ADDS if tool.writes else tools.READS)
+                     for tool in registry.values()}, **own}
         return types.ListToolsResult(tools=[
-            *(types.Tool(name=tool.name, description=tool.description, input_schema=tool.schema,
-                         annotations=annotations(tool.writes)) for tool in registry.values()),
-            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(writes))
-              for name, (description, schema, writes) in long_tasks.TOOLS.items()),
-            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(True))
-              for name, (description, schema) in ledgers.TOOLS.items()),
-            *(types.Tool(name=name, description=description, input_schema=schema, annotations=annotations(False))
-              for name, (description, schema) in viewers.TOOLS.items()),
-            types.Tool(name="skill_read", description=served_skills.TOOL[0], input_schema=served_skills.TOOL[1],
-                       annotations=annotations(False)),
-            types.Tool(name=follower.name, description=follower.description, input_schema=follower.schema,
-                       annotations=annotations(True)),
-            types.Tool(name=market_import.STATE, description=market_import.STATE_TOOL[0],
-                       input_schema=market_import.STATE_TOOL[1], annotations=annotations(False))])
+            types.Tool(name=name, description=words.text(description, registry.get(name)),
+                       input_schema=words.schema(schema, registry.get(name)), annotations=types.ToolAnnotations(
+                           read_only_hint=does == tools.READS, destructive_hint=does == tools.REMOVES,
+                           open_world_hint=False))
+            for name, (description, schema, does) in listed.items()])
+
+    def imports() -> market_import.Market:
+        if market is None:
+            raise refuse("MARKET_IMPORT_UNSET", "this service is not given market-import's scope and status files")
+        return market
 
     def follow_market(arguments: dict[str, Any]) -> tuple[Any, bool]:
-        if market is None:
-            return refuse("MARKET_IMPORT_UNSET", "this service is not given market-import's scope and status "
-                          "files").as_dict(), True
-        try:
-            scope = market.range_of(follower, arguments)
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"{follower.name}: {invalid.message}",
-                          expected=", ".join(follower.schema["properties"])).as_dict(), True
-        except Refusal as refusal:
-            return refusal.as_dict(), True
+        kept = imports()
+        scope = kept.range_of(follower, arguments)
         # A call of the range a running watch waits for joins that watch, so repeated calls take no more tasks.
-        same = market.watching.get(json.dumps(ranges.scope_record(scope)))
+        same = kept.watching.get(json.dumps(ranges.scope_record(scope)))
         if same is not None and (found := tasks.status(same)[0]).get("state") == "running":
             return found, False
-        answer, error = tasks.submit(follower, arguments, work=lambda stopped: market.work(scope, stopped),
-                                     progress=market.progress)
+        answer, error = tasks.submit(follower, arguments, work=lambda stopped: kept.work(scope, stopped),
+                                     progress=kept.progress)
         if not error:  # a later range ends every earlier watch
-            market.watching = {json.dumps(ranges.scope_record(scope)): answer["task_id"]}
+            kept.watching = {json.dumps(ranges.scope_record(scope)): answer["task_id"]}
         return answer, error
 
-    def follow(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+    answers: dict[str, Callable[[dict[str, Any]], tuple[Any, bool]]] = {
+        "task_status": lambda given: tasks.status(given.get("task_id"), given.get("wait_seconds", 0)),
+        "task_result": lambda given: tasks.result(given["task_id"], given.get("wait_seconds", 0)),
+        "task_cancel": lambda given: tasks.cancel(given["task_id"]),
+        "ledger_temp": lambda given: ledgers.make(),
+        "ledger_temp_stop": lambda given: (ledgers.stop(given["ledger"]), False),
+        "source_read": lambda given: (viewers.read(given), False),
+        "source_search": lambda given: (viewers.search(given), False),
+        "run_files": lambda given: (viewers.files(given), False),
+        "skill_read": lambda given: (skills.tool(given), False),
+        follower.name: follow_market,
+        market_import.STATE: lambda given: (imports().state(), False)}
+
+    def answer_own(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+        _, schema, does = own[name]
         try:
-            jsonschema.validate(arguments, long_tasks.TOOLS[name][1])
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="task_id").as_dict(), True
-        if name == "task_status":
-            return tasks.status(arguments.get("task_id"), arguments.get("wait_seconds", 0))
-        if name == "task_result":
-            return tasks.result(arguments["task_id"], arguments.get("wait_seconds", 0))
-        return tasks.cancel(arguments["task_id"])
+            jsonschema.validate(arguments, schema)
+            return answers[name](arguments)
+        except jsonschema.ValidationError as unfit:
+            return tools.invalid(name, schema, unfit)
+        except Refusal as refusal:
+            return refusal.as_dict(), True
+        except (OSError, subprocess.CalledProcessError) as failed:  # a file gone or unreadable, git failing
+            return refuse("TOOL_FAILED", f"{name}: {failed}", write_status="not_written" if does == tools.READS
+                          else "unknown").as_dict(), True
 
     def hold() -> tuple[Any, bool]:
         try:
@@ -132,65 +120,15 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         except Refusal as refusal:  # a lock directory on a mount an flock does not hold on
             return refusal.as_dict(), True
 
-    def temporary(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
-        try:
-            jsonschema.validate(arguments, ledgers.TOOLS[name][1])
-            return ledgers.make() if name == "ledger_temp" else (ledgers.stop(arguments["ledger"]), False)
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="ledger").as_dict(), True
-        except Refusal as refusal:
-            return refusal.as_dict(), True
-
-    def view(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
-        try:
-            jsonschema.validate(arguments, viewers.TOOLS[name][1])
-            return {"source_read": viewers.read, "source_search": viewers.search,
-                    "run_files": viewers.files}[name](arguments), False
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"{name}: {invalid.message}",
-                          expected="the tool's input schema").as_dict(), True
-        except Refusal as refusal:
-            return refusal.as_dict(), True
-        except (OSError, subprocess.CalledProcessError) as failed:  # a file gone or unreadable, git failing
-            return refuse("TOOL_FAILED", f"{name}: {failed}").as_dict(), True
-
-    def skill_read(arguments: dict[str, Any]) -> tuple[Any, bool]:
-        try:
-            jsonschema.validate(arguments, served_skills.TOOL[1])
-            return skills.tool(arguments), False
-        except jsonschema.ValidationError as invalid:
-            return refuse("USAGE_ERROR", f"skill_read: {invalid.message}", expected="skill, path").as_dict(), True
-        except served_skills.Unknown as unknown:
-            return refuse("USAGE_ERROR", str(unknown), expected=", ".join(skills.skills)).as_dict(), True
-
-    def import_state(arguments: dict[str, Any]) -> tuple[Any, bool]:
-        if market is None:
-            return refuse("MARKET_IMPORT_UNSET", "this service is not given market-import's scope and status "
-                          "files").as_dict(), True
-        try:
-            jsonschema.validate(arguments, market_import.STATE_TOOL[1])
-            return market.state(), False
-        except jsonschema.ValidationError as exc:
-            return refuse("USAGE_ERROR", exc.message).as_dict(), True
-        except Refusal as exc:
-            return exc.as_dict(), True
-
     async def call_tool(context, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool, arguments = registry.get(params.name), dict(params.arguments or {})
-        if params.name == "skill_read":
-            answer, error = skill_read(arguments)
-        elif params.name == long_tasks.HOLD:  # listed to no client: an older entry would offer it (#5898)
+        if params.name == long_tasks.HOLD:  # listed to no client: an older entry would offer it (#5898)
             answer, error = hold()
-        elif params.name in long_tasks.TOOLS:  # in a thread, as a wait for a task blocks (not a command's slot)
-            answer, error = await anyio.to_thread.run_sync(follow, params.name, arguments)
-        elif params.name == follower.name:
-            answer, error = follow_market(arguments)
-        elif params.name == market_import.STATE:
-            answer, error = import_state(arguments)
-        elif params.name in ledgers.TOOLS:
-            answer, error = await anyio.to_thread.run_sync(temporary, params.name, arguments, limiter=calls)
-        elif params.name in viewers.TOOLS:
-            answer, error = await anyio.to_thread.run_sync(view, params.name, arguments, limiter=calls)
+        elif params.name in ("skill_read", follower.name, market_import.STATE):  # at once, one after another
+            answer, error = answer_own(params.name, arguments)
+        elif params.name in own:  # in a thread; a wait for a task blocks, and takes no command's slot
+            answer, error = await anyio.to_thread.run_sync(
+                answer_own, params.name, arguments, limiter=None if params.name in long_tasks.TOOLS else calls)
         elif tool is None:
             answer = refuse("USAGE_ERROR", f"no tool {params.name}", expected=", ".join(names)).as_dict()
             error = True
@@ -198,12 +136,11 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = tasks.submit(tool, arguments)
         else:
             answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service, None,
-                                                           words.text, limiter=calls)
+                                                           words, limiter=calls)
         if params.name == "skill_read" and not error and "text" in answer:
             # A skill's file is its text as written, not JSON a client shows escaped on one line (#5930).
             return types.CallToolResult(content=[types.TextContent(type="text", text=answer["text"])], is_error=False)
-        if params.name != "skill_read":  # a skill's text is served as written
-            answer = words.answer(answer, error, tool)
+        answer = words.answer(answer, error, tool)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
                                     structured_content=answer if isinstance(answer, dict) else {"result": answer},
                                     is_error=error)
@@ -228,7 +165,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     async def get_skill(context, params: SkillParams) -> dict[str, Any]:
         return known(lambda: skills.get(params.uri))
 
-    server = Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
+    # No instructions: an Agent gets the entry's (entry/server.py), and each tool's description says what it needs.
+    server = Server("trade-research", version=product_version(),
                     on_list_tools=list_tools, on_call_tool=call_tool, on_list_resources=list_resources,
                     on_read_resource=read_resource)
     server.add_request_handler("skills/list", types.PaginatedRequestParams, list_skills)

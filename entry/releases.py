@@ -90,11 +90,12 @@ def releases(url: str = RELEASES) -> list[Release]:
     return found
 
 
-def newest(found: list[Release], version: str) -> tuple[Release, Release]:
-    """The newest release of `version`'s line and of any line, withdrawn ones left out (deploy/release-list.md)."""
+def newest(found: list[Release], version: str | None) -> tuple[Release, Release]:
+    """The newest release of `version`'s line (None: of any) and of any line, withdrawn ones left out
+    (deploy/release-list.md)."""
     kept = [release for release in found if not release.withdrawn]
-    own = line(parse(version))
-    same = [release for release in kept if line(release.version) == own]
+    own = None if version is None else line(parse(version))
+    same = [release for release in kept if own in (None, line(release.version))]
     if not same:  # a list that names nothing of this line cannot say this version is its newest
-        raise Unlisted(f"the release list names no release of version {version}'s line")
+        raise Unlisted("the release list names no release " + (f"of version {version}'s line" if own else "to run"))
     return max(same, key=lambda release: release.version), max(kept, key=lambda release: release.version)

@@ -30,8 +30,8 @@ line). So this code and its compose.yaml are the release's own and an update rea
   resumed.
 - The same release again only starts what stopped: nothing it runs changes, so nothing is checked for idleness.
 
-Each step is a line of JSON on stdout and the whole task's state in `$TRADE_DATA/deploy/setup/<task>.json`
-(`Progress`), which outlives the container, written whole each time: the entry container answers from it.
+It prints lines of JSON on stdout (`Progress`): the task's state as it starts, each step, and the whole state with how
+it ended. The entry container answers from this log, which the ended container keeps (entry/docker_api.py `_ended`).
 `check` runs the checks and changes nothing; it leaves out the ledger's own line, which needs the version's image
 pulled (deploy.update Cutover), so a move still checks it. Standard library only, like the rest of deploy/.
 """
@@ -58,7 +58,6 @@ RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the c
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
 IMAGE = re.compile(r"ghcr\.io/qoeop/trade-(?:ide|service|runtime)@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
-TASK = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}\Z")
 # Waited on; market-import starts with them, unwaited. live and docker-api-live are the definition's too (compose.yaml):
 # a deployment deploy/update.sh handed over runs them, and the IDE reads live's socket.
 FIRST = ("ide", "ledger", "paper", "docker-api", "mcp", "docker-api-live", "live")
@@ -115,27 +114,16 @@ def release_in(text: str, source: str) -> dict:
     return value
 
 
-def task_id(text: str) -> str:
-    if not TASK.fullmatch(text):
-        raise argparse.ArgumentTypeError(f"{text!r} is not a task id")
-    return text
-
-
 class Progress:
-    """A task's state, written whole at each step to `<data>/deploy/setup/<task>.json` and printed as a line."""
+    """A task's state, printed as lines of JSON: as it starts, each step, and whole as it ends."""
 
-    def __init__(self, data: Path, task: str, action: str, version: str):
-        if not TASK.fullmatch(task):
-            raise ValueError(f"{task!r} is not a task id")
-        self.path = data / "deploy" / "setup" / f"{task}.json"
+    def __init__(self, task: str, action: str, version: str):
         self.steps: list[dict] = []
         self.state: dict = {"task": task, "action": action, "version": version, "state": "running", "steps": self.steps,
                       "code": None, "message": None, "started_at": now(), "updated_at": now()}
 
     def write(self, line: dict | None = None) -> None:
         self.state["updated_at"] = now()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        write_file(self.path, json.dumps(self.state) + "\n")
         print(json.dumps(line or (self.steps[-1] if self.steps else self.state)), flush=True)
 
     def step(self, name: str, **facts) -> None:
@@ -329,6 +317,7 @@ def first_env(env: Path, data: Path, desktop: bool) -> None:
     and the backup location's choices (media); a value already named is kept."""
     owner = data.stat()
     named = read_env(env) if env.exists() else {}
+    env.parent.mkdir(exist_ok=True)
     write_env(env, {"TRADE_UID": str(owner.st_uid), "TRADE_GID": str(owner.st_gid), "TRADE_DATA": str(data),
                     **({} if named.get("TRADE_RESEARCH_ORIGIN") else {"TRADE_RESEARCH_ORIGIN": generation.LOCAL}),
                     **media(named, data, desktop)})
@@ -574,7 +563,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "check"))
     parser.add_argument("--data", required=True, type=Path, help="TRADE_DATA, mounted at its own path")
-    parser.add_argument("--task", required=True, type=task_id, help="the task id its progress file is named by")
+    parser.add_argument("--task", required=True, help="the task id its state carries")
     here = Path(__file__).resolve().parent
     parser.add_argument("--release", required=True, help="the release to install, as JSON: a release list entry "
                         "without `withdrawn` (deploy/release-list.md); an argument, since the container's root is "
@@ -586,18 +575,18 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         raise SystemExit(f"{data} is not a directory")
     try:
         release = release_in(args.release, "--release")
-    except Refused as refused:  # the entry container reads the file: it says why too
-        unreadable = Progress(data, args.task, args.action, "unknown")
+    except Refused as refused:
+        unreadable = Progress(args.task, args.action, "unknown")
         unreadable.end("refused", refused.code, str(refused))
         return 2
-    progress = Progress(data, args.task, args.action, release["version"])
+    progress = Progress(args.task, args.action, release["version"])
     try:
         progress.write()
         how = prepare(docker or Docker(), data, release, args.definition.read_text(), progress, args.action == "check")
     except Refused as refused:
         progress.end("refused", refused.code, str(refused))
         return 2
-    except Exception as error:  # the entry container reads the file, not this container's log
+    except Exception as error:
         progress.end("failed", "SETUP_FAILED", clipped(f"{type(error).__name__}: {error}"))
         return 1
     progress.end("done", message=how)

@@ -37,7 +37,6 @@ finish() {
   definition="$D/deploy/$revision/compose.yaml"
   compose=(docker compose -p "$project" --env-file "$D/deploy/.env" -f "$definition" --profile mcp)
   if [ "$code" != 0 ]; then
-    cat "$D"/deploy/setup/*.json 2>/dev/null || true
     docker logs trade-setup 2>&1 | tail -100 || true
     [ -f "$definition" ] && { "${compose[@]}" ps -a || true; "${compose[@]}" logs --no-color --tail 200 || true; }
   fi
@@ -53,16 +52,15 @@ trap finish EXIT
 # no new privileges and a read-only root but for a tmpfs /tmp (entry/docker_api.py start_setup).
 setup() {
   local task="$1" action="${2:-prepare}"
-  docker run -d --name trade-setup --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
+  docker run -d --name trade-setup --label "trade.setup=$action" --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
     --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
     -v /var/run/docker.sock:/var/run/docker.sock --mount "type=bind,source=$D,target=$D" \
     --entrypoint python "$service_image" -m deploy.setup "$action" --data "$D" --task "$task" --release "$(cat "$release")" \
     >/dev/null
   test "$(docker wait trade-setup)" = 0 || { echo "fresh-setup: the setup container failed ($task)" >&2; exit 1; }
-  docker rm trade-setup >/dev/null
-  python3 -c 'import json, sys; state = json.load(open(sys.argv[1])); print(json.dumps(state)); \
-    assert state["state"] == "done" and state["message"] == sys.argv[2], state' \
-    "$D/deploy/setup/$task.json" "$3"
+  uv run --frozen python -c 'import json, sys; from entry.docker_api import SOCKET, finished_setup; \
+    state = finished_setup(SOCKET, sys.argv[1]); print(json.dumps(state)); \
+    assert state["state"] == "done" and state["message"] == sys.argv[2], state' "$action" "$3"  # and removes it
 }
 
 echo "::group::check, which changes nothing"

@@ -79,6 +79,8 @@ HOLD = "task_hold"  # the services' unlisted tool the entry alone calls (upgrade
 CONFIRM_SECONDS = 60  # how often the user's confirmation of a later line is read, at most
 WATCH_SECONDS = 15  # how often a session reads the services' version and tools, to tell the client of a change
 LIST_SECONDS_FIRST = 5  # a first listing waits this long for the services before it lists the entry's own tools
+SET_UP = ("Call `check_environment` for what setting up or starting the services would do here, show it to the user, "
+          "and on their yes call `prepare` until it says `done`; then call `status`.")
 CALL_SECONDS = 55  # a forwarded call, joining and checks included, answers within Codex's 60 s; long work is a task
 
 
@@ -104,8 +106,7 @@ def join_network(socket_path: str | None = None, network: str = NETWORK, contain
     if status == 200 or (status == 403 and "already exists" in body):
         return
     if status == 404 and f"network {network}" in body:
-        raise Refused(refusal("SERVICES_NOT_READY", f"the services' network {network} does not exist yet",
-                              "Start or set up the services, then call `status`."))
+        raise Refused(refusal("SERVICES_NOT_READY", f"the services' network {network} does not exist yet", SET_UP))
     raise Refused(refusal("SERVICES_UNREACHABLE", f"Docker refused to join {network}: {status} {body[:300]}",
                           "Call `status` again; if it persists, check Docker."))
 
@@ -229,8 +230,7 @@ async def _unready(entry: Entry, error: BaseException) -> dict:
                        "Call the tool again in a minute; `status` says when research is ready.")
     if isinstance(error, Refused) and error.answer["code"] != "SERVICES_NOT_READY":
         return error.answer
-    return refusal("SERVICES_NOT_READY", f"the services do not answer: {error}",
-                   "Start or set up the services, then call `status` again.")
+    return refusal("SERVICES_NOT_READY", f"the services do not answer: {error}", SET_UP)
 
 
 def _version_refusal(services: str) -> dict | None:
@@ -261,10 +261,10 @@ def _unmoved(ended: dict, release: str) -> dict | None:
         "UPGRADE_REFUSED", f"the services' move to release {release} {ended['state']} in the setup container "
                            f"({ended.get('code')}: {ended.get('message')}); registration, replays and the history test "
                            "refuse until they run the newest release of their line",
-        "Tell the user, with this refusal. Research reads and the other tools still run. The move is tried again "
-        "every ten minutes, so a refusal that passes (BUSY: a replay, or a Paper run starting or stopping) clears by "
-        "itself; one that repeats waits for a later release of the line, or for the user (BUSY that says open Paper "
-        "runs cannot keep running: they end, or the user stops them on the Paper page).")
+        "Tell the user, with this refusal. Research reads and the other tools still run. A `status` ten minutes or more "
+        "after the last try has the move tried again, so call it once what refused it has passed (BUSY: a replay, or a "
+        "Paper run starting or stopping); a refusal that repeats waits for a later release of the line, or for the user "
+        "(BUSY that says open Paper runs cannot keep running: they end, or the user stops them on the Paper page).")
 
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
@@ -299,16 +299,22 @@ async def _newest(entry: Entry, version: str, again: str = "call `status` again"
     try:
         found, any_line = await anyio.to_thread.run_sync(entry.newest, version, abandon_on_cancel=True)
         return found, any_line, None
-    except Unlisted as error:
-        return None, None, refusal("RELEASE_NOT_LISTED", str(error),
-                                   "Ask the user to set up the services from a listed release.")
     except Withdrawn as error:
         return None, None, refusal("RELEASE_WITHDRAWN", f"{error}: research does not run on it",
                                    "The services move to a newer release of their line by themselves when one is "
                                    "listed; otherwise tell the user.")
     except Exception as error:  # noqa: BLE001 - any failure to read the list refuses, as a missing fetch did
-        return None, None, refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
-                                   f"Check the network, then {again}.")
+        return None, None, _list_refusal(error, again)
+
+
+def _list_refusal(error: Exception, again: str) -> dict:
+    """A release list that was read and names nothing to run, or one that could not be read."""
+    if isinstance(error, Unlisted):
+        return refusal("RELEASE_NOT_LISTED", str(error),
+                       "Tell the user: services of a line the list does not name answer research reads only; "
+                       "registration, replays and the history test wait until it names one.")
+    return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
+                   f"Check the network, then {again}.")
 
 
 async def _status(entry: Entry) -> dict:
@@ -323,8 +329,7 @@ async def _status(entry: Entry) -> dict:
                 found["services"], found["services_refusal"] = await _services_version(entry)
         except TimeoutError:
             found["services"], found["services_refusal"] = None, refusal(
-                "SERVICES_NOT_READY", f"the services did not answer within {part:g} s",
-                "Start or set up the services, then call `status` again.")
+                "SERVICES_NOT_READY", f"the services did not answer within {part:g} s", SET_UP)
 
     async def releases() -> None:
         version = entry.known.version if entry.known and _version_refusal(entry.known.version) is None \
@@ -585,8 +590,7 @@ PREPARE = types.Tool(name="prepare", description=(
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
     "What `prepare` would do here: the setup container's check, with `prepare`'s arguments and "
-    "release. It installs and moves nothing; it pulls the release's service image and writes its progress file in the "
-    "data directory. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
+    "release. It installs and moves nothing; it pulls the release's service image. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
     "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
     "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
     "refuses SETUP_BUSY."),
@@ -597,8 +601,9 @@ OWN = (STATUS, CHECK, PREPARE)
 INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to the local services, and the entry's own "
                 + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
                 "services' and the newest release. While the services start or upgrade only the entry's own tools are "
-                "listed and research calls answer UPGRADING or SERVICES_NOT_READY: call again later. A refusal (code, "
-                "message, next_actions) says what to do.\n\n" + RULES)
+                "listed and research calls answer UPGRADING (call again later) or SERVICES_NOT_READY. A refusal (code, "
+                "message, next_actions; the services' also expected) says what to do. The research skills are the "
+                "services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 
@@ -653,15 +658,13 @@ async def _prepare(entry: Entry, arguments: dict, action: str) -> tuple[dict, bo
     try:
         listed = await run(entry.released)
         services = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
-        release, latest = newest(listed, services) if services else (max(
-            (release for release in listed if not release.withdrawn), key=lambda release: release.version), None)
+        release, latest = newest(listed, services)
         # Once the services run their line's newest, a later line's newest: when the user confirmed it in the IDE.
-        if services and latest is not None and release.version <= parse(services) < latest.version and \
+        if services and release.version <= parse(services) < latest.version and \
                 line(latest.version) != line(release.version) and await run(lambda: _agreed(entry, latest, services)):
             release = latest
     except Exception as error:  # noqa: BLE001 - a list that cannot be read or names nothing to install
-        return refusal("RELEASE_LIST_UNREADABLE", f"no release to prepare: {error}",
-                       "Check the network, then call it again."), True
+        return _list_refusal(error, "call it again"), True
     task = f"{action}-{release.text}-{int(time.time())}"
 
     def start() -> None:

@@ -4,6 +4,7 @@ cannot, and guesses a tool or argument that does not exist."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -69,6 +70,7 @@ class GuardTests(unittest.TestCase):
                  "a search_exposure judgment needs --variants K": "a search_exposure judgment needs `variants` K",
                  "give --notice-code": "give `notice_codes`",
                  "--output": "output",
+                 "reads its `replay report --directory`": "reads its `replay_report(directory=...)`",
                  "make one with `ledger temp`": "make one with `ledger_temp`",
                  "make one with `ledger init`": f"make one with `ledger init`{wording.OPERATOR}"}
         for cli, mcp_text in cases.items():
@@ -126,6 +128,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(answer["problems"], printed["problems"], "a stored reason keeps its bytes")
         self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
         self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
+
+    def test_a_result_written_to_the_workspace_is_worded_as_one_answered_inline(self) -> None:
+        # research_state and research_history pass 64 KiB on a used ledger, so this is how an Agent reads them (#6002).
+        printed = {"code": "X", "message": "give --variants", "rows": [{"body": "ran `judgment add --kind x`"}],
+                   "next_actions": ["Add one with `judgment add --kind interpretation`, or `ledger init`."]}
+
+        async def answered(client, name):
+            answer = json.loads((await client.call_tool(name, {"line": "l"})).content[0].text)
+            if "task_id" in answer:
+                answer = json.loads((await client.call_tool("task_result", {
+                    "task_id": answer["task_id"], "wait_seconds": 20})).content[0].text)
+            return answer
+        for name, exit_code in itertools.product(("research_status", "line_history"), (0, 1)):  # a call and a task
+            shown = []
+            for limit in (tools.INLINE_BYTES, 10):
+                with self.printing(printed, exit_code), patch.object(tools, "INLINE_BYTES", limit):
+                    shown.append(self.run_client(lambda client, name=name: answered(client, name)))
+            with self.subTest(tool=name, exit_code=exit_code):
+                self.assertEqual(json.loads((self.home / shown[1]["output_file"]).read_text()), shown[0])
+                self.assertIn("`judgment_add(kind=interpretation)`", shown[0]["next_actions"][0])
+                self.assertEqual(shown[0]["message"], "give `variants`" if exit_code else "give --variants")
+                self.assertEqual(shown[0]["rows"], printed["rows"])
+
+    def test_no_description_makes_a_call_of_the_words_after_a_flag(self) -> None:
+        listed = self.run_client(lambda client: client.list_tools())
+        described = " ".join(tool.description + json.dumps(tool.input_schema) for tool in listed.tools)
+        self.assertNotRegex(described, r"\(output=kept|=[a-z]+\.\)")
 
     def test_a_missing_flag_is_the_refusing_tools_argument(self) -> None:
         refusal = {"code": "EMPTY_EVIDENCE", "message": "give --file or --note", "missing": ["--file", "--note"]}

@@ -24,15 +24,15 @@ from shared.refusals import refuse
 
 LIMIT = 2  # running temporary ledgers at once: each is a Dolt server inside mcp's memory cap
 MAKING = threading.Lock()  # one make at a time, so concurrent calls cannot pass LIMIT between the count and the start
-TOOLS = {
+TOOLS = {  # (description, input schema, what it does)
     "ledger_temp": ("An isolated temporary ledger, for trying a source before the research ledger: its own "
                     "database and Dolt service, made empty with the current schema. Answers its `ledger` name "
                     "(pass it as `ledger` to any tool that reads or writes a ledger), root, address and accounts. "
                     f"At most {LIMIT} run at once; ledger_temp_stop ends one, and every one ends with this "
-                    "service.", {"type": "object", "properties": {}, "additionalProperties": False}),
+                    "service.", {"type": "object", "properties": {}, "additionalProperties": False}, tools.ADDS),
     "ledger_temp_stop": ("Stop a temporary ledger's service and remove it with everything written to it.",
                          {"type": "object", "properties": {"ledger": temporary.ARGUMENT}, "required": ["ledger"],
-                          "additionalProperties": False}),
+                          "additionalProperties": False}, tools.REMOVES),
 }
 
 
@@ -47,7 +47,7 @@ def make() -> tuple[Any, bool]:
     with MAKING:
         if running() >= LIMIT:
             return refuse("TEMP_LEDGER_LIMIT", f"{LIMIT} temporary ledgers are running",
-                          expected="ledger_temp_stop of one no longer needed").as_dict(), True
+                          expected="`ledger_temp_stop(ledger=temp-...)` of one no longer needed").as_dict(), True
         try:
             made, error = _made(tools._run(tools.command(["ledger", "temp"]), None, tools.TIMEOUT_SECONDS))
         except Refusal as refusal:  # its timeout
@@ -62,16 +62,11 @@ def make() -> tuple[Any, bool]:
 
 
 def _made(done: subprocess.CompletedProcess[str]) -> tuple[Any, bool]:
-    for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
-        try:
-            printed = tools._last_json(stream)
-        except ValueError:
-            continue
-        if not error:
-            printed = {"ledger": Path(printed.pop("profile")).stem, **printed}
-        return printed, error
-    return refuse("TOOL_FAILED", f"ledger temp exited {done.returncode} without a JSON result: "
-                                 f"{done.stderr[-2000:]}").as_dict(), True
+    try:
+        printed, error = tools.printed_json(done)
+    except ValueError as failed:
+        return refuse("TOOL_FAILED", f"ledger_temp: {failed}").as_dict(), True
+    return (printed if error else {"ledger": Path(printed.pop("profile")).stem, **printed}), error
 
 
 def stop(name: str) -> dict[str, Any]:
