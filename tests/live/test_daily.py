@@ -206,9 +206,9 @@ class Pass(unittest.TestCase):
         self.assertEqual(removed, [["docker", "rm", own]])
         (self.root / daily.HELD / "run-a" / "1").mkdir(parents=True)
         (self.root / daily.HELD / "gone").mkdir()  # a run no longer listed
-        for state, kept in (("running", ["run-a"]), ("clean_stopped", [])):  # an ended run's held replays go too
+        for status, kept in (("running", ["run-a"]), ("clean_stopped", [])):  # an ended run's held replays go too
             with mock.patch.object(daily, "compare_run", return_value=None), \
-                    mock.patch.object(daily.runs, "observe", return_value={"state": state, "mode": "run"}):
+                    mock.patch.object(daily.runs, "observe", return_value={"state": status, "mode": "run"}):
                 daily.run(self.root, Path("/market"), TODAY)
             self.assertEqual([path.name for path in (self.root / daily.HELD).iterdir()], kept)
         self.assertEqual(json.loads((self.root / "runs" / "run-a" / daily.RECORD).read_text())["state"], "done")
