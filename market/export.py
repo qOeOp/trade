@@ -40,6 +40,7 @@ from shared.refusals import refuse
 
 
 TIMEFRAME = f"{EXECUTION_BAR_MINUTES}m"  # the replay's execution bars
+WORK = ".export-work-"  # how an export's work directory starts, which a killed exporter leaves (mcp_service.sweep)
 FORMAT = coverage.FORMAT
 COLUMNS = series.COLUMNS
 
@@ -97,7 +98,7 @@ def export_episode(job: dict) -> dict:
     directory, and a failure leaves what was there."""
     target = Path(job["path"])
     target.parent.mkdir(parents=True, exist_ok=True)
-    work = target.parent.parent / f".{target.parent.name}-{target.name}-{uuid.uuid4().hex}"
+    work = target.parent.parent / f"{WORK}{target.parent.name}-{target.name}-{uuid.uuid4().hex}"
     work.mkdir()
     try:
         receipt = _export_episode(job, work)
