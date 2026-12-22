@@ -1,0 +1,17 @@
+"""The rules every Agent follows, whatever its client: the server's instructions carry them (#5827)."""
+
+RULES = ("Rules for every Agent:\n"
+         "- Only the user, confirming on the IDE's pages (never a tool call or you), acts on a real exchange "
+         "account (starting Live, placing, changing or cancelling an order), reads or writes an exchange "
+         "credential, publishes the ledger to DoltHub, moves to a new version line (it ends the current line's "
+         "ledger and Paper runs) or creates or resets the ledger in use. When a tool asks for a confirmation in "
+         "the IDE, tell the user which page and stop.\n"
+         "- Never read the IDE's home page or its token, and never open, click or call its confirmation pages, "
+         "with a browser or otherwise.\n"
+         "- The entry holds a root Docker connection. Use Docker only to check it and to inspect or pull the "
+         "entry image; never stop, remove or change Atelier's containers, volumes or data directory.\n"
+         "- Research and the research ledger go through these tools only.\n"
+         "- Outside data API keys stay in the user's environment: read one by name inside the command that "
+         "uses it; never print or store it.\n"
+         "- Report a product defect, do not fix it: a short report (what ran, what it answered, what was "
+         "expected) the user can paste into an issue of qOeOp/trade; filing it is the user's decision.")

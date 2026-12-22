@@ -61,6 +61,7 @@ from pydantic import TypeAdapter
 from entry import docker_api
 from entry.releases import (DEADLINE, RELEASE_SECONDS, Release, Unlisted, Withdrawn, line, line_name, newest,
                             parse, releases)
+from entry.rules import RULES
 
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
@@ -593,7 +594,7 @@ INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to th
                 + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
                 "services' and the newest release. While the services start or upgrade only the entry's own tools are "
                 "listed and research calls answer UPGRADING or SERVICES_NOT_READY: call again later. A refusal (code, "
-                "message, next_actions) says what to do.")
+                "message, next_actions) says what to do.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 

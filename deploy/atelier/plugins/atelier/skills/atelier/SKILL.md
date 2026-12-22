@@ -1,6 +1,6 @@
 ---
 name: atelier
-description: Starts Atelier, the strategy research product that runs in Docker, and states its standing rules. Use before any strategy research or Atelier tool call in a session, when the Atelier tools are missing or fail to start, when Docker is missing or not running, and before anything that touches real orders, exchange credentials, publishing the ledger or moving to a new version line.
+description: Starts Atelier, the strategy research product that runs in Docker. Use before any strategy research or Atelier tool call in a session, when the Atelier tools are missing or fail to start, and when Docker is missing or not running.
 ---
 
 # Atelier
@@ -31,17 +31,4 @@ plugin holds only this skill.
 
 ## Rules
 
-- **Only the user.** These are the user's own acts, confirmed by the user on the IDE's pages, never by a tool call or
-  by you: anything on a real exchange account (starting Live, placing, changing or cancelling an order), reading or
-  writing an exchange credential, publishing the ledger to DoltHub, moving to a new version line (it ends the current
-  line's ledger and Paper runs), creating or resetting the ledger in use. When a tool asks for a confirmation in the
-  IDE, tell the user which page and stop.
-- **Never act for the user in the IDE.** Do not read the IDE's home page or its token, and do not open, click or call
-  its confirmation pages, with a browser or otherwise.
-- **The Docker connection is root.** The entry container holds it; use Docker only as this skill says (check it,
-  inspect and pull the entry image). Never stop, remove or change Atelier's containers, volumes or data directory.
-- **Research goes through the `atelier` tools only.** Never write the research ledger any other way.
-- **Outside sources.** Data API keys stay in the user's environment: read one by name inside the command that uses it,
-  never print or store it.
-- **A product defect** is reported, not fixed: write a short report (what ran, what it answered, what was expected)
-  that the user can paste into an issue of `qOeOp/trade`; filing it is the user's decision.
+The standing rules come with the `atelier` server's instructions, which every client receives.
