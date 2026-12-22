@@ -16,9 +16,13 @@ line). So this code and its compose.yaml are the release's own and an update rea
   its ledger by this release's own checks; adoption never cuts over. deploy/update.sh refuses it from then on.
 - Forward only: a release older than the installed one is refused. A later line ends the ledger in use and Paper's
   runs, so it moves only once the user confirmed this very release on the IDE's page (§4.4, CONFIRMED; refused with
-  the page's link until then) and no Paper run is open (the idle check below), as a new data generation (`deploy.update.Cutover`, resumed from its journal); the
-  ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
-- Nothing moves while Paper runs or compares or another Paper operation is under way, or a replay runs.
+  the page's link until then) and no Paper run is open (`idle`), as a new data generation (`deploy.update.Cutover`,
+  resumed from its journal); the ledger's own line is checked by `deploy.update.Cutover` as on a workstation.
+- Nothing moves while a replay runs, or Paper compares or has another operation under way. Within the line a move
+  goes ahead around open Paper runs (`deploy.update.kept_running`, the owner's 「同线内升级不停运行」, #5290) while
+  new runs start on the same runtime image; their containers are not the project's and are checked untouched after.
+- A move ends by removing what nothing uses any more (`deploy.update.clean`), of this product's only: the machine may
+  hold another project's volumes and images.
 - A first install starts every service, with the ledger kept on this computer (TRADE_RESEARCH_ORIGIN=local,
   ledger/service.py LOCAL); market-import waits, healthy, until market_follow sets a range. Every move starts them all
   and makes the host directories they mount, without waiting on market-import's health (a long first round, or
@@ -45,8 +49,10 @@ import sys
 from . import generation
 from .durable import write_file
 from .images import ARCHITECTURES, write_env
-from .release_host import VERSION
-from .update import (LEDGER, PROJECT, Cutover, Docker, compose, hashes, in_progress, paper_busy, read_env, services)
+from .paper_host import profiles
+from .release_host import VERSION, identities, paper_runs
+from .update import (LEDGER, PROJECT, Cutover, Docker, clean, compose, hashes, in_progress, kept_references,
+                     kept_running, paper_busy, read_env, runners, services)
 
 RELEASE = "release.json"  # kept in each `$TRADE_DATA/deploy/<revision>/` (the container's --release)
 KEYS = ("version", "revision", "line", "TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE")
@@ -272,16 +278,39 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     return None
 
 
-def idle(docker: Docker, running: dict[str, dict]) -> None:
-    """Nothing a move would interrupt: Paper runs, a comparison, another Paper operation, a replay."""
+def idle(docker: Docker, running: dict[str, dict], runtime: str | None, data: Path | None = None) -> bool:
+    """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
+    they can keep running through a move within the ledger's line to a release of runtime image `runtime`
+    (update.kept_running; None: a cutover, which ends them). Whether there are such runs. With `data`, right before
+    the move, Paper's lifecycle lock is taken and released first where runs stay open."""
+    open_runs = runners(docker)
     busy = paper_busy(docker)
     replays = docker("ps", "-q", "--filter", "label=trade.runtime.contract", "--filter", "name=replay-").split()
     busy += ["a replay"] * len(replays)
+    if busy and busy == open_runs and runtime is not None:
+        try:
+            user = docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip() if data else ""
+            why = kept_running(docker, "same", runtime, profiles(user, data) if data else None)
+        except RuntimeError as error:  # a lock held past its wait, or a controller that names no runtime image
+            why = str(error)
+        if why is not None:
+            raise Refused("BUSY", f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; "
+                                  "prepare again once they end, or stop them on the Paper page first (a run with no "
+                                  "end runs until stopped)")
+        return True
     if not busy and running.get("paper", {}).get("state") == "running":
         stirring = in_progress(docker, None)
         busy += [stirring] if stirring else []
     if busy:
         raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
+    return False
+
+
+def volumes(docker: Docker) -> set[str]:
+    """The volumes the project's containers mount."""
+    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
+    return {mount["Name"] for item in docker.inspect("container", ids) for mount in item.get("Mounts") or []
+            if mount.get("Type") == "volume"}
 
 
 def media(named: dict, data: Path, desktop: bool) -> dict:
@@ -395,8 +424,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # later release reads the ledger where it is, on the definition the env file names (the unfinished update's, else
     # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
-    if how in ("update", "adopt") or (how == "first" and running):  # a resumed first install may meet moved services
-        idle(docker, running)
+    moving = how in ("update", "adopt") or (how == "first" and bool(running))  # resumed, it may meet moved services
+    # Only a move within the ledger's line keeps Paper's runs: a cutover ends them.
+    within = pending is None and (before is None or (crossed or before)["line"] == release["line"])
+    runtime = release["TRADE_RUNTIME_IMAGE"] if within else None
+    if moving:
+        idle(docker, running, runtime)
     if how == "adopt" and not check:
         # Adoption reads the ledger with this release's own code first, as it stands: never a cutover (deploy/update.sh
         # moves a line under the owner's own authority), and nothing an earlier update left unfinished.
@@ -453,7 +486,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                 with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
                     databases, placed = cutover.assess(running)
                     if placed == "cutover" and agreed:  # its checks before it writes anything; its journal
+                        idle(docker, running, None)  # whatever the releases' lines said: it ends the open runs
                         journal = cutover.begin(databases, check=False)
+            except Refused:
+                raise
             except RuntimeError as refused:  # its refusals (a ledger with data but no container, for one)
                 raise Refused("LEDGER_UNCHECKED", str(refused)) from refused
             if placed == "cutover" and not agreed:
@@ -467,6 +503,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
                      if check and how == "update" and not resumed_update and ledger != "running" else {}))
     if check:
         return how
+    # Asked again right before the move: reading the ledger took a while. A cutover asked before its journal.
+    kept = moving and journal is None and idle(docker, services(docker), runtime, data)
+    runs = identities(docker, paper_runs(docker)) if kept else {}
+    owned = volumes(docker) if moving else set()
     if how == "first":
         first_env(env, data, machine["desktop"])
     for name in DIRECTORIES:  # as the data directory's owner, the user this container runs as
@@ -494,6 +534,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     progress.step("start", services=names)
     docker(*base, "up", "-d", "--wait", "--wait-timeout", str(WAIT_SECONDS), *FIRST)
     docker(*base, "up", "-d", "--no-deps", *later)
+    # One gone is a run that ended meanwhile (its seal removes it); compose never touches a container not its own.
+    now_running = identities(docker, paper_runs(docker)) if kept else {}
+    changed = sorted(name for name, identity in runs.items() if now_running.get(name) not in (None, identity))
+    if changed:
+        raise Refused("SERVICES_FAILED", f"Paper run containers changed during the update: {', '.join(changed)}; see "
+                                         "the Paper page")
     after, wanted = services(docker), hashes(docker, base)
     stale = [name for name in names if name not in wanted or after.get(name, {}).get("hash") != wanted[name]
              or after[name]["state"] != "running"]
@@ -508,6 +554,12 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     if how == "adopt":
         write_file(target / RELEASE, json.dumps(release) + "\n")
     os.replace(staged, data / "deploy" / "current")
+    if moving:
+        try:
+            progress.step("clean", removed=clean(docker, kept_references(docker, base, values), datetime.now(UTC),
+                                                 owned=owned))
+        except RuntimeError as error:  # the release is installed: the next move cleans again
+            progress.step("clean", note=clipped(str(error)))
     progress.step("ready", version=release["version"])
     return how
 

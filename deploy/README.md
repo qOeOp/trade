@@ -405,7 +405,10 @@ Each restart takes seconds; what it interrupts decides when to make it:
 
 ### Handing a workstation to the setup container
 
-From 0.9.0 the plugin's setup container keeps a deployment on the newest release (deploy/setup.py). It takes over a
+From 0.9.0 the plugin's setup container keeps a deployment on the newest release (deploy/setup.py). A move within the
+line keeps open Paper runs running and refuses (`BUSY`) by the same rules as `deploy/update.sh` above, or while a replay
+runs. After a move it removes stale replay containers, this repository's unused images and the services' own dangling
+anonymous volumes, never another project's volume or an image without a name. It takes over a
 `deploy/update.sh` deployment only when the containers were made from `$TRADE_DATA/deploy/.env`, the env file it reads,
 and only when that deployment runs the very release being prepared. Moving to a new line stays an update the owner
 runs with `deploy/update.sh`. The env file is the owner's to move, and no Agent reads or moves it. Once the deployment

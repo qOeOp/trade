@@ -189,13 +189,16 @@ def removable(images: list[dict], kept: set[str]) -> list[dict]:
     return out
 
 
-def clean(docker: Docker, references: list[str], now: datetime, remove: bool = True) -> list[str]:
+def clean(docker: Docker, references: list[str], now: datetime, remove: bool = True,
+          owned: set[str] | None = None) -> list[str]:
     """Remove (or with `remove` false, list) what nothing uses. Docker itself still refuses to remove an image any
-    container uses (no --force)."""
+    container uses (no --force). With `owned`, the volumes the deployment's containers mounted, only those volumes and
+    no image without a name: a distribution machine may hold another project's (deploy/setup.py)."""
     done = [f"container {name}" for name in stale_replays(docker, now)
             if not remove or docker("rm", "-v", name, check=False)]
     volumes = docker("volume", "ls", "-q", "--filter", "dangling=true",
                      "--filter", "label=com.docker.volume.anonymous").split()
+    volumes = [volume for volume in volumes if owned is None or volume in owned]
     done += [f"volume {volume}" for volume in volumes if not remove or docker("volume", "rm", volume, check=False)]
     kept = {item["Image"] for item in docker.inspect("container", docker("ps", "-aq").split())}
     for reference in references:
@@ -204,7 +207,10 @@ def clean(docker: Docker, references: list[str], now: datetime, remove: bool = T
             kept.add(identity)
     images = docker.inspect("image", sorted(set(docker("image", "ls", "-aq", "--no-trunc").split())))
     for image in removable(images, kept):
-        names = sorted({*(image.get("RepoTags") or []), *(image.get("RepoDigests") or [])}) or [image["Id"]]
+        names = sorted({*(image.get("RepoTags") or []), *(image.get("RepoDigests") or [])})
+        if not names and owned is not None:
+            continue
+        names = names or [image["Id"]]
         if not remove or docker("image", "rm", *names, check=False):
             done.append(f"image {image['Id'][:19]} ({', '.join(names)})")
     return done
