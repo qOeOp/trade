@@ -79,6 +79,7 @@
 - [研究图谱页设计规格（2026-10-24 用户已确认）](research-graph-design-spec.zh.md)
 - [研究流程变更的验收方法（2026-12-14）](research-process-change-method-20261214.zh.md)：历史记录，现行规则在 product-doctor 的 `references/experiment-acceptance.md`
 - [8 条研究流程预注册实验记录（#5352，2026-12-13）](research-process-experiments-20261213.zh.md)
+- [安慰剂测试与仅用开发期估计 `c`：复现与两处更正（#5352，2026-12-22）](placebo-and-dev-only-c-reproduction-20261222.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
 - [发布服务与原生运行时配对](runtime-release-pairing.zh.md)
 - [同一市场提交和窗口上并行多条研究路线](same-key-research-lines.zh.md)
@@ -95,6 +96,7 @@
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
+- [按瓶颈索引的教训与已证伪类别检验（#5155 #4287，2026-12-23，代理校准门没过，不定）](lessons-index-experiment-20261223.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
 - [liq-funding-dislocation 复盘后的四个改进方向（2026-12-15，提案）](liq-funding-retro-improvements-20261215.zh.md)
 - [改动的分类与各类的验收（2026-12-19，决定记录）](research-change-classes-20261219.zh.md)
@@ -104,4 +106,4 @@
 - [紧缩夏普序列相关因子只在 q ≤ 0 时改用 Bartlett 权重（#5521，2026-12-19，按补丁后的规则 A 通过）](serial-factor-nonpositive-fallback-experiment-20261219.zh.md)
 - [关线推荐三臂实验：现行、现行加紧缩夏普门槛、机构式（2026-12-19，两种模拟器结构都无法校准，不定）](dsr-closing-gate-experiment-20261219.zh.md)
 - [唯一的否决年只看回撤（2026-12-16，不通过）](veto-year-drawdown-only-20261216.zh.md)
-- [安慰剂测试与仅用开发期估计 `c`：复现与两处更正（#5352，2026-12-22）](placebo-and-dev-only-c-reproduction-20261222.zh.md)
+- [跨谱系取样与"大胆想法"指令（#5160，2026-12-23，代理校准门没过，不定）](cross-lineage-bold-idea-experiment-20261223.zh.md)

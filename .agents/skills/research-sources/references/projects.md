@@ -17,15 +17,19 @@ forum).
    experiments. For an idea one of them already holds, say so and where, instead of proposing it again.
    A record you could not open (a refused command, a missing login) is a search limitation: name it in the report and mark the ideas it left unchecked, never "not tried".
 3. Put each idea in one bin, with a one-line reason:
-   - **A, product or infrastructure.** Judge it by the product's "Code or Agent" rule (`AGENTS.md`,
-     read with `source_read`; Nautilus owns orders, fills, risk and account state). Most do not fit
-     and are not done; a real defect it exposes in this product becomes a defect report for the
-     user (research-round).
-   - **B, research process** (how research selects, accepts, climbs or stops). `AGENTS.md`
-     "Changing the research process" decides it. Each entry gives the source and its location, the source's
-     own evidence that the change helped, the result and sample of any earlier try here (step 2's
-     issue, `docs/plans/`, closed issues) instead of proposing it afresh, the experiment that
-     section requires, drafted in full, and what it runs on: cases (the runs, rounds or
+   - **A, product or infrastructure.** The product takes code only for a trust boundary, a fix to
+     an existing defect, or what an Agent cannot do (atomic writes, concurrency, permissions);
+     anything else is Agent work a skill guides, and Nautilus owns orders, fills, settlement, risk
+     and account state, so no parallel engine, ledger, strategy language, scheduler or research
+     workflow. Most ideas do not fit and are not done; a real defect it exposes in this product
+     becomes a defect report for the user (research-round).
+   - **B, research process** (how research selects, accepts, climbs or stops). It changes only
+     after a preregistered, paired experiment beats the current process: objective, cells, pass
+     rule and smallest detectable improvement fixed before the run, any simulation calibrated to
+     the ledger's history; an underpowered result is inconclusive and changes nothing. Each entry
+     gives the source and its location, the source's own evidence that the change helped, the
+     result and sample of any earlier try here (step 2's issue and closed `qOeOp/trade` issues)
+     instead of proposing it afresh, that experiment, drafted in full, and what it runs on: cases (the runs, rounds or
      recommendations it compares) that exist now (count them), the ledger's history (run
      `research_runs`; an empty list or a schema-version refusal means not yet), or cases still to
      accumulate (how many exist and how many it needs).
