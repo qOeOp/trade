@@ -1,1 +1,0 @@
-- Replay: a fresh market export and its membership directory are removed once the process that made them ends, even when it is killed (SIGKILL, a host Stop); before, each such kill left its export in TMPDIR, 41.5 GiB in 235 directories on one Mac (#5902).

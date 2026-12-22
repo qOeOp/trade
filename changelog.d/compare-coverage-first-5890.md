@@ -1,1 +1,0 @@
-- Paper: an archive comparison checks that the market covers the run before it reads the published funding settlements from Binance, so `COMPARE_UNCOVERED` answers in seconds even while Binance rate-limits the host (#5890).
