@@ -374,7 +374,7 @@ order rule. Only these differ:
 - `TERMS_CHANGED` compares demo's instrument terms with the market's: on 2026-11-21 demo's BTCUSDT step was 0.0001
   against the archive's 0.001, so a BTCUSDT demo run is refused; ETHUSDT and SOLUSDT matched.
 - It is labelled Demo on the Live page, in Telegram (`Demo run …`) and in the daily summary, which reports demo runs
-  in their own section. `live compare` and the daily comparison run as for a live run, but demo's prices and funding
+  in their own section. `live compare` and the daily comparison (whose replays stay at each day's cut: `replay.held`) run as for a live run, but demo's prices and funding
   are not the archive's: the comparison says so (`note`) and is never evidence that Live and the replay agree.
 
 ### Demo on a workstation

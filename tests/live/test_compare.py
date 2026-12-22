@@ -175,7 +175,7 @@ class Compare(unittest.TestCase):
         given: dict = {}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None):
             given.update(source=source, entry_class=entry_class, image_ref=image_ref, symbols=symbols, start=start,
                          end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received),
                          memory=memory, terms_day=terms_day)
@@ -541,7 +541,7 @@ class Compare(unittest.TestCase):
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received, memory=None, terms_day=None):
+                     output, name, timeout, received, memory=None, terms_day=None, held=None):
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:

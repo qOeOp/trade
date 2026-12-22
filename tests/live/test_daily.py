@@ -50,6 +50,7 @@ class Daily(unittest.TestCase):
         restart(self.pack)
         self.status = {"state": "running", "mode": "run"}
         self.calls: list[tuple] = []
+        self.held: list[Path | None] = []
         self.results: dict = {}
         observe = mock.patch.object(daily.runs, "observe", side_effect=lambda root, run_id: dict(self.status))
         observe.start()
@@ -58,8 +59,9 @@ class Daily(unittest.TestCase):
         compared.start()
         self.addCleanup(compared.stop)
 
-    def compare(self, root, run_id, market, at, output, timeout, number, since, until):
+    def compare(self, root, run_id, market, at, output, timeout, number, since, until, held=None):
         self.calls.append((number, since, until, timeout))
+        self.held.append(held)
         found = self.results.get(number, {})
         if isinstance(found, Exception):
             raise found
@@ -105,8 +107,15 @@ class Daily(unittest.TestCase):
                                lambda: daily._write(self.root, self.pack.run_id, record))
 
     def test_a_trading_start_outside_the_week_or_after_the_cut_is_not_replayed(self):
+        kept = self.root / daily.HELD / self.pack.run_id
+        self.day()
+        self.assertEqual(self.held, [kept / "1", kept / "2"])  # each start's replay is held (replay.held)
+        (kept / "1").mkdir()
+        self.calls.clear()
+        os.remove(self.root / "runs" / self.pack.run_id / daily.RECORD)
         self.day("2026-11-19")  # Y is 11-18: the week from 11-12 holds neither start (the second runs on)
         self.assertEqual([call[0] for call in self.calls], [2])
+        self.assertFalse((kept / "1").exists())  # out of the week: its held replay goes
         self.calls.clear()
         self.status = {"state": "clean_stopped", "mode": "run"}
         os.remove(self.root / "runs" / self.pack.run_id / daily.RECORD)
@@ -195,6 +204,13 @@ class Pass(unittest.TestCase):
         self.assertFalse(Path(seen["output"]).exists())
         removed = [call.args[0] for call in docker.call_args_list if call.args[0][:2] == ["docker", "rm"]]
         self.assertEqual(removed, [["docker", "rm", own]])
+        (self.root / daily.HELD / "run-a" / "1").mkdir(parents=True)
+        (self.root / daily.HELD / "gone").mkdir()  # a run no longer listed
+        for state, kept in (("running", ["run-a"]), ("clean_stopped", [])):  # an ended run's held replays go too
+            with mock.patch.object(daily, "compare_run", return_value=None), \
+                    mock.patch.object(daily.runs, "observe", return_value={"state": state, "mode": "run"}):
+                daily.run(self.root, Path("/market"), TODAY)
+            self.assertEqual([path.name for path in (self.root / daily.HELD).iterdir()], kept)
         self.assertEqual(json.loads((self.root / "runs" / "run-a" / daily.RECORD).read_text())["state"], "done")
 
     def test_a_second_pass_while_one_holds_the_lock_does_nothing(self):

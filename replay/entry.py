@@ -493,25 +493,34 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
             _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
                                        inspection, exported, runner_argv)
-            layout = LAYOUT
             deadline = None if timeout is None else time.monotonic() + timeout
-
-            def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
-                left = None if deadline is None else max(1.0, deadline - time.monotonic())
-                named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
-                command = seams.current.container_command(identity, _inputs(identity, stage_mounts, named), module,
-                                                          list(stage_argv), named, memory=memory)
-                try:
-                    return _stage(command, named, output, stage, left, timeout)
-                except seams.MemoryLimit as exc:
-                    raise _memory_refusal(stage, exc, "not_written", memory) from exc
-
-            native_exit = run("native", layout["runner_module"], mounts, argv)
-            audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
-            found = audit_problems(output, native_exit, audit_exit)
-            return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
+            native_exit = unrecorded_stage(identity, output, name, "native", mounts, argv, deadline, timeout, memory)
+            return audited(identity, output, name, native_exit, deadline, timeout, memory)
         finally:
             registration_inputs.cleanup(exported)
+
+
+def unrecorded_stage(identity: Mapping, output: Path, name: str, stage: str, mounts: list, argv: list[str],
+                     deadline: float | None, timeout: float | None, memory: int | None) -> int:
+    """Run one stage (native or audit) of an unrecorded replay in `output` to its end; its exit code."""
+    left = None if deadline is None else max(1.0, deadline - time.monotonic())
+    named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
+    module = LAYOUT["runner_module" if stage == "native" else "audit_module"]
+    command = seams.current.container_command(identity, _inputs(identity, mounts, named), module, list(argv), named,
+                                              memory=memory)
+    try:
+        return _stage(command, named, output, stage, left, timeout)
+    except seams.MemoryLimit as exc:
+        raise _memory_refusal(stage, exc, "not_written", memory) from exc
+
+
+def audited(identity: Mapping, output: Path, name: str, native_exit: int | None, deadline: float | None,
+            timeout: float | None, memory: int | None) -> dict:
+    """An unrecorded replay's result: its reports in `output` (with every report present) audited."""
+    audit_exit = (unrecorded_stage(identity, output, name, "audit", *_audit_stage(output), deadline, timeout, memory)
+                  if _reports_complete(output) else None)
+    found = audit_problems(output, native_exit, audit_exit)
+    return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
 
 
 # Explorations and prechecks

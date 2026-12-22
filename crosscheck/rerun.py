@@ -218,44 +218,51 @@ def _refusals(output: Path) -> set[str]:
 def replay(market: dict, market_day: str, source: bytes, entry_class: str, image_ref: str, symbols: list[str],
            start: int, end: int, leverage: str, starting_balance: str, output: Path, name: str,
            timeout: float | None, received: Mapping[str, Mapping[str, Mapping]],
-           memory: int | None = None, terms_day: str | None = None) -> tuple[dict, list[dict] | None, Path | None]:
+           memory: int | None = None, terms_day: str | None = None,
+           held: Path | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
     metrics when the source subscribes to them. Its membership runs to the end of the month of the window's last
     minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
-    runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's)."""
+    runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's). With
+    `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held)."""
     from engine.membership import month_end_ns
-    from replay import entry
+    from replay import entry, held as holding
+
+    def replayed(given: list[str], path: Path, kept: Path | None) -> dict:
+        if kept is None:
+            return entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, given, path, name,
+                                           timeout, membership_end, memory=memory, terms_day=terms_day)
+        return holding.replay(market, market_day, source, entry_class, image_ref, given, path, name, timeout,
+                              membership_end, memory, terms_day, kept)
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
             "--end", utc_text(end),
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
     membership_end = month_end_ns(end - 1)
-    replayed = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, output, name, timeout,
-                                       membership_end, memory=memory, terms_day=terms_day)
-    if "METRICS_NOT_SERVED" in _refusals(Path(replayed["path"])):
+    found = replayed(argv, output, held)
+    if "METRICS_NOT_SERVED" in _refusals(Path(found["path"])):
         # The source subscribes to metrics, which Paper and Live serve (engine.metrics) and a replay streams only with
         # --metrics; neither run records whether it read them, so the refused replay says so.
-        replayed = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
-                                           output.with_name(output.name + "-metrics"), name, timeout, membership_end,
-                                           memory=memory, terms_day=terms_day)
-    reports = Path(replayed["path"]) / entry.REPORTS
+        found = replayed([*argv, "--metrics"], output.with_name(output.name + "-metrics"),
+                         None if held is None else held.with_name(held.name + "-metrics"))
+    reports = Path(found["path"]) / entry.REPORTS
     events_file = reports / "order_events.jsonl.gz"
     events = ([json.loads(raw) for raw in gzip.decompress(events_file.read_bytes()).splitlines()]
               if events_file.is_file() else None)
-    return replayed, events, reports if (reports / "account.csv").is_file() else None
+    return found, events, reports if (reports / "account.csv").is_file() else None
 
 
 def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Mapping[str, list[list]], source: bytes,
                        entry_class: str, image_ref: str, symbols: list[str], start: int, end: int, leverage: str,
                        starting_balance: str, output: Path, name: str,
                        timeout: float | None, existing: bool = False,
-                       terms_day: str | None = None) -> tuple[Path, dict, dict]:
+                       terms_day: str | None = None, held: Path | None = None) -> tuple[Path, dict, dict]:
     """(the new temporary directory, the replay's status, the comparison): the run's source replayed into
     `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, window and the
     run's fills (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
     `market_day` (or those of `terms_day`, the run's own, which the replay then trades on: live.compare), the warm-up
-    and metrics the archive gives and the fees the market assumes."""
+    and metrics the archive gives and the fees the market assumes. `held`: as `replay`'s."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, terms_day or market_day, symbol) for symbol in symbols}
@@ -280,7 +287,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                           bool(run.get("metrics")))
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
-                                       terms_day)
+                                       terms_day, held=held)
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_metrics=archived_metrics, archived_marks=archived_marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],

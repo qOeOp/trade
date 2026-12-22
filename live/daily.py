@@ -37,6 +37,7 @@ WEEK = 7
 RECORD = "compare.json"
 LOCK = "compare.lock"
 TMP = "compare-tmp"
+HELD = "compare-held"  # each running run's segments' held replays (replay.held): <run_id>/<segment>
 FORMAT = "live-compare-day-v1"
 FINAL = frozenset({"done", "failed", "empty"})
 SEGMENT_SECONDS = 3600  # each trading start's replay (replay.entry stops its stage containers after it)
@@ -126,13 +127,19 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
     """Replay every trading start that reaches into [since, bound), cut at `bound`: (segments, decisions not explained
     since `fresh`, market day, decisions not explained in the week)."""
     from live import compare
+    from replay import held
     segments, unexplained, market_day, week = [], [], None, 0
+    (root / HELD).mkdir(mode=0o700, exist_ok=True)
+    kept = root / HELD / run_id
+    kept.mkdir(mode=0o700, exist_ok=True)
+    replayed: set[str] = set()
     for number, item in enumerate(compare.segments(pack), 1):
         if item["start"] >= bound or (item["until"] is not None and item["until"] <= since):
             continue
+        replayed |= {str(number), f"{number}-metrics"}
         try:
             result = compare.compare(root, run_id, market, None, output / f"{run_id}-{number}", SEGMENT_SECONDS,
-                                     number, since, bound)
+                                     number, since, bound, kept / str(number))
         except Refusal as exc:
             if exc.code == "LIVE_COMPARE_EMPTY":
                 continue  # no whole minute before the cut
@@ -143,6 +150,7 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
                          "measures": result["measures"]})
         week += sum(since <= row["at_ns"] < bound for row in result["unexplained"])
         unexplained += [row for row in result["unexplained"] if fresh <= row["at_ns"] < bound]
+    held.release(kept, lambda name: name in replayed)
     return segments, unexplained, market_day, week
 
 
@@ -332,7 +340,21 @@ def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -
             _clean(root)
             with working(root, TMP, "day-") as attempt:
                 each(attempt)
+            _release(root, listed)
     return {"state": "done", "runs": found}
+
+
+def _release(root: Path, listed) -> None:
+    """Under the lock: the held replays of the runs that no longer run (replay.held)."""
+    from replay import held
+
+    def running(run_id: str) -> bool:
+        try:
+            status = runs.observe(root, run_id)
+        except LiveRefusal:
+            return False
+        return status.get("mode") == "run" and status.get("state") not in runs.ENDED
+    held.release(root / HELD, lambda run_id: run_id in listed and running(run_id))
 
 
 def launch_argv(container: dict, prefix: str, command: list[str], memory: str = MEMORY) -> list[str]:

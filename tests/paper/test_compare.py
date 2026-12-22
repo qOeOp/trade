@@ -349,7 +349,7 @@ class InputTests(unittest.TestCase):
         argv: list[str] = []
 
         def replayed(market, commit, source, entry_class, image, given, output, name, timeout, membership_end,
-                     memory=None, terms_day=None):
+                     memory=None, terms_day=None, held=None):
             self.assertEqual(terms_day, row["market_day"])  # the run's own terms (#5082)
             argv.extend(given)
             reports = Path(output) / entry.REPORTS

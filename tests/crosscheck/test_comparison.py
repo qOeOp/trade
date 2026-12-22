@@ -689,7 +689,7 @@ class Replay(unittest.TestCase):
             passed.update(given)
             return {}
 
-        def replayed(*args):
+        def replayed(*args, held=None):
             passed["terms_day"] = args[-1]
             return {"status": "passed"}, [], None
 
