@@ -37,21 +37,10 @@ from shared.version import product_version
 
 PORT = 13340
 CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent cannot start any number of commands
-INSTRUCTIONS = ("Research tools of trade-research: each tool is one product command, with its options as "
-                "arguments and its JSON result or refusal (code, message, expected, next_actions) as the answer. "
-                "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
-                "taken from the workspace); a large result is written to the workspace and the answer names its file. "
-                "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
-                "call answers a task_id at once, task_status shows its progress and task_result its result, either "
-                "waiting up to wait_seconds for its end. "
-                "The research skills are served too: as MCP skills, and by skill_read. "
-                "market_follow sets the range the market-import service keeps imported; market_import_state reads "
-                "it and its last round. ledger_temp makes a temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
-                "the replayed source and Nautilus's stubs; run_files a failed replay's kept files.")
 # The entry's own extension (§5.6, §15.2): the oldest entry version that speaks to this service. It moves only when what
 # the entry and the service say to each other changes; an older entry forwards as before and asks for a plugin update.
 ENTRY_EXTENSION = "io.github.qoeop/entry"
-MIN_ENTRY_VERSION = "0.9.0"
+MIN_ENTRY_VERSION = "0.9.1"  # the first entry that calls task_hold (#5898)
 INVALID_PARAMS = -32602
 
 
@@ -176,7 +165,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
     async def get_skill(context, params: SkillParams) -> dict[str, Any]:
         return known(lambda: skills.get(params.uri))
 
-    server = Server("trade-research", version=product_version(), instructions=INSTRUCTIONS,
+    # No instructions: an Agent gets the entry's (entry/server.py), and each tool's description says what it needs.
+    server = Server("trade-research", version=product_version(),
                     on_list_tools=list_tools, on_call_tool=call_tool, on_list_resources=list_resources,
                     on_read_resource=read_resource)
     server.add_request_handler("skills/list", types.PaginatedRequestParams, list_skills)

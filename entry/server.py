@@ -602,7 +602,8 @@ INSTRUCTIONS = ("Research tools of trade-research, read from and forwarded to th
                 + ", ".join(f"`{tool.name}`" for tool in OWN) + "; `status` reports this plugin's version, the "
                 "services' and the newest release. While the services start or upgrade only the entry's own tools are "
                 "listed and research calls answer UPGRADING (call again later) or SERVICES_NOT_READY. A refusal (code, "
-                "message, next_actions) says what to do.\n\n" + RULES)
+                "message, next_actions; the services' also expected) says what to do. The research skills are the "
+                "services' too: MCP skills, or read by `skill_read`.\n\n" + RULES)
 TOOL = {"prepare": PREPARE.name, "check": CHECK.name}  # deploy/setup.py's action, and the entry tool that runs it
 
 

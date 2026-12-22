@@ -674,12 +674,10 @@ class ServerTests(unittest.TestCase):
                              ("scope.json", "status.json") if given else None)
 
     def test_every_description_fits_what_a_client_keeps(self) -> None:
-        # Claude Code keeps the first 4,096 characters of a tool description, and of the server's instructions, and
-        # drops the rest silently (#5832).
+        # Claude Code keeps the first 4,096 characters of a tool description and drops the rest silently (#5832).
         listed = self.run_client(lambda client: client.list_tools())
         over = {tool.name: len(tool.description) for tool in listed.tools if len(tool.description) > 4096}
         self.assertEqual(over, {})
-        self.assertLessEqual(len(server.INSTRUCTIONS), 4096)
 
     def test_line_close_names_no_command_and_no_ledger_s_own_history(self) -> None:
         # Every ledger, a temporary one included, gets this contract through MCP, where no CLI command exists.

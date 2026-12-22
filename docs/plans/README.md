@@ -103,6 +103,7 @@
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
 - [按瓶颈索引的教训与已证伪类别检验（#5155 #4287，2026-12-23，代理校准门没过，不定）](lessons-index-experiment-20261223.zh.md)
 - [按瓶颈索引的教训与已证伪类别检验，第二次尝试（#5155 #4287，2026-12-23，单位换成登记，功效不足，不定）](lessons-index-second-attempt-20261223.zh.md)
+- [按瓶颈索引的教训，配对选择实验（#5155 #4287，2026-12-23，第三次尝试，案例不够，不定）](lessons-index-choice-test-20261223.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
 - [liq-funding-dislocation 复盘后的四个改进方向（2026-12-15，提案）](liq-funding-retro-improvements-20261215.zh.md)
 - [改动的分类与各类的验收（2026-12-19，决定记录）](research-change-classes-20261219.zh.md)
