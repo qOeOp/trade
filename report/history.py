@@ -351,14 +351,15 @@ def _control_reproduces(prints: Mapping[int, str | None], control: dict | None, 
     return mine is not None and mine == prints[run_id]
 
 
-def _closing_steps(conn: db.LedgerConnection, name: str, rows: list[dict], controls: Mapping[str, dict]) -> list[str]:
+def _closing_steps(conn: db.LedgerConnection, name: str, rows: list[dict],
+                   controls: Mapping[str, dict | None]) -> list[str]:
     """What the user must know before an open line closes: each row whose control does not reproduce
     its research run, so it has no verdict, and why (#6022). It refuses nothing."""
     steps = []
     for row in rows:
-        if row["control_reproduces"] is not False:
-            continue
         control, retry = controls[row["source_sha256"]], ""
+        if control is None or row["control_reproduces"] is not False:
+            continue
         if control["status"] == "invalid":
             why = f"it is invalid: {', '.join(causes(control['failure_reasons']))}"
             retry = f" `line history --line {name}` replays it once more unless that would repeat it."
