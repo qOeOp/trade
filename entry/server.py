@@ -157,11 +157,9 @@ class Entry:
         """The newest release of the line of `version`, the services' (None: they give none, so this entry's line), and
         the newest release of any line; Withdrawn when the list withdraws `version` itself."""
         found = self.released()
-        if version is None:
-            return newest(found, self.version)
-        if any(release.withdrawn and release.version == parse(version) for release in found):
+        if version and any(release.withdrawn and release.version == parse(version) for release in found):
             raise Withdrawn(f"release {version} is withdrawn from the release list")
-        return newest(found, version)
+        return newest(found, version or self.version)
 
     def target(self, services: str) -> Release | None:
         """The release to move the services to, by the list a status or research call read last and not one started
