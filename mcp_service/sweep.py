@@ -5,8 +5,9 @@ or task removes its own directories when it ends, but one the service was stoppe
 replay keeps its working directory for diagnosis (run_files reads it); and the market export cache keeps each window
 replays read. Nothing of an earlier run is in use once this one starts, before it serves a call, so at start:
 
-- a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER)
-  and a command's scratch directory (SCRATCH) are removed;
+- a call's private directory, a temporary ledger (its Dolt service ended with the earlier run: ledger/server.py OWNER),
+  a command's scratch directory (SCRATCH) and an export's work directory (market/export.py WORK, beside a window or
+  in the cache, left by an exporter killed mid-export) are removed;
 - a kept replay directory goes once older than KEPT_DAYS, so one kept just before a restart can still be read;
 - an export cache entry goes when another exporter made it (its key names the exporter's hash: market/export.py
   export_catalogs, so no export reads it again) or it was made over CACHE_DAYS ago; a window still wanted is exported again.
@@ -65,25 +66,26 @@ def containers(root: Path, run=subprocess.run) -> int:
 
 def sweep(root: Path, now: float | None = None) -> dict[str, int]:
     """Remove from `root` what an earlier run left there; how many of each were removed."""
+    from market import export  # only here: the service itself never exports
+
     now = time.time() if now is None else now
     removed = {"calls": 0, "scratch": 0, "kept": 0, "cache": 0}
     for path in root.iterdir():
         if path.is_symlink() or not path.is_dir():
             continue
-        kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith(SCRATCH)
+        kind = ("calls" if path.name.startswith(CALLS) else "scratch" if path.name.startswith((*SCRATCH, export.WORK))
                 else "kept" if path.name.startswith(KEPT) and now - path.lstat().st_mtime > KEPT_DAYS * DAY else None)
         if kind:
             shutil.rmtree(path, ignore_errors=True)
             removed[kind] += not path.exists()
-    from market import export  # only here: the service itself never exports
-
     cache = root / export.default_cache().name
     if cache.is_dir() and not cache.is_symlink():
         current = export.exporter_sha256()[:16]
         for day in [day for day in cache.iterdir() if day.is_dir() and not day.is_symlink()]:
             for entry in day.iterdir():
                 made = EXPORTER.search(entry.name)
-                if made is None or made.group(1) != current or now - entry.lstat().st_mtime > CACHE_DAYS * DAY:
+                if (made is None or made.group(1) != current or entry.name.startswith(export.WORK)
+                        or now - entry.lstat().st_mtime > CACHE_DAYS * DAY):
                     if entry.is_dir() and not entry.is_symlink():
                         shutil.rmtree(entry, ignore_errors=True)
                     else:

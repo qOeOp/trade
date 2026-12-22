@@ -54,6 +54,28 @@ class SweepTests(unittest.TestCase):
         self.assertEqual([path for path in kept if not path.exists()], [])
         self.assertTrue((outside / "file").exists(), "a link is never followed")
 
+    def test_the_work_directory_a_killed_exporter_leaves_goes(self) -> None:
+        # A SIGKILL skips export_episode's finally, which removes its work directory beside the window (#5972).
+        current = export.exporter_sha256()[:16]
+        windows = (self.root / "market-export-qzac", self.root / f"trade-market-catalog/2026-12-19/1-2-q1-x{current}-f")
+
+        def killed(job, path):
+            (path / "data").mkdir(parents=True)
+            raise KeyboardInterrupt  # as far as the finally: rmtree is stubbed below, as a kill never runs it
+
+        for window in windows:
+            with patch.object(export, "_export_episode", killed), \
+                    patch.object(export, "shutil", type("Killed", (), {"rmtree": staticmethod(lambda *a, **k: None)})), \
+                    self.assertRaises(KeyboardInterrupt):
+                export.export_episode({"path": str(window / "1INCHUSDT")})
+        for window in windows:  # the window's guard removes a fresh one; a cache entry never completed is empty
+            window.rmdir()
+        left = sorted(found for directory in (self.root, windows[1].parent) for found in directory.iterdir()
+                      if found.name.startswith("."))
+        self.assertEqual(len(left), 2, left)
+        sweep.sweep(self.root, NOW)
+        self.assertEqual([path for path in left if path.exists()], [])
+
     def test_an_emptied_cache_day_goes_and_an_empty_root_is_swept(self) -> None:
         self.made(f"trade-market-catalog/2026-01-01/1-2-q1-x{'0' * 16}-f")
         sweep.sweep(self.root, NOW)
