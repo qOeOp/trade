@@ -21,7 +21,7 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
   here as the page wrote it (deploy/setup.py CONFIRMED) through the ledger's container. An unreadable list moves nothing. While the
   services' last own move (docker_api.upgrade_outcome) was refused, failed or did not start, `status` and the release
   check say so (UPGRADE_REFUSED) instead of telling the Agent to wait; the next read of the list tries it again, so a
-  refusal that passes (BUSY, a Paper run) clears by itself.
+  refusal that passes (BUSY: a replay, or Paper at work) clears by itself.
 
 - the services' skills (the MCP Skills extension: `skills/list`, `skills/get`, and each file by `resources/read`)
   are forwarded as they serve them, so this entry declares that extension too;
@@ -262,8 +262,9 @@ def _unmoved(ended: dict, release: str) -> dict | None:
                            f"({ended.get('code')}: {ended.get('message')}); registration, replays and the history test "
                            "refuse until they run the newest release of their line",
         "Tell the user, with this refusal. Research reads and the other tools still run. The move is tried again "
-        "every ten minutes, so a refusal that passes (BUSY: a Paper run) clears by itself; one that repeats waits "
-        "for a later release of the line, or for the user.")
+        "every ten minutes, so a refusal that passes (BUSY: a replay, or a Paper run starting or stopping) clears by "
+        "itself; one that repeats waits for a later release of the line, or for the user (BUSY that says open Paper "
+        "runs cannot keep running: they end, or the user stops them on the Paper page).")
 
 
 async def _release_refusal(entry: Entry, services: str) -> dict | None:
