@@ -53,7 +53,6 @@ def _docker(socket_path: str, method: str, path: str, body: dict | None = None,
         connection.close()
 
 
-
 def setup_running(socket_path: str) -> bool:
     """Whether the setup container runs now (§4.2), moving the services; False when Docker cannot say."""
     try:
@@ -212,9 +211,11 @@ def _ended(socket_path: str, held: dict) -> dict:
     status, log = _docker(socket_path, "GET", f"/containers/{held['Id']}/logs?stdout=1", raw=True)
     lines = stdout_lines(log) if status == 200 else []
     found = next((value for value in map(_json, reversed(lines))  # the task's state, never a step's (Progress.end)
-                  if isinstance(value, dict) and {"task", "state", "steps"} <= value.keys()), None)
-    return found or {"state": "failed", "code": "SETUP_FAILED",
-                     "message": f"{SETUP} exited with {held['State'].get('ExitCode')} and printed no task state"}
+                  if isinstance(value, dict) and {"task", "state", "steps"} <= value.keys()), {})
+    if found.get("state") in ("done", "refused", "failed"):
+        return found
+    return {**found, "state": "failed", "code": "SETUP_FAILED",  # killed partway: its opening line says `running`
+            "message": f"{SETUP} exited with {held['State'].get('ExitCode')} before it said how it ended"}
 
 
 def stdout_lines(log: bytes) -> list[str]:
