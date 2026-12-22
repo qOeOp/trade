@@ -123,13 +123,12 @@ are left out (the export derives them)."""
         held = evidence.load_bundle(conn, extends)["files"] if extends else {}
     earlier = sorted(match.group(1) for name in held if (match := notices.FILE.fullmatch(name)))
     wanted = list(dict.fromkeys([*earlier, *(codes or ())]))
-    if not wanted:
-        raise refuse("LIFECYCLE_INPUT", "no announcement to read and no earlier lifecycle bundle: give --notice-code",
-                      missing=("--notice-code",))
-    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted), market_day)
-    if found["manifest"] is None:
-        raise refuse("LIFECYCLE_INPUT", "the notices cover no halted contract of the market day",
-                     missing=tuple(sorted(found["uncovered"])[:20]) or ("--notice-code",))
+    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted) if wanted else {},
+                                    market_day)
+    if found["manifest"] is None:  # `missing` names every halted contract no notice covers, each needing a code
+        raise refuse("LIFECYCLE_INPUT", "the notices cover no halted contract of the market day" + (
+            "" if wanted else ": this ledger has no earlier lifecycle bundle and no --notice-code was given"),
+                     missing=tuple(sorted(found["uncovered"])) or ("--notice-code",))
     files = {LIFECYCLE: (json.dumps(found["manifest"], indent=1, sort_keys=True) + "\n").encode("utf-8"),
              **found["files"]}
     episodes = adapter.validate_lifecycle(found["manifest"], market_day, files)

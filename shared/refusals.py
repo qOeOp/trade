@@ -242,7 +242,12 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "EXPORT_CONTENT_INVALID": ("Export the market inputs again into a new directory.",),
     "LIFECYCLE_INPUT": ("Write the lifecycle bundle for this market day again with the market command; a stored run "
                         "bound to another day's bundle replays at that market day (`line history` without "
-                        "--market-day), or at a later one whose bundle cites every notice of the run's.",),
+                        "--market-day), or at a later one whose bundle cites every notice of the run's.",
+                        "When this ledger has no earlier lifecycle bundle (a new ledger generation or installation), "
+                        "give as --notice-code the codes of the notice files (binance-<code>.json) of the newest "
+                        "lifecycle bundle of the newest earlier line `ledger sql --line` reads, and for each contract "
+                        "`missing` names that none covers, the code of its official Binance delisting or relaunch "
+                        "notice (the 32 hexadecimal digits ending its binance.com/en/support/announcement address).",),
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
