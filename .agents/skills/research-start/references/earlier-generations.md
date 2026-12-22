@@ -3,7 +3,7 @@
 Each earlier version line's ledger is the archive of that line (`v0.<minor>`, from 1.0
 `v<major>`), made when the next one began. Read each with SELECTs only, through `ledger_sql` with
 `line` the line's name (its own schema); `LINE_NOT_FETCHED` means the ledger has no archive of it,
-so name it unread in the judgment below. It informs hypotheses and is never a record, figure or source of this ledger. Read
+so name it unread in the judgment below. Besides the notice codes `readiness.md`'s lifecycle step takes, it informs hypotheses and is never a record, figure or source of this ledger. Read
 no more than below, and replay, recompute or `research_history` nothing of it.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line_select`'s description gives. Read an

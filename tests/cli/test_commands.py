@@ -172,7 +172,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reviewed["precheck_trial"], found["trial_id"])
         return reviewed["review_id"]
 
-    def lifecycle(self, market_day: str, op_id: str | None = None) -> dict:
+    def lifecycle(self, market_day: str, op_id: str | None = None, codes: tuple[str, ...] = ("a" * 32,)) -> dict:
         """market lifecycle's function on the temporary ledger, with one notice and one halt standing in for Binance's
         CMS API and the stored trades (the fixture contract never halts)."""
         code = "a" * 32
@@ -186,7 +186,7 @@ class CommandTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)}), seams.use(market=Halted), \
                 mock.patch.object(notices, "fetch_notice", lambda found: raw), mock.patch.object(notices.time, "sleep"):
             return inputs.record_lifecycle(db.profile(self.ledger, holds="research"), profiles.market(None), market_day,
-                                           [code], op_id=op_id)
+                                           list(codes), op_id=op_id)
 
     def test_a_research_line_from_selection_to_the_comparison(self):
         ledger = ("--ledger", self.ledger)
@@ -286,6 +286,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((coverage["scope"]["symbols"], coverage["scope"]["expanded"]), (["BTCUSDT"], True))
         self.assertEqual(coverage["coverage"][0]["last"]["missing_minutes"], 0)
         self.refused("LIFECYCLE_INPUT", "market", "lifecycle", *ledger, "--notice-code", "not-a-code")
+        # A ledger's first bundle without codes names every halted contract a code is needed for (#5931).
+        with self.assertRaises(Refusal) as first:
+            self.lifecycle(commit, codes=())
+        self.assertEqual((first.exception.code, first.exception.missing), ("LIFECYCLE_INPUT", ("BTCUSDT",)))
         # An operation ID another bundle holds is refused, never replayed as this bundle (#4844).
         self.ok("evidence", "add", *ledger, "--bundle", "op-owner", "--note", "owner", "--op-id", "lifecycle:taken")
         with self.assertRaises(Refusal) as taken:

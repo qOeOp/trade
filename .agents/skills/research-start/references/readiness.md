@@ -63,7 +63,12 @@ not a substitute for the disposition.
   asking: `market_lifecycle` with `market_day` and `check` rereads the newest earlier bundle's
   notices; each contract it lists `uncovered` with a halt after that bundle's market day needs the
   code of its official Binance delisting or relaunch notice (any site may help find a code; the
-  product reads only Binance's). Add each to `notice_codes`, check again, then call it without
+  product reads only Binance's). A ledger with no lifecycle bundle yet (each new generation) is
+  refused `LIFECYCLE_INPUT`, `missing` naming every halted contract: first take into `notice_codes`
+  the codes of the newest earlier line's newest lifecycle bundle, from its notice files'
+  `binance-<code>.json` paths in `evidence` (`ledger_sql` with `line`), that bundle's market day
+  standing for the earlier one's above; with no earlier line (`LINE_NOT_FETCHED`), every contract
+  `missing` names needs its notice's code. Add each to `notice_codes`, check again, then call it without
   `check`. `NOTICE_PENDING` names the codes market-import still fetches: call again after a
   minute. The product
   sets every clock; one still uncovered keeps the clock its data end gives. Paper and Live receive no
