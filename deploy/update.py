@@ -546,6 +546,13 @@ class Cutover:
                  if removed else ""), flush=True)
 
 
+def refusal(reason: str, remedy: str, check: bool) -> str:
+    """An update's refusal: raised, or with `check` what --check reports instead."""
+    if not check:
+        raise RuntimeError(f"{reason}; {remedy}")
+    return f"{reason}; an update would refuse now"
+
+
 HANDED = "TRADE_UPDATE_HANDED_TO"  # set for the update a hand-off runs: it never hands off again
 
 
@@ -591,8 +598,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     busy = paper_busy(docker)
     # A new data generation ends the old one's Paper runs itself (Cutover.seal_paper); a comparison still waits.
     comparing = [item for item in busy if not item.startswith("Paper runner")]
-    if comparing and not args.check:
-        raise RuntimeError(f"Paper is not idle ({', '.join(busy)}); update once it is")
+    # At most one refusal applies: a comparison is busy, kept runs need one, an operation in progress needs none.
+    refused = refusal(f"Paper is not idle ({', '.join(busy)})", "update once it is", args.check) if comparing else None
     architecture = architecture_of(args.arch)
     running = services(docker)
     mcp = "mcp" in running  # created here once (README.md here, mcp): every update moves it from then on
@@ -628,16 +635,16 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
                 docker("pull", "--quiet", image)
         reader = None if args.check else profiles(cutover.user, Path(data))
         why = kept_running(docker, how, values["TRADE_RUNTIME_IMAGE"], reader) if kept else None
-        if why is not None and not args.check:
-            raise RuntimeError(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; update "
-                               "once they end, or stop them on the Paper page first (a run with no end runs until "
-                               "stopped)")
+        if why is not None:
+            refused = refusal(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}",
+                              "update once they end, or stop them on the Paper page first (a run with no end runs "
+                              "until stopped)", args.check)
         # With no runner running, the running controller this recreates may still be resuming or sealing an ended run;
         # a stopped one has nothing in progress and `up -d` starts it again.
         stirring = in_progress(docker, reader) if not busy and how not in ("cutover", "pending") and docker(
             "inspect", "--format", "{{.State.Running}}", PAPER, check=False).strip() == "true" else None
-        if stirring is not None and not args.check:
-            raise RuntimeError(f"Paper is not idle: {stirring}; update once it is")
+        if stirring is not None:
+            refused = refusal(f"Paper is not idle: {stirring}", "update once it is", args.check)
         if args.check:
             if pending:
                 print(f"A data generation cutover is pending at its {pending['phase']} step; an update finishes it")
@@ -653,13 +660,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             references = kept_references(docker, compose(env, definition, mcp), values)
             for line in clean(docker, references, datetime.now(UTC), remove=False):
                 print(f"would remove {line}")
-            if comparing:
-                print(f"Paper is not idle ({', '.join(busy)}): an update would refuse now")
-            elif stirring is not None:
-                print(f"Paper is not idle: {stirring}; an update would refuse now")
-            elif why is not None:
-                print(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; an update would "
-                      "refuse now")
+            if refused is not None:
+                print(refused)
             elif kept:
                 print(f"{', '.join(busy)} keep running: an update moves the other services around them")
             return 0

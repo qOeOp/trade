@@ -190,6 +190,13 @@ class Release:
                 self.host.stop(name)
 
     def apply(self, target: dict) -> None:
+        admitted = self.admit(target)
+        if admitted is not None:
+            self.roll_out(target, *admitted)
+
+    def admit(self, target: dict) -> tuple[str, str, dict, PaperRelease, object] | None:
+        """Everything before the candidate starts: the Live owner idle, the images pulled, Paper's plan and the journal
+        written. None when the release waits (or has nothing to do); else what `roll_out` takes."""
         sha = target["revision"]
         candidate = f"{WEB}{sha}"
         previous = self.host.disk_route()
@@ -248,7 +255,13 @@ class Release:
             return
         except HostCondition as condition:
             self.wait(sha, condition)
-            return
+            return None
+        return candidate, previous, protected, paper, paper_plan
+
+    def roll_out(self, target: dict, candidate: str, previous: str, protected: dict, paper: PaperRelease,
+                 paper_plan) -> None:
+        """Start the candidate pair, switch to it, commit; a failure before the commit rolls back (`recover`)."""
+        sha, image = target["revision"], target["image"]
         print(f"Preparing main Web release {sha}", flush=True)
         try:
             self.live.create(candidate, target["service"])

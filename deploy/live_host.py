@@ -57,6 +57,13 @@ def _acquire_account_lock(descriptor: int, held: Callable[[], None], *, wait_for
             time.sleep(min(ACCOUNT_LOCK_RETRY_SECONDS, remaining))
 
 
+# What every Live control container runs with, here and in a workstation's Demo (deploy/live_demo.py): no capability
+# but root's DAC_READ_SEARCH, the ledger by name, a private HOME and Docker configuration, and the Docker socket.
+CONTROL_RUNTIME = [*UNPRIVILEGED, "--cap-add", "DAC_READ_SEARCH", "--env", "TRADE_DOLT_HOST=ledger",
+                   "--env", "HOME=/tmp", "--env", "DOCKER_CONFIG=/tmp/docker-public",
+                   "--env", "DOCKER_HOST=unix:///var/run/docker.sock",
+                   "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"]
+
 class LiveHost:
     def __init__(self, web, source):
         self.web, self.source, self.state = web, source, web.state
@@ -176,18 +183,16 @@ class LiveHost:
             raise RuntimeError("Live socket directory differs from its private release binding")
 
     def common(self, name: str, *, helper: bool = False) -> list[str]:
+        """The Live control container's identity, network and mounts on this host; deploy/live_demo.py runs a Demo
+        control with CONTROL_RUNTIME and its own paths."""
         value = self.snapshot(name)
         root = absolute(value["root"])
         owner = root.stat()
         # Every mount is the release's own state or an existing reader volume; never load key bytes. The state mount
         # holds the reader profile (research_ledger); the custody root and socket directory are writable over it.
-        args = ["--user", f"{owner.st_uid}:{owner.st_gid}", *UNPRIVILEGED, "--cap-add", "DAC_READ_SEARCH",
-                "--network", BACKEND, "--env", "TRADE_DOLT_HOST=ledger",
-                "--env", "HOME=/tmp", "--env", "DOCKER_CONFIG=/tmp/docker-public",
-                "--env", "DOCKER_HOST=unix:///var/run/docker.sock",
+        args = ["--user", f"{owner.st_uid}:{owner.st_gid}", *CONTROL_RUNTIME, "--network", BACKEND,
                 # Telegram notices end with the run's page here (live/notify.py).
                 "--env", f"TRADE_PAGE=https://{self.web.config.domain}",
-                "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
                 "--group-add", str(DOCKER_SOCKET.stat().st_gid),
                 "--mount", f"type=bind,src={root},dst={root}" + (",readonly" if helper else ""),
                 "--mount", f"type=bind,src={self.state},dst={self.state},readonly"]
