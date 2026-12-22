@@ -20,7 +20,8 @@ plugin holds only this skill.
    first download can take longer than the Agent waits for an MCP server to start: ask the user to run
    `docker pull @ENTRY@` once, then restart the session (or run `/reload-plugins`).
 3. **Status.** Call the `atelier` status tool before any other `atelier` tool and follow its answer; when it says
-   research cannot run yet, tell the user what it names and what to do. Each
+   research cannot run yet, tell the user what it names and what to do. Its `ide` is the address of the IDE, the
+   user's pages (Paper, Research, History, Live, confirmations): give it to the user once. Each
    later research tool answers with its result or a refusal (code, message, next actions); follow the refusal, never
    work around it.
 4. **Research tools missing.** When the status tool reports `research: ready` but no research tools are listed
