@@ -726,8 +726,9 @@ def require_grid_point(conn: db.LedgerConnection, registration_id: int, source_s
                        binding: bool) -> tuple[dict, dict]:
     """The registration and its open line, whose grid holds this source unconsumed: what a research replay needs
     whatever its execution. replay.run asks before its market export and image probe, bind (`binding`) again in the
-    write. Before the write a point whose trial has no capture is not refused: the same replay again takes that trial
-    up (ledger.open_trial replays it), any other is refused in the write."""
+    write. Before the write a point whose trial has no capture is not refused: the same replay again, in the same
+    working directory, takes that trial up (ledger.open_trial replays it); a replay in another one (each MCP call has
+    its own) is another trial, refused in the write."""
     registration = load_registration(conn, registration_id)
     line = lines.open_line(conn, registration["line_id"])
     lines.require_not_closing(conn, registration["line_id"], "its history test has fixed the candidates it tests, so "

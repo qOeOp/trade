@@ -30,8 +30,9 @@ class Refusal(Exception):
             raise ValueError(f"refusal code must be UPPER_SNAKE_CASE, got {code!r}")
         if write_status not in WRITE_STATUSES:
             raise ValueError(f"write_status must be one of {WRITE_STATUSES}, got {write_status!r}")
-        if write_status == "unknown" and not operation_id:
-            raise ValueError("a refusal whose write may have landed needs the operation_id to retry with")
+        if write_status == "unknown" and not operation_id and not next_actions:
+            raise ValueError("a refusal whose write may have landed needs the operation_id to retry with, or next "
+                             "actions that read what landed")
         super().__init__(message)
         self._code, self._message = code, str(message)
         self._missing = tuple(str(item) for item in missing)

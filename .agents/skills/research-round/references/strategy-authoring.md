@@ -250,6 +250,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   registered as one change. A ranking over the pool is computed by one instance subscribed to every
   contract and shared; N instances each following N contracts cost about N³. Send each contract's
   orders from its own bar: one sent from another contract's bar or a timer meets an earlier minute.
+- A constant, normalisation or quantile fixed in the file that scales size is estimated on the development
+  period only: the full sample is look-ahead. One the source recomputes from past bars is not covered.
 - A cap on order size as a share of bar volume is a constant in the file. An entry is one order,
   so cap it on a volume window longer than one minute; a one-minute cap makes the position a random
   function of one minute's volume.
@@ -290,6 +292,20 @@ with `skill_read` and written there first), and
 `runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
 "/reports/scenarios.json"]`. A case it reports `caught` is a defect at the locators its report gives:
 fix the source and run it again until none is; `not_exercised` and `error` give their reason.
+Before `replay_precheck` of a source whose signal is new or changed, test the signal for look-ahead and
+mechanical bias on 50 placebo markets, in a script run with `replay_analyze`. Make each from the window's
+daily bars (`market_bars`), given to the signal as its own bars: put the days in random order one by one,
+never in blocks of days, and flip the sign of each day's simple return at random, its high and low mirrored
+with it, none of the three past 95% of the previous close either way (never of the log return, which gives a
+clean long-only rule a positive mean). All contracts share one order and its flips; a cross-sectional signal
+takes its own per contract. On each placebo recompute everything the signal takes from data: normalisation,
+thresholds, side, contract choice. Take each position at a close, as the signal times it, and give it the
+close-to-close returns from there less the taker fee: an intraday fill keeps the real days' path and alarms
+on clean rules. Leave to the source review what this does not cover: funding, open interest and other
+inputs, and a rule whose exposure follows its own past gains or losses, which alarms though clean. When the
+placebos' mean annualised Sharpe is above 0.15 with a one-sided t-test p below 0.01, the signal looks ahead
+or is mechanically biased: fix the source first. The script computes no return on the real bars; a pass
+shows neither an edge nor the absence of look-ahead, and never replaces the deflated Sharpe.
 In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the

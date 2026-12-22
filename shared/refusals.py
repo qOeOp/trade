@@ -333,13 +333,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RUNTIME_DIGEST_AMBIGUOUS": ("Pass the image by digest (`<image>@sha256:<digest>`).",),
     "RUNTIME_MISMATCH": ("Pull the image by digest again; report the image if the probe still disagrees.",),
     # The MCP service (mcp_service/)
-    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again.",),
+    "TOOL_TIMEOUT": ("Narrow the call (a line, a window, --limit) and call again; before repeating a write, read "
+                     "what it left with the matching read tool.",),
     "TOOL_FAILED": ("Report it to the user with the message; before repeating a write, read what it left with the "
                     "matching read tool (`research runs` for a replay).",),
     "TASK_UNKNOWN": ("The service restarted, which ends its tasks (a running replay is sealed as interrupted), or "
                      "forgot an old finished task: read what was recorded with `research runs`, then submit again "
                      "if needed.",),
-    "TASK_RUNNING": ("Call task_status for its progress, and task_result once it has finished.",),
+    "TASK_RUNNING": ("Call task_result again with wait_seconds, which answers as soon as it finishes; task_status "
+                     "for its progress.",),
     "TASK_LIMIT": ("Wait for a running task to finish (task_status), then submit again.",),
     "MARKET_IMPORT_UNREADABLE": ("Read it again in a minute; if it stays, restart market-import, which rewrites it each round.",),
     "MARKET_IMPORT_UNSET": ("This deployment runs no market-import service beside this one; import with the `market` "

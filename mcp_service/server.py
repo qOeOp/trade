@@ -41,7 +41,8 @@ INSTRUCTIONS = ("Research tools of trade-research: each tool is one product comm
                 "A file a tool reads or a new path it makes is named by its path in the workspace (a relative path is "
                 "taken from the workspace); a large result is written to the workspace and the answer names its file. "
                 "A tool that runs Docker (a replay, a history test, registration, source review) runs as a task: its "
-                "call answers a task_id at once, task_status shows its progress and task_result its result. "
+                "call answers a task_id at once, task_status shows its progress and task_result its result, either "
+                "waiting up to wait_seconds for its end. "
                 "The research skills are served too: as MCP skills, and by skill_read. "
                 "market_follow sets the range the market-import service keeps imported; market_import_state reads "
                 "it and its last round. ledger_temp makes a temporary ledger, which a tool's `ledger` argument names in place of the research ledger. source_read and source_search read "
@@ -120,8 +121,10 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         except jsonschema.ValidationError as invalid:
             return refuse("USAGE_ERROR", f"{name}: {invalid.message}", expected="task_id").as_dict(), True
         if name == "task_status":
-            return tasks.status(arguments.get("task_id"))
-        return (tasks.result if name == "task_result" else tasks.cancel)(arguments["task_id"])
+            return tasks.status(arguments.get("task_id"), arguments.get("wait_seconds", 0))
+        if name == "task_result":
+            return tasks.result(arguments["task_id"], arguments.get("wait_seconds", 0))
+        return tasks.cancel(arguments["task_id"])
 
     def hold() -> tuple[Any, bool]:
         try:
@@ -178,8 +181,8 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
             answer, error = skill_read(arguments)
         elif params.name == long_tasks.HOLD:  # listed to no client: an older entry would offer it (#5898)
             answer, error = hold()
-        elif params.name in long_tasks.TOOLS:
-            answer, error = follow(params.name, arguments)
+        elif params.name in long_tasks.TOOLS:  # in a thread, as a wait for a task blocks (not a command's slot)
+            answer, error = await anyio.to_thread.run_sync(follow, params.name, arguments)
         elif params.name == follower.name:
             answer, error = follow_market(arguments)
         elif params.name == market_import.STATE:
