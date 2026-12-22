@@ -92,9 +92,10 @@ class LoadTests(unittest.TestCase):
 class ExtensionTests(unittest.TestCase):
     def test_the_service_declares_the_extension_and_the_oldest_entry_it_speaks_to(self) -> None:
         async def body(client):
-            return client.server_capabilities.extensions
+            return client.server_capabilities.extensions, client.instructions
 
-        extensions = client_run(body)
+        extensions, instructions = client_run(body)
+        self.assertIsNone(instructions, "the entry answers initialize with its own: none here reaches an Agent (#6003)")
         self.assertEqual(extensions[skills.EXTENSION], {})
         self.assertEqual(extensions[server.ENTRY_EXTENSION], {"minEntryVersion": server.MIN_ENTRY_VERSION})
 
