@@ -6,9 +6,12 @@ When the user ends a line:
    resumes; `line_progress` reports how far it got, from any session). Its first run fixes the
    candidates, and from then the line takes no research registration or run (`LINE_ENDED`).
 2. Read `research_history` with `line` and `holdout`, and `research_state` with `line` and `full`.
-3. Write the summary in the workspace as `line_close`'s `summary` argument describes, and call
+3. A candidate whose `control_reproduces` is false has no verdict (`next_actions` says why): stop,
+   tell the user which one, why, and that a closing cannot be redone, and close only on their answer
+   to that.
+4. Write the summary in the workspace as `line_close`'s `summary` argument describes, and call
    `line_close`. The summary follows research-round's rule for ledger text (English, structured).
-4. When the user then picks a candidate, never offer one the closing history test falsified.
+5. When the user then picks a candidate, never offer one the closing history test falsified.
 
 This session then designs, offers and researches no line whose holdout starts before the closing
 readings end: tell the user once that a fresh research session opens such a line. If the user keeps

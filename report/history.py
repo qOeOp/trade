@@ -351,6 +351,30 @@ def _control_reproduces(prints: Mapping[int, str | None], control: dict | None, 
     return mine is not None and mine == prints[run_id]
 
 
+def _closing_steps(conn: db.LedgerConnection, name: str, rows: list[dict],
+                   controls: Mapping[str, dict | None]) -> list[str]:
+    """What the user must know before an open line closes: each row whose control does not reproduce
+    its research run, so it has no verdict, and why (#6022). It refuses nothing."""
+    steps = []
+    for row in rows:
+        control, retry = controls[row["source_sha256"]], ""
+        if control is None or row["control_reproduces"] is not False:
+            continue
+        if control["status"] == "invalid":
+            why = f"it is invalid: {', '.join(causes(control['failure_reasons']))}"
+            retry = f" `line history --line {name}` replays it once more unless that would repeat it."
+        else:
+            tables = {trial: db.json_column(stored) or {} for trial, stored in conn.rows_in(
+                "SELECT trial_id, fingerprints FROM run WHERE trial_id IN ()", [control["trial_id"], row["run"]])}
+            found = reproduction.differing_tables(tables[control["trial_id"]], tables[row["run"]])
+            why = f"they differ in {', '.join(found) or 'their fingerprints'}"
+        steps.append(f"{row['candidate'] or row['source_sha256'][:12]} has no verdict: its control trial "
+                     f"{control['trial_id']} does not reproduce its research run {row['run']} ({why}), so its veto and "
+                     f"holdout decide nothing.{retry} A closing cannot be redone: tell the user this and get their "
+                     f"answer before `line close --line {name}`.")
+    return steps
+
+
 def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, end: datetime, own: set[int],
                   counted: list[dict]) -> dict | None:
     """`holdout_prior_trials`: the counted trials on the line's instruments (testing.line_instruments) whose trading
@@ -423,11 +447,14 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     planned: dict[str, list[str]] = {}
     uncovered: dict[str, list[str]] = {}
     progress = {"segments": 0, "with_run": 0, "invalid": 0}
+    replayed: set[str] = set()  # by a control on the run's own image that `line history` has not left to replay again
     for item in lines.history_plan(conn, record["line_id"], *days, kept):
         if item["window"] is not None:
             progress["segments"] += 1
             progress["with_run"] += item["status"] is not None
             progress["invalid"] += item["status"] == "invalid"
+        if item["kind"] == "control" and not item["moved"] and item["status"] is not None:
+            replayed.add(item["source_sha256"])
         if item["kind"] == "veto" and item["window"] is not None:
             planned.setdefault(item["source_sha256"], []).append(item["label"])
         if item["uncovered"]:
@@ -485,6 +512,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
             "image": image, "dev_start": record["dev_start"], "dev_end": record["dev_end"], "participants": len(every),
             "research_trials": research["n"] if research else 0, "discount": discount,
             "holdout_prior_trials": prior, "progress": progress,
+            "next_actions": [] if record["closed"] else _closing_steps(
+                conn, record["name"], [row for row in rows if row["source_sha256"] in replayed], controls),
             "rows": rows, "without_economic_evidence": without}
 
 
