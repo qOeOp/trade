@@ -349,8 +349,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "TASK_INTERRUPTED": ("Read what the command recorded before it stopped (`research runs`: a replay is sealed as "
                          "interrupted), then submit again if it is still wanted.",),
     # The command line (cli/)
-    "USAGE_ERROR": ("Rerun with the declared options; for the command line, its usage and options are listed under "
-                    "`expected`, and `python -m cli.main <noun> <verb> --help` adds its contract.",),
+    "USAGE_ERROR": ("Rerun with the declared options, which `expected` lists with its usage; its --help adds the "
+                    "contract.",),
     "SOURCE_UNREADABLE": ("Pass the path of the single-file UTF-8 source itself.",),
     "WRITE_VIA_SQL": ("Write only through the declared commands; read with one SELECT.",),
     "PRECHECK_NOT_FOUND": ("Run `replay precheck` for the candidate on the image, then review that trial.",),

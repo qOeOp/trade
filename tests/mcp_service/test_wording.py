@@ -23,6 +23,7 @@ from report.runs import REVIEW_BRIEF
 from shared.refusals import CATALOGUE
 
 FLAG = re.compile(r"(?<![\w-])--[a-z]")
+MODULE = re.compile(r"python3? -m [\w.]+")  # a product module run as a command line (#5932)
 SERVED = tools.READ_ONLY + tools.WRITES
 
 
@@ -35,7 +36,7 @@ def words() -> wording.Wording:
 def cli_wording(text: str) -> list[str]:
     """The flags and served command lines `text` names as a command-line Agent would type them."""
     commands = [f"{noun} {verb}" for noun, verb in SERVED if re.search(rf"`{noun} {verb}[` ]", text)]
-    return FLAG.findall(text) + commands
+    return FLAG.findall(text) + MODULE.findall(text) + commands
 
 
 class GuardTests(unittest.TestCase):
