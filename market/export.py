@@ -251,18 +251,28 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
+MEMORY_LIMIT = Path("/sys/fs/cgroup/memory.max")
 MOST_WORKERS = 4  # an export's processes at most (paper.compare: one for an in-run comparison)
+WORKER_MEMORY = 2**31  # a worker keeps what it read: up to 1.93 GiB on a 3-year window of a 298-contract pool (#5943)
+HELD_MEMORY = 2**30  # the MCP service and the export's own process beside them, 0.3 GiB measured
 
 
-def usable_cpus() -> int:
-    """The whole CPUs this process may use, its affinity cut to its cgroup's CPU quota (`docker run --cpus`): an
-    export reads with no more processes (at most MOST_WORKERS), each keeping ~0.5 GiB after a bar file (#5028)."""
-    count = os.process_cpu_count() or 1
-    try:
+def usable_workers() -> int:
+    """How many processes a pass over the market's month files runs (an export, its halts scan, the lifecycle's): at
+    most MOST_WORKERS, the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
+    --cpus`) and as many WORKER_MEMORY as its cgroup's memory limit holds beside HELD_MEMORY, at least one. Four were
+    OOM-killed in the MCP service's 4 GiB on a 3-year pool window, which now runs one (#5943)."""
+    count = min(MOST_WORKERS, os.process_cpu_count() or 1)
+    try:  # no cgroup v2 limit to read: a workstation's own process
         quota, period = CPU_LIMIT.read_text().split()
-        return count if quota == "max" else min(count, max(1, int(quota) // int(period)))
+        count = count if quota == "max" else min(count, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
-        return count  # no cgroup v2 limit to read (a workstation's own process)
+        pass
+    try:
+        limit = MEMORY_LIMIT.read_text().strip()
+        return count if limit == "max" else max(1, min(count, (int(limit) - HELD_MEMORY) // WORKER_MEMORY))
+    except (OSError, ValueError):
+        return count
 
 
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
@@ -327,7 +337,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 job["months"] = months[job["symbol"]]
             # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
             # mount, refuses (EINVAL, measured).
-            with ProcessPoolExecutor(max(1, workers or min(MOST_WORKERS, usable_cpus())), mp_context=multiprocessing.get_context("spawn")) as pool:
+            with ProcessPoolExecutor(workers or usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE
