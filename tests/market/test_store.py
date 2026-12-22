@@ -792,6 +792,26 @@ class LaterImportTests(unittest.TestCase):
         before_listing = date(2024, 12, 31).isoformat()
         assert_refused(self, "UNKNOWN_SYMBOL", instrument.terms, market, before_listing, "BTCUSDT")
 
+    def test_an_export_takes_the_terms_of_its_terms_day(self):
+        """A Live run's comparison replays on the run's terms (live.compare): those of an earlier market day."""
+        profile, _, _ = self.database()
+        market = files.open_market(profile, "reader")
+        rows = [row for batch in files.read_table(market, None, "instrument", ["BTCUSDT"]) for row in batch.to_pylist()]
+        changed = day_ms(date(2025, 2, 20))
+        self.write_terms(market, [*rows, {**rows[-1], "observed_at": changed, "max_quantity": "7"}])
+        early, late = date(2025, 2, 10).isoformat(), date(2025, 2, 27).isoformat()
+        start, end = ns(date(2025, 2, 1)), ns(date(2025, 2, 2))
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        def made(**given) -> str:
+            done = export.export_catalogs(profile, late, ["BTCUSDT"], start, end, root=root, **given)
+            from nautilus_trader.persistence import ParquetDataCatalog
+            return str(ParquetDataCatalog(done["root"] + "/BTCUSDT").instruments()[0].max_quantity)
+        self.assertEqual(made(), "7")
+        self.assertNotEqual(made(terms_day=early), "7")
+        assert_refused(self, "MARKET_DAY_UNRESOLVED", export.export_catalogs, profile, early, ["BTCUSDT"], start, end,
+                       terms_day=late)
+
     def test_a_file_lacking_a_column_of_its_table_refuses(self):
         """0.x keeps no compatibility: a file an earlier version wrote without a column is not read as null."""
         profile, _, _ = self.database(months=(JAN,))

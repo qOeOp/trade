@@ -6,8 +6,9 @@ The run is read from its private directory: the source and manifest it was prepa
 result) and its evidence pack (out/evidence/: the market rows its source received, in Paper's
 journal format (engine.realtime.MarketRows), and the native reports each process wrote when it stopped; a process
 that wrote none has its orders from the journal). The replay runs that source on the run's image over the minutes the
-source received, warmed at the same T, on the run's contracts at its leverage, starting from the USDT wallet the
-run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
+source received, warmed at the same T, on the run's contracts at its leverage and on its contract terms (those of its
+manifest's market day, which it trades on for its whole life: engine.live_venue refuses an entry TERMS_CHANGED
+otherwise), starting from the USDT wallet the run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
 records never leave the private root (AGENTS.md).
 
 A run that restarts trades in segments: each trading start (a process that warmed its source; one that held an
@@ -386,7 +387,7 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
-        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout)
+        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout, terms_day=manifest["market"]["market_day"])
     environment = manifest["config"]["environment"]
     result = {"format": shared.FORMAT, "kind": "live", "run_id": run_id, "environment": environment,
               "note": DEMO_NOTE if environment == "demo" else None, "candidate": manifest["candidate"],

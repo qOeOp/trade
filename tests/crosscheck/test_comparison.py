@@ -677,13 +677,43 @@ class Warmup(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
+    def test_a_replay_on_the_runs_terms_day_shows_no_terms_difference(self):
+        """#5082: a Live run trades its life on its manifest day's terms; its comparison at a later market day whose
+        terms changed replays on the run's (terms_day), so the comparison holds no terms difference to explain."""
+        days = {"2026-12-09": {"price_increment": "0.0001", "max_quantity": "5"},
+                "2026-12-19": {"price_increment": "0.00001", "max_quantity": "7"}}
+        run = {"terms": {"BTCUSDT": days["2026-12-09"]}}
+        passed = {}
+
+        def compared(run, events, archived, reports, start, end, **given):
+            passed.update(given)
+            return {}
+
+        def replayed(*args):
+            passed["terms_day"] = args[-1]
+            return {"status": "passed"}, [], None
+
+        for terms_day, differs in ((None, True), ("2026-12-09", False)):
+            passed.clear()
+            with tempfile.TemporaryDirectory() as name, mock.patch("market.files.open_market"), \
+                    mock.patch("market.instrument.terms", side_effect=lambda market, day, symbol: days[day]), \
+                    mock.patch.object(rerun, "archive_warmup", return_value={}), \
+                    mock.patch.object(rerun, "replay", side_effect=replayed), \
+                    mock.patch.object(rerun, "compare", side_effect=compared):
+                rerun.replay_and_compare(run, {}, "2026-12-19", {}, b"", "S", "image", ["BTCUSDT"], START,
+                                         START + MINUTE, "3", "1000", Path(name) / "out", "n", None,
+                                         terms_day=terms_day)
+            self.assertEqual(passed["terms_day"], terms_day)
+            found = comparison.terms(["BTCUSDT"], run["terms"], passed["replay_terms"], None, None)
+            self.assertEqual(bool(found["BTCUSDT"]["differs"]), differs, found)
+
     def test_a_source_that_reads_metrics_is_replayed_again_with_them(self):
         """Paper and Live serve metrics and record nothing of them: a replay refused for them is run with --metrics."""
         from replay import entry
         calls = []
 
         def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end,
-                     memory=None):
+                     memory=None, terms_day=None):
             calls.append((list(argv), output))
             failures = Path(output) / "reports" / "runtime_failures.jsonl"
             failures.parent.mkdir(parents=True)

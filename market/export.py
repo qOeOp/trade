@@ -129,7 +129,8 @@ def _export_episode(job: dict, path: Path) -> dict:
     market = files.open_market(job["profile"], "reader")
     stored = job.get("history") or history.contract_history(market, market_day, [symbol], start)[symbol]
     cuts = job.get("cuts") or history.piece_cuts(job.get("episodes"))
-    terms = instrument.terms(market, market_day, symbol, any(first is not None for first, _ in stored["edges"].values()))
+    terms = instrument.terms(market, job.get("terms_day") or market_day, symbol,
+                             any(first is not None for first, _ in stored["edges"].values()))
     bars = coverage.read_series(market, market_day, symbol, start, end)
     raw: dict[str, Any]
     raw = {"last": bars["LAST"], "mark": bars["MARK"],
@@ -279,13 +280,15 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
                     include_quotes: bool = True, include_trades: bool = False, include_metrics: bool = False,
-                    split_halts: bool = True) -> dict:
+                    split_halts: bool = True, terms_day: str | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
     `include_quotes=False` omits unused quote conversion for bars execution; `include_trades` adds every stored
     aggregate trade as a TradeTick and its count, `include_metrics` every visible metrics row and its count (the
     receipt names the visibility rule); `split_halts=False` keeps a contract that halted and traded again whole, as a
-    Paper or Live run trades it; all other inputs are unchanged.
+    Paper or Live run trades it; `terms_day`, a market day at or before the export's, gives each instrument the terms
+    observed by then instead of by the export's day, as a Live run trades on its manifest's terms (live.compare): an
+    old day's export then stays the same at every later market day; all other inputs are unchanged.
     """
     step = MINUTE * 1_000_000
     if type(start_ns) is not int or type(end_ns) is not int or start_ns >= end_ns or start_ns % step or end_ns % step:
@@ -297,6 +300,11 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         lifecycle.native_symbol(symbol)
     market = files.open_market(profile, "reader")
     market_day = files.resolve_day(market, at)
+    if terms_day is not None:
+        asked, terms_day = terms_day, files.resolve_day(market, terms_day)
+        if terms_day > market_day:
+            raise refuse("MARKET_DAY_UNRESOLVED", f"terms day {asked} is after the export's market day {market_day}",
+                         missing=(asked,))
     if fresh:
         if root is not None:
             Path(root).mkdir(parents=True, exist_ok=True)
@@ -304,7 +312,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         leftovers.guard(window)  # removed by registration.inputs.cleanup, or when this process ends
     else:
         key = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
-               f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}-x{exporter_sha256()[:16]}-f")
+               f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
+               f"-x{exporter_sha256()[:16]}-f")
         key += files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
             table for table, wanted in (("agg_trade", include_quotes or include_trades),
                                         ("agg_trade_fill", include_quotes or include_trades),
@@ -324,7 +333,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         else:
             jobs.append({"profile": profile, "market_day": market_day, "symbol": symbol, "start_ns": start_ns,
                          "end_ns": end_ns, "path": str(window / symbol), "include_quotes": include_quotes,
-                         "include_trades": include_trades, "include_metrics": include_metrics})
+                         "include_trades": include_trades, "include_metrics": include_metrics,
+                         "terms_day": terms_day})
     try:
         if jobs:
             missed = [job["symbol"] for job in jobs]
