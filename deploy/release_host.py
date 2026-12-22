@@ -16,6 +16,7 @@ from .registry import Registry
 
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
+VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")  # a product version, X.Y.Z (pyproject.toml)
 WEB = "trade-release-web-"
 # What compose (project `trade-ide`, deploy/compose.yaml and deploy/remote/) names: fixed, not settings.
 LEDGER = "trade-ide-ledger-1"

@@ -23,20 +23,15 @@ import sys
 if __package__ in (None, ""):  # run as a file by the release workflow
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.generation import VERSION, line
+from deploy import generation
+from deploy.generation import line
+from deploy.release_host import VERSION
 
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 # The env keys of a deployment's images (deploy/images.py FIELDS), after the version, commit and line, then the flag.
 IMAGES = {"TRADE_IDE_IMAGE": "trade-ide", "TRADE_SERVICE_IMAGE": "trade-service", "TRADE_RUNTIME_IMAGE": "trade-runtime"}
 FIELDS = ("version", "revision", "line", *IMAGES, "withdrawn")
-
-
-def _key(version: str) -> tuple[int, int, int]:
-    found = VERSION.fullmatch(version)
-    if found is None:
-        raise ValueError(f"version {version!r} is not X.Y.Z")
-    return int(found[1]), int(found[2]), int(found[3])
 
 
 def parse(text: str) -> list[dict]:
@@ -64,7 +59,7 @@ def parse(text: str) -> list[dict]:
                 raise ValueError(f"{version}'s {key} {value!r} is not ghcr.io/qoeop/{name}@sha256:<index>")
         if not isinstance(entry["withdrawn"], bool):
             raise ValueError(f"{version}'s withdrawn is not true or false")
-    keys = [_key(entry["version"]) for entry in entries]
+    keys = [generation.parse(entry["version"]) for entry in entries]
     if keys != sorted(set(keys)):
         raise ValueError("versions are not listed once each, oldest first")
     return entries
@@ -86,7 +81,7 @@ def add(text: str | None, version: str, revision: str, ide: str, service: str, r
             if {**listed, "withdrawn": False} != entry:
                 raise ValueError(f"{version} is listed with another commit or other images: {listed}")
             return render(entries)
-    if entries and _key(version) < _key(entries[-1]["version"]):
+    if entries and generation.parse(version) < generation.parse(entries[-1]["version"]):
         raise ValueError(f"{version} is below the newest listed version, {entries[-1]['version']}")
     return render([*entries, entry])
 

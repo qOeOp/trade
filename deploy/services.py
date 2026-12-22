@@ -13,7 +13,6 @@ from datetime import datetime, UTC
 import io
 import json
 from pathlib import Path
-import re
 import subprocess
 import tarfile
 import time
@@ -21,14 +20,13 @@ import time
 from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
 from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, EXEC, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
-                           SERVICES, WEB, DockerHost, revision, until_ready)
+                           SERVICES, VERSION, WEB, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, ReaderFailure, ReleaseRefusal
 from .source import GitSource
 from .web_host import WebHost
 
 # The services whose image a version names through a variable of deploy/compose.yaml: only these are put back on the
 # image they ran before when a move fails. The others change only with the definition, which a move cannot put back.
-VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")  # the product version /api/about names
 VARIABLES = {"ledger": SERVICE_IMAGE, "market-import": SERVICE_IMAGE, "exec": SERVICE_IMAGE,
              "docker-api": DOCKER_API_IMAGE}
 
