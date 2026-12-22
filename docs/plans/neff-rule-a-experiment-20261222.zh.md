@@ -549,3 +549,63 @@ for _ in range(500):
     moved += (measures.deflated_sharpe(x.tolist(), n, V) >= .5) != (d >= .5); measures.serial_factor = s
 print('gate vs floor mismatches', bad, '; gate moved by a serial factor of 47.4:', moved)
 ```
+
+## 11. 第 0 步：账本测量（拟合前提交）
+
+数据头：v0.4 `rah0i0u9ehq2besq95isujpun0lkqerm`、v0.5 `fdui41v1djgecbfhd02k46me8knl99qr`、v0.6 `jme298r9mot6kaqjhst7uhrger9lpnop`、v0.7 `3ip2ldi6cra2997f39evqhs3lpaodjkv`、v0.8（归档备份）`l8f5hcn67vsigdskqro7hj7vurcjunv4`。
+
+**规则作用的决定在账本里没有出现过。** 五代共 107 条有效的 `search_exposure`，正则命中 2 条：v0.4 判断 146、156，都写明用循环块自助法算区间，按第 5 节归 `adjusted`。`naive` = 0，所以 f = 0（分母是 397 个有对照的登记；f_high = 0.005）。正则没命中的 105 条也另用更宽的词表查过，没有发现漏掉的显著性检验：它们是已回放运行的平仓分组、计数和规则变体的收益对比。
+
+按第 5 节，两臂在校准总体上由测量决定完全相同，规则 1 走例外条款，效应在格子里检验。
+
+其他测量：
+
+| 量 | 值 |
+|---|---|
+| 有 5 对以上读数的线 / 候选 | 10 / 409（与[滚动稳定性检验](rolling-stability-dev-reading-20261222.zh.md)的计数相同） |
+| 每线配对数 | 44、37、28 / 34、83、62 / 70、17、19、15 |
+| 线均值开发期夏普：均值、线间标准差、线内标准差 | 1.017、0.450、0.914 |
+| 线均值留出期夏普：同上 | −0.121、0.636、0.647 |
+| 线内斜率：留出期对开发期；开发期对运行顺序 | 0.512；1.895 |
+| 按现行门槛重读有候选通过的线 | 2 / 10（`pa-sweep-reclaim` 1 个，`cs-funding-carry-v08` 15 个） |
+| 年化波动中位；有效试验数中位；此前看过留出期的试验中位 | 14.5%；2.04；69 |
+| 开发期门槛：序列相关因子换成 Geyer tau_int 后判定不变 | 531 / 531 个研究运行 |
+| 候选减对照的配对日差，Geyer tau_int 的 10 / 50 / 90 / 100 分位 | 1.00 / 1.12 / 1.92 / 7.20（产品的自助块长 7 天） |
+
+与预注册脚本的差别，都在拟合之前作出，都不改变选择：
+
+1. 五代账本的登记表都没有 `block_days`、`alpha`、`minimum_effect` 三列（v0.8 归档也没有），SELECT 去掉这三列；脚本从不读它们。
+2. dolt 的 JSON 省略空列，读取时把缺的列当空值。
+3. f = 0 时每个位置只抽 1 个信号而不是 20 个。没有信号检验时总是取第一个，分布完全相同，只是少抽用不到的随机数。
+
+```diff
+--- neff.py
++++ neff.py
+@@ -95,7 +95,7 @@
+     base = p['m'] + p['S'] * rng.standard_normal(n) if edge is None else np.full(n, float(edge))
+     base = np.where(noise, 0.0, base)
+     F = p['A_L'] * rng.random(n)
+-    shape = (n, R, TRIES)
++    shape = (n, R, TRIES if f > 0 else 1)            # without a signal test the first signal is always taken
+     w = (p['m_w'] + p['s_w'] * rng.standard_normal(shape)) * ~noise[:, None, None]
+     eps = rng.standard_normal(shape)
+     fit = p['a'] * (rng.random(shape) < p['p_f'])
+@@ -170,8 +170,14 @@
+ 
+ 
+ # ------------------------------------------------------------------------------------------------ ledger measurements
++class Row(dict):
++    """dolt's JSON leaves a NULL column out of the row."""
++    def __missing__(self, key):
++        return None
++
++
+ def rows(W, g, name):
+-    return json.load(open(f'{W}/data/{g}-{name}.json')).get('rows', [])
++    return [Row(r) for r in json.load(open(f'{W}/data/{g}-{name}.json')).get('rows', [])]
+ 
+ 
+ GENS = ('v04', 'v05', 'v06', 'v07', 'v08')
+```
+
+运行脚本 SHA-256：`83d6404a5382a84b73d6e926ef8477c140d1b04a4c13116c0bec7a08df224891`。
