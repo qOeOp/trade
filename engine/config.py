@@ -66,6 +66,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/config.py",
     "engine/run.py",
     "engine/recovery.py",
+    "engine/held.py",
     "engine/load.py",
     "engine/source_check.py",
     "engine/report.py",
@@ -199,6 +200,7 @@ REFUSALS: dict[str, str] = {
     "UNKNOWN_OPTION": "The command line holds an option the runner does not define, such as a strategy parameter.",
     "REPLAY_ARGUMENT_MISSING": "A replay lacks the strategy file, class, hash or output, or an option lacks its value.",
     "SYMBOL_DUPLICATE": "A contract appears twice in --symbols.",
+    "HELD_RECOVERY_CHECK": "--held and --recovery-check together: a held cut's child cannot replay again.",
     "WINDOW_TIMEZONE_MISSING": "A window boundary has no Z or UTC offset.",
     "WINDOW_TIMESTAMP_INVALID": "A window boundary is not ISO-8601, has an offset with seconds or more than six "
                                 "fractional digits.",
@@ -405,6 +407,9 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--metrics", action="store_true",
                         help="every trading month of an active contract holds exported metrics (custom data); not "
                              "part of the effective configuration, the export receipts count them")
+    inputs.add_argument("--held", type=Path,
+                        help="a held replay's instructions (engine.held): stay at each cut for the next day's export; "
+                             "not part of the effective configuration")
     inputs.add_argument("--recovery-check", action="store_true",
                         help="replay again with a simulated Paper recovery at each cut and refuse a source whose "
                              "orders differ (engine.recovery); not part of the effective configuration")
@@ -445,6 +450,7 @@ class RunnerConfiguration:
     starting_balance: str = ACCOUNT_CONTRACT["starting_balance_usdt"]  # canonical decimal text
     leverage: str = ACCOUNT_CONTRACT["default_leverage"]  # canonical integer text
     recovery_check: bool = False
+    held: Path | None = None
 
 
 def starting_balance_of(text: str) -> str:
@@ -504,12 +510,14 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
     window = parse_window(args.start, args.trade_start, args.end)
     if len(args.symbols) != len(set(args.symbols)):
         raise Refusal("SYMBOL_DUPLICATE", "--symbols must be unique")
+    if args.held is not None and args.recovery_check:  # the check disposes of the engine, a forked child must not
+        raise Refusal("HELD_RECOVERY_CHECK", "a held replay (--held) takes no --recovery-check")
     return RunnerConfiguration(args.describe, args.strategy_file, args.strategy_class, args.strategy_sha256,
                                args.execution_binding, args.market_root, args.market_day,
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
                                args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
-                               args.recovery_check)
+                               args.recovery_check, args.held)
 
 
 def read_regular_file(path: Path) -> bytes:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import shutil
 import json
 import math
 import os
@@ -90,6 +91,20 @@ class ExposureWriter:
 
     def write(self, row) -> None:
         self._writer.writerow(row)
+
+    def flush(self) -> None:
+        """Write every row so far to the file, the compressed stream synced (engine.held: before a fork)."""
+        self._text.flush()
+        self._packed.flush()
+        self._raw.flush()
+
+    def move(self, directory: Path) -> None:
+        """Go on in a copy of the file in `directory` (a held replay's child, engine.held: the parent keeps the
+        original)."""
+        copied = directory / Path(self._raw.name).name
+        shutil.copyfile(self._raw.name, copied)
+        self._raw = copied.open("ab")
+        self._packed.fileobj = self._raw
 
     def close(self) -> None:
         if not self._raw.closed:

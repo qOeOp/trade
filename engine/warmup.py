@@ -19,7 +19,7 @@ from decimal import Decimal
 
 from nautilus_trader.model import BarType, FundingRateUpdate, InstrumentId
 
-from engine.config import MINUTE_NS, Refusal
+from engine.config import MINUTE_NS, Refusal, Window, utc_text
 
 PERIODS = {"1-MINUTE": 1, "3-MINUTE": 3, "5-MINUTE": 5, "15-MINUTE": 15, "30-MINUTE": 30, "1-HOUR": 60,
            "2-HOUR": 120, "4-HOUR": 240, "6-HOUR": 360, "8-HOUR": 480, "12-HOUR": 720, "1-DAY": 1440}  # minutes
@@ -155,3 +155,28 @@ def first_start(stamps: dict[str, list[int]], warmup: tuple[tuple[str, int], ...
     candidates = {stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
                   if first <= stamp + MILLISECOND_NS < end}
     return next((moment for moment in sorted(candidates) if starts(moment)), None)
+
+
+def history_stamps(rows: list[dict], window: Window, strategy) -> dict[str, dict]:
+    """Per contract, the ts_event of each longer period's bars a declared history can come from (engine.warmup):
+    Binance's own klines. A contract piece holding no kline of a period gets none (a limitation);
+    KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it. The one-minute history comes from the
+    window's minutes, read a contract at a time as it is planned (plan_instances, #5395)."""
+    needed = [period for period, _ in strategy.warmup if period != "1-MINUTE"]  # a kline subscribed alone too
+    found = {str(row["instrument_id"]): {period: bar_stamps(row, period) for period in needed} for row in rows}
+    for period in needed:
+        if rows and not any(own[period] for own in found.values()):
+            raise Refusal("KLINE_INTERVAL_NOT_HELD", kline_import_text(
+                ", ".join(sorted({row["symbol"] for row in rows})), period, window, dict(strategy.warmup)[period]))
+    return found
+
+
+def kline_import_text(symbol: str, period: str, window: Window, count: int) -> str:
+    """What a replay lacks and the import that gives it: the months from the first bar of the declared history at the
+    trading start through the window's end."""
+    interval = INTERVALS[period]
+    first = history_range(window.trade_start_ns, period, count)[0] + MILLISECOND_NS - period_ns(
+        period)  # the open of the history's first bar
+    return (f"the export holds no {period} kline of {symbol}: the market does not hold the {interval} interval; "
+            f"run `market import-klines --month YYYY-MM --intervals {interval}` for each month from {utc_text(first)[:7]} "
+            f"through {utc_text(window.end_ns - 1)[:7]} (once held, market follow keeps it for every bar month)")

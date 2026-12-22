@@ -10,7 +10,7 @@ import numpy as np
 from nautilus_trader.model import InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import audit, config, live_errors, load, report, run
+from engine import audit, config, live_errors, load, report, run, warmup
 from market import instrument, lifecycle, writers
 from tests.helpers import refused
 
@@ -89,7 +89,7 @@ class LoadRefusalTests(unittest.TestCase):
                           later_daily, DAY, 2, 3)
         never = {**catalog(self.root, np.arange(3), symbol="CCCUSDT"), "episode": None}  # no daily kline: a limitation
         warm = SimpleNamespace(warmup=(("1-DAY", 200),), funding=0)
-        stamps = run.history_stamps([ready, later, never], window, warm)
+        stamps = warmup.history_stamps([ready, later, never], window, warm)
         planned, limitations = run.plan_instances([ready, later, never], window, warm, stamps)
         # 200 adjacent daily bars end at START for AAAUSDT, 20 days later for BBBUSDT; it trades from there
         self.assertEqual([(row["symbol"], start) for row, start in planned],
@@ -102,17 +102,17 @@ class LoadRefusalTests(unittest.TestCase):
         self.assertEqual(run.plan_instances([never], window, SimpleNamespace(warmup=(), funding=0), stamps)[1], [])
         # A declared period no contract's export holds a kline of: the market lacks the interval; the refusal names its import.
         none = {**catalog(self.root, np.arange(3), symbol="DDDUSDT"), "episode": None}
-        found = refused(run.history_stamps, [never, none], window, warm, error=config.Refusal)
+        found = refused(warmup.history_stamps, [never, none], window, warm, error=config.Refusal)
         self.assertEqual(found.code, "KLINE_INTERVAL_NOT_HELD")
         self.assertIn("DDDUSDT", str(found))
         self.assertIn("`market import-klines --month YYYY-MM --intervals 1d` for each month from 2025-06 through 2026-01",
                       str(found))
         # A period subscribed without history (count 0) is checked too: Paper and Live would receive its klines.
         alone = SimpleNamespace(warmup=(("1-MINUTE", 0), ("1-DAY", 0)), funding=0)
-        found = refused(run.history_stamps, [none], window, alone, error=config.Refusal)
+        found = refused(warmup.history_stamps, [none], window, alone, error=config.Refusal)
         self.assertEqual(found.code, "KLINE_INTERVAL_NOT_HELD")
         self.assertIn("`market import-klines --month YYYY-MM --intervals 1d` for each month from 2026-01", str(found))
-        self.assertEqual(set(run.history_stamps([later], window, alone)[str(later["instrument_id"])]), {"1-DAY"})
+        self.assertEqual(set(warmup.history_stamps([later], window, alone)[str(later["instrument_id"])]), {"1-DAY"})
 
     def test_mark_timestamps_count_distinct_stamps_and_refuse_a_missing_file(self):
         rows = [catalog(self.root, np.arange(0, 30)), catalog(self.root, np.arange(20, 50), symbol="BBBUSDT")]

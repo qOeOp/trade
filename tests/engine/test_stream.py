@@ -22,7 +22,7 @@ from nautilus_trader.model import (
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import order_rules, strategy as strategy_runtime
-from engine import report, run
+from engine import load, report, run, warmup
 from engine.audit_prices import fill_price_findings
 from engine.report import write_fill_volumes
 from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
@@ -391,7 +391,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
     for registry in (strategy_runtime.STRATEGIES, strategy_runtime.DECLARED, run.OBSERVERS, run.history.STATES,
                      run.history.ACTORS, order_rules.WARMING):
         registry.clear()
-    planned, _ = run.plan_instances(rows, window, loaded, run.history_stamps(rows, window, loaded))
+    planned, _ = run.plan_instances(rows, window, loaded, warmup.history_stamps(rows, window, loaded))
     if any(period != "1-MINUTE" for period, _ in loaded.warmup):
         node.add_actor_from_config(config.id, ImportableActorConfig(
             actor_path="engine.history:WarmupActor", config_path="tests.engine.test_stream:NoConfig", config={}))
@@ -882,11 +882,11 @@ class StreamTests(unittest.TestCase):
             rows = [(february - 1, 1, 10**10, 10**5, 1), (march, 2, 10**10, 10**5, 0), (march, 3, 10**10, 10**5, 0)]
             self.assertEqual(writers.write_trades(store, iid, [rows[:1], rows[1:]], 2, 3), 3)
             files = sorted((catalog_path / "data" / "trades").rglob("*.parquet"))
-            self.assertEqual([run._bounds(str(path)) for path in files],
+            self.assertEqual([load.file_bounds(str(path)) for path in files],
                              [((february - 1) * 10**6, (february - 1) * 10**6), (march * 10**6, march * 10**6)])
             row = {"catalog_path": str(catalog_path), "instrument_id": native}
-            self.assertEqual(run.months_missing(row, "TradeTick", START * 10**6, (march + DAY) * 10**6), ["2026-02"])
-            self.assertEqual(run.months_missing(row, "TradeTick", START * 10**6, february * 10**6), [])
+            self.assertEqual(load.months_missing(row, "TradeTick", START * 10**6, (march + DAY) * 10**6), ["2026-02"])
+            self.assertEqual(load.months_missing(row, "TradeTick", START * 10**6, february * 10**6), [])
             self.assertEqual(refused(writers.write_trades, store, iid, [[(march + 1, 4, 10**10 + 1, 10**5, 0)]], 2, 3,
                                      error=errors.Refusal).code, "TRADE_INEXACT")
             later, earlier = (march + 2, 5, 10**10, 10**5, 0), (march + 1, 6, 10**10, 10**5, 0)
@@ -898,7 +898,7 @@ class StreamTests(unittest.TestCase):
         """January's last rows (23:50, 23:55) are delivered on 1 February; they never make February held. A
         window starting in January's last minutes needs January's rows it still delivers, and a window ending in
         March's first ten minutes delivers no March row, so neither needs a month it cannot see."""
-        self.assertEqual(run.METRICS_VISIBLE_NS, writers.METRICS_VISIBLE_MS * 10**6)
+        self.assertEqual(load.METRICS_VISIBLE_NS, writers.METRICS_VISIBLE_MS * 10**6)
         with tempfile.TemporaryDirectory() as temp:
             catalog_path = Path(temp)
             native = lifecycle.native_symbol("AAAUSDT", None)
@@ -907,13 +907,13 @@ class StreamTests(unittest.TestCase):
             january = [(stamp, *value) for stamp in range(START, february, 5 * MIN)]
             writers.write_metrics(catalog_path, native, january)
             row = {"catalog_path": str(catalog_path), "instrument_id": native}
-            self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, march * 10**6), ["2026-02"])
-            self.assertEqual(run.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6),
+            self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, march * 10**6), ["2026-02"])
+            self.assertEqual(load.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6),
                              ["2026-02"])
             writers.write_metrics(catalog_path, native, [(stamp, *value) for stamp in range(february, march, 5 * MIN)])
-            self.assertEqual(run.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6), [])
-            self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, (march + 5 * MIN) * 10**6), [])
-            self.assertEqual(run.months_missing(row, "Metrics", START * 10**6, (march + 11 * MIN) * 10**6),
+            self.assertEqual(load.months_missing(row, "Metrics", (february - 4 * MIN) * 10**6, march * 10**6), [])
+            self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, (march + 5 * MIN) * 10**6), [])
+            self.assertEqual(load.months_missing(row, "Metrics", START * 10**6, (march + 11 * MIN) * 10**6),
                              ["2026-03"])
 
     def test_each_exported_piece_is_its_numbered_episode_directory(self):

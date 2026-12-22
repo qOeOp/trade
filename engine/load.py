@@ -23,7 +23,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import source_check
 from engine.warmup import declared as declared_warmup, declared_funding
-from engine.config import (EXECUTION_BAR_MINUTES, RUNTIME_CONTRACT, Refusal, parse_window,
+from engine.config import (EXECUTION_BAR_MINUTES, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
                            read_regular_file, utc_text)
 
 
@@ -453,3 +453,60 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
             raise Refusal("LIFECYCLE_COUNT_MISMATCH", f"{instrument}: the episode's events in the window differ from "
                                                       "the receipt counts")
     return tuple(sorted(found, key=lambda value: (value["ts_event"], value["instrument_id"], value["type"])))
+
+
+DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick": "quotes", "TradeTick": "trades",
+                    "Metrics": "metrics"}
+METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's metrics_rule (market.export)
+
+
+def catalog_files(row: dict, kind: str) -> list[str]:
+    """The export's Catalog files of one stream of a contract piece, in order."""
+    root = Path(row["catalog_path"]) / "data" / DATA_DIRECTORIES[kind]
+    return [str(path) for path in sorted(root.glob("*/*.parquet"))]
+
+
+def file_bounds(path: str) -> tuple[int, int] | None:
+    """The first and last ts_init of one Catalog file (sorted by ts_init), from its row group statistics."""
+    import pyarrow.parquet as parquet
+    metadata = parquet.ParquetFile(path).metadata
+    column = metadata.schema.names.index("ts_init")
+    found = [(group.column(column).statistics.min_raw, group.column(column).statistics.max_raw)
+             for group in (metadata.row_group(index) for index in range(metadata.num_row_groups)) if group.num_rows]
+    return (int(found[0][0]), int(found[-1][1])) if found else None
+
+
+def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
+    """The UTC months ("YYYY-MM") that intersect [start, end) and hold no exported `kind` event (QuoteTick,
+    TradeTick or Metrics) of the contract. Each is imported a month at a time, so a month without any is a month
+    the market does not hold. A metrics row counts toward the month of its create_time (ts_init less
+    METRICS_VISIBLE_NS), whose import holds it, so a month's last rows delivered just past its end never stand in
+    for the next month; a month is required only up to end less that delay, past which no row of it is delivered."""
+    import pyarrow as pa
+    import pyarrow.compute as compute
+    import pyarrow.parquet as parquet
+    delay = METRICS_VISIBLE_NS if kind == "Metrics" else 0
+    if end - delay <= start:
+        return []
+    held = set()
+    for path in catalog_files(row, kind):
+        bounds = file_bounds(path)
+        if bounds is None or bounds[1] < start or bounds[0] >= end:
+            continue
+        first, last = (datetime.fromtimestamp((max(at, low) - delay) // 10**9, UTC) for at, low in
+                       ((bounds[0], start), (min(bounds[1], end - 1), 0)))
+        if (first.year, first.month) == (last.year, last.month):
+            held.add(first.year * 100 + first.month)  # one month: the statistics suffice
+            continue
+        column = parquet.read_table(path, columns=["ts_init"])["ts_init"].cast(pa.int64())
+        inside = column.filter(compute.and_(compute.greater_equal(column, start), compute.less(column, end)))
+        stamps = compute.subtract(inside, delay).cast(pa.timestamp("ns", tz="UTC"))
+        held.update(compute.add(compute.multiply(compute.year(stamps), 100), compute.month(stamps)).unique().to_pylist())
+    first = datetime.fromtimestamp(start // 10**9, UTC)
+    last = datetime.fromtimestamp((end - delay - 1) // 10**9, UTC)
+    year, month, missing = first.year, first.month, []
+    while (year, month) <= (last.year, last.month):
+        if year * 100 + month not in held:
+            missing.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return missing
