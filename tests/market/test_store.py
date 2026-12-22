@@ -1547,8 +1547,7 @@ class PlaceholderTests(unittest.TestCase):
         few = patch.object(series, "MIN_LIQUID", 3)  # a cross-section of the few contracts these months list
         few.start()
         self.addCleanup(few.stop)
-        reference = patch.object(series, "REFERENCE", frozenset({"AAAUSDT", "BTCUSDT", "DDDUSDT", "EEEUSDT"}),
-                                 create=True)
+        reference = patch.object(series, "REFERENCE", frozenset({"AAAUSDT", "BTCUSDT", "DDDUSDT", "EEEUSDT"}))
         reference.start()
         self.addCleanup(reference.stop)
 
