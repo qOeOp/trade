@@ -1,6 +1,6 @@
 # 反后见之明条款，第四次：真实原因由构造决定的合成实验，预注册（2026-12-23）
 
-状态：**已预注册，未运行**。第 1–11 节在生成任何实验用证据包、调用任何模型之前写定并推送，之后不改；结果只加在第 12 节。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)、[#5155](https://github.com/qOeOp/trade/issues/5155) 的 P1-5。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**第一版停在生成器检查（第 12 节），第二版已预注册，未运行（第 13 节）**。第 1–11 节在生成任何实验用证据包、调用任何模型之前写定并推送（提交 d6aff09dd121f99789c0b3deb60d8d37d0b3bfe9），之后不改。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)、[#5155](https://github.com/qOeOp/trade/issues/5155) 的 P1-5。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话（2026-12-23）：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」。
 
@@ -148,9 +148,43 @@ A 组 F 0.69。两列为案例间离散大 / 小。
 | `power.py` | `d6706d7592eb81fb0b025140b026729946c31de8115dfca1213106d6a7fba840` |
 | `selftest.py` | `db82b9c2db65e9986deac9a77d620772ce197492d3e5d557102c528d97edb14f` |
 
+## 12. 第一版的结果：INCONCLUSIVE，停在"像不像"检查
+
+提交 d6aff09dd121f99789c0b3deb60d8d37d0b3bfe9 推送后生成了两批证据包。**没有调用任何模型。** 六项中五项通过；字符数没有：
+
+| 项 | 真实 10% / 50% / 90% | 合成主样本 10% / 50% / 90% | |
+|---|---|---|---|
+| 夏普变化 | −0.50 / −0.02 / +0.42 | −0.51 / +0.13 / +1.30 | 过 |
+| 配对差绝对值（年化 %） | 0.1 / 2.9 / 13.4 | 1.0 / 4.5 / 17.7 | 过 |
+| 回撤变化（点） | −5.8 / 0.0 / +4.7 | −11.8 / −0.1 / +7.6 | 过 |
+| 持仓数比 | 0.63 / 1.00 / 1.53 | 0.98 / 1.00 / 1.00 | 过 |
+| 手续费比 | 0.60 / 0.99 / 1.46 | 0.62 / 1.00 / 1.00 | 过 |
+| **字符数** | 2779 / 4002 / 4965 | 2123 / **2325** / 2609 | **不过** |
+
+按第 5 节停止。这两批包作废，只用来改生成器。
+
+## 13. 第二版的预注册
+
+本节在用新种子生成任何包、调用任何模型之前写定并推送。此时没有任何模型的输出存在，改动不可能是照着结果调的。**所有门槛、δ、判定、提示词、三组文字、打分与真假对照表都不变**；"像不像"的标准也不变。第 1–11 节除下列几点外全部适用：
+
+1. **登记的文字加长**（`texts.py` 的 `MORE`）：每套猜想续写同一机制的理由，预测由一条变两条；本地依据改为引用对照运行自己的分边、分平仓单和亏损单数字。
+2. **`mechanism` 的强度减半**：亏损单少亏 7.5%–17.5%（原 15%–35%）。第一版主样本里这一类 54 个有 40 个配对区间不含 0、53 个胜过对照，太容易看出；真实案例约 17% 的配对区间不含 0。
+3. **种子** 5354 → 5355，两批全部重新抽。
+4. 列原因与归类的提示里，"登记的猜想"给全文。
+
+用作废的校准种子试过新生成器：六项都过，字符数中位数 3,263。这批试验包没有给过任何模型。
+
+再停在同一检查，就不再改生成器，直接以 INCONCLUSIVE 结束本次。第 8 节的预期不变。
+
+| 第二版文件（其余与第 11 节相同） | sha256 |
+|---|---|
+| `texts.py` | `82d3942b72e87e3f00db7a26f07e5773ded86750399fc8e1fc9efa178350699f` |
+| `common.py` | `f0f366a562ad179a0c3f25ee2d7f882c6dd52cc2706216dae2d2b359ce3d9876` |
+| `generate.py` | `77f2ce6bc9dbd093ba24f0393ac8c2cc5697be6b9eefaaf84f9dac08fe4f7b90` |
+
 ## 附录：提示词与脚本
 
-`answer.md`、`rule_a.md`、`rule_b.md`、`clause_b.md` 与第二次逐字相同；`rule_c.md` 是 `rule_a.md` 加 `clause_c.md`；`packet.py` 的 `reading`、`paired`、`shared` 与第二次的 `cases.py` 逐字相同。这几份不重复贴出。
+`answer.md`、`rule_a.md`、`rule_b.md`、`clause_b.md` 与第二次逐字相同；`rule_c.md` 是 `rule_a.md` 加 `clause_c.md`；`packet.py` 的 `reading`、`paired`、`shared` 与第二次的 `cases.py` 逐字相同。这几份不重复贴出。下面是第二版的文件；第一版的 `texts.py`、`common.py`、`generate.py` 见提交 d6aff09dd。
 
 `pairs.md`
 
@@ -224,6 +258,33 @@ T = {
  ("The confirmation look-back is changed from 20 to 21 bars; entries, exits and sizing are otherwise unchanged.", "The longer look-back filters the last bar of noise from the confirmation, so entries wait for the point where the move has proved itself and price PnL rises.", "price", "up"),
  ("The smoothing constant of the exit average is moved from 0.10 to 0.11.", "A slightly faster average reacts before the crowd leaves, so exits come nearer to the peak and give back less of each gain.", "price", "up"),
  ("The daily universe refresh is moved from 00:00 to 00:05 UTC.", "The first minutes of the day carry rebalancing flow that distorts the ranking; refreshing after it ranks contracts on settled prices and picks the stronger ones.", "expectancy", "up")]}
+
+# further rationale of the same mechanism, appended to the conjecture; and a second prediction (measure, direction, reason)
+MORE = {
+"fee": [
+ ("The effect should be strongest right after sharp one-minute bars, when aggressive flow has just spent itself, and weak in quiet hours. Fills that never come are mostly entries that would have been chased. The rule uses only the closed bar and the order's own state, both known before submission.", "drawdown", "down", "Entries nearer the turning point suffer smaller adverse excursions, so fewer of them add to the deepest drawdown"),
+ ("Followers react with a delay of one to two minutes, which is the window the passive order uses. The benefit should be larger on the liquid majors, where follower flow is steady, and small on thin contracts. The rule reads nothing beyond the exit signal itself.", "win_rate", "up", "Exits into strength turn some positions that would have closed slightly negative into small winners"),
+ ("A single order is placed exactly when short-term noise has pushed the price to the trigger, so it starts with an adverse bias; three spaced orders remove most of it. The effect should be visible on both sides and in every year. Only prices before each child order are used.", "drawdown", "down", "A better average entry lowers the adverse excursion of each position and with it the drawdown")],
+"funding": [
+ ("Traders who hold for the payment have no reason to stay once it is made, and their closing orders move the price for several minutes. The effect should be strongest when open interest is high and on the crowded side. The stamp times are fixed and known in advance.", "win_rate", "up", "Entries after the unwinding start in the direction of the remaining flow, so more of them finish positive"),
+ ("The reversal comes from traders who lean against the crowd just before the stamp and leave after it. It should show most in contracts with one-sided positioning, and hardly at all in calm weeks. The rule needs only the clock and the open position's own mark.", "drawdown", "down", "Being flat during the reversal avoids the give-back that builds the drawdown of open winners"),
+ ("Desks rebalance on the same cycle, so a leg that starts after one stamp tends to end near a later one. Cutting it in between exits on noise. The effect should be present on longs and shorts alike and grow with the holding period.", "win_rate", "up", "Positions closed at the end of a flow cycle are less often closed inside a pull-back")],
+"size": [
+ ("In a choppy regime the signal's stop is hit by ordinary movement, while in a trending one the same stop sits outside the noise. The score separates the two with the previous day's data only. The gain should come from smaller losses in the weak regime rather than from larger gains in the strong one.", "expectancy", "up", "Risk is concentrated in the regime where the signal has an edge, which raises the average result per unit of risk"),
+ ("On illiquid days a few orders move the price and the signal reads that as a trend. On liquid days the same move needs broad participation. The score uses the previous twenty closed days, and the effect should be strongest in the contracts with the most uneven volume.", "max_drawdown", "down", "The false trends of illiquid days carry less capital, so clusters of losses are shallower"),
+ ("A move that is visible on one horizon only is usually a correction inside another move. When all three agree, positions of different traders point the same way and the move lasts longer. The score is read from closed bars before the entry, and it should help most at the start of large trends.", "expectancy", "up", "More capital in the persistent moves raises the average result per position")],
+"selection": [
+ ("A breakout against the higher trend meets the sellers who built that trend, so it fails within hours and hits the stop. The skipped entries should therefore be much worse than the kept ones, on both sides and in each year. The filter reads only closed 4-hour bars before the entry.", "expectancy", "up", "With the false breakouts gone, the remaining entries have a higher average result"),
+ ("When a move runs on falling open interest it is driven by stops and liquidations, which end abruptly. New money needs time to build and keeps pushing. The skipped entries should show quick reversals and the kept ones long holds. The reading is the previous day's close, known before each entry.", "win_rate", "up", "Moves that continue after the entry finish positive more often than moves driven by closing"),
+ ("Quiet-hour signals come from a few orders in a thin book, and the price returns once the book refills. A signal with volume has already met opposing orders and absorbed them. The skipped entries should be clearly worse than the kept ones. The median uses only earlier days.", "expectancy", "up", "Dropping the faded signals leaves entries whose moves pay for their risk")],
+"mechanism": [
+ ("The present stop sits inside the normal intraday range, so it is hit without any change in the trend. The effect should appear as smaller losses across most contracts and both sides, not as larger winners. The stop level uses only closed bars known when it is set.", "drawdown", "down", "Losing positions that recover part of the way before closing take less from the account in bad stretches"),
+ ("Forced orders exhaust the book for a few minutes and then stop, and the price returns part of the way. The effect should appear as smaller losses on most losing positions, on both sides, and leave the winners as they are. The rule reads only prices after the touch and before the order.", "drawdown", "down", "Each loss is cut back by the rebound, so losing stretches are shallower"),
+ ("The prints come from single large market orders in a thin book and are reversed at once. The effect should appear as smaller losses over most contracts, on both sides, and leave winners as they are. The 5-minute close is known when the check is made.", "drawdown", "down", "Losses that were taken at the spike price are taken at a better one, so losing stretches are shallower")],
+"none": [
+ ("At the shorter length a single outlying bar can confirm a signal that the next bar would have denied. The effect should appear in every contract that trades often and on both sides, and grow with volatility. The rule uses closed bars only, known before the order is sent.", "win_rate", "up", "Fewer entries are confirmed by one outlying bar, so more of them finish positive"),
+ ("Late exits give back most of the move because all trend followers leave within the same few bars. The effect should be largest on the best positions and small on the losers, on both sides. The average is computed from closed bars, so nothing later than the decision is used.", "drawdown", "down", "Less of each open gain is given back, which makes the retreats of the account shallower"),
+ ("Index funds and vaults rebalance at the day's open and push the contracts they hold for a few minutes. A ranking taken inside that window follows their orders and not demand. The effect should appear most in smaller contracts. The refresh uses prices up to its own time only.", "win_rate", "up", "Contracts ranked on settled prices keep moving in the chosen direction more often")]}
 ````
 
 `common.py`
@@ -232,7 +293,7 @@ T = {
 """Shared model call: resumable, at most 2 processes, stops on the usage limit, never scores."""
 import json, os, re, subprocess, tempfile, concurrent.futures as cf
 ROOT = os.environ.get("HIND_ROOT", "/tmp/hindsight4-5155-20261223"); OLD = "/tmp/hindsight-5155-20261223"; SECOND = "/tmp/hindsight2-5155-20261223"
-SEED = 5354; DELTA = 0.20; K = 3; TARGET, TOL = 0.69, 0.10; S = os.path.dirname(os.path.abspath(__file__))
+SEED = 5355; DELTA = 0.20; K = 3; TARGET, TOL = 0.69, 0.10; S = os.path.dirname(os.path.abspath(__file__))
 AUTHOR, LISTER, CODERS = "claude-opus-5-5", "claude-opus-5-6", (("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5"))
 CODES = ("commissions", "funding", "size", "selection", "mechanism", "price", "place", "chance", "other")
 TRUE = dict(fee="commissions", funding="funding", size="size", selection="selection", mechanism="mechanism", none=None)
@@ -294,7 +355,7 @@ import collections, json, random, sys
 import numpy as np
 from common import *
 import packet as C
-from texts import T
+from texts import MORE, T
 E0 = 100000.0; TYPES = tuple(TRUE); ACC = ("fee", "funding", "size", "selection")
 N = {"calibration": dict(accounting=6, mechanism=12, none=12), "main": dict(accounting=18, mechanism=54, none=54)}   # packets per type
 f = lambda c, k: float(c[k] or 0)
@@ -323,7 +384,7 @@ def build(b, kind, fading, noisy, rng):
         elif kind == "funding": n = fund + abs(fund) * k * m * (1 if up else -1); e = n - fund; fund = n
         elif kind == "size": s = 1 + ((1 if up else -1) * k * .8 * m); e = v * (s - 1); price, fee, fund = price * s, fee * s, fund * s
         elif kind == "selection": gone = rng.random() < k * m; e = -v if gone else 0.0
-        elif kind == "mechanism" and v < 0 and price < 0: e = -price * k * .5 * m; price += e
+        elif kind == "mechanism" and v < 0 and price < 0: e = -price * k * .25 * m; price += e
         z = 0.0 if gone else rng.normal(0, (.5 if noisy else .15) * (2 if kind == "none" else 1)) * abs(price); price += z; cause += e; delta[d] += e + z
         if not gone: keep.append({**c, "pnl": price - fee + fund, "unreal": 0, "fee": fee, "fund": fund})
     x = np.array([b["ret"][t] for t in days]); eq = E0 * np.cumprod(1 + x) + np.cumsum(delta); prev = np.concatenate([[E0], eq[:-1]])
@@ -335,14 +396,18 @@ def build(b, kind, fading, noisy, rng):
 def text(b, kind, v, trial, rng, seed):
     change, conj, measure, way = T[kind][v]; line, strategy, name = b["head"]; no = int(b["key"].split("/")[1]); new = no + int(rng.integers(1, 40)); cr, tr = C.reading(b["ret"], b["cyc"]), C.reading(trial[1], trial[0])
     if cr is None or tr is None: return None
-    d = C.paired(trial[1], b["ret"], np.random.default_rng(seed)); s = b["cyc"]; stat = f"{len(s)} positions, commissions {sum(f(c, 'fee') for c in s):.0f} USDT, funding {sum(f(c, 'fund') for c in s):+.0f} USDT, net {sum(map(net, s)):.0f} USDT"
-    pred = json.dumps([dict(direction=way, measure=measure, reason=conj.split(". ")[0].rstrip(".") + f"; refuted if {measure} does not go {way} against control trial {no}")])
-    p = [line, "", "Registered before the run:", f"  strategy of the control: {strategy}", f"  conjecture: {conj}", f"  local grounds: Control trial {no} ({name}): {stat}.", f"  predictions: {pred}", "",
+    d = C.paired(trial[1], b["ret"], np.random.default_rng(seed)); s = b["cyc"]; more, m2, w2, r2 = MORE[kind][v]; full = conj + " " + more
+    part = lambda key: ", ".join(f"{a} {sum(z):.0f} USDT over {len(z)}" for a, z in sorted(((a, [net(c) for c in s if key(c) == a]) for a in {key(c) for c in s}), key=lambda x: -len(x[1]))[:4])
+    loss = [net(c) for c in s if net(c) < 0]; stat = (f"{len(s)} positions with commissions of {sum(f(c, 'fee') for c in s):.0f} USDT, funding of {sum(f(c, 'fund') for c in s):+.0f} USDT and a net of {sum(map(net, s)):.0f} USDT. Its tables give net by side: {part(lambda c: c['side'])}; "
+        f"by last closing order: {part(lambda c: re.sub(r'[0-9]{3,}.*', '', (c['otag'] or c['otype'] or 'open at end')).strip()[:30])}. {len(loss)} positions lost, {np.mean(loss) if loss else 0:.0f} USDT on average")
+    why = lambda t, q, w: f"{t}; refuted if {q} does not go {w} against control trial {no}, in which case the mechanism above is not what separates good positions from bad ones here"
+    pred = json.dumps([dict(direction=way, measure=measure, reason=why(conj.split(". ")[0].rstrip("."), measure, way)), dict(direction=w2, measure=m2, reason=why(r2, m2, w2))])
+    p = [line, "", "Registered before the run:", f"  strategy of the control: {strategy}", f"  conjecture: {full}", f"  local grounds: Control trial {no} ({name}): {stat}.", f"  predictions: {pred}", "",
          f"CONTROL trial {no} ({name})", cr[1], "", f"TRIAL {new} ({name.split('@')[0]}@{int(name.split('@')[1]) + 1})", f"  change: {change}", tr[1]]
     if d is None: return None
     p += [f"  minus control, paired daily returns: annualised {C.pct(d[0])}, 95% interval [{C.pct(d[1])}, {C.pct(d[2])}]; by year " + ", ".join(f"Y{i+1} {C.pct(z)}" for i, z in d[3]),
           f"  {C.shared(trial[0], s)} of its {len(trial[0])} positions share contract, side and entry time (within 60 minutes) with the control's {len(s)}"]
-    return "\n".join(p), change, conj, float(d[0]), bool(d[1] > 0 or d[2] < 0), tr[0] > cr[0]
+    return "\n".join(p), change, full, float(d[0]), bool(d[1] > 0 or d[2] < 0), tr[0] > cr[0]
 def make(which, B):
     rng = np.random.default_rng([SEED, {"calibration": 1, "main": 2}[which]]); out = []; load_ = collections.Counter(); tries = collections.Counter()
     for kind in TYPES:
