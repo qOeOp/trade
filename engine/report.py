@@ -340,10 +340,11 @@ class HeldPositions:
 
     def _fills(self, cache) -> tuple | None:
         """Differs after any fill; None while a trailing order is open, whose copy grows with each move of its stop."""
-        ids = cache.client_order_ids_open()
-        orders = [cache.order(identity) for identity in ids] if self.trailing.isdisjoint(ids) else []
-        self.trailing.update(order.client_order_id for order in orders if order.order_type in TRAILING)
-        if not self.trailing.isdisjoint(ids):
+        if self.trailing and not self.trailing.isdisjoint(cache.client_order_ids_open()):
+            return None
+        orders = cache.orders_open()
+        if trailing := {order.client_order_id for order in orders if order.order_type in TRAILING}:
+            self.trailing |= trailing
             return None
         return cache.orders_closed_count(), {order.client_order_id: order.filled_qty for order in orders}
 
