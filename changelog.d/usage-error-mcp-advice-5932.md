@@ -1,0 +1,1 @@
+- Fixed — mcp: a USAGE_ERROR's next step over MCP points to the tool's description in place of a `python -m cli.main` command line the Agent cannot run; the command line keeps `--help` (#5932).

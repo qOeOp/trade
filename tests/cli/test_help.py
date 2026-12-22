@@ -88,7 +88,7 @@ class UsageRefusalTests(unittest.TestCase):
         ran.assert_not_called()
         refusal = json.loads(err.getvalue())
         self.assertEqual(refusal["code"], "USAGE_ERROR")
-        self.assertIn("listed under `expected`", refusal["next_actions"][0])
+        self.assertIn("which `expected` lists", refusal["next_actions"][0])
         return refusal
 
     def test_the_refusal_carries_the_commands_usage_and_options(self):
