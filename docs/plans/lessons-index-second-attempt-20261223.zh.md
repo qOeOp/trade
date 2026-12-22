@@ -1,6 +1,6 @@
 # 按瓶颈索引的教训与已证伪类别检验：第二次尝试预注册（2026-12-23）
 
-状态：预注册，没有读数据。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。[第一次尝试](lessons-index-experiment-20261223.zh.md)（PR #5995）停在代理校准门。变更类别 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**INCONCLUSIVE（样本不足，门没开，第 2 阶段没有运行），不改**，结果见第 10 节。第 1–9 节是预注册，读数据前写定并推送（提交 82e943223），之后除本行外没有改动。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。[第一次尝试](lessons-index-experiment-20261223.zh.md)（PR #5995）停在代理校准门。变更类别 S4，按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话（2026-12-23）：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」
 
@@ -291,6 +291,133 @@ for L, (n, k) in enumerate(zip(names, gens), 1):
         for q in du: seen[q] = seen.get(q, False) or y > 0
         if ctl is None or y > 0: best, hbest, ctl = s, h, t
 for k, d in D.items(): json.dump(d, open(f"{os.environ['LESSONS_ROOT']}/data/{k}.json", "w"))
+```
+
+</details>
+
+## 10. 结果：INCONCLUSIVE，没有跑两组的回答
+
+没有一个结果量达到 80% 功效，按预注册停止。没有调用任何模型，所以没有 ΔU、ΔP。
+
+### 样本
+
+428 个登记，去掉 17 个没有对照的、15 个没有有效配对的，并入重试，剩 **382 个案例，14 条线**。其中 144 个在开发期胜过对照，103 个胜出者有留出期读数。V 有 4 条线退出（胜出但全无留出期读数），剩 290 个案例、10 条线。
+
+### 各门
+
+| 门槛 | 要求 | V（样本外，首选） | G（开发期，备选） |
+|---|---|---|---|
+| K1 重复 / 其他 | 各 ≥ 40 | 46 / 244 | 47 / 335 |
+| K1 两类各 ≥ 3 个的线 | ≥ 6 条 | **3，不过** | **3，不过** |
+| K2 重复占比 | ≥ 0.20 | **0.159，不过** | **0.123，不过** |
+| K3 误报（gap = 0） | ≤ 0.05 | 0.050，过 | 0.041，过 |
+| K3 功效（gap = 0.10） | ≥ 0.80 | **0.32，不过** | **0.36，不过** |
+| K4 差值，95% 区间 | 下端 > 0，上端 ≥ 0.10 | −0.039 [−0.123, +0.247]，不满足 | +0.076 [+0.026, +0.207]，满足，但只作描述 |
+| K5 V 的估计 | ≥ 0 | **−0.039，不过** | |
+
+### 有效样本
+
+| | V | G |
+|---|---|---|
+| 线内相关（去线均值前） | 0.006 | 0.052 |
+| 段内相关（去线均值后） | −0.049，按 0 用 | −0.014，按 0 用 |
+| 残差标准差 | 0.222 | 0.186 |
+| Kish 有效样本 | 251 | 161 |
+| **差值的有效样本**，公式 / 模拟 | **56 / 69** | **86 / 63** |
+| 功效，gap 0.05 / 0.10 / 0.15 / 0.20 / 0.30 | 0.14 / 0.32 / 0.46 / 0.61 / 0.78 | 0.19 / 0.36 / 0.55 / 0.68 / 0.84 |
+
+- **线内相关不是主要障碍。** 382 个案例只值约 65 个，是因为重复只占 12%，又集中在 3 条线里。
+- **所需样本**：预注册的公式给出 760 个案例，但它偏乐观。事后把账本复制 k 份再模拟（`need.py`，不看差值）：28 条线 764 个案例时 V、G 的功效是 0.65、0.66；**42 条线 1,146 个案例时 0.79、0.85**；56 条线时都是 0.93。约需现在的 3 倍。
+
+### 怎么读
+
+- **单位换细以后，出现了另一个障碍：在线内的登记里，重复本来就少。** 按职责计，只有 12%；第一次按路线计，12 个起点里有 6 个。12% 不可能再降 20 个百分点。索引若有用，用处在开新线时，不在线内。
+- **G 的正差值不能当作代理成立。** 它的区间下端高于 0，但：不截断负值时差值是 −0.051 [−0.170, +0.126]，重复与其他的平均差不多（−0.023 与 −0.028），所以"其他"像是起伏更大，而不是平均更好；样本外的 V 方向相反；去掉 `liq-funding-dislocation` 一条线后只剩 +0.013；改成任一职责已证伪就算重复时，是 −0.007。
+- V 的区间从 −0.12 到 +0.25，既不能说重复无害，也不能说有害。0.10 的差值没有被排除。
+
+### 只报告（区间未作偏差校正，偏差不超过 0.005）
+
+| 读法 | 重复数 V / G | V | G |
+|---|---|---|---|
+| 任一职责已证伪即算重复 | 74 / 108 | −0.073 [−0.165, +0.022] | −0.007 [−0.067, +0.045] |
+| 不分机制类 | 47 / 49 | −0.026 [−0.178, +0.233] | +0.045 [−0.137, +0.211] |
+| 只看本线 | 48 / 49 | −0.004 [−0.062, +0.219] | +0.093 [+0.081, +0.271] |
+| 只看最近一次尝试 | 115 / 142 | −0.015 [−0.059, +0.058] | +0.039 [+0.012, +0.097] |
+| v0.4–v0.5 | 12 / 12 | −0.079 [−0.933, +0.489] | +0.051 [+0.009, +0.169] |
+| v0.6–v0.8 | 34 / 35 | −0.110 [−0.250, +0.124] | +0.058 [−0.055, +1.555] |
+
+逐一去掉一条线：V 在 −0.104 到 −0.010 之间，G 在 +0.013 到 +0.096 之间。
+
+### 限制
+
+- V 只覆盖 10 条线，且 41 个胜出者没有留出期读数，由同线的其他胜出者代替。
+- 两类都有 ≥ 3 个案例的线只有 3 条，按线重抽的区间不稳；最后一行 1.555 的上端就是例子。
+- 预测对了判决、重复的数量和线内相关；没有料到 G 的功效只有 0.36（预计约 0.80），也没有料到 G 的差值会到 0.076。
+- 第 8 节的限制都仍成立。
+
+### 下一条路
+
+等账本长到约 42 条线不现实，在同一代理上再换单位也没有用。要换的是**设计**，直接量价值，不再经过"重复是否更差"：
+
+1. 从已回放的登记里构造选择题：同一决策时刻的几个真实提议，其中一个属于已证伪的类别，每个的样本外价值 V 账本里已经有。
+2. 同一份材料，一组附索引，一组不附，盲选一个。U = 所选提议的 V，P = 选中 V 高者的比例。这样两组配对，路线和时代的差别抵消。
+3. 粗略估算（假设 V 的标准差 0.22、三成案例两组选择不同，配对差的标准差约 0.17）：检出 0.05 约需 90 个案例，检出 0.02 约需 570 个。现有材料最多约 47 个含重复的案例，所以先要预注册怎样凑案例（例如把同一机制类不同时刻的提议配在一起），并先算功效。
+4. 题目最好取自开新线的时刻，因为重复集中在那里。
+
+### 执行记录
+
+- 冻结的脚本没有改动。读数据后新增 `recount2.py` 与 `need.py`，不进判定。`recount2.py` 不用 `gate2.py` 的读取与标签代码，在 SQL 里算夏普，按时间顺序重建标签，得到相同的 382 / 47 / 335、144 个胜出者和相同的 G 均值（0.0304 与 0.1184）。
+- v0.8 归档的文件清单前后一致。各代副本的 Dolt 提交在 `out/heads.txt`。
+- 原始输出：`/tmp/lessons2-5155-20261223/`（`out/design.json`、`out/gate.json`、`out/recount.log`、`out/need.log`、`data/`、`scripts/`）。
+
+<details>
+<summary><code>recount2.py</code>（sha256 <code>c1484701e45dd6857be6a89515db3ed1c4ded5dfb195c3de1f1bbbb8e9820545</code>）</summary>
+
+```python
+"""After the run, not in the verdict. Labels and counts rebuilt with SQL-side Sharpe and a time-ordered walk; no import of gate2's loader or labels."""
+import collections, concurrent.futures as cf, json, subprocess
+import statistics as st
+O="/tmp/lessons-5155-20261223/repos"; src=open("/tmp/lessons2-5155-20261223/scripts/gate2.py").read(); i=src.index("CLASS = "); CLASS=eval(src[i+8:src.index("}",i)+1])
+Q="""SELECT l.name,COALESCE(g.retry_of,0) retry,g.registration_id reg,g.control_trial_id ctl,g.created_at at,JSON_EXTRACT(g.body,'$.changed_duties') duties,JSON_EXTRACT(g.body,'$.prediction.mechanism') mech,t.trial_id,t.trade_start s,t.trade_end e,u.created_at sealed,u.status,
+ (SELECT IF(COUNT(*)>=60,AVG(native_return)/STDDEV_POP(native_return)*SQRT(365),NULL) FROM run_return r WHERE r.trial_id=t.trial_id) sr
+ FROM research_registration g JOIN research_line l USING(line_id) LEFT JOIN trial t ON t.research_registration_id=g.registration_id AND t.purpose='research' LEFT JOIN run u ON u.trial_id=t.trial_id ORDER BY g.registration_id"""
+js=lambda v: json.loads(v) if isinstance(v,str) else v
+def one(g):
+    X=json.loads(subprocess.run(["dolt","sql","-r","json","-q",Q],cwd=f"{O}/gen-{g}",capture_output=True,text=True,check=True).stdout)["rows"]; up={x["reg"]:x["retry"] for x in X}; T={x["trial_id"]:x for x in X if x.get("trial_id")}; G=collections.defaultdict(list); H={}
+    for x in X:
+        r=x["reg"]
+        while up[r]: r=up[r]
+        G[r].append(x)
+        if x["reg"]==r: H[r]=x
+    P=[]
+    for r,xs in G.items():
+        h=H[r]; c=T.get(h.get("ctl")); du=js(h.get("duties")); m=js(h.get("mech")) or []
+        if not c or not du or (m and all(z.get("direction")=="unchanged" for z in m)): continue
+        ok=lambda z: z.get("status")=="passed" and z.get("sr") is not None; v=[float(z["sr"]) for z in xs if ok(z) and ok(c) and (z["s"],z["e"])==(c["s"],c["e"])]
+        if v: P.append((str(h["at"]),max(str(z["sealed"]) for z in xs if z.get("sealed")),CLASS[h["name"]],set(du),max(v)-float(c["sr"])))
+    ev=sorted([(p[1],0,i) for i,p in enumerate(P)]+[(p[0],-1,i) for i,p in enumerate(P)]); tried,won,rep=set(),set(),{}
+    for _,k,i in ev:
+        keys={(P[i][2],q) for q in P[i][3]}
+        if k: rep[i]=keys<=tried and not keys&won
+        else: tried|=keys; won|=keys if P[i][4]>0 else set()
+    return [(rep[i],min(1,max(0,p[4]))) for i,p in enumerate(P)]
+with cf.ThreadPoolExecutor(5) as ex: Z=[z for o in ex.map(one,[f"v0.{k}" for k in range(4,9)]) for z in o]
+a=[y for r,y in Z if r]; b=[y for r,y in Z if not r]; print("cases",len(Z),"repeats",len(a),"others",len(b),"mean G repeat",st.fmean(a),"other",st.fmean(b),"adopted",sum(y>0 for _,y in Z))
+```
+
+</details>
+
+<details>
+<summary><code>need.py</code>（sha256 <code>304cee2cc0e8189f2789231d4ace772f447b9566dc8d0db9d0eb5be16a6b8b4b</code>）</summary>
+
+```python
+"""After the run, not in the verdict: gate power at a gap of 0.10 if the ledger were k copies of itself (k x 14 lines). Blind to the measured gap."""
+import gate2 as g
+if __name__ == "__main__":
+    C, _ = g.cases()
+    for k in (2, 3, 4):
+        X = [dict(c, gen=f"{c['gen']}#{j}", line=f"{c['line']}#{j}") for j in range(k) for c in C]; S = g.simulate(X, [(y, h) for y in "VG" for h in (0.0, g.GAP)], 3)
+        for y in "VG": b = S[y, 0.0][:, 0].mean(); print(k, "lines", 14 * k, "cases", len(X), y, "power %.3f size %.3f" % ((S[y, g.GAP][:, 2] - b > 0).mean(), (S[y, 0.0][:, 2] - b > 0).mean()), flush=True)
 ```
 
 </details>
