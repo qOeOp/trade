@@ -266,7 +266,7 @@ class ListenerTests(Sockets):
         self.addCleanup(process.kill)
         deadline = threading.Event()
         for _ in range(100):
-            if path.is_socket():
+            if path.is_socket() and path.stat().st_mode & 0o777 == 0o660:  # its chmod follows its bind (#6035)
                 break
             deadline.wait(0.1)
         self.assertEqual(path.stat().st_mode & 0o777, 0o660)

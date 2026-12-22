@@ -98,7 +98,8 @@ class ConnectTests(RunningLedger):
         self.assertTrue((self.credentials / "config_global.json").is_file())
         before = self.running.process
         status, answer = self.connect(self.remote)
-        self.assertEqual((status, answer["connect"]["state"]), (202, "running"))
+        self.assertEqual(status, 202)
+        self.assertIn(answer["connect"]["state"], ("running", "done"), "the connection may end before the answer (#6052)")
         answer = self.connected()
         self.assertEqual(answer["connect"], {"state": "done", "step": None, "refusal": None})
         self.assertFalse(answer["local"])

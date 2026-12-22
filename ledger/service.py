@@ -149,7 +149,7 @@ def bootstrap(service_root: Path, data_dir: Path, backup_root: Path, credentials
     _refuse_unless_empty(service_root, data_dir)
     if not origin:
         raise refuse("USAGE_ERROR", "a first start needs --research-origin, the DoltHub repository of this ledger "
-                                    "(TRADE_RESEARCH_ORIGIN in deploy/.env; an empty one starts a new ledger), or "
+                                    "(TRADE_RESEARCH_ORIGIN in $TRADE_DATA/deploy/.env; an empty one starts a new ledger), or "
                                     f"{LOCAL} for a new ledger on this computer only",
                      expected=f"https://doltremoteapi.dolthub.com/<owner>/<repository> or {LOCAL}")
     local = origin == LOCAL

@@ -3,10 +3,13 @@ workflow writes to qOeOp/atelier and what it refuses. Runs with the system Pytho
 the release workflow's job atelier does."""
 
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 from deploy import release_list
@@ -66,7 +69,9 @@ class ReleaseList(unittest.TestCase):
         entry = "ghcr.io/qoeop/trade-entry@sha256:" + "e" * 64
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            release_list.plugin(root, "0.9.0", entry)
+            done = subprocess.run([sys.executable, str(SCRIPT), "plugin", str(root), "0.9.0", entry],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
             plugin = root / "plugins" / "atelier"
             server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["research"]
             # GUI apps on macOS start it with PATH=/usr/bin:/bin:/usr/sbin:/sbin, where docker is not (#5915)
@@ -103,6 +108,41 @@ class ReleaseList(unittest.TestCase):
             path.write_text(release_list.render(entries))
             shown = subprocess.run([sys.executable, str(SCRIPT), "newest", str(path)], capture_output=True, text=True)
             self.assertEqual((shown.returncode, shown.stdout), (0, "0.9.0\n"))
+
+    def test_a_withdrawal_puts_back_the_plugin_of_the_newest_version_left(self):
+        """#6017: the workflow's own step, its clone and push over a local repository in place of qOeOp/atelier."""
+        workflow = (SCRIPT.parents[1] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("- name: Append the version to the release list", 1)[1].split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as directory:
+            origin = Path(directory, "origin")
+            clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            def git(*argv):
+                return subprocess.run(["git", *argv], check=True, capture_output=True, text=True, env=clean).stdout
+            git("init", "-q", "--bare", "-b", "main", str(origin))
+            git("clone", "-q", str(origin), f"{directory}/seed")
+            Path(directory, "seed", "README.md").write_text("seed\n")
+            git("-C", f"{directory}/seed", "add", "README.md")
+            git("-C", f"{directory}/seed", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "seed")
+            git("-C", f"{directory}/seed", "push", "-q", "origin", "HEAD:main")
+            script = textwrap.dedent(step).replace("git@github.com:qOeOp/atelier.git", str(origin))
+
+            def run(version, withdraw=False, fill="a"):
+                with tempfile.TemporaryDirectory() as runner:
+                    ide, service, runtime = images(fill)
+                    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], check=True, capture_output=True,
+                                   env={**clean, "RUNNER_TEMP": runner, "GITHUB_WORKSPACE": str(SCRIPT.parents[1]),
+                                        "VERSION": version, "WITHDRAW": str(withdraw).lower(), "REVISION": R,
+                                        "IDE": ide, "SERVICE": service, "RUNTIME": runtime, "DEPLOY_KEY": "x",
+                                        "ENTRY": f"ghcr.io/qoeop/trade-entry@sha256:{fill * 64}"})
+                shown = lambda path: git("-C", str(origin), "show", f"main:{path}")
+                return ([(item["version"], item["withdrawn"]) for item in json.loads(shown("releases.json"))["releases"]],
+                        re.findall(r"trade-entry@sha256:(.)", shown("plugins/atelier/.mcp.json")),
+                        git("-C", str(origin), "rev-parse", "main:plugins"))
+            first = run("0.9.0")
+            self.assertEqual(run("0.9.1", fill="b")[1], ["b"])
+            listed, started, files = run("0.9.1", withdraw=True)
+            self.assertEqual((listed, started, files), ([("0.9.0", False), ("0.9.1", True)], ["a"], first[2]))
+            self.assertEqual(run("0.9.0", withdraw=True)[1], ["a"], "none is left: the plugin stays")
 
     def test_parse_refuses_what_the_format_does_not_allow(self):
         cases = {"not JSON": "{", "releases": json.dumps([]),

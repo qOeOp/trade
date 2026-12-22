@@ -547,8 +547,12 @@ class HubTests(unittest.TestCase):
 
 
 class ReleasedTests(unittest.TestCase):
-    def test_the_latest_release_is_read_once_an_interval_and_a_failed_read_keeps_the_last(self):
-        answers = [b'{"tag_name": "v0.4.3"}', OSError("offline"), b'{"tag_name": "nightly"}']
+    def test_the_newest_release_not_withdrawn_is_read_once_an_interval_and_a_failed_read_keeps_the_last(self):
+        def listed(*versions):
+            return json.dumps({"releases": [{"version": version, "withdrawn": withdrawn}
+                                            for version, withdrawn in versions]}).encode()
+        answers = [listed(("0.4.2", False), ("0.4.3", False), ("0.4.4", True)), OSError("offline"), b"{}",
+                   listed(("0.4.3", True))]
         calls = []
 
         def opener(request, timeout):
@@ -558,13 +562,13 @@ class ReleasedTests(unittest.TestCase):
                 raise answer
             return io.BytesIO(answer)
 
-        released = serve.Released("https://example.invalid/latest", every=0, opener=opener)
-        self.assertEqual([released(), released(), released()], ["0.4.3", "0.4.3", "0.4.3"])
-        self.assertEqual(len(calls), 3)
-        answers.append(b'{"tag_name": "v1.0.0"}')
-        hourly = serve.Released("https://example.invalid/latest", every=3600, opener=opener)
+        released = serve.Released("https://example.invalid/list", every=0, opener=opener)
+        self.assertEqual([released() for _ in range(4)], ["0.4.3"] * 3 + [None], "none is left")
+        self.assertEqual(len(calls), 4)
+        answers.append(listed(("1.0.0", False)))
+        hourly = serve.Released("https://example.invalid/list", every=3600, opener=opener)
         self.assertEqual((hourly(), hourly()), ("1.0.0", "1.0.0"))
-        self.assertEqual(len(calls), 4, "the second read waits for the interval")
+        self.assertEqual(len(calls), 5, "the second read waits for the interval")
 
 
 class HttpTests(unittest.TestCase):

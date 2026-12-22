@@ -1,8 +1,10 @@
 """A workstation's Demo-only Live control (authority.Local, deploy/live_demo.py): fake key values, isolated roots and a
 fake Docker only."""
 
+from contextlib import redirect_stdout
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 from pathlib import Path
 import socket
@@ -168,6 +170,31 @@ class LauncherTests(unittest.TestCase):
         docker = FakeDocker([])
         live_demo.remove(docker, "n")
         self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm"])
+
+    def test_the_env_file_is_the_one_the_services_run_from(self):
+        """The setup container keeps it in $TRADE_DATA/deploy/.env; the checkout holds none (#6016)."""
+        env = self.work / "deploy" / ".env"
+        env.parent.mkdir()
+        env.write_text(f"TRADE_DATA={self.work}\nTRADE_SERVICE_IMAGE={SERVICE}\n")
+        prefix = "com.docker.compose.project."
+        labels = {}
+
+        def run(argv, **kwargs):
+            if argv[1:3] != ["container", "inspect"] or "trade-ide-ledger-1" not in argv:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0 if labels else 1, json.dumps([{"Config": {"Labels": labels}}]),
+                                               "No such container: trade-ide-ledger-1")
+
+        with patch.object(live_demo, "main_checkout", return_value=self.work / "checkout"), \
+                redirect_stdout(io.StringIO()) as said:
+            for found in ({f"{prefix}environment_file": str(env)},
+                          {f"{prefix}environment_file": "", f"{prefix}working_dir": str(env.parent)}):
+                labels = found
+                self.assertEqual(live_demo.main(["down"], live_demo.Docker(run=run)), 0)
+            self.assertEqual(said.getvalue().count('"removed"'), 2)
+            labels = {}
+            with self.assertRaisesRegex(RuntimeError, "No such container"):
+                live_demo.main(["down"], live_demo.Docker(run=run))
 
     def test_only_the_two_demo_names_are_read(self):
         keys = Path("/nonexistent/.env")  # only named in messages: the launcher reads the file, demo_key parses it

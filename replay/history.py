@@ -634,8 +634,8 @@ def progress(ledger: db.LedgerProfile, market, line: str) -> dict:
     elif left:
         steps = [f"No segment runs: `line history --line {name}` resumes from the {left} segments left."]
     else:
-        steps = [f"Every segment has a history run: read `research history --line {name} --holdout`, then "
-                 f"`line close --line {name}`."]
+        steps = [f"Every segment has a history run: read `research history --line {name} --holdout` and "
+                 f"follow its next_actions, then `line close --line {name}`."]
         if invalid:
             steps.append(f"`line history --line {name}` would replay the {invalid} invalid ones once more, skipping "
                          "those a rerun would only repeat.")

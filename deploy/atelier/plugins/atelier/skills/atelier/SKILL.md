@@ -32,4 +32,6 @@ plugin holds only this skill.
 
 ## Rules
 
-The standing rules come with the `research` server's instructions, which every client receives.
+The standing rules come with the `research` server's instructions, once it has started. Until then, as after: use
+Docker only for the checks and the pull above; never stop, remove or change Atelier's containers, volumes or data
+directory.

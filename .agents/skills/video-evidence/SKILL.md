@@ -89,5 +89,5 @@ Judge a step by its output file, never its exit code (`mlx_whisper` and `ffmpeg`
 - Pass ASR any flag beyond the recipe's argv, even when the user asks or in scratch, or edit the raw
   transcript (corrections are a labeled layer).
 - Lower the 720p floor without the user, or rerun a failed command more than its acquire.md Failures
-  row allows, or twice without one. Cookies, the network path and installing or upgrading a tool are
-  AGENTS.md authority items.
+  row allows, or twice without one.
+- Use cookies, change the network path, or install or upgrade a tool without the user's agreement.

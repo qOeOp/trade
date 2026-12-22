@@ -25,10 +25,9 @@ if __package__ in (None, ""):  # run as a file by the release workflow
 
 from deploy import generation
 from deploy.generation import line
-from deploy.release_host import VERSION
+from deploy.release_host import REVISION, VERSION
 
 
-REVISION = re.compile(r"[0-9a-f]{40}\Z")
 # The env keys of a deployment's images (deploy/images.py FIELDS), after the version, commit and line, then the flag.
 IMAGES = {"TRADE_IDE_IMAGE": "trade-ide", "TRADE_SERVICE_IMAGE": "trade-service", "TRADE_RUNTIME_IMAGE": "trade-runtime"}
 FIELDS = ("version", "revision", "line", *IMAGES, "withdrawn")

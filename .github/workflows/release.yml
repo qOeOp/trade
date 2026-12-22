@@ -1,8 +1,8 @@
 name: release
 
-# Releases one version (CHANGELOG.md, To release a version). Starting it with a version is the owner's release decision;
-# everything after is automatic: the bump pull request (pyproject.toml, uv.lock, the changelog section) merges once its
-# checks pass, and the GitHub release, which creates the version tag, goes on the commit carrying that version once
+# Releases one version (deploy/remote/README.md, Releasing a version). Starting it with a version is the owner's
+# release decision; everything after is automatic: the bump pull request (pyproject.toml, uv.lock, the changelog
+# section) merges once its checks pass, and the GitHub release, which creates the version tag, goes on the commit carrying that version once
 # main-ready admits it. release-ready then admits the version to deploy-ready. For a version that changes the ledger
 # schema generation, starting it is also the owner's authority for the new ledger every deployment then starts on its
 # own (AGENTS.md; docs/plans/data-generation-in-release-20261123.zh.md).
@@ -16,8 +16,9 @@ name: release
 # deploy/atelier/ with the released entry image (deploy/release_list.py plugin) and pushes both to the public plugin
 # repository qOeOp/atelier with the ATELIER_DEPLOY_KEY secret, a deploy key with write access to that repository only,
 # which the owner chose (2026-12-20). A job of its own, so that a failed push is rerun without releasing again. Started
-# with `withdraw`, the workflow releases nothing and only marks the version withdrawn there: the owner's decision
-# (docs/plans/product-distribution-20261208.zh.md §4.7).
+# with `withdraw`, the workflow releases nothing: it marks the version withdrawn there and puts back the plugin of the
+# newest version that is not, and release-ready, which the end of this run wakes, withholds the version on
+# deploy-ready: the owner's decision (docs/plans/product-distribution-20261208.zh.md §4.7).
 
 on:
   workflow_dispatch:
@@ -27,7 +28,7 @@ on:
         required: true
         type: string
       withdraw:
-        description: Only mark this released version withdrawn in the release list; release nothing
+        description: Release nothing; mark this released version withdrawn and put back the plugin of the newest that is not
         type: boolean
         default: false
   pull_request:
@@ -268,6 +269,16 @@ jobs:
           cd "$RUNNER_TEMP/atelier"
           if [ "$WITHDRAW" = true ]; then
             python3 "$GITHUB_WORKSPACE/deploy/release_list.py" withdraw releases.json "$VERSION"
+            # The plugin goes back to the newest version's that is not withdrawn: its files, entry image included, are
+            # those of the commit that released it here.
+            newest="$(python3 "$GITHUB_WORKSPACE/deploy/release_list.py" newest releases.json)"
+            if [ -n "$newest" ]; then
+              released="$(git log -1 --format=%H --grep="^release: v${newest//./[.]}\$")"
+              if [ -z "$released" ]; then
+                echo "::error::no commit 'release: v$newest' to take the plugin of the newest version from"; exit 1
+              fi
+              git checkout -q --no-overlay "$released" -- . ':!releases.json'
+            fi
             message="withdraw: v$VERSION"
           else
             python3 "$GITHUB_WORKSPACE/deploy/release_list.py" add releases.json "$VERSION" "$REVISION" "$IDE" "$SERVICE" "$RUNTIME"

@@ -1,0 +1,1 @@
+- ci: `skill-names.py` refuses a skill that names an MCP tool the service does not list, or gives a listed tool an argument outside its schema (`tool(arg=...)`, or `tool` with `arg`); it read command lines only, so a mistyped or removed tool reached Agents unnoticed (#6005).

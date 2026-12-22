@@ -1,5 +1,5 @@
-"""What a workstation update recreates, refuses and removes, with Docker faked."""
-from contextlib import contextmanager, redirect_stdout
+"""What a move removes and how it starts a new data generation, with Docker faked."""
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, UTC
 import io
 import json
@@ -11,12 +11,12 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
-from deploy import generation, update
-from deploy.paper_host import CONTROLLER_PROBE, CONTROLLER_STOP, PaperHost, open_runs
-from deploy.release_host import IDENTITY, Config
+from deploy import generation
+from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
+from deploy.release_host import Config
 from tests.deploy._fakes import version_image
-from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
-                           clean, stale_replays)
+from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, Cutover, Docker, clean, paper_busy, read_env,
+                           removable, stale_replays)
 
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=UTC)
@@ -44,29 +44,6 @@ def replay(name: str, finished: datetime, **labels) -> dict:
             "State": {"FinishedAt": finished.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")}}
 
 
-class PlanTests(unittest.TestCase):
-    def test_only_a_changed_service_is_recreated_and_a_stopped_one_started(self):
-        running = {"ledger": {"hash": "l", "state": "running"}, "paper": {"hash": "old", "state": "running"},
-                   "ide": {"hash": "i", "state": "exited"}}
-        env = Path("/data/deploy/.env")
-        for item in running.values():
-            item["env"] = str(env)
-        self.assertEqual(plan({"ledger": "l", "paper": "p", "ide": "i", "docker-api": "d"}, running, env),
-                         {"ledger": "keep", "paper": "recreate", "ide": "start", "docker-api": "recreate"})
-        running["ledger"]["env"] = "/checkout/deploy/.env"
-        self.assertEqual(plan({"ledger": "l"}, running, env), {"ledger": update.MOVED},
-                         "a service another env file started is recreated though its hash is the same (#5914)")
-
-    def test_a_build_the_version_does_not_contain_is_flagged(self):
-        def ancestor(before, after):
-            return before == OLD and after == ADMITTED
-
-        self.assertEqual(relation(ADMITTED, ADMITTED, ancestor), "admitted")
-        self.assertEqual(relation(OLD, ADMITTED, ancestor), "older")
-        self.assertEqual(relation(AHEAD, ADMITTED, ancestor), "NOT IN THE ADMITTED VERSION")
-        self.assertEqual(relation(None, ADMITTED, ancestor), "NOT IN THE ADMITTED VERSION")
-
-
 class PaperTests(unittest.TestCase):
     def test_a_runner_or_a_comparison_is_busy(self):
         idle = Fake({("ps", "-q"): "paper1\n", ("top",): "UID PID CMD\n1 1 python -m cli.main paper serve\n"})
@@ -75,85 +52,6 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(paper_busy(runs), ["Paper runner trade-paper-x-runner"])
         comparing = Fake({("ps", "-q"): "paper1\n", ("top",): "1 2 python -m cli.main paper compare 7\n"})
         self.assertEqual(paper_busy(comparing), ["a Paper comparison"])
-
-    def test_a_deployment_the_setup_container_installed_is_never_moved_here(self):
-        with tempfile.TemporaryDirectory() as directory:
-            env = Path(directory) / ".env"
-            env.write_text(f'TRADE_DATA="{directory}"\n')
-            (Path(directory) / "deploy" / "r").mkdir(parents=True)
-            (Path(directory) / "deploy" / "r" / "release.json").write_text("{}")
-            (Path(directory) / "deploy" / "current").symlink_to("r")
-            docker = Fake({})
-            with self.assertRaisesRegex(RuntimeError, "installed by the setup container"):
-                main(["--env", str(env), "--arch", "arm64"], docker)
-            self.assertEqual(docker.calls, [])
-
-    def test_update_refuses_while_paper_runs_and_changes_nothing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            env = Path(directory) / ".env"
-            env.write_text(f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
-            docker = Fake({("ps", "--filter"): "trade-paper-x-runner\n"})
-            source = Mock()
-            source.git.return_value = "services: {}\n"
-            # Not a new data generation (no ledger yet): the runner cannot keep running and refuses the update.
-            with patch("deploy.update.services", return_value={}), \
-                    patch("deploy.update.channel_source", return_value=(source, "deploy")), \
-                    patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
-                    patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
-                                                                             "TRADE_RUNTIME_IMAGE": RUNTIME})), \
-                    redirect_stdout(io.StringIO()), self.assertRaisesRegex(
-                        RuntimeError, "cannot keep running .* there is no ledger to compare.* stop them on the Paper page"):
-                main(["--env", str(env), "--arch", "arm64"], docker)
-            self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
-            self.assertFalse((Path(directory) / "deploy").exists())
-            self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
-
-    def test_a_withheld_running_version_holds_rather_than_moving_back(self):
-        with tempfile.TemporaryDirectory() as directory:
-            env = Path(directory) / ".env"
-            env.write_text(f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
-            docker = Fake({})
-            # A newer version's null record above the one withholding what runs: still a hold, not a move back.
-            history = [{"revision": "f" * 40, "image": None}, {"revision": ADMITTED, "image": None},
-                       {"revision": ADMITTED, "image": "i", "service": "s", "runtime": "r"},
-                       {"revision": OLD, "image": "i", "service": "s", "runtime": "r"}]
-            resolve = Mock(return_value=(OLD, {"TRADE_SERVICE_IMAGE": SERVICE}))
-            with patch("deploy.update.services", return_value={"ide": {"revision": ADMITTED}}), \
-                    patch("deploy.update.channel_source", return_value=(Mock(), "deploy-ready")), \
-                    patch("deploy.update.records", side_effect=lambda *_: iter(history)), \
-                    patch("deploy.update.resolve", resolve), redirect_stdout(io.StringIO()) as said:
-                self.assertEqual(main(["--env", str(env), "--arch", "arm64"], docker), 0)
-            self.assertIn(f"deploy-ready withholds {ADMITTED}", said.getvalue())
-            resolve.assert_not_called()
-            self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
-            self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
-
-    def test_another_versions_update_code_decides_its_move(self):
-        """#4936: the checkout's deploy/*.py decide a move only when they are the admitted version's own."""
-        code = Path(update.__file__).resolve().parent
-        files = {path.name: path.read_text() for path in code.glob("*.py")}
-        args = Mock(env=Path("deploy/.env"), channel="deploy", revision=ADMITTED, arch=None, check=True)
-        for changed in (False, True):
-            theirs = {**files, "update.py": files["update.py"] + "# newer\n"} if changed else files
-            source = Mock()
-            source.git.side_effect = lambda *argv, raw=False: (" ".join([*theirs, "compose.yaml"]) if argv[0] == "ls-tree"
-                                                                 else theirs[argv[1].rsplit("/", 1)[1]])
-            seen = {}
-
-            def run(command, cwd, env, check):
-                seen.update(command=command, env=env[update.HANDED],
-                            code={path.name: path.read_text() for path in (Path(cwd) / "deploy").iterdir()})
-                return Mock(returncode=4)
-
-            with self.subTest(changed=changed), patch("deploy.update.subprocess.run", run), redirect_stdout(io.StringIO()):
-                self.assertEqual(update.hand_off(source, "deploy-ready", args), 4 if changed else None)
-                if changed:
-                    self.assertEqual(seen["code"], theirs, "the version's own deploy/*.py, nothing else")
-                    self.assertEqual(seen["env"], ADMITTED)
-                    self.assertEqual(seen["command"][-5:], ["--channel", "deploy", "--revision", ADMITTED, "--check"])
-                    self.assertEqual(seen["command"][seen["command"].index("--env") + 1], str(Path("deploy/.env").resolve()))
-                else:
-                    self.assertEqual(seen, {})
 
     def test_the_controller_lists_its_open_runs_and_stops_each_through_its_own_route(self):
         listing = {"runs": [{"paper_id": 7, "candidate": "c7", "state": "running"},
@@ -209,29 +107,24 @@ class CleanTests(unittest.TestCase):
             image("pinned", tags=["ghcr.io/qoeop/trade-runtime@sha256:3"]),
             image("other", tags=["redis:7"]),
             image("dangling"),
-            image("dangling-used"),
         ]
-        self.assertEqual([item["Id"] for item in removable(images, {"used", "pinned", "dangling-used"})],
-                         ["pr", "old", "dangling"])
+        self.assertEqual([item["Id"] for item in removable(images, {"used", "pinned"})], ["pr", "old"],
+                         "a nameless image may be another project's")
 
-    def test_check_lists_and_an_update_removes_a_stale_replay_and_null_named_images(self):
+    def test_it_removes_a_stale_replay_its_own_volumes_and_null_named_images(self):
         images = [{"Id": "sha256:dangling", "RepoTags": None, "RepoDigests": None},
                   {"Id": "sha256:pr", "RepoTags": ["ghcr.io/qoeop/trade-runtime:pr-7"], "RepoDigests": None},
                   {"Id": "sha256:other", "RepoTags": None, "RepoDigests": ["redis@sha256:1"]}]
         stale = {**replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)), "Image": "sha256:runtime"}
-        listed = ["container replay-temp-trial-4-native", "volume v1", "image sha256:dangling (sha256:dangling)",
-                  "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7)"]
-        for remove in (False, True):
-            docker = Fake({("image", "ls"): "sha256:dangling sha256:pr sha256:other",
-                           ("image", "inspect"): json.dumps(images), ("ps", "-aq"): "stale",
-                           ("container", "inspect"): json.dumps([stale]), ("rm",): "replay-temp-trial-4-native",
-                           ("volume", "ls"): "v1", ("volume", "rm"): "v1", ("image", "rm"): "Deleted"})
-            self.assertEqual(clean(docker, [], NOW, remove=remove), listed)
-            # `update --check` (remove false) only lists; an update removes them.
-            self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
-                             [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
-                              ("image", "rm", "sha256:dangling"),
-                              ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7")] if remove else [])
+        docker = Fake({("image", "ls"): "sha256:dangling sha256:pr sha256:other",
+                       ("image", "inspect"): json.dumps(images), ("ps", "-aq"): "stale",
+                       ("container", "inspect"): json.dumps([stale]), ("rm",): "replay-temp-trial-4-native",
+                       ("volume", "ls"): "v1 foreign", ("volume", "rm"): "v1", ("image", "rm"): "Deleted"})
+        self.assertEqual(clean(docker, [], NOW, {"v1"}), ["container replay-temp-trial-4-native", "volume v1",
+                                                          "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7)"])
+        self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
+                         [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
+                          ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7")])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
         containers = [replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)),
@@ -267,22 +160,9 @@ class Workstation(Fake):
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.before = "healthy"  # the health of the ledger container an `up` finds
-        self.started_up = False  # whether the whole-project `up -d` ran
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
-        self.controller = True  # whether the Paper controller runs
-        self.runtime = RUNTIME  # the runtime image the Paper controller starts new runs on
-        self.starting, self.states = 0, ["running"]  # its listing: runs starting, each run's state
-        self.listing: dict | None = None  # another listing answer
-        self.restart = False  # whether `up -d` restarts a run container
-        self.drained: int | None = None  # the index of the call before the lifecycle lock was taken and released
-
-    @contextmanager
-    def barrier(self, command):
-        self.barrier_command = command
-        self.drained = len(self.calls)
-        yield lambda: None
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
@@ -293,18 +173,6 @@ class Workstation(Fake):
             return json.dumps({"status": 200, "runs": runs})
         if args[:2] == ("ps", "--filter"):
             return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
-        if args[:2] == ("inspect", "--format") and args[2] == IDENTITY:
-            return json.dumps({"id": f"{args[3]}-{self.restart and self.started_up}", "running": True, "started": "t",
-                               "oom": False, "restarts": 0})
-        if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Running}}":
-            return f"{str(self.controller).lower()}\n"
-        if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
-            return json.dumps(["python", "-m", "cli.main", "paper", "serve", f"--runtime={self.runtime}"])
-        if args[:2] == ("exec", PAPER) and CONTROLLER_PROBE in args:
-            return json.dumps(self.listing or {"status": 200, "runs": True, "starting": self.starting,
-                                               "states": self.states})
-        if args[0] == "compose" and "up" in args and "-d" in args:
-            self.started_up = True
         if args[:2] == ("volume", "ls"):
             return "\n".join(sorted(self.volumes))
         if args[:2] == ("volume", "rm"):
@@ -382,7 +250,7 @@ class CutoverTests(unittest.TestCase):
         self.cutover.assess(self.running)
         output = io.StringIO()
         with redirect_stdout(output):
-            journal = self.cutover.begin({}, check=False)
+            journal = self.cutover.begin({})
         self.assertEqual(journal["phase"], "archiving")
         self.assertEqual(self.docker.open, {}, "every run is sealed before the journal")
         self.assertEqual(sorted(set(self.docker.stops)), [7, 8])
@@ -392,7 +260,7 @@ class CutoverTests(unittest.TestCase):
         self.docker.open, self.now = {9: 10**6}, 0.0
         with self.assertRaisesRegex(RuntimeError, "did not seal the old generation's runs .*nothing was archived"), \
                 redirect_stdout(io.StringIO()):
-            self.cutover.begin({}, check=False)
+            self.cutover.begin({})
         self.assertFalse(self.cutover.journal.exists())
         self.assertTrue((self.data / "dolt/service.json").is_file())
 
@@ -437,7 +305,7 @@ class CutoverTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
                 self.cutover.assess({"other": {"state": "running"}})
             self.assertIn(f"docker compose -p trade-ide --env-file {self.env.resolve()} -f {definition.resolve()} "
-                          "up -d ledger", str(refused.exception))
+                          "--profile mcp up -d ledger", str(refused.exception))
             current.parent.mkdir(parents=True, exist_ok=True)
             current.write_text("services: {}\n")
         with self.assertRaisesRegex(RuntimeError, "not running"):
@@ -447,8 +315,6 @@ class CutoverTests(unittest.TestCase):
         """A first start leaves no ledger without a remote but one kept on this computer (ledger/service.py LOCAL)."""
         self.env.write_text(f"TRADE_DATA={self.data}\n")
         self.docker.stored, self.docker.tracked, self.docker.line = None, [], "v0.5"
-        self.assertEqual(self.cutover.assess(self.running, check=True), ({}, "same"))
-        self.assertNotIn("TRADE_RESEARCH_ORIGIN", read_env(self.env), "--check changes nothing")
         self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], generation.LOCAL)
         self.assertNotIn(PUBLISH, self.docker.calls, "nothing to publish to")
@@ -465,7 +331,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(self.cutover.assess(self.running), ({}, "cutover"))
         output = io.StringIO()
         with redirect_stdout(output):
-            journal = self.cutover.begin({}, check=False)
+            journal = self.cutover.begin({})
         self.assertIn("the old line's ledger stays in the archive", output.getvalue())
         self.assertEqual(self.hub.requests, [], "no repository is read")
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(output):
@@ -488,14 +354,14 @@ class CutoverTests(unittest.TestCase):
         self.docker.stored, self.docker.tracked = None, []
         self.cutover.assess(self.running)
         with redirect_stdout(io.StringIO()):
-            self.cutover.begin({}, check=False)
+            self.cutover.begin({})
         self.assertTrue((self.data / "deploy" / ARCHIVES_KEPT).exists())
         self.cutover.journal.unlink()  # say it ended; the repository is connected, .env names it
         self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")
         self.docker.stored, self.docker.tracked = BASE, ["main"]
         self.cutover.assess(self.running)
         with redirect_stdout(io.StringIO()):
-            journal = self.cutover.begin({}, check=False)
+            journal = self.cutover.begin({})
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
             self.cutover.run(journal, ["compose", "-p", "trade-ide"])
         self.assertIn(PUBLISH, self.docker.calls, "with a repository it publishes as before")
@@ -509,7 +375,7 @@ class CutoverTests(unittest.TestCase):
         self.docker.stored, self.docker.tracked = None, []
         self.cutover.assess(self.running)
         with redirect_stdout(io.StringIO()):
-            journal = self.cutover.begin({}, check=False)
+            journal = self.cutover.begin({})
         self.assertEqual(journal["origin"], generation.LOCAL)
         self.env.write_text(f"TRADE_DATA={self.data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")  # edited mid-cutover
         with self.assertRaisesRegex(RuntimeError, "pending for TRADE_RESEARCH_ORIGIN=local, but .* now names"):
@@ -527,9 +393,6 @@ class CutoverTests(unittest.TestCase):
     def test_an_unnamed_repository_is_the_one_the_ledger_publishes_to_named_once_checked(self):
         self.env.write_text(f"TRADE_DATA={self.data}\n")
         self.docker.line = "v0.5"
-        self.assertEqual(self.cutover.assess(self.running, check=True), ({}, "same"))
-        self.assertNotIn("TRADE_RESEARCH_ORIGIN", read_env(self.env), "--check changes nothing")
-        self.assertEqual(self.cutover.wanted["origin"], BASE)
         self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], BASE)
         self.env.write_text(f"TRADE_DATA={self.data}\n")
@@ -552,15 +415,6 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_ledger_not_yet_published_publishes_first(self):
         self.docker.line, self.docker.tracked = "v0.5", []
-        output = io.StringIO()
-        with redirect_stdout(output):
-            self.assertEqual(self.cutover.assess(self.running, check=True)[1], "unpublished")
-        self.assertNotIn(PUBLISH, self.docker.calls, "--check publishes nothing")
-        self.docker.unread = {"research"}
-        with redirect_stdout(output):  # #5018: no schema change is called one within the line before it is known
-            self.assertEqual(self.cutover.assess(self.running, check=True), ({"research": "2"}, "unpublished"))
-        self.docker.unread = set()
-        self.assertIn("checked once the ledger has published", output.getvalue())
         self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
         self.assertIn(PUBLISH, self.docker.calls)
         self.docker.tracked, self.docker.published = [], False
@@ -570,7 +424,7 @@ class CutoverTests(unittest.TestCase):
     def test_a_new_generation_archives_the_ledger_and_starts_it_alone_first(self):
         older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
         older.mkdir(parents=True)
-        journal = self.cutover.begin(self.cutover.assess(self.running)[0], check=False)
+        journal = self.cutover.begin(self.cutover.assess(self.running)[0])
         self.assertEqual(journal["phase"], "archiving")
         self.assertFalse(self.stopped(), "nothing changes before the journal")
         self.assertTrue(all(request.full_url.startswith(generation.API + "owner/research/main?q=")
@@ -592,7 +446,7 @@ class CutoverTests(unittest.TestCase):
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
         others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "market-import", "paper",
-                                          "docker-api"))
+                                          "docker-api", "mcp"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
         self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "trade-ide",
                                                                                    "stop")),
@@ -600,7 +454,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_failed_last_publish_stops_the_cutover_before_the_ledger_stops(self):
         self.cutover.assess(self.running)
-        journal = self.cutover.begin({}, check=False)
+        journal = self.cutover.begin({})
         self.docker.published = False
         with patch("deploy.update.services", return_value=self.running), \
                 self.assertRaisesRegex(RuntimeError, "after the other services stopped failed"):
@@ -614,7 +468,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_resumed_cutover_starts_a_stopped_old_ledger_to_publish_before_archiving(self):
         self.cutover.assess(self.running)
-        journal = self.cutover.begin({}, check=False)
+        journal = self.cutover.begin({})
         self.docker.calls.clear()
         with patch("deploy.update.services", return_value={"ledger": {"state": "exited"}}):
             self.cutover.run(journal, ["compose"])
@@ -637,28 +491,27 @@ class CutoverTests(unittest.TestCase):
             with self.subTest(state=hub.state, line=hub.line):
                 self.cutover.opener = hub
                 with self.assertRaisesRegex(RuntimeError, text):
-                    self.cutover.begin({}, check=False)
+                    self.cutover.begin({})
         self.cutover.opener = DoltHub("unknown")
         with self.assertRaises(generation.OriginUnreadable):
-            self.cutover.begin({}, check=False)
+            self.cutover.begin({})
         for hub in (DoltHub("data", "v0.5"), DoltHub("data", "v0.6"), DoltHub("empty")):
             with self.subTest(fine=hub.state, line=hub.line):
                 self.cutover.opener = hub
-                self.assertEqual(self.cutover.begin({}, check=False)["phase"], "archiving")
+                self.assertEqual(self.cutover.begin({})["phase"], "archiving")
                 self.cutover.journal.unlink()
         self.docker.published = False
         requests = len(self.hub.requests)
         for found in ({}, {"paper": "2"}, {"research": "2"}):
             with self.subTest(found=found), self.assertRaisesRegex(RuntimeError, "publish failed"):
-                self.cutover.begin(found, check=False)
+                self.cutover.begin(found)
         self.assertEqual(len(self.hub.requests), requests, "a failed publish refuses before anything else")
-        self.assertIsNone(self.cutover.begin({}, check=True))
         self.assertFalse(self.cutover.journal.exists())
         self.assertFalse(self.stopped())
 
     def test_an_interrupted_cutover_goes_on_from_its_step(self):
         self.cutover.assess(self.running)
-        journal = self.cutover.begin({}, check=False)
+        journal = self.cutover.begin({})
         self.docker.calls.clear()
         archived = {**journal, "phase": "archived"}
         self.cutover.journal.write_text(json.dumps(archived))
@@ -672,7 +525,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_first_start_that_failed_is_started_again_by_the_next_update(self):
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}, check=False), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived"}
         for state, again in (("waiting", True), ("blocked", True), ("done", False), ("", False)):
             with self.subTest(state=state):
                 self.cutover.journal.write_text(json.dumps(archived))
@@ -688,7 +541,7 @@ class CutoverTests(unittest.TestCase):
     def test_a_ledger_not_healthy_after_compose_s_wait_keeps_the_cutover_pending(self):
         # Compose's wait can time out and exit 0.
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}, check=False), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived"}
         # On Linux the archive is root's: this user cannot read into it.
         closed = self.data / generation.ARCHIVE / archived["archive"]
         (closed / "ledgers").mkdir(parents=True)
@@ -712,7 +565,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_first_start_under_way_ends_before_another_definition_starts(self):
         self.cutover.assess(self.running)
-        archived = {**self.cutover.begin({}, check=False), "phase": "archived"}
+        archived = {**self.cutover.begin({}), "phase": "archived"}
         answers = {"running": "running", "failed": "waiting", "served": "done", "unanswered": ""}
 
         def ups() -> list:
@@ -762,7 +615,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_cutover_pending_for_another_line_is_left_to_the_operator(self):
         self.cutover.assess(self.running)
-        journal = self.cutover.begin({}, check=False)
+        journal = self.cutover.begin({})
         self.assertEqual(journal["line"], "v0.6")
         self.docker.line = "v0.7"  # a newer version of the next line admitted before the cutover finished
         with self.assertRaisesRegex(RuntimeError, "cutover to v0.6 is pending, but version .* publishes its ledger "
@@ -774,159 +627,6 @@ class CutoverTests(unittest.TestCase):
                 self.cutover.journal.write_text(json.dumps(value))
                 with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
                     self.cutover.pending()
-
-
-class MainTests(unittest.TestCase):
-    def update(self, data: Path, docker: Workstation, hub: DoltHub, busy: tuple[str, ...] = (),
-               more: tuple[str, ...] = (), found=None) -> Path:
-        """`found` answers deploy.update.services: by default, the ledger and `more` running."""
-        env = data / ".env"
-        running = {name: {"state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}
-                   for name in ("ledger", *more)}
-        source = Mock()
-        source.git.return_value = "services: {}\n"
-        with patch("deploy.update.paper_busy", return_value=list(busy)), patch("deploy.update.MOVE_POLL", 0), \
-                patch("deploy.update.services", side_effect=found or (lambda _docker: running)), \
-                patch("deploy.update.channel_source", return_value=(source, "deploy")), \
-                patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
-                patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
-                                                                         "TRADE_RUNTIME_IMAGE": RUNTIME})), \
-                patch("deploy.update.lifecycle_barrier", docker.barrier), patch("deploy.update.time.sleep"), \
-                patch("deploy.update.urllib.request.urlopen", hub), redirect_stdout(io.StringIO()):
-            main(["--env", str(env), "--arch", "arm64"], docker)
-        return env
-
-    def test_a_running_paper_run_keeps_running_through_its_line_and_is_sealed_by_a_cutover(self):
-        for line in ("v0.5", "v0.6"):
-            with self.subTest(line=line), tempfile.TemporaryDirectory() as directory:
-                data = Path(directory)
-                docker = Workstation(data, fill(data))
-                docker.line, docker.open = line, {7: 2}
-                (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
-                busy = ("Paper runner trade-paper-7-runner",)
-                if line == "v0.5":
-                    self.update(data, docker, DoltHub("data"), busy)
-                    self.assertEqual(docker.stops, [], "a version of the same line leaves Paper runs alone")
-                    self.assertEqual(docker.open, {7: 2})
-                    up = docker.calls.index(next(call for call in docker.calls if call[0] == "compose" and "up" in call))
-                    self.assertLess(docker.drained, up, "the lifecycle lock is taken and released before the move")
-                    self.assertLess(docker.calls.index(("pull", "--quiet", SERVICE)), docker.drained,
-                                    "the images are pulled before the check, so the move follows it within seconds")
-                    self.assertEqual(docker.barrier_command[:2] + docker.barrier_command[-4:],
-                                     ["docker", "run", "-m", "paper.release", "barrier", "--ledger=paper"])
-                else:
-                    with patch("deploy.update.generation.probe", return_value=("data", "2", "v0.5")):
-                        self.update(data, docker, DoltHub("data"), busy)
-                    self.assertEqual(docker.open, {})
-                    stop = docker.calls.index(("exec", PAPER, "python", "-c", CONTROLLER_STOP))
-                    archive = next(index for index, call in enumerate(docker.calls)
-                                   if generation.ARCHIVER_SCRIPT in call)
-                    self.assertLess(stop, archive, "the runs are sealed before the archive")
-
-    def test_an_update_moves_mcp_where_it_was_created_and_starts_it_nowhere_else(self):
-        for more, profile in (((), False), (("mcp",), True)):
-            with self.subTest(more=more), tempfile.TemporaryDirectory() as directory:
-                data = Path(directory)
-                docker = Workstation(data, fill(data))
-                docker.line = "v0.5"
-                (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
-                self.update(data, docker, DoltHub("data"), more=more)
-                moves = [call for call in docker.calls if call[0] == "compose" and ("up" in call or "pull" in call
-                                                                                    or "config" in call)]
-                self.assertTrue(moves)
-                self.assertEqual({"--profile" in call and "mcp" in call for call in moves}, {profile})
-
-    def test_services_another_env_file_started_are_recreated_from_this_one(self):
-        """#5914: the env file moved, its content and so each hash unchanged; `up -d` alone would keep them."""
-        for takes in (True, False):
-            with self.subTest(takes=takes), tempfile.TemporaryDirectory() as directory:
-                data = Path(directory)
-                docker = Workstation(data, fill(data))
-                docker.line = "v0.5"
-                env = data / ".env"
-                env.write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
-                here, there = str(env.resolve()), "/checkout/deploy/.env"
-                running = {"ledger": {"state": "running", "revision": None, "hash": "l", "env": here, "definition": "c"},
-                           "ide": {"state": "running", "revision": None, "hash": "i", "env": there, "definition": "c"}}
-
-                def found(_docker):
-                    forced = any("--force-recreate" in call for call in docker.calls)
-                    return {name: {**item, "env": here if forced and takes else item["env"]}
-                            for name, item in running.items()}
-
-                with patch("deploy.update.hashes", return_value={"ledger": "l", "ide": "i"}):
-                    if takes:
-                        self.update(data, docker, DoltHub("data"), found=found)
-                    else:
-                        with self.assertRaisesRegex(RuntimeError, "ide did not take the definition"):
-                            self.update(data, docker, DoltHub("data"), found=found)
-                forced = [call for call in docker.calls if "--force-recreate" in call]
-                self.assertEqual([call[-4:] for call in forced], [("-d", "--no-deps", "--force-recreate", "ide")])
-                self.assertFalse((data / "deploy" / "current").exists() and not takes,
-                                 "a service left on another env file installs nothing")
-
-    def test_an_ended_run_with_no_runner_refuses_an_update_of_the_same_line(self):
-        with tempfile.TemporaryDirectory() as directory:
-            data = Path(directory)
-            docker = Workstation(data, fill(data))
-            docker.line, docker.states = "v0.5", ["ended"]
-            before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
-            (data / ".env").write_text(before)
-            with self.assertRaisesRegex(RuntimeError, "Paper is not idle: a Paper operation is in progress"):
-                self.update(data, docker, DoltHub("data"))
-            self.assertIsNotNone(docker.drained, "the lifecycle lock is taken and released before the listing")
-            self.assertFalse([call for call in docker.calls if call[0] == "compose" and "up" in call])
-            self.assertEqual((data / ".env").read_text(), before)
-
-    def test_runs_keep_running_only_on_the_runtime_with_no_paper_operation_and_untouched(self):
-        busy = ("Paper runner trade-paper-7-runner",)
-        for name, change, refusal in (
-                ("another runtime", {"runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64},
-                 "new runs would start on runtime image .*f{64}, not .*0{64}"),
-                ("a run is starting", {"starting": 1}, "a Paper operation is in progress"),
-                ("a run is stopping", {"states": ["running", "stopping"]}, "a Paper operation is in progress"),
-                ("an unreadable listing", {"listing": {"status": 502}}, "did not list its runs \\(HTTP 502\\)"),
-                ("a runner restarted", {"restart": True}, "run containers changed during the update: "
-                                                          "trade-paper-7-runner")):
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                data = Path(directory)
-                docker = Workstation(data, fill(data))
-                docker.line, docker.open = "v0.5", {7: 2}
-                for key, value in change.items():
-                    setattr(docker, key, value)
-                before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
-                (data / ".env").write_text(before)
-                with self.assertRaisesRegex(RuntimeError, refusal):
-                    self.update(data, docker, DoltHub("data"), busy)
-                self.assertEqual(docker.stops, [])
-                ups = [call for call in docker.calls if call[0] == "compose" and "up" in call]
-                if name != "a runner restarted":
-                    self.assertEqual(ups, [], "refused before anything moved")
-                    self.assertEqual((data / ".env").read_text(), before)
-
-        with tempfile.TemporaryDirectory() as directory:  # a comparison still refuses a cutover
-            data = Path(directory)
-            docker = Workstation(data, fill(data))
-            (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")
-            with patch("deploy.update.paper_busy", return_value=["a Paper comparison"]), \
-                    self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
-                main(["--env", str(data / ".env"), "--arch", "arm64"], docker)
-            self.assertEqual(docker.calls, [])
-
-    def test_a_refused_cutover_leaves_the_env_file_and_the_definition_as_they_were(self):
-        with tempfile.TemporaryDirectory() as directory:
-            data = Path(directory)
-            docker = Workstation(data, fill(data))
-            before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
-            (data / ".env").write_text(before)
-            hub = DoltHub("absent")
-            with self.assertRaisesRegex(RuntimeError, "does not exist"):
-                self.update(data, docker, hub)
-            self.assertTrue(hub.requests, "the refusal comes from the fake DoltHub, not the real one")
-            self.assertEqual((data / ".env").read_text(), before)
-            self.assertFalse((data / "deploy" / ADMITTED).exists())
-            self.assertFalse([call for call in docker.calls if call[0] == "compose"])
-
 
 
 def fill(data: Path) -> Path:

@@ -116,6 +116,43 @@ class SegmentTests(unittest.TestCase):
             ("control", date(2026, 1, 1), date(2026, 2, 1)), ("holdout", date(2026, 2, 1), date(2026, 4, 1))])
 
 
+class WindowTests(unittest.TestCase):
+    """The window each segment replays (ledger.lines.trade_window) on inputs covered from 2023-10-01 (#6020)."""
+
+    COVERED = datetime(2023, 10, 1)
+
+    def window(self, kind, start, end, warmup):
+        found = lines.trade_window({"kind": kind, "start": start, "end": end}, self.COVERED + warmup, warmup)
+        return None if found is None else (found["input_start"], found["trade_start"], found["trade_end"])
+
+    def test_the_control_trades_the_period_whatever_the_coverage_and_the_warm_up(self):
+        for start in (date(2023, 10, 1), date(2025, 1, 1)):
+            for warmup in (timedelta(0), timedelta(minutes=1), timedelta(days=21), timedelta(days=200, minutes=1)):
+                with self.subTest(start=start, warmup=warmup):
+                    midnight = datetime.combine(start, datetime.min.time())
+                    self.assertEqual(self.window("control", start, date(2026, 1, 1), warmup),
+                                     (midnight - warmup, midnight, datetime(2026, 1, 1)))
+
+    def test_another_segment_cut_by_the_warm_up_trades_from_a_whole_day(self):
+        """A day traded in part has no daily return, so its profit broke the compounding of the others'. The input
+        still starts at the coverage start, which says whether a veto year is whole."""
+        year = ("veto", date(2023, 10, 1), date(2024, 10, 1))
+        end = datetime(2024, 10, 1)
+        self.assertEqual(self.window(*year, timedelta(0)), (self.COVERED, self.COVERED, end))
+        self.assertEqual(self.window(*year, timedelta(minutes=1)), (self.COVERED, datetime(2023, 10, 2), end))
+        self.assertEqual(self.window(*year, timedelta(days=21)), (self.COVERED, datetime(2023, 10, 22), end))
+        self.assertEqual(self.window(*year, timedelta(days=21, hours=5)), (self.COVERED, datetime(2023, 10, 23), end))
+        self.assertEqual(self.window(*year, timedelta(days=365, minutes=1)),
+                         (self.COVERED, datetime(2024, 9, 30, 0, 1), end), "under a day left: still a year to replay")
+        self.assertIsNone(self.window(*year, timedelta(days=366)), "nothing left to trade")
+        for kind in ("holdout", "forward"):
+            self.assertEqual(self.window(kind, date(2024, 1, 1), date(2025, 1, 1), timedelta(days=100, minutes=1)),
+                             (self.COVERED, datetime(2024, 1, 10), datetime(2025, 1, 1)))
+            self.assertEqual(self.window(kind, date(2024, 1, 1), date(2025, 1, 1), timedelta(minutes=1)),
+                             (datetime(2023, 12, 31, 23, 59), datetime(2024, 1, 1), datetime(2025, 1, 1)),
+                             "well after the coverage start nothing moves")
+
+
 class VerdictTests(unittest.TestCase):
     """The closing rule (sharpe-closing-rule-20261220.zh.md, owner 2026-12-20: 「选 0.5，批准设计」): the veto years and
     the holdout are judged apart, and a candidate passes when both do (3.7, user 2026-11-11, "否决和留出分开都要过"):
@@ -698,6 +735,90 @@ class HistoryRunTests(unittest.TestCase):
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], False)
         self.assertIsNone(row["summary"])
+
+    def test_a_row_without_a_verdict_is_named_with_its_reason_before_the_line_closes(self):
+        """#6022: a line whose control did not reproduce its run closed for good and nothing had said so. The reading
+        before `line close` names the row, what differs and that a closing is final. Segments still
+        left do not hide it: the reading plans on the market's newest day, `line close` on the line's own."""
+        world = self.world
+        line = world.line["line"]
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["drifting"])
+        passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        same = world.fingerprint
+
+        def steps(holdout=True):
+            found = report_history.research_history(world.profile, lambda: world.market, line=line)
+            return (found if holdout else report_history.without_holdout(found))["lines"][0]["next_actions"]
+
+        def control():
+            return next(row["trial_id"] for row in reversed(lines.history_trials(world.conn, world.line["line_id"]))
+                        if row["trade_start"] == datetime(2026, 1, 1))
+        world.fingerprint = {**same, "fills": {"rows": 3, "sha256": "1" * 64, "by_utc_day": {}}}
+        while not any(row["trade_start"] == datetime(2026, 1, 1) for row in lines.history_trials(
+                world.conn, world.line["line_id"])):
+            history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)
+        self.assertEqual(len(steps()), 1, "also while segments are left")
+        history.run_history(world.profile, world.market, MARKET_DAY, line)
+        (step,) = steps()
+        for said in (ref, f"control trial {control()}", f"run {passed['trial_id']}", "differ in fills)", "cannot be redone",
+                     "the user", f"`line close --line {line}`"):
+            self.assertIn(said, step)
+        self.assertEqual(steps(holdout=False), [step], "the default reading, without the holdout, says it too")
+        with patch.object(history, "running_trials", lambda ledger: set()):
+            self.assertIn("next_actions", history.progress(world.profile, world.market, line)["next_actions"][0])
+
+        read = lines.history_trials
+        voided = control()
+        with patch.object(lines, "history_trials", lambda *args: [
+                {**row, "status": "invalid", "failure_reasons": [{"code": "AUDIT_FINDINGS", "locator": "UNPROTECTED_POSITION:1"}]}
+                if row["trial_id"] == voided else row for row in read(*args)]):
+            (step,) = steps()
+        self.assertIn("invalid: UNPROTECTED_POSITION", step)
+        self.assertIn(f"`line history --line {line}`", step, "an invalid control may be replayed once more")
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        self.assertEqual(lines.close_line(world.profile, line, b"summary", lambda _: days)["line"], line, "no refusal")
+        self.assertEqual(steps(), [], "closed: nothing left to decide")
+
+    def test_a_control_replays_the_run_s_own_window_when_the_period_starts_at_the_coverage_start(self):
+        """#6020: the pool's first universe month is the period's first (the market's bars start earlier, so the run
+        read its warm-up before it), and the control traded one warm-up later than the run it must reproduce. A test
+        sealed so far on that later window replays its control once more; a line closed on it reads as it did."""
+        world = self.world
+        line = world.line["line"]
+        world.market = Market({MARKET_DAY: months_rows(["2026-01", "2026-02", "2026-03"])})
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+
+        def shifted(segment, earliest, warmup, window=lines.trade_window):
+            found = window(segment, earliest, warmup)
+            return found if segment["kind"] != "control" else {
+                **found, "input_start": earliest - warmup, "trade_start": earliest}
+
+        def read():
+            return report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
+
+        def control():
+            return next(cell for cell in read()["rows"][0]["cells"] if cell["kind"] == "control")
+        same, world.fingerprint = world.fingerprint, {
+            **world.fingerprint, "fills": {"rows": 3, "sha256": "1" * 64, "by_utc_day": {}}}
+        with patch.object(lines, "trade_window", shifted):
+            history.run_history(world.profile, world.market, MARKET_DAY, line)
+            before, whole = control(), read()
+        world.fingerprint = same
+        self.assertEqual(len(whole["next_actions"]), 1)
+        self.assertEqual(read()["next_actions"], [], "a control left to replay again is no reason yet (#6022)")
+        self.assertEqual(before["trade_start"], "2026-01-02T00:00:00")
+        self.assertEqual(read()["progress"]["with_run"], whole["progress"]["with_run"] - 1, "the open line's control is left")
+        with patch.object(lines, "read_line", lambda *args, real=lines.read_line: {**real(*args), "closed": True}):
+            self.assertEqual(read(), {**whole, "closed": True, "next_actions": []})
+        (ran,) = history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"]
+        self.assertEqual((ran["segment"], control()["superseded"]), ("development", [before["trial_id"]]))
+        windows = world.conn.rows_in("SELECT input_start, trade_start, trade_end FROM trial WHERE trial_id IN ()",
+                                     [passed["trial_id"], ran["history_trial_id"]])
+        self.assertEqual(windows[0], windows[1])
+        self.assertEqual(history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"], [])
 
     def test_an_interrupted_control_is_missing_not_a_reproduction_failure(self):
         """#3761: a control trial without a run (an interrupted `line history`) read as a control that does not

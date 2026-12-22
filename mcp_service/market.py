@@ -40,8 +40,8 @@ STATE_TOOL = ("Reads market-import's progress and imports nothing (market_follow
               "range market_follow last wrote (null before any); `status`: market-import's latest round as it wrote it (at, running_since, scope (the range that round imported, also one set in the "
               "deployment's .env), kinds {kind: {scope: {state, ...}}}, next_round, round_refusal, waiting_for, "
               "scope_refusal; null before its first round): whether a range is caught up, lagging or stopped, read "
-              "before widening the range.", {"type": "object", "properties": {},
-                                                           "additionalProperties": False})
+              "before widening the range.", {"type": "object", "properties": {}, "additionalProperties": False},
+              tools.READS)  # (description, input schema, what it does)
 
 
 def tool(parser: argparse.ArgumentParser) -> tools.Tool:

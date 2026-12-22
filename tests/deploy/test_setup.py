@@ -1,8 +1,8 @@
 """If this fails, the setup container (deploy/setup.py) could install over another manager's deployment, move a
-machine backwards or across a version line without the user, interrupt Paper or a replay, start market-import on a
-first install, or report a move that did not happen. Docker is a stand-in; nothing here reaches a host."""
+machine backwards or across a version line without the user, interrupt Paper or a replay, or report a move
+that did not happen. Docker is a stand-in; nothing here reaches a host."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
 import os
@@ -14,10 +14,13 @@ from unittest.mock import patch
 
 from deploy import generation, setup
 from deploy.images import write_env
-from deploy.update import PROJECT, read_env
+from deploy.paper_host import CONTROLLER_PROBE
+from deploy.release_host import IDENTITY
+from deploy.update import PAPER, PROJECT, read_env
 
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
+RUNNER = "trade-paper-7-runner"
 
 
 def release(version: str = "0.8.5", revision: str = REVISION, **changed) -> dict:
@@ -29,7 +32,7 @@ def release(version: str = "0.8.5", revision: str = REVISION, **changed) -> dict
 
 class Engine:
     """Docker answering what setup asks: the engine, the project's containers (made by `up`), their definition
-    hashes and the ledger's health."""
+    hashes, the ledger's health, Paper's runners and what its controller lists, running replays and the images."""
 
     def __init__(self, env: Path):
         self.env = env
@@ -37,9 +40,28 @@ class Engine:
         self.containers: dict[str, dict] = {}  # service: state, env file, hash
         self.architecture, self.health, self.hash = "aarch64", "healthy", "h1"
         self.system = "Ubuntu 24.04 LTS"
+        self.runners: list[str] = []  # Paper's runner containers
+        self.runtime = release()["TRADE_RUNTIME_IMAGE"]  # the one its controller starts new runs on
+        self.listing: dict = {"status": 200, "runs": True, "starting": 0, "states": []}  # what its controller answers
+        self.comparing = self.restarts = False  # a `paper compare` in it; whether `up` restarts a runner
+        self.replays: list[str] = []
+        self.images: list[dict] = []
+        self.volumes: list[str] = []  # dangling anonymous ones
+        self.mounted: list[str] = []  # the ledger container's anonymous volumes
+        self.barriers: list[int] = []  # the calls made before each take of Paper's lifecycle lock
+        self.after_barrier = lambda: None
+
+    @contextmanager
+    def barrier(self, command: list[str]):
+        self.barriers.append(len(self.calls))
+        yield lambda: None
+        self.after_barrier()
 
     def inspect(self, kind: str, ids: list[str]) -> list[dict]:
-        return [{"Name": f"/{PROJECT}-{name}-1", "State": {"Status": item["state"]},
+        if kind == "image":
+            return self.images
+        return [{"Name": f"/{PROJECT}-{name}-1", "State": {"Status": item["state"]}, "Image": f"sha256:{name}",
+                 "Mounts": [{"Type": "volume", "Name": volume} for volume in self.mounted if name == "ledger"],
                  "Config": {"Labels": {"com.docker.compose.project": PROJECT, "com.docker.compose.service": name,
                                        "com.docker.compose.config-hash": item["hash"],
                                        "com.docker.compose.project.environment_file": item["env"]}}}
@@ -51,7 +73,31 @@ class Engine:
             return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": 8 << 30, "NCPU": 4,
                                "OperatingSystem": self.system})
         if args[:2] == ("ps", "-aq"):
-            return "\n".join(self.containers)
+            return "" if "label=trade.runtime.contract" in args else "\n".join(self.containers)
+        if args[0] == "ps" and "label=trade.runtime.contract" in args:
+            return "\n".join(self.replays)
+        if args[0] == "ps" and ("label=trade.paper.role=runner" in args or "label=trade.paper.ledger" in args):
+            return "\n".join(self.runners)
+        if args[0] == "ps" and "label=com.docker.compose.service=paper" in args:
+            return "paper"
+        if args[0] == "top":
+            return "1 2 python -m cli.main paper compare 7\n" if self.comparing else "1 1 paper serve\n"
+        if args[0] == "exec" and CONTROLLER_PROBE in args:
+            if self.containers["paper"]["state"] != "running":
+                return ""
+            return json.dumps(self.listing)
+        if args[:3] == ("inspect", "--format", IDENTITY):
+            return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
+        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
+            return self.containers.get("paper", {}).get("state", "")
+        if args == ("inspect", "--format", "{{json .Config.Cmd}}", PAPER):
+            return json.dumps(["paper", "serve", f"--runtime={self.runtime}"])
+        if args[:2] == ("image", "ls"):
+            return "\n".join(image["Id"] for image in self.images)
+        if args[:2] == ("volume", "ls"):
+            return "\n".join(self.volumes)
+        if args[:2] in (("image", "rm"), ("volume", "rm")):
+            return "removed"
         if args[0] == "compose" and "config" in args:
             return "".join(f"{name} {self.hash}\n" for name in (*setup.FIRST, setup.MARKET_IMPORT))
         if args[0] == "compose" and "up" in args:
@@ -103,6 +149,8 @@ class Dead(Engine):
         if args[0] == "compose" and "up" in args and "ledger" in self.containers and self.deaths != 0:
             self.containers["ledger"]["state"] = "exited"
             self.deaths -= 1
+            if check:  # `up --wait` exits 1 for it
+                raise RuntimeError("docker compose up failed: container trade-ide-ledger-1 exited (1)")
         return out
 
 
@@ -116,8 +164,8 @@ class SetupTests(unittest.TestCase):
         self.images = Path(images.name)
         self.env = self.data / "deploy" / ".env"
         self.docker = Engine(self.env)
-        for target, value in (("paper_busy", []), ("in_progress", None)):
-            patcher = patch.object(setup, target, return_value=value)
+        for patcher in (patch("deploy.update.lifecycle_barrier", lambda command: self.docker.barrier(command)),
+                        patch("deploy.update.time.sleep")):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -129,9 +177,7 @@ class SetupTests(unittest.TestCase):
             code = setup.main(["check" if check else "prepare", "--data", str(self.data), "--task", task,
                                "--release", json.dumps(value or release()), "--definition", str(image / "compose.yaml")],
                               self.docker)
-        state = json.loads((self.data / "deploy" / "setup" / f"{task}.json").read_text())
-        self.assertEqual(json.loads(printed.getvalue().splitlines()[-1]), state, "its last line: what `prepare` reads")
-        return code, state
+        return code, json.loads(printed.getvalue().splitlines()[-1])  # what the entry's `prepare` reads
 
     def ups(self, every: bool = False) -> list[tuple]:
         """The `up` calls that start services and wait on them; with `every`, market-import's unwaited one too."""
@@ -182,8 +228,8 @@ class SetupTests(unittest.TestCase):
     def test_the_same_release_again_starts_what_stopped_even_the_ledger_and_while_paper_runs(self):
         self.prepare()
         self.docker.containers["ledger"]["state"] = "exited"
-        with patch.object(setup, "Cutover") as cutover, \
-                patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
+        self.docker.runners = [RUNNER]
+        with patch.object(setup, "Cutover") as cutover:
             code, state = self.prepare(task="t2")
         self.assertEqual((code, state["message"]), (0, "same"))
         cutover.assert_not_called()
@@ -210,8 +256,9 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-            self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
+            self.assertEqual(state["code"], "SETUP_FAILED", "its own ledger says why")
             self.assertIn("ledger", [step["step"] for step in state["steps"]])
+            self.assertEqual(self.ups()[-1][-len(setup.FIRST):], setup.FIRST, "it moved forward to its own definition")
             cutover.return_value.assess.assert_not_called()
             engine.containers = self.docker.containers
             self.docker = engine
@@ -288,12 +335,18 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.pending.return_value = None
             cutover.return_value.assess.return_value = ({}, "cutover")
             cutover.return_value.begin.return_value = journal
-            with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
-                self.assertEqual(self.prepare(later, task="c-busy")[1]["code"], "BUSY", "the idle check still runs")
-            cutover.return_value.run.assert_not_called()
+            self.docker.runners = [RUNNER]
+            self.assertEqual(self.prepare(later, task="c-busy")[1]["code"], "BUSY", "it would end the open run")
+            self.docker.runners = []
+            # One started while the ledger was read: refused before the journal, which would seal it.
+            cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "runners", [RUNNER]) or (
+                {}, "cutover")
+            self.assertEqual(self.prepare(later, task="c-late")[1]["code"], "BUSY")
+            cutover.return_value.begin.assert_not_called()
+            cutover.return_value.assess.side_effect, self.docker.runners = None, []
             _, state = self.prepare(later, task="c-yes")
         self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
-        cutover.return_value.begin.assert_called_once_with({}, check=False)
+        cutover.return_value.begin.assert_called_once_with({})
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
@@ -397,84 +450,132 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.env.exists())
         self.docker.containers.clear()
         (self.data / "deploy" / "x").mkdir(parents=True)
-        (self.data / "deploy" / "current").symlink_to("x")  # what deploy/update.py leaves
+        (self.data / "deploy" / "current").symlink_to("x")  # a definition the setup container did not install
         _, state = self.prepare(task="t2")
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        (self.data / "deploy" / REVISION).mkdir()  # a first install that failed here before it
+        (self.data / "deploy" / REVISION / setup.RELEASE).write_text(json.dumps(release()))
+        self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t3")[1]["code"], "NOT_MANAGED_HERE")
         self.assertEqual(self.ups(), [])
 
-    def test_an_update_sh_deployment_is_adopted_on_its_line_once_its_owner_moved_its_env_file(self):
-        self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
-        _, state = self.prepare()
-        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
-        self.assertIn(f"`mv deploy/.env {self.data.resolve()}/deploy/.env`", state["message"])
-        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
-                      state["message"], "the release's own commit: the one adopted")
-        # The owner moved it and updated once: deploy/update.py's definition, its containers made from ENV.
-        for revision in ("a", REVISION):
-            (self.data / "deploy" / revision).mkdir(parents=True, exist_ok=True)
-            (self.data / "deploy" / revision / "compose.yaml").write_text("services: {}\n")
-        (self.data / "deploy" / "current").symlink_to("a")
-        self.env.write_text(f"TRADE_DATA={self.data.resolve()}\nTRADE_RESEARCH_ORIGIN=local\n")
-        self.docker.containers["ledger"]["env"] = str(self.env.resolve())
-        _, state = self.prepare(task="t-other")
-        self.assertEqual(state["code"], "ADOPT_OTHER_REVISION", "this code cannot order two commits: never backwards")
-        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
-                      state["message"])
-        self.assertNotIn("`mv ", state["message"], "the env file is there already")
-        (self.data / "deploy" / "current").unlink()
-        (self.data / "deploy" / "current").symlink_to(REVISION)
-        self.assertEqual(self.prepare(check=True, task="t-check")[1]["message"], "adopt")
-        with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
-            self.assertEqual(self.prepare(task="t-busy")[1]["code"], "BUSY")
-        for name, change, code in (
-                ("unhealthy", lambda cutover: setattr(self.docker, "health", "unhealthy"), "LEDGER_UNCHECKED"),
-                ("pending", lambda cutover: setattr(cutover.pending, "return_value", {"line": "v0.8"}),
-                 "LEDGER_UNCHECKED"),
-                ("across lines", lambda cutover: setattr(cutover.assess, "return_value", ({}, "cutover")),
-                 "ADOPT_ACROSS_LINES")):
-            with self.subTest(name), patch.object(setup, "Cutover") as cutover:
-                cutover.return_value.pending.return_value = None
-                cutover.return_value.assess.return_value = ({}, "same")
-                change(cutover.return_value)
-                _, state = self.prepare(task=f"t-{len(name)}")
-                self.docker.health = "healthy"
-                self.assertEqual(state["code"], code, state)
-                cutover.return_value.begin.assert_not_called()
-                self.assertEqual(self.ups(), [], "adoption never cuts over or moves what it cannot read")
-        # Interrupted after its writes: still deploy/update.sh's install until it has moved, so it is adopted again.
-        working, self.docker = self.docker, Missing(self.env)
-        self.docker.containers = working.containers
+    def test_a_refused_cutover_leaves_the_env_file_and_the_definition_as_they_were(self):
+        self.prepare()
+        before = self.env.read_text()
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.assertEqual(self.prepare(task="t-stale")[1]["code"], "SERVICES_FAILED")
-        self.assertFalse((self.data / "deploy" / REVISION / setup.RELEASE).exists(), "not installed until it moved")
-        self.docker = working
-        self.docker.system = "Docker Desktop"  # a Mac's data under /Users: its disks become the backup choices
-        with patch.object(setup, "Cutover") as cutover, patch.object(setup.Path, "is_relative_to", return_value=True):
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "same")
-            _, state = self.prepare(task="t-adopt")
-        self.assertEqual(state["message"], "adopt", state)
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-        self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "local", "the owner's values are kept")
-        self.assertEqual(read_env(self.env)["TRADE_BACKUP_MEDIA"], setup.MAC_MEDIA)
-        self.assertEqual(self.prepare(task="t-again")[1]["message"], "same")
-
-    def test_an_adopted_env_file_must_name_this_data_directory(self):
-        (self.data / "deploy" / "a").mkdir(parents=True)
-        (self.data / "deploy" / "current").symlink_to("a")
-        self.env.write_text("TRADE_DATA=/Users/me/elsewhere\n")
-        _, state = self.prepare()
-        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
-        self.assertEqual(self.ups(), [])
-
-    def test_a_move_waits_while_paper_or_a_replay_works(self):
-        self.prepare()
-        with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
-            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-        self.assertEqual(state["code"], "BUSY")
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            cutover.return_value.begin.side_effect = RuntimeError("its repository does not exist on DoltHub")
+            _, state = self.prepare(release("0.9.0", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:"
+                                         + "b" * 64), task="t2")
+        cutover.return_value.begin.assert_called_once()
+        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
+        self.assertEqual(self.env.read_text(), before)
+        self.assertFalse((self.data / "deploy" / NEWER).exists())
         self.assertEqual(len(self.ups()), 1)
+
+    def test_a_move_within_the_line_goes_ahead_around_an_open_paper_run(self):
+        """The owner, 2026-12-12 (#5290), 「同线内升级不停运行」: on an update, and on one resumed."""
+        self.prepare()
+        self.docker.runners, self.docker.listing["states"] = [RUNNER], ["running", "sealed"]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.docker.restarts = True
+            self.docker.calls.clear()
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+            self.assertEqual(state["code"], "SERVICES_FAILED")
+            self.assertIn(RUNNER, state["message"], "a run container that changed is told, never passed over")
+            self.docker.restarts = False
+            self.docker.calls.clear()
+            self.docker.barriers.clear()
+            code, state = self.prepare(release("0.8.6", NEWER), task="t3")
+        self.assertEqual((code, state["message"]), (0, "update"), state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+        up = next(index for index, call in enumerate(self.docker.calls) if "up" in call)
+        self.assertEqual(len(self.docker.barriers), 1)
+        self.assertLess(self.docker.barriers[0], up, "an operation admitted before has finished")
+        self.assertFalse([call for call in self.docker.calls if RUNNER in call and "inspect" not in call])
+
+    def test_a_move_interrupted_before_paper_started_again_goes_on_around_its_open_run(self):
+        """`up` replaced the controller and waits for the ledger to start it: it lists nothing until a move does."""
+        self.prepare()
+        self.docker.runners = [RUNNER]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            for health in ("unhealthy", "healthy"):
+                with self.subTest(ledger=health):
+                    self.docker.health, self.docker.containers["paper"]["state"] = health, "created"
+                    _, state = self.prepare(release("0.8.6", NEWER), task=f"t-{health}")
+                    self.assertEqual(state["code"], None if health == "healthy" else "SERVICES_FAILED", state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_a_first_install_resumed_goes_ahead_around_an_open_paper_run(self):
+        self.docker.health = "unhealthy"
+        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
+        self.docker.health, self.docker.runners = "healthy", [RUNNER]
+        self.assertEqual(self.prepare(task="t2")[1]["message"], "first")
+
+    def test_a_move_waits_for_what_it_would_interrupt(self):
+        self.prepare()
+        before = self.env.read_text()
+        quiet = self.docker.listing
+        cases = {
+            "a replay": {"replays": ["replay-x-native"]},
+            "a comparison": {"comparing": True},
+            "a run on another runtime image": {"runners": [RUNNER], "runtime": "ghcr.io/qoeop/trade-runtime@sha256:"
+                                               + "0" * 64},
+            "a run starting": {"runners": [RUNNER], "listing": {**quiet, "starting": 1}},
+            "a run stopping": {"runners": [RUNNER], "listing": {**quiet, "states": ["running", "stopping"]}},
+            "a controller that does not list": {"runners": [RUNNER], "listing": {"status": 502}},
+            "a run and a replay": {"runners": [RUNNER], "replays": ["replay-x-native"]},
+            "a run and a comparison": {"runners": [RUNNER], "comparing": True},
+            "an ended run being sealed": {"listing": {**quiet, "states": ["ended"]}},
+        }
+        for number, (name, change) in enumerate(cases.items()):
+            with self.subTest(name), patch.multiple(self.docker, **change), patch.object(setup, "Cutover"):
+                _, state = self.prepare(release("0.8.6", NEWER), task=f"t-{number}")
+                self.assertEqual(state["code"], "BUSY", state)
+        # One that began while the ledger was read, or by the time the lifecycle lock was free.
+        with self.subTest("a replay meanwhile"), patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "replays", ["replay-x"]) or (
+                {}, "same")
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-1")[1]["code"], "BUSY")
+            self.docker.replays = []
+        other = "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64
+        for number, (first, late) in enumerate((
+                ({"runners": [RUNNER]}, {"listing": {**quiet, "states": ["stopping"]}}),
+                ({}, {"listing": {**quiet, "starting": 1}}),
+                ({"runtime": other}, {"runners": [RUNNER]}),
+                ({}, {"replays": ["replay-x-native"]}))):
+            with self.subTest("by the lock", late=late), patch.object(setup, "Cutover") as cutover, \
+                    patch.multiple(self.docker, **{"runners": [], "replays": [], "listing": quiet, **first}):
+                cutover.return_value.assess.return_value = ({}, "same")
+                self.docker.after_barrier = lambda late=late: self.docker.__dict__.update(late)
+                self.assertEqual(self.prepare(release("0.8.6", NEWER), task=f"late-{number + 2}")[1]["code"], "BUSY")
+        with self.subTest("a controller that restarts"), patch.object(setup, "Cutover"):
+            self.docker.after_barrier = lambda: None
+            self.docker.containers["paper"]["state"] = "restarting"
+            self.assertEqual(self.prepare(release("0.8.6", NEWER), task="late-9")[1]["code"], "BUSY")
+        self.assertEqual(len(self.ups()), 1)
+        self.assertEqual(self.env.read_text(), before)
+
+    def test_a_move_removes_the_images_it_moved_off_and_nothing_of_another_project(self):
+        self.prepare()
+        old = "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64
+        self.docker.images = [{"Id": "sha256:old", "RepoTags": [], "RepoDigests": [old]},
+                              {"Id": "sha256:ledger", "RepoTags": [], "RepoDigests": [old]},
+                              {"Id": "sha256:other", "RepoTags": ["postgres:17"], "RepoDigests": []},
+                              {"Id": "sha256:unnamed", "RepoTags": [], "RepoDigests": []}]
+        self.docker.mounted, self.docker.volumes = ["ours"], ["ours", "another-project-s"]
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.assess.return_value = ({}, "same")
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+            removed = [call for call in self.docker.calls if call[1:2] == ("rm",) or call[0] == "rm"]
+            self.assertEqual(removed, [("volume", "rm", "ours"), ("image", "rm", old)])
+            self.assertEqual([step["step"] for step in state["steps"]][-2:], ["clean", "ready"])
+            with patch.object(setup, "clean", side_effect=RuntimeError("a container went meanwhile")):
+                self.assertEqual(self.prepare(release("0.8.7", "3" * 40), task="t3")[1]["message"], "update",
+                                 "the release is installed whatever is left to remove")
 
     def test_check_changes_nothing(self):
         code, state = self.prepare(check=True)
@@ -494,14 +595,14 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
         self.assertFalse((self.data / "deploy" / "current").exists())
 
-    def test_an_unreadable_release_still_says_why_in_its_task_file(self):
+    def test_an_unreadable_release_still_says_why(self):
         image = self.images / "broken"
         image.mkdir()
         (image / "compose.yaml").write_text("services: {}\n")
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as printed:
             code = setup.main(["prepare", "--data", str(self.data), "--task", "t1", "--release", "{}",
                                "--definition", str(image / "compose.yaml")], self.docker)
-        state = json.loads((self.data / "deploy" / "setup" / "t1.json").read_text())
+        state = json.loads(printed.getvalue().splitlines()[-1])
         self.assertEqual((code, state["state"], state["code"]), (2, "refused", "RELEASE_UNREADABLE"))
 
     def test_the_same_release_never_moves_services_an_unfinished_newer_update_left(self):
@@ -514,11 +615,15 @@ class SetupTests(unittest.TestCase):
     def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):
         """A patch release often keeps compose.yaml: only the env file's images tell the two apart."""
         self.prepare()
-        write_env(self.env, {"TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64})
-        _, state = self.prepare(task="t2")
-        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
-        self.assertIn("TRADE_SERVICE_IMAGE", state["message"])
-        self.assertEqual(len(self.ups()), 1, "nothing moved back")
+        for key in ("TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE"):
+            with self.subTest(key):
+                installed = read_env(self.env)[key]
+                write_env(self.env, {key: installed.replace("a" * 64, "b" * 64)})
+                _, state = self.prepare(task=f"t-{key}")
+                self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+                self.assertIn(key, state["message"])
+                self.assertEqual(len(self.ups()), 1, "nothing moved back")
+                write_env(self.env, {key: installed})
 
     def test_an_update_whose_ledger_did_not_start_on_the_new_definition_goes_on_from_that_release(self):
         """It wrote the env file after its checks passed; the next session of that release starts it, and one of
@@ -674,13 +779,6 @@ class SetupTests(unittest.TestCase):
         self.assertIn("ledger", [step["step"] for step in state["steps"]])
         self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
 
-    def test_a_first_install_resumed_over_moved_services_waits_while_paper_works(self):
-        self.docker.health = "unhealthy"
-        self.assertEqual(self.prepare()[1]["code"], "SERVICES_FAILED")
-        self.docker.health = "healthy"
-        with patch.object(setup, "paper_busy", return_value=["Paper runner trade-paper-7-runner"]):
-            self.assertEqual(self.prepare(task="t2")[1]["code"], "BUSY")
-
     def test_an_update_never_moves_back_a_newer_unfinished_one(self):
         self.prepare()
         newest = release("0.8.7", "3" * 40, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:" + "c" * 64)
@@ -752,8 +850,6 @@ class SetupTests(unittest.TestCase):
                 file.flush()
                 with self.assertRaises(setup.Refused):
                     setup.release_of(Path(file.name))
-        with self.assertRaises(ValueError):
-            setup.Progress(self.data, "../x", "prepare", "0.8.5")
 
 
 if __name__ == "__main__":
