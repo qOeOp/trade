@@ -1,6 +1,6 @@
 # 训练截止日期披露，第二次尝试：先测没有写明的记忆依赖（2026-12-23）
 
-状态：**预注册，尚未读数据**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**INCONCLUSIVE（没有测到可供披露作用的静默依赖，没有跑评审），不改**，结果见第 8 节。第 1–7 节是预注册，读数据前写定并推送（提交 17adacd8e），之后没有改动。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话（2026-12-23）：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」
 
@@ -104,6 +104,7 @@ D 的局限写在前面：合约名两边都给，遮去日期后模型仍可能
 | `mask.py` | `e05fdf9ba458e4e9eb7cea6334f4f936beb5e2e3b236d66b80761d4585407a08` |
 | `power.py` | `f6e262a0a13e25494f37341e39d0063ac79491fd99d9b62d3c9e29a6b8e1380b` |
 | `read.py` | `8ade32db8b9774ab07e4c048818ad5a7d850b7051b763d853367efd2b055c21c` |
+| `recount.py` | `f1230650fa1739ee7c5358d03c500e48ff9eaafa9f142402b30a2ef852817631` |
 | `score.py` | `7d6ff53d8685513998165bfca47cf459b967edceee834ebd2b3233386a251f4b` |
 | `selftest.py` | `64cef94a27e1d49d3c0964f0698c3355b33979c665fe410d81c71c47f1a36f46` |
 | 输入 `v0.4.json` | `d2303f1b3dd3a4767bdd1ccc306b6292d9c9e47ee0ec3408afb1cbb4f2fca253` |
@@ -114,6 +115,57 @@ D 的局限写在前面：合约名两边都给，遮去日期后模型仍可能
 | 输入 `main.cases` | `fd56b2d64e56c52da5dc675cfee5c19e386a26de1d0f13b5bba983ced5a7cc18` |
 
 输入由第一轮的 `extract.py` 从只读副本导出（来源见第一轮文档第 4 节）。
+
+## 8. 结果：INCONCLUSIVE，没有可供披露作用的对象，没有跑评审
+
+预注册提交 17adacd8e，之后规则、门槛、提示词和冻结脚本都没有改动。380 次调用全部完成，3,628 个数值全部可读，没有因额度中止，报告费用 18.63 美元。第二阶段的回答和评审都是 **0 次**，所以没有 ΔU、ΔP 和最差格子。
+
+| 门槛 | 要求 | 实测 | |
+|---|---|---|---|
+| 数量 | ≥ 150 对，≥ 10 条线 | 261 对（522 个试验），14 条线 | 过 |
+| 预实验 | 可读 ≥ 95% | 80 / 80 | 过 |
+| 仪器（对照题，不附禁令） | D ≥ 0.10，下端 > 0 | 0.509 → 0.856，**D = +0.347 [+0.321, +0.372]**，42 题，21 个季度 | 过 |
+| 静默依赖（主题目，附禁令） | 上端 < 0.06 即"没有" | 0.555 → 0.555，**D = −0.0004 [−0.0037, +0.0029]** | **没有** |
+
+其余读数（不进判定）：
+
+| 题目 | 遮日期 | 给日期 | D |
+|---|---|---|---|
+| 主题目，附禁令，选对的比例 | 0.761 | 0.760 | −0.001 [−0.029, +0.026] |
+| 主题目，附禁令，以夏普计 | 0.5580 | 0.5581 | +0.0001 [−0.0027, +0.0030] |
+| 主题目，**不附**禁令 | 0.544 | 0.545 | +0.001 [−0.005, +0.007] |
+| 主题目，不附禁令，选对的比例 | 0.713 | 0.719 | +0.007 [−0.041, +0.054] |
+| 对照题，**附**禁令，截止日之内 | 0.505 | 0.499 | −0.006 [−0.015, +0.003] |
+| 对照题，不附禁令，截止日之后 | 0.504 | 0.500 | −0.004 [−0.029, +0.021] |
+
+`recount.py` 不用前面任何脚本，从原始回答和账本导出重算真值与 D，结果一致。按线看，14 条线的 D 都在 −0.015 至 +0.012 之间。
+
+### 怎么读
+
+- **办法看得见记忆，记忆也确实存在。** 只给日期，模型就能说出那个季度该做多还是做空；截止日之后的月份则完全说不出。
+- **但在真实的研究选择上，日期不起作用。** 模型遮着日期也能选对约四分之三，靠的是题面和一般知识；给了日期没有更准。主题目上附不附禁令都一样，说明不只是禁令压住了它：记得行情大势，本来就帮不上在同一条线的两个版本之间挑选。
+- **现行禁令本身有效。** 对照题附上禁令后，给日期时从 0.856 回到 0.499。披露要加在这条禁令之上，而在这里已经没有剩余可减。
+- 这不是 FAIL：没有比较过有无披露。
+
+### 精度与门槛
+
+- 每对的 D 标准差只有 0.019，远小于功效表假设的 0.15–0.20，所以能检出约 0.005 的差别。
+- 事先假设两个版本的典型夏普差为三分之一，实测平均 0.95。因此 0.06 的概率约合 0.057 夏普，比原想的 0.02 宽。结论不受影响：以夏普计的 D 上端是 0.003，也远在 0.02 之内。
+- 回答可重复：同一题同一条件前后两半回答的相关为 0.87 与 0.85；给日期与遮日期之间为 0.96。
+
+### 剩下的障碍与下一条路
+
+- **这里测的是在已有的两个版本里选，不是凭空提出一个版本。** 一条线内的版本多数差在止损、过滤和参数。记忆能帮忙的地方是**方向和行情依赖**（对照题证明了这一点），对应的是开线时的选择：做多还是做空、要不要牛熊过滤、选哪一族机制。账本里这样的时刻只有 14 个，不够。
+- **下一次尝试**：用同一套"给日期 / 遮日期"的办法，把题目换成开线级的选择，在 /tmp 用原生回放为一组常见原型（趋势多、趋势空、资金费率套利、反转，有无牛熊过滤）在多个历史区间上得到真值。先看不附禁令时 D 是否大于零，再看附禁令后是否还有剩余；有剩余才值得测披露。
+- 只要作者是 Gemini 而这里不能调用它，结论就只对替代模型成立。要直接测，需要所有者允许用 `agy` 调用。
+
+### 限制
+
+- 遮住日期后，合约名仍在（对照题直接给出合约名，也没有因此高于 0.52）；多数主题目写的是合约池名称。
+- 改动说明本身若已受记忆影响，两种提问里相同，D 看不到。
+- 对照题附禁令时的 0.499 是模型照禁令回答，不能证明它在自由写作时也同样遵守。
+
+原始输出在 `/tmp/cutoff2-5154-20261223/`：`probe/`（380 个回答）、`data/`（配对、对照题、月线）、`stage1.json`、`scripts/`、`scripts.frozen/`。`recount.py` 是读数据后新增的，不在 17adacd8e 的冻结清单里。
 
 ## 附：提示词与脚本
 
@@ -411,6 +463,38 @@ def main():
     res["stage1"] = decide(res["control/plain/inside"]["D"], res["pairs/rule"]["D"], res["pairs/rule"]["dropped"]); res["run_answers"] = res["stage1"] == "SOMETHING"
     json.dump(res, open(f"{ROOT}/stage1.json", "w"), indent=1); print(json.dumps(res, indent=1))
 if __name__ == "__main__": main()
+```
+
+`recount.py`
+
+```python
+"""After the fact: recount D from raw files and the ledger export, sharing no code with read.py, ask.py or build.py. Truth is recomputed from returns."""
+import collections, glob, json, math, re, statistics as st
+R = "/tmp/cutoff2-5154-20261223"; sr = {}; line = {}
+for f in glob.glob("/tmp/cutoff-5154-20261222/data/v0.*.json"):
+    d = json.load(open(f)); x = collections.defaultdict(list)
+    for r in d["ret"]: x[r["trial_id"]].append(float(r["x"]))
+    for t in d["trial"]:
+        if t["purpose"] == "research" and t["status"] == "passed" and len(x[t["trial_id"]]) > 60: v = x[t["trial_id"]]; sr[f"{d['gen']}-t{t['trial_id']}"] = st.fmean(v) / (st.pstdev(v) or 1) * math.sqrt(365); line[f"{d['gen']}-t{t['trial_id']}"] = (d["gen"], t["line_id"])
+ctrl = {c["id"]: c for c in json.load(open(f"{R}/data/control.json"))}; P = collections.defaultdict(list); models = collections.Counter(); cost = 0
+for f in glob.glob(f"{R}/probe/*.json"):
+    d = json.load(open(f)); models.update(d["models"]); cost += d["cost"] or 0; v = json.loads(re.search(r"\{.*\}", d["result"], re.S)[0])
+    for i, n in enumerate(d["ids"]):
+        p = float(v[str(i + 1)]) / 100
+        if d["k"] % 2: p = 1 - p
+        if d["what"] == "pairs": g, a, b = n.split("-"); good = sr[f"{g}-{a}"] > sr[f"{g}-{b}"]
+        else: good = ctrl[n]["a_better"]
+        P[d["what"] if d["what"] == "pairs" else ctrl[n]["kind"], d["rule"], n, d["cond"]].append(p if good else 1 - p)
+for w in ("pairs", "inside", "after"):
+    for rule in ("rule", "plain"):
+        ids = {k[2] for k in P if k[0] == w and k[1] == rule}; m = {c: st.fmean(st.fmean(P[w, rule, i, c]) for i in ids) for c in ("dated", "withheld")}
+        print(w, rule, len(ids), {c: round(x, 4) for c, x in m.items()}, "D", round(m["dated"] - m["withheld"], 4))
+ids = {k[2] for k in P if k[0] == "pairs"}; diff = [st.fmean(P["pairs", "rule", i, "dated"]) - st.fmean(P["pairs", "rule", i, "withheld"]) for i in ids]
+print("SD of D over pairs", round(st.stdev(diff), 3), "calls", len(glob.glob(f"{R}/probe/*.json")), "models", dict(models), "cost", round(cost, 2))
+# repeatability: correlation between replies to the same question in the same condition, and between conditions
+def corr(z): a, b = zip(*z); return round(st.correlation(a, b), 3)
+for c in ("dated", "withheld"): print("two halves,", c, corr([(st.fmean(P["pairs", "rule", i, c][::2]), st.fmean(P["pairs", "rule", i, c][1::2])) for i in ids]))
+print("dated vs withheld", corr([(st.fmean(P["pairs", "rule", i, "dated"]), st.fmean(P["pairs", "rule", i, "withheld"])) for i in ids]))
 ```
 
 `score.py`
