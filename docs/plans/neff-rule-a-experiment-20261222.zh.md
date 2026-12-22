@@ -1,6 +1,6 @@
 # 有效独立观测数（tau_int 与 N_eff）：规则 A 配对实验预注册（2026-12-22）
 
-状态：**预注册**。本文第 1–9 节与脚本在读取任何账本数据、运行任何比较之前提交并推送；之后不改，结果另起一节追加。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。
+状态：**INCONCLUSIVE（不定），不改**：模拟器没能按预注册的下限校准，两臂比较没有运行（第 13 节）。第 1–10 节与脚本在读取任何账本数据之前提交并推送（提交 338bbf0cb），之后不改；第 0 步（68e044f38）与校准关卡的裁定规则（8581c269f）也先于各自的结果提交。关联 [#5352](https://github.com/qOeOp/trade/issues/5352)。
 
 所有者原话（2026-12-22）：「不能因为麻烦或者有其他阻塞就直接不尝试」「都现在就做吧」；当天派发：「B. 规则 A 重跑（class S）：N_eff（tau_int 有效独立观测数）；粗到细（Euler）网格」。
 
@@ -617,3 +617,91 @@ print('gate vs floor mismatches', bad, '; gate moved by a serial factor of 47.4:
 - 用预注册脚本原来的随机数流（每个位置抽 20 个信号）重跑同一拟合。`fit_frozen.py` 抽取完全相同的数组、只计算用到的第一个，已核对与冻结脚本逐位相同。
 - **以这次的接受数为准**：≥ 50 则用它的接受集继续比较；< 50 则判为不能校准，结论 INCONCLUSIVE，不运行比较。
 - 两次的接受数都报告。
+
+## 13. 结果：INCONCLUSIVE（不定），不改
+
+**校准没有达到下限，比较没有运行。** 预注册的随机数流上 8,000 个向量接受 **45** 个，第 6 节要求至少 50 个。所以没有 ΔU、ΔP 和它们的区间：总体 0 条线，36 格各 0 条线。
+
+- 另一条随机数流（第 11 节第 3 条的省算版本）接受 50 个，两次共同接受 37 个。接受率约 0.6%，关卡恰好落在抽样误差之内；按第 12 节在看到结果之前写下的规则，以 45 为准。
+- 不加向量、不放宽容差、不换模型，也没有拿任何一个接受集试跑比较。
+
+拟合（9 个目标，接受集的模拟中位）：
+
+| 目标 | 账本 | 模拟中位 | 单独满足 | 除它以外全满足 |
+|---|---|---|---|---|
+| 开发期：线均值的均值 | 1.017 | 1.249 | 2,784 | 100 |
+| 开发期：线间标准差 | 0.450 | 0.843 | 2,048 | 73 |
+| 开发期：线内标准差 | 0.914 | 0.770 | 3,048 | 55 |
+| 留出期：线均值的均值 | -0.121 | 0.166 | 4,764 | 62 |
+| 留出期：线间标准差 | 0.636 | 0.743 | 5,156 | 45 |
+| 留出期：线内标准差 | 0.647 | 0.698 | 3,979 | 87 |
+| 线内斜率（留出期对开发期） | 0.512 | 0.357 | 1,668 | 89 |
+| 开发期夏普对运行顺序的斜率 | 1.895 | 1.239 | 3,390 | 45 |
+| 按现行门槛有候选通过的线数 | 2.000 | 2.000 | 7,150 | 45 |
+
+接受集参数 10/50/90 分位：pi0 0.67/0.82/0.88；m -0.77/-0.28/1.13；S 0.29/1.22/1.79；s_w 0.53/0.74/0.89；m_w -0.44/-0.24/-0.06；rho 0.43/0.59/0.82；p_f 0.06/0.35/0.80；a 0.08/0.59/1.49；A_L 0.10/0.43/1.04；d 0.57/0.81/0.97；kappa 0.12/0.47/0.87。模拟的现行流程每条线推荐率中位 0.21（10–90 分位 0.16–0.29）。最难同时满足的是线均值开发期夏普和线内斜率：账本的线内差别延续到留出期的程度高，而线的整体水平塌掉，与紧缩夏普门槛实验第 13 节看到的形状相同。
+
+**不依赖模拟就能说的**：
+
+1. **收盘门槛不受这条规则影响。** 门槛是紧缩夏普 ≥ 0.5，与标准误无关；账本 531 个研究运行换成 Geyer tau_int 后，开发期判定改变 0 个。留出期用同一公式，但没有逐个核对。
+2. **账本里没有记录过这条规则要纠正的做法。** 107 条 `search_exposure` 里，按独立观测算显著性的为 0 条。这不等于 Agent 从没这样算过，只说明没有记录。
+3. **单看检验本身，修正有效。** 在模拟的零均值 AR(1) 上（tau_int = 47），单侧 5% 检验的误报率由 40.9% 降到 5.7%，与 2026-12-13 的 37% → 9% 一致。这是检验的性质，不是 U。
+
+**对照第 9 节的预测**：f < 0.1 与收盘门槛不变成立；不能校准（事先估三成）发生了；关于 ΔU、ΔP 的预测没有检验。
+
+**局限**：
+
+- 总体上两臂由测量决定相同（f = 0），所以即使校准成功，结论也只会来自格子（规则 1 的例外），格子里的 f = 1 是假设，不是历史。
+- 有配对读数的线只有 10 条，其中 v0.8 的两条同族；各线之间的噪声当作独立。
+- `search_exposure` 的归类由做实验的 Agent 自己完成；命中的两条与理由在 `views_read.json`。
+- tau_int 的分布引自 2026-12-13 的评论，没有重测。
+
+**若要重跑**：需要新的预注册。这次差在接受向量太少（接受率约 0.6%），向量数应按预期接受率来定；是否值得，要先看第 2 条：历史上没有这条规则能改变的决定。
+
+处置：候选规则不加，#5352 这一行保持打开，由所有者决定。
+
+原始输出在 `/tmp/neff-rule-a/out/`：`fit.npz` 是逐向量的模拟区间与接受标记，`fast_stream/` 是另一条流，`measured.json` 是第 0 步，`bank.npz` 是检验误差。临时目录会被清理，脚本全文在本文。
+
+### 脚本 fit_frozen.py
+
+```python
+"""The preregistered fit on the preregistered random stream: draws the same (n, R, 20) arrays as the frozen script and
+keeps the first signal of each slot, the only one used when f = 0. `--check` compares it with the frozen script."""
+import sys
+from multiprocessing import Pool
+sys.path.insert(0, sys.path[0])
+import numpy as np
+import neff
+
+
+class Frozen:
+    def __init__(self, rng): self.r, self.wide = rng, True
+    def _big(self, size): return self.wide and isinstance(size, tuple) and len(size) == 3
+    def _do(self, call, size): return call((*size[:2], 20))[..., :1] if self._big(size) else call(size)
+    def random(self, size): return self._do(self.r.random, size)
+    def standard_normal(self, size): return self._do(self.r.standard_normal, size)
+    def choice(self, a, size, p): return self._do(lambda s: self.r.choice(a, size=s, p=p), size)
+    def integers(self, lo, hi, size):
+        out = self._do(lambda s: self.r.integers(lo, hi, s), size); self.wide = False
+        return out
+
+
+make = np.random.default_rng
+def one(job):
+    np.random.default_rng = lambda s: Frozen(make(s))
+    try:
+        return neff.fit_one(job)
+    finally:
+        np.random.default_rng = make
+
+
+if __name__ == '__main__':
+    W = sys.argv[1]
+    if '--check' in sys.argv:
+        import neff_prereg as old
+        neff.load(W); old.load(W); vec = neff.LOW + (neff.HIGH - neff.LOW) * make([neff.SEED, 0]).random((8000, 11))
+        print('identical to the frozen script:', [bool((one((i, vec[i])) == old.fit_one((i, vec[i]))).all()) for i in (0, 1, 4321)])
+    else:
+        neff.fit_one = one
+        neff.fit(W)
+```
