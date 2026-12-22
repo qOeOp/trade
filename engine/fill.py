@@ -7,11 +7,14 @@ its close leg, at the close, once per side; nothing in the thinner one. Otherwis
 level. A market order sent at a flat one's stamp meets what is left of its close leg there and the rest one tick worse,
 as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. The
 stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and a source
-may neither read nor publish, so everything else, any other market order included, is the engine's own. An order sent
-at a stamp before its own contract's bar of that minute (from another contract's bar or a timer) still meets the
-earlier minute's level: rc7 gives no point between that bar's legs and the next data where it could meet the bar's
-close, and a limit kept back until then fills at its own price as a maker. The audit refuses such a limit fill beyond
-the minute's range (engine.audit_prices.fill_price_findings) or above its volume."""
+may neither read nor publish, so everything else, any other market order included, is the engine's own. They come
+before each of its bars, so the model knows when a contract's bar has begun: until then a limit-priced order sent
+before that stamp meets nothing (#5964). rc7 otherwise matches it again, at another contract's command or a timer, on
+what its last bar left: the rest of its last leg, filled at a later stamp, and a maker's price as the contract's last,
+which gives its next bar a leg it never traded. An order sent at a stamp before its own contract's bar of that minute
+still meets the earlier minute's level: rc7 gives no point between that bar's legs and the next data where it could
+meet the bar's close, and a limit kept back until then fills at its own price as a maker. The audit refuses such a
+limit fill beyond the minute's range (engine.audit_prices.fill_price_findings) or above its volume."""
 
 from collections.abc import Callable, Iterable, Iterator
 
@@ -28,42 +31,39 @@ from engine.warmup import bar_type
 
 
 def minute_levels(events: Iterable, rows: Iterable[dict], count: list[int]) -> Iterator:
-    """The replay's events with a MINUTE_LEVEL before each bar that renews no level in the book, holding what it offers
-    a limit on either side (its close and its close leg's size, 0 under four size steps), and one without a price
-    before the next other bar, for the contracts of `rows`. `count[0]` grows by the levels given."""
+    """The replay's events with a MINUTE_LEVEL before each bar of the contracts of `rows`: for a bar that renews no
+    level in the book, what it offers a limit on either side (its close and its close leg's size, 0 under four size
+    steps), otherwise one without a price. `count[0]` grows by the levels given."""
     steps = {bar_type(row["instrument_id"], f"{EXECUTION_BAR_MINUTES}-MINUTE"): row["instrument"].size_increment
              for row in rows}
     closes: dict = {}
-    marked: dict = {}  # bar type -> the raw size of its last level
     for event in events:
         if type(event) is Bar and (step := steps.get(event.bar_type)) is not None:
-            kind, close, before = event.bar_type, event.close, marked.pop(event.bar_type, None)
-            size, level = event.volume.raw // step.raw, None
-            if size < 4:
-                marked[kind] = 0
-                level = None if before == 0 else (close, 0)
-            elif closes.get(kind) == close and event.open == event.high == event.low == close:
-                marked[kind] = (size - 3 * (size // 4)) * step.raw
-                level = (close, marked[kind])
-            elif before is not None:
-                level = (Price.from_raw(0, close.precision), 0)
+            kind, close = event.bar_type, event.close
+            size, price, offered = event.volume.raw // step.raw, close, 0
+            if size >= 4:
+                if closes.get(kind) == close and event.open == event.high == event.low == close:
+                    offered = (size - 3 * (size // 4)) * step.raw
+                else:
+                    price = Price.from_raw(0, close.precision)
             closes[kind] = close
-            if level is not None:
-                price, offered = level[0], Quantity.from_raw(level[1], event.volume.precision)
-                count[0] += 1
-                yield CustomData(DataType(MINUTE_LEVEL), QuoteTick(
-                    kind.instrument_id, price, price, offered, offered, event.ts_event, event.ts_init))
+            quantity = Quantity.from_raw(offered, event.volume.precision)
+            count[0] += 1
+            yield CustomData(DataType(MINUTE_LEVEL), QuoteTick(
+                kind.instrument_id, price, price, quantity, quantity, event.ts_event, event.ts_init))
         yield event
 
 
 class MinuteFillModel(FillModel):
     """Nautilus's default fill model with both probabilities 0 (a touch alone never fills a limit, no slippage), except
     that while a contract has a MINUTE_LEVEL a limit-priced order meets that level, or nothing, instead of the book's,
-    and a market order sent at a flat one's stamp meets what is left of it."""
+    a market order sent at a flat one's stamp meets what is left of it, and a limit-priced order sent before the stamp
+    meets nothing until its contract's bar of that stamp begins."""
 
     def __init__(self):
         # contract -> the bar's stamp, its close, what each side can still take, whether its minute traded (flat)
         self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity], bool]] = {}
+        self.bars: dict[str, int] = {}  # contract -> the stamp of its last bar the venue has begun (#5964)
         self.now: Callable[[], int] = lambda: 0  # the replay's time, from MinuteLevels
 
     def is_limit_filled(self) -> bool:
@@ -77,8 +77,13 @@ class MinuteFillModel(FillModel):
 
     def get_orderbook_for_fill_simulation(self, _instrument, _order, _best_bid=None, _best_ask=None) -> OrderBook | None:
         try:
-            level = self.levels.get(str(_instrument.id))
-            return None if level is None else self.take(_instrument, _order, *level)
+            key = str(_instrument.id)
+            if (level := self.levels.get(key)) is not None:
+                return self.take(_instrument, _order, *level)
+            if (getattr(_order, "price", None) is not None and key in self.bars
+                    and _order.ts_init < self.now() != self.bars[key]):
+                return OrderBook(_instrument.id, BookType.L2_MBP)  # what its last bar left is no longer offered
+            return None
         except Exception as exc:  # the engine only logs it and leaves the order unfilled: the run must fail
             execution_failure("fill_model", exc, None)
             raise
@@ -130,6 +135,7 @@ class MinuteLevels(DataActor):
 
     def on_data(self, data):
         level = data.data
+        self.model.bars[str(level.instrument_id)] = level.ts_init
         if level.bid_price.is_zero():
             self.model.levels.pop(str(level.instrument_id), None)
         else:
