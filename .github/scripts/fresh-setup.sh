@@ -14,7 +14,7 @@ set -euo pipefail
 
 ide="$1" service_image="$2" runtime="$3"
 D="${RUNNER_TEMP:?}/trade-setup-data"
-project=trade-ide
+project=atelier
 existing=$(docker ps -aq --filter "label=com.docker.compose.project=$project")  # set -e: a failing docker ps stops here
 if [ -e "$D" ] || [ -n "$existing" ]; then
   echo "fresh-setup: $D or compose project $project exists; this needs an empty host state" >&2
@@ -75,24 +75,24 @@ test "$(readlink "$D/deploy/current")" = "$revision"
 grep -qx 'TRADE_RESEARCH_ORIGIN=local' "$D/deploy/.env"
 for service in ide ledger paper docker-api mcp; do
   state="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-    "$project-$service-1")"
+    "$project-$service")"
   echo "$service: $state"
   case "$state" in "running healthy" | "running ") ;; *) exit 1 ;; esac
   # The one-manager check (deploy/setup.py manager) reads this label: compose must set it to the setup's env file.
   test "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.environment_file"}}' \
-    "$project-$service-1")" = "$D/deploy/.env"
+    "$project-$service")" = "$D/deploy/.env"
 done
 # market-import, with no range yet: running, not restarting, and the scope directory mcp writes is the owner's.
-test "$(docker inspect --format '{{.State.Status}}' "$project-market-import-1")" = running
+test "$(docker inspect --format '{{.State.Status}}' "$project-market-import")" = running
 test "$(stat -c %u "$D/market-scope")" = "$(id -u)"
 curl --fail --silent --show-error --max-time 30 -o /dev/null "http://127.0.0.1:${TRADE_IDE_PORT:-8765}/"
 # The ledger kept here: no remote.
-docker exec "$project-ledger-1" python -c 'import json; from ledger import db, publish; \
+docker exec "$project-ledger" python -c 'import json; from ledger import db, publish; \
   where = publish.where(db.load_profile("research")); print(json.dumps(where)); assert where["remote"] is None'
 echo "::endgroup::"
 
 echo "::group::the same release again: nothing to move"
-ids() { for service in ide ledger paper docker-api mcp market-import; do docker inspect --format '{{.Id}}' "$project-$service-1"; done; }
+ids() { for service in ide ledger paper docker-api mcp market-import; do docker inspect --format '{{.Id}}' "$project-$service"; done; }
 before="$(ids)"
 setup install-2 prepare same
 test "$(ids)" = "$before"

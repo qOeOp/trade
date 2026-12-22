@@ -180,10 +180,10 @@ class LauncherTests(unittest.TestCase):
         labels = {}
 
         def run(argv, **kwargs):
-            if argv[1:3] != ["container", "inspect"] or "trade-ide-ledger-1" not in argv:
+            if argv[1:3] != ["container", "inspect"] or "atelier-ledger" not in argv:
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 0 if labels else 1, json.dumps([{"Config": {"Labels": labels}}]),
-                                               "No such container: trade-ide-ledger-1")
+                                               "No such container: atelier-ledger")
 
         with patch.object(live_demo, "main_checkout", return_value=self.work / "checkout"), \
                 redirect_stdout(io.StringIO()) as said:

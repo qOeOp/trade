@@ -38,7 +38,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                            "waited the minute or two in which a stall from a long write clears by itself; otherwise "
                            "rerun the same command once after a minute or two. If it still does not answer, check "
                            "the host with `docker ps` (one that does not return means Docker itself is hung) and ask "
-                           "the user to restart the ledger service (`docker compose -p trade-ide restart ledger`) or Docker, "
+                           "the user to restart the ledger service (`docker compose -p atelier restart ledger`) or Docker, "
                            "saying that a restart rolls back a write in progress; then rerun the same command.",
                            "Otherwise start it with `ledger service start`, then rerun the same command."),
     "LEDGER_PERMISSION": ("Write only through the declared commands; they use the writer account.",),
@@ -301,7 +301,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                        "to it, then run `ledger publish`; a first `--remote` that fails is not kept, so name the "
                        "repository again.",
                        "When the message says the service started before its key was installed, restart the service "
-                       "(`docker compose -p trade-ide restart ledger` under compose; otherwise `ledger service stop`, then "
+                       "(`docker compose -p atelier restart ledger` under compose; otherwise `ledger service stop`, then "
                        "`ledger service start`) first."),
     # Reports (report/)
     "MARKET_RETURNS_UNAVAILABLE": ("When the message names MARKET_DAY_UNRESOLVED, the run's market day is not in the active "
@@ -367,14 +367,14 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RUNTIME_UNRESOLVED": ("Pass the image the precheck ran on, by tag or digest.",),
     "BACKUP_TARGET_UNSET": ("Declare a backup directory for the profile when it is made (`ledger init --backup-root`).",),
     "LEDGER_NOT_INITIALIZED": ("Initialize it with `ledger init` (or `ledger temp` for a test ledger).",),
-    "SERVICE_START_FAILED": ("Inspect the service log (in the service directory, or `docker compose -p trade-ide logs ledger`), "
+    "SERVICE_START_FAILED": ("Inspect the service log (in the service directory, or `docker compose -p atelier logs ledger`), "
                              "then rerun `ledger service start`.",),
     "BOOTSTRAP_REFUSED": ("Report it to the user: TRADE_DATA may name the wrong directory, or service.json was lost.",),
-    "BOOTSTRAP_FAILED": ("Inspect `docker compose -p trade-ide logs ledger`; the repository must exist (Dolt reports a missing one as "
+    "BOOTSTRAP_FAILED": ("Inspect `docker compose -p atelier logs ledger`; the repository must exist (Dolt reports a missing one as "
                          "permission denied) and be empty for a new ledger or hold a research ledger; the next start "
                          "bootstraps again.",),
     "SERVICE_CHECK_FAILED": ("Report it to the user with the named item; nothing was changed.",),
-    "SERVICE_MANAGED": ("Stop or restart it with `docker compose -p trade-ide stop ledger` or `docker compose -p trade-ide restart ledger`.",),
+    "SERVICE_MANAGED": ("Stop or restart it with `docker compose -p atelier stop ledger` or `docker compose -p atelier restart ledger`.",),
     "LEDGER_BUSY": ("Wait until the Paper runs the message names are stopped and sealed and no command writes, then "
                     "connect again from the IDE's page; nothing was changed.",),
     "BACKUP_LOCATION_INVALID": ("Ask the user for an existing directory they can write on a disk under the directory "

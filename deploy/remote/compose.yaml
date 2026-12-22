@@ -71,6 +71,7 @@ services:
   # its socket's directory is install-exec.sh's, set-group-ID trade-exec-api, which compose does not create. Its own
   # profile: a whole-project `up` (README.md, step 5) runs before install-exec.sh made that directory.
   exec:
+    container_name: atelier-exec
     profiles: [exec]
     init: true  # stopped at once on each move: the server has no SIGTERM handler of its own
     image: ${TRADE_SERVICE_IMAGE:?run deploy/images.py}
@@ -94,6 +95,7 @@ services:
       - /var/lib/trade-release/live:/var/lib/trade-release/live:ro
     logging: *journald
   oauth2:
+    container_name: atelier-oauth2
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
     user: "${TRADE_UID:?set TRADE_UID}:${TRADE_GID:?set TRADE_GID}"
     restart: unless-stopped
@@ -119,6 +121,7 @@ services:
     secrets: [github_client_secret, oauth_cookie_secret]
     logging: *journald
   edge:
+    container_name: atelier-edge
     image: caddy:2.11.9-alpine@sha256:71d41fe4b1ae92a058abc87afe614178b996d8a6b96d0f4c71ae30606e5927e3
     restart: unless-stopped
     read_only: true
@@ -138,8 +141,10 @@ services:
     volumes: [remote-caddy-data:/data, remote-caddy-config:/config]
     logging: *journald
 networks:
-  edge: {}
+  edge:
+    name: atelier-edge
   frontend:
+    name: atelier-frontend
     internal: true
 configs:
   remote-oauth:
@@ -152,5 +157,7 @@ secrets:
   oauth_cookie_secret:
     file: ${TRADE_OAUTH_COOKIE_SECRET_FILE:?set a private cookie secret file path}
 volumes:
-  remote-caddy-data: {}
-  remote-caddy-config: {}
+  remote-caddy-data:
+    name: atelier-remote-caddy-data
+  remote-caddy-config:
+    name: atelier-remote-caddy-config

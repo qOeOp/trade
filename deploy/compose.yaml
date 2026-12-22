@@ -4,7 +4,9 @@
 # $TRADE_DATA/deploy/.env names TRADE_UID, TRADE_GID and TRADE_DATA, and the images by digest (README.md here,
 # Image versions); the host directories are mounted at their own paths, since service.json, the profiles, backups and run
 # directories name them (docs/plans/paper-compose-deployment.zh.md §4.3, ledger-compose-service.zh.md §4.2).
-name: trade-ide
+# Every container, network and volume has its fixed name (names.py, which the control code reads), so a second project
+# cannot run beside this one on an engine: a test takes an engine of its own.
+name: atelier
 
 # Every service's log, kept to 30 MB: the engine's default json-file log grows without end.
 x-logging: &logging
@@ -26,6 +28,7 @@ services:
   # The page and the Market page's overview. They read ledger with the reader accounts only: the profiles below
   # name the reader-only service file ledger writes into trade-ledger-readers, never service.json.
   ide:
+    container_name: atelier-ide
     image: ${TRADE_IDE_IMAGE:?run deploy/images.py, README.md here}
     init: true
     # It runs as root and reads the reader service.json, 0600 under TRADE_UID; it writes no volume, so
@@ -69,6 +72,7 @@ services:
   # and the cap keeps the service from taking the memory of paper and
   # the other services: a service over it is killed and restarted.
   ledger:
+    container_name: atelier-ledger
     <<: *product
     mem_limit: ${TRADE_LEDGER_MEMORY:-40g}
     memswap_limit: ${TRADE_LEDGER_MEMORY:-40g}
@@ -137,6 +141,7 @@ services:
   # tools read, the paths they make and large results; the directory must exist (README.md). Its market_follow tool
   # writes market-import's range to TRADE_DATA/market-scope and reads market-import's status.
   mcp:
+    container_name: atelier-mcp
     <<: *product
     profiles: [mcp]
     # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS) and six tasks (tasks.py RUNNING)
@@ -194,6 +199,7 @@ services:
   # data.binance.vision and fapi.binance.com (bars). Unhealthy
   # while anything is stopped or lagging, or when its status is a day old.
   market-import:
+    container_name: atelier-market-import
     <<: *product
     # A cap so an import cannot take the memory of ledger, paper and the Web; over it the import is killed and
     # restarts, and redoes the month it was writing. aggTrades go one worker process per contract, each streaming
@@ -236,6 +242,7 @@ services:
   # Docker only through docker-api. It reads membership, stored bars and a comparison's replay inputs from
   # the market directory, mounted read-only (the config market).
   paper:
+    container_name: atelier-paper
     <<: *product
     command: ["python", "-m", "cli.main", "paper", "serve", "--ledger=paper", "--research-ledger=research",
               "--host", "0.0.0.0", "--allow-host", "paper:8767", "--market", "/run/trade/paper-market.json",
@@ -278,6 +285,7 @@ services:
   # (docker-api/check.go). The mount roots are the two directories paper's containers mount from; it sees them
   # at their own paths, read-only, to resolve a mount's symlinks.
   docker-api:
+    container_name: atelier-docker-api
     # The pin moves only by a pull request (README.md here, Updating); the release host's release passes it as
     # TRADE_DOCKER_API_IMAGE when it moves docker-api to a version (remote/README.md), which nothing else sets.
     image: &docker-api-image ${TRADE_DOCKER_API_IMAGE:-ghcr.io/qoeop/trade-docker-api@sha256:1eb0f8e206809310d8cd138ee1ebd94f1034ba5241ce8974ce66c03e1a1e3234}
@@ -309,6 +317,7 @@ services:
   # mcp's temporary directory and replays' read-only inputs volumes alone (README.md here); it reads the engine's
   # memory (/info) and containers' stats, as replay.history sizes its width by them. Off unless mcp's profile is named.
   docker-api-mcp:
+    container_name: atelier-docker-api-mcp
     profiles: [mcp]
     image: *docker-api-image  # docker-api's pin, written once
     user: "0:0"
@@ -339,6 +348,7 @@ services:
   # databases with the reader accounts and the market read-only. Its replays and comparisons reach Docker through
   # docker-api-live alone. Its socket is TRADE_GID's (0660), on a volume the IDE mounts read-only.
   live:
+    container_name: atelier-live
     <<: *product
     command: ["python", "-m", "cli.main", "live", "serve", "--configuration", "/run/trade/live/configuration.json"]
     mem_limit: 2g
@@ -371,6 +381,7 @@ services:
   # live's way to Docker: docker-api's rules (Paper's container names and runtime images), mounting from live's own
   # directory alone, so live gets none of paper's directories.
   docker-api-live:
+    container_name: atelier-docker-api-live
     image: *docker-api-image
     user: "0:0"
     read_only: true
@@ -392,17 +403,24 @@ services:
     logging: *logging
 
 networks:
+  default:
+    name: atelier-default
   docker-api:
+    name: atelier-docker-api
     internal: true
   docker-api-live:
+    name: atelier-docker-api-live
     internal: true
   # mcp's own way to Docker; nothing else joins it.
   docker-api-mcp:
+    name: atelier-docker-api-mcp
     internal: true
   # The Agents' entry containers join this one to reach mcp (§4.2); nothing in this file but mcp does.
   mcp:
+    name: atelier-mcp
     internal: true
   research:
+    name: atelier-research
     internal: true
 
 # The IDE's read-only and mcp's research ledger profiles (kind null: neither publishes, ledger does) and the one market
@@ -431,8 +449,14 @@ configs:
 
 volumes:
   trade-dolt-data:
+    name: atelier-dolt-data
   trade-ledger-readers:
+    name: atelier-ledger-readers
   trade-ledger-researchers:
+    name: atelier-ledger-researchers
   trade-paper-controller:
+    name: atelier-paper-controller
   trade-market-import:
+    name: atelier-market-import
   trade-live-socket:
+    name: atelier-live-socket

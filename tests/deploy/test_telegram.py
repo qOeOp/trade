@@ -361,7 +361,7 @@ class Notices(unittest.TestCase):
     def test_a_paper_backup_behind_for_half_an_hour_is_sent_once_and_never_for_the_time_the_service_was_down(self):
         def tick(behind, up=86400, output=None):
             started = datetime.fromtimestamp(NOW / 10**9 - up, UTC).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
-            self.tick(services={"trade-ide-ledger-1": {
+            self.tick(services={"atelier-ledger": {
                 "running": True, "health": "healthy", "oom": False, "restarts": 0, "started": started,
                 "output": json.dumps({"paper_backup_behind_seconds": behind}) if output is None else output}})
         for behind, up in ((0, 86400), (None, 86400), (1700, 86400), (7200, 120)):
@@ -374,7 +374,7 @@ class Notices(unittest.TestCase):
         tick(3700)
         self.assertEqual(self.call.texts(), [
             "The Paper database has not been backed up for 60 minutes: its sync keeps failing. That backup is the only "
-            "copy of the Paper runs; see docker logs trade-ide-ledger-1."])
+            "copy of the Paper runs; see docker logs atelier-ledger."])
 
     def test_a_rate_limited_server_failed_or_token_refused_notice_is_retried_next_tick(self):
         # #5021: a revoked token or a blocked chat is settled by a new save on the Live page.
@@ -424,7 +424,7 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 4)
 
     def test_an_unhealthy_market_import_quotes_what_its_check_printed_and_nothing_else(self):
-        ledger, market = "trade-ide-ledger-1", "trade-ide-market-import-1"
+        ledger, market = "atelier-ledger", "atelier-market-import"
         sick = {"running": True, "health": "unhealthy", "oom": False, "restarts": 0}
         self.tick(services={market: {**sick, "output": "status is 27.4 h old, a round running since "
                                                          "2026-11-20T08:30:00+00:00\n"},
@@ -440,7 +440,7 @@ class Notices(unittest.TestCase):
             self.assertTrue(self.call.texts()[-1].endswith("or its status is a day old."), output)
 
     def test_services_a_cutover_s_archive_steps_stopped_are_not_named_until_it_started_them(self):
-        market = "trade-ide-market-import-1"
+        market = "atelier-market-import"
         stopped = {market: {"running": False, "health": "unhealthy", "oom": False, "restarts": 0}}
         journal = self.state / "generation.json"
         for phase in ("archiving", "archived"):
@@ -470,7 +470,7 @@ class Notices(unittest.TestCase):
         self.assertIn("/api/paper/health", self.call.texts()[1])
 
     def test_an_unhealthy_out_of_memory_or_restarted_service_is_named_and_restarts_only_as_they_double(self):
-        ledger, market = "trade-ide-ledger-1", "trade-ide-market-import-1"
+        ledger, market = "atelier-ledger", "atelier-market-import"
         well = {"running": True, "health": "healthy", "oom": False, "restarts": 0}
         self.tick(services={ledger: well, market: {**well, "health": "starting"}})
         self.tick(services={ledger: {**well, "health": None}})  # market-import is not deployed here

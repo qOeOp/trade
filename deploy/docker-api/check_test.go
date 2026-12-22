@@ -172,7 +172,7 @@ func TestCreateRefusals(t *testing.T) {
 		"cap add":            {`"CapAdd":null`, `"CapAdd":["SYS_ADMIN"]`},
 		"caps kept":          {`"CapDrop":["ALL"]`, `"CapDrop":["NET_RAW"]`},
 		"binds":              {`"Binds":null`, `"Binds":["/:/host"]`},
-		"volumes from":       {`"VolumesFrom":null`, `"VolumesFrom":["trade-ide-ledger-1"]`},
+		"volumes from":       {`"VolumesFrom":null`, `"VolumesFrom":["atelier-ledger"]`},
 		"devices":            {`"Devices":[]`, `"Devices":[{"PathOnHost":"/dev/sda"}]`},
 		"pid host":           {`"PidMode":""`, `"PidMode":"host"`},
 		"ipc host":           {`"IpcMode":""`, `"IpcMode":"host"`},
@@ -182,7 +182,7 @@ func TestCreateRefusals(t *testing.T) {
 		"ports":              {`"PortBindings":{}`, `"PortBindings":{"80/tcp":[{"HostPort":"80"}]}`},
 		"network host":       {`"NetworkMode":"trade-paper-probe"`, `"NetworkMode":"host"`},
 		"network bridge":     {`"NetworkMode":"trade-paper-probe"`, `"NetworkMode":"bridge"`},
-		"network of another": {`"NetworkMode":"trade-paper-probe"`, `"NetworkMode":"container:trade-ide-ledger-1"`},
+		"network of another": {`"NetworkMode":"trade-paper-probe"`, `"NetworkMode":"container:atelier-ledger"`},
 		"writable root":      {`"ReadonlyRootfs":true`, `"ReadonlyRootfs":false`},
 		"both spellings":     {`"ReadonlyRootfs":true`, `"ReadonlyRootfs":false,"readonlyrootfs":true`},
 		"seccomp off":        {`"SecurityOpt":["no-new-privileges"]`, `"SecurityOpt":["seccomp=unconfined"]`},
@@ -207,7 +207,7 @@ func TestCreateRefusals(t *testing.T) {
 		"other image":        {pinned, "alpine@sha256:40dedf763163e20538fefe884ac18d06376db4306de43bd8aabaf9812155bfaa"},
 		"tag, no digest":     {pinned, "ghcr.io/qoeop/trade-runtime:main"},
 		"anonymous volume":   {`"Volumes":{}`, `"Volumes":{"/data":{"x":1}}`},
-		"endpoint config":    {`"EndpointsConfig":{}`, `"EndpointsConfig":{"trade-ide_default":{"x":1}}`},
+		"endpoint config":    {`"EndpointsConfig":{}`, `"EndpointsConfig":{"atelier-default":{"x":1}}`},
 		"mount of /":         mounts(`"Source":"/","Target":"/reports"`),
 		"mount outside":      mounts(`"Source":"` + outside + `","Target":"/reports"`),
 		"mount through ..":   mounts(`"Source":"` + root + `/../..","Target":"/reports"`),
@@ -280,14 +280,14 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 		{"POST", "/volumes/create"}, {"GET", "/volumes"}, {"POST", "/build"}, {"POST", "/commit"},
 		{"GET", "/secrets"}, {"POST", "/swarm/init"}, {"POST", "/plugins/pull"}, {"POST", "/system/prune"},
 		{"POST", "/images/abc/push"}, {"POST", "/images/abc/tag"}, {"DELETE", "/images/abc"},
-		{"POST", "/networks/trade-ide_default/connect"}, {"PUT", "/containers/abc/json"},
+		{"POST", "/networks/atelier-default/connect"}, {"PUT", "/containers/abc/json"},
 		{"POST", "/images/create?fromSrc=-&repo=ghcr.io/qoeop/trade-runtime&tag=main"},
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime&fromSrc=-&tag=main"},
 		{"POST", "/images/create?fromImage=alpine&tag=latest"},
-		{"GET", "/containers/trade-ide-ledger-1/json"}, {"GET", "/containers/trade-live-k-1-runner/logs"},
+		{"GET", "/containers/atelier-ledger/json"}, {"GET", "/containers/trade-live-k-1-runner/logs"},
 		{"POST", "/containers/trade-live-k-1-runner/stop"}, {"DELETE", "/containers/trade-live-k-1-runner"},
-		{"POST", "/containers/docker-api/stop"}, {"DELETE", "/containers/trade-ide-ide-1"},
-		{"GET", "/networks/trade-ide_default"}, {"DELETE", "/networks/bridge"},
+		{"POST", "/containers/docker-api/stop"}, {"DELETE", "/containers/atelier-ide"},
+		{"GET", "/networks/atelier-default"}, {"DELETE", "/networks/bridge"},
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime"},
 		{"GET", "/images/../secrets/abc/json"}, {"POST", "/containers/x%2Fexec/stop"},
 		{"POST", "/containers//stop"}, {"POST", "/v1.52/containers/../exec/stop"},
@@ -320,7 +320,7 @@ func TestNetworkCreate(t *testing.T) {
 	}
 	for name, change := range map[string][2]string{
 		"route out":    {`"Internal":true`, `"Internal":false`},
-		"other name":   {`"Name":"trade-paper-probe"`, `"Name":"trade-ide_default"`},
+		"other name":   {`"Name":"trade-paper-probe"`, `"Name":"atelier-default"`},
 		"other driver": {`"Driver":"bridge"`, `"Driver":"macvlan"`},
 		"options":      {`"Options":{},"Labels"`, `"Options":{"com.docker.network.bridge.name":"x"},"Labels"`},
 		"ipam driver":  {`"IPAM":{"Driver":"default"`, `"IPAM":{"Driver":"evil"`},
@@ -418,7 +418,7 @@ func TestAnIDIsAdmittedOnlyForAContainerPaperNames(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"/trade-ide-ledger-1", "/trade-live-k-1-runner", "/docker-api", ""} {
+	for _, name := range []string{"/atelier-ledger", "/trade-live-k-1-runner", "/docker-api", ""} {
 		fake, server, _ := newTestProxy(t)
 		fake.name = name
 		for _, item := range [][2]string{{"GET", id + "/logs"}, {"POST", id + "/kill"}, {"POST", id + "/start"}, {"DELETE", id}} {
@@ -445,7 +445,7 @@ func TestBridgeTakesOnlyAPaperRunsEgress(t *testing.T) {
 	}
 	for name, change := range map[string][2]string{
 		"a runner":        {"-7-egress", "-7-runner"},
-		"another service": {"trade-paper-0123456789ab-7-egress", "trade-ide-ledger-1"},
+		"another service": {"trade-paper-0123456789ab-7-egress", "atelier-ledger"},
 		"an ID":           {"trade-paper-0123456789ab-7-egress", "0123456789ab"},
 		"an alias":        {`"Aliases":[]`, `"Aliases":["ledger"]`},
 		"a fixed address": {`"IPAddress":""`, `"IPAddress":"172.17.0.9"`},
@@ -480,7 +480,7 @@ func TestAMountIsForwardedAsChecked(t *testing.T) {
 }
 
 func TestACreateNamesAContainerPaperOwns(t *testing.T) {
-	for _, query := range []string{"", "?name=trade-live-0123456789ab-run1-runner", "?name=trade-ide-ide-1",
+	for _, query := range []string{"", "?name=trade-live-0123456789ab-run1-runner", "?name=atelier-ide",
 		"?name=trade-paper-x&name=trade-live-x", "?name=trade-paper-x&pull=always"} {
 		fake, server, root := newTestProxy(t)
 		if code, _ := call(t, server, "POST", "/containers/create"+query, create(root)); code != 403 || len(fake.calls) != 0 {
@@ -534,7 +534,7 @@ func researchCreate(root string) string {
 func TestTheResearchInstanceAdmitsReplaysOnly(t *testing.T) {
 	allowed := [][2]string{
 		{"GET", "/v1.52/info"}, {"HEAD", "/_ping"}, {"GET", "/v1.52/containers/json?all=1"},
-		{"GET", "/v1.52/containers/trade-ide-ledger-1/stats?stream=0&one-shot=1"},
+		{"GET", "/v1.52/containers/atelier-ledger/stats?stream=0&one-shot=1"},
 		{"GET", "/v1.52/containers/replay-research-trial-12-native/json"},
 		{"POST", "/v1.52/containers/replay-research-trial-12-native/stop?t=10"},
 		{"POST", "/v1.52/containers/replay-research-trial-12-native/wait"},
@@ -550,7 +550,7 @@ func TestTheResearchInstanceAdmitsReplaysOnly(t *testing.T) {
 	refused := [][2]string{
 		{"GET", "/v1.52/containers/trade-paper-1-runner/json"}, {"POST", "/containers/trade-paper-1-runner/stop"},
 		{"DELETE", "/containers/trade-paper-1-runner"}, {"GET", "/containers/trade-live-k-1-runner/json"},
-		{"GET", "/containers/trade-ide-ledger-1/logs"}, {"POST", "/containers/trade-ide-ledger-1/stop"},
+		{"GET", "/containers/atelier-ledger/logs"}, {"POST", "/containers/atelier-ledger/stop"},
 		{"GET", "/v1.52/networks/trade-paper-1"}, {"DELETE", "/networks/trade-paper-1"},
 		{"POST", "/networks/create"}, {"POST", "/networks/bridge/connect"}, {"POST", "/info"},
 		{"GET", "/v1.52/networks"},
@@ -587,7 +587,7 @@ func TestTheResearchInstanceCreatesAReplayStageWithoutANetwork(t *testing.T) {
 
 func TestThePaperInstanceStaysAsItWas(t *testing.T) {
 	for _, item := range [][2]string{
-		{"GET", "/v1.52/info"}, {"GET", "/v1.52/containers/trade-ide-ledger-1/stats?stream=0"},
+		{"GET", "/v1.52/info"}, {"GET", "/v1.52/containers/atelier-ledger/stats?stream=0"},
 		{"POST", "/containers/replay-research-trial-12-native/stop"},
 	} {
 		fake, server, _ := newTestProxy(t)
@@ -651,7 +651,7 @@ func TestEveryOtherUseOfAVolumeOrAFillContainerIsRefused(t *testing.T) {
 	volume, elsewhere := volumeOf(root), volumeOf("/elsewhere")
 	read := `{"Type":"volume","Source":"` + volume + `","Target":"/inputs/market","ReadOnly":true}`
 	creates := map[string][2]string{
-		"another volume name":           {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"trade-ide_trade-ide-agent","Target":"/inputs/market","ReadOnly":true}`)},
+		"another volume name":           {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"atelier-ledger-readers","Target":"/inputs/market","ReadOnly":true}`)},
 		"another instance's volume":     {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"`+elsewhere+`","Target":"/inputs/market","ReadOnly":true}`)},
 		"a fill of another instance's":  {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+elsewhere+`","Target":"/reports"}]`)},
 		"a malformed inputs volume":     {"replay-x-native", stageWithVolume(root, `{"Type":"volume","Source":"trade-inputs-x","Target":"/inputs/market","ReadOnly":true}`)},
@@ -663,7 +663,7 @@ func TestEveryOtherUseOfAVolumeOrAFillContainerIsRefused(t *testing.T) {
 		"a fill reading the volume":     {"replay-x-fill", withMounts(root, `[`+read+`]`)},
 		"a fill with a bind":            {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"},{"Type":"bind","Source":"`+root+`/out","Target":"/out","ReadOnly":true}]`)},
 		"a fill with no mount":          {"replay-x-fill", withMounts(root, `[]`)},
-		"a fill of another volume":      {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"trade-ide_trade-ide-agent","Target":"/reports"}]`)},
+		"a fill of another volume":      {"replay-x-fill", withMounts(root, `[{"Type":"volume","Source":"atelier-ledger-readers","Target":"/reports"}]`)},
 		"a fill of another caller":      {"trade-paper-x-fill", withMounts(root, `[{"Type":"volume","Source":"`+volume+`","Target":"/reports"}]`)},
 	}
 	for name, item := range creates {
@@ -683,7 +683,7 @@ func TestEveryOtherUseOfAVolumeOrAFillContainerIsRefused(t *testing.T) {
 		{"HEAD", "/containers/replay-x-fill/archive?path=%2Freports&noOverwriteDirNonDir=true"},
 		{"GET", "/containers/replay-x-fill/archive?path=%2Freports"}, // a read out of a container
 		{"POST", "/containers/replay-x-fill/start"},
-		{"DELETE", "/volumes/trade-ide_trade-ide-agent"},
+		{"DELETE", "/volumes/atelier-ledger-readers"},
 		{"DELETE", "/volumes/" + elsewhere}, // another instance's
 		{"DELETE", "/volumes/" + volume + "?force=1"},
 		{"POST", "/volumes/create"},
@@ -710,7 +710,7 @@ func TestAStartChecksAVolumeAgainAndNeverStartsAFillContainer(t *testing.T) {
 	}
 	for name, item := range map[string][2]string{
 		"a writable inputs volume":  {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"` + volume + `","Destination":"/inputs/market","RW":true}]`},
-		"another volume":            {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"trade-ide_trade-ide-agent","Destination":"/inputs/market","RW":false}]`},
+		"another volume":            {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"atelier-ledger-readers","Destination":"/inputs/market","RW":false}]`},
 		"another instance's volume": {"/replay-research-trial-12-native", `[{"Type":"volume","Name":"` + volumeOf("/elsewhere") + `","Destination":"/inputs/market","RW":false}]`},
 		"a fill container":          {"/replay-research-trial-12-fill", `[{"Type":"volume","Name":"` + volume + `","Destination":"/reports","RW":true}]`},
 		"a fill container by name":  {"/replay-research-trial-12-fill", `[]`},

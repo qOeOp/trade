@@ -9,8 +9,8 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
 
 - **ide**: the trade IDE page and the Market page's overview ([`ide/`](../ide/README.md)). Image `ghcr.io/qoeop/trade-ide`. It reads ledger with the
   reader account only, and the market directory through a read-only mount: its profiles (compose configs, `kind` null) name the reader-only
-  `service.json` ledger writes into the `trade-ledger-readers` volume, never ledger's own, so it holds
-  no root password, writer account or DoltHub key. It writes no volume. It mounts the `trade-market-import` volume read-only for market-import's
+  `service.json` ledger writes into the `atelier-ledger-readers` volume, never ledger's own, so it holds
+  no root password, writer account or DoltHub key. It writes no volume. It mounts the `atelier-market-import` volume read-only for market-import's
   status file, which its status bar shows. Published on 127.0.0.1:8765.
 - **ledger**: the Dolt service of the research ledger, run by `ledger service run`. Image
   `ghcr.io/qoeop/trade-service`. Published on 127.0.0.1:13330, where the host's command line reaches it.
@@ -19,9 +19,9 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   strategy source included, is public in that repository, and its history cannot be withdrawn. It can instead keep a
   new ledger on this computer only, published nowhere. Every start
   also writes a reader-only `service.json` (the port and the reader accounts, no root password or
-  writer) into the `trade-ledger-readers` volume, for a container that only reads, Paper's accounts into the
-  `trade-paper-controller` volume and the research ledger's writer and reader, for mcp alone, into the
-  `trade-ledger-researchers` volume. Its memory is capped at
+  writer) into the `atelier-ledger-readers` volume, for a container that only reads, Paper's accounts into the
+  `atelier-paper-controller` volume and the research ledger's writer and reader, for mcp alone, into the
+  `atelier-ledger-researchers` volume. Its memory is capped at
   `TRADE_LEDGER_MEMORY` (default `40g`).
 - **market-import**: the unattended import of Binance data (`market follow`; `market/README.md`,
   "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, open interest and long/short ratios daily
@@ -33,15 +33,15 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   waits, healthy, and the rest of the deployment runs. Same image. It is the only
   writer of the market directory `$TRADE_DATA/market`, mounted read-write. Its market profile is the
   compose config `market`, mounted at `/run/trade/market-import.json`. It reaches `data.binance.vision` and `fapi.binance.com` for bars. Its archive cache
-  (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `trade-market-import` volume.
-  `docker compose -p trade-ide ps market-import` shows unhealthy while anything is stopped or lagging, and
-  `docker compose -p trade-ide logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
+  (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `atelier-market-import` volume.
+  `docker compose -p atelier ps market-import` shows unhealthy while anything is stopped or lagging, and
+  `docker compose -p atelier logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
   `TRADE_MARKET_IMPORT_MEMORY` (default `3g`, sized from the code in `compose.yaml`, not measured at its peak).
 - **paper**: the paper daemon behind the Paper panel. Same image; reached only by ide. It writes its runs into
   the `paper` database (`ledger/paper.sql`), which ledger makes beside the research ledger at a start that lacks
   it; that database is never published, and the research ledger holds no Paper record. It reads candidates and
   their last replays from the research ledger with the reader account. Its accounts and profiles are what ledger
-  writes at every start into the `trade-paper-controller` volume (`--controllers`): the Paper database's writer
+  writes at every start into the `atelier-paper-controller` volume (`--controllers`): the Paper database's writer
   and reader and the research reader, never the root password, the research writer or the DoltHub key. Its market profile
   is the compose config `market`: membership, stored bars and a comparison's replay inputs from
   the market directory, mounted read-only.
@@ -74,6 +74,11 @@ printf 'TRADE_UID=%s\nTRADE_GID=%s\nTRADE_DATA=%s\nTRADE_MARKET_ARGS="%s"\n' "$(
 uv run --frozen python -m deploy.images --env "$D/deploy/.env"   # names the images: see Image versions
 docker compose --env-file "$D/deploy/.env" -f deploy/compose.yaml up -d   # waits for the first start: open http://127.0.0.1:8765/
 ```
+
+Not over a deployment composed by hand before 0.10: its project was `trade-ide`, so `up -d` would start a second one
+beside it on the same directories, two market imports among them. Nothing moves such a deployment: keep it on its version,
+or, once you need neither what its ledger alone holds nor its Paper records (the same volume, never published), stop its
+Paper runs, wait until they are sealed, run `docker compose -p trade-ide down --volumes` and start in a new data directory.
 
 CI runs these steps from an empty host to one replay on each image build ([`.github/scripts/fresh-install.sh`](../.github/scripts/fresh-install.sh),
 which says what it does differently).
@@ -114,16 +119,16 @@ puts on `main`. To skip the page, name the repository before
 `up -d` with
 `TRADE_RESEARCH_ORIGIN=https://doltremoteapi.dolthub.com/OWNER/REPOSITORY` in `.env`, and put a copy of a `dolt login`
 `~/.dolt` at `$D/dolthub` (`TRADE_DOLTHUB` names another directory). A key directory holding anything is never written.
-Later starts read neither. `docker compose -p trade-ide logs ledger` shows each step and refusal.
+Later starts read neither. `docker compose -p atelier logs ledger` shows each step and refusal.
 
-The page only reports what pressing again cannot fix. Fix it, run `docker compose -p trade-ide restart ledger`,
+The page only reports what pressing again cannot fix. Fix it, run `docker compose -p atelier restart ledger`,
 and reload:
 
 - `BOOTSTRAP_REFUSED`: there is no `service.json`, yet the service, data or profile directory holds files. `TRADE_DATA`
   may name the wrong directory, or `service.json` was lost, so look before removing anything. A bootstrap killed
   midway leaves files too. When you are sure no ledger lived there (a published one stays on DoltHub), run
-  `docker compose -p trade-ide down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
-  trade-ide_trade-dolt-data`, and make the directories again. Move `$D/dolt-backups/paper` aside when it
+  `docker compose -p atelier down`, empty `$D/dolt` and `$D/ledgers`, run `docker volume rm
+  atelier-dolt-data`, and make the directories again. Move `$D/dolt-backups/paper` aside when it
   exists, and keep it: it belongs to the Paper database that went with the volume, and backing the new one up into it
   is refused (`BACKUP_DIVERGED`, only in the ledger service's log).
 
@@ -175,7 +180,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time
 
 The host's command line reads the same market directory: the active market profile
 (`$TRADE_DATA/ledgers/market.json`) names it as `root` and nothing else, so the host never fetches. Market
-writes run in market-import (`docker compose -p trade-ide exec market-import python -m cli.main market
+writes run in market-import (`docker compose -p atelier exec market-import python -m cli.main market
 ... --market /run/trade/market-import.json`): the import lock lies in market-import's own volume (`TRADE_LOCKS`), since an
 flock on a Docker Desktop bind mount does not exclude another process.
 
@@ -199,7 +204,7 @@ has its `funding/` file.
 
 The ledger service, the paper daemon and the market import restart with Docker. A service whose
 `service.json` has no socket is run this way: host commands reach it over TCP, and `ledger service stop`
-refuses it (`docker compose -p trade-ide stop ledger`).
+refuses it (`docker compose -p atelier stop ledger`).
 
 ### The research tools over MCP
 
@@ -213,7 +218,7 @@ and the `skill_read` tool), and declares the oldest entry version it speaks to (
 it listens only on the internal `mcp` network, which an Agent's entry container is to join
 (docs/plans/product-distribution-20261208.zh.md §4.2), and reaches ledger on `research`, which ide, paper and
 market-import do not join. It writes research with the research ledger's writer and reader, which ledger writes at every
-start into the `trade-ledger-researchers` volume (`--researchers`) and only mcp mounts; it never publishes, ledger does.
+start into the `atelier-ledger-researchers` volume (`--researchers`) and only mcp mounts; it never publishes, ledger does.
 `$TRADE_DATA/workspace` is the directory it shares with the Agent: every file a tool reads or path it makes must lie in
 it (a relative path is taken from it). A write reads a copy the service makes of each file, works in a directory of the
 service's own and copies what it made back in, never through a link and never over an existing file. A result over
@@ -228,7 +233,7 @@ only reads. So these directories must exist and belong to `TRADE_UID` (setup mak
 
 ```bash
 mkdir -p "$TRADE_DATA/workspace" "$TRADE_DATA/mcp-tmp" "$TRADE_DATA/notice-requests" "$TRADE_DATA/notices"
-docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
+docker compose -p atelier --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" --profile mcp \
   up -d --no-deps docker-api-mcp mcp
 ```
 
@@ -256,7 +261,7 @@ after you type `yes` writes `$TRADE_DATA/remote/`: the host key, a new key for t
 `host.json`. It prints the `authorized_keys` line to add on the host. The IDE mounts that directory read-only and sends
 `/api/exec/remote/live/*` and `/api/exec/remote/paper/*` there; without a registration they answer
 `EXEC_REMOTE_UNCONFIGURED`, and a host whose key changed answers `EXEC_REMOTE_HOST_KEY` before anything is sent.
-Register before the IDE's first start, or run `docker compose -p trade-ide restart ide` after the first registration: Docker makes an
+Register before the IDE's first start, or run `docker compose -p atelier restart ide` after the first registration: Docker makes an
 empty `remote` directory for a mount that is missing (it may belong to root: remove it before registering), and the
 IDE keeps the directory it mounted. Registering again
 replaces the files inside that directory, which a running IDE reads.
@@ -337,13 +342,21 @@ They cannot resume in the new generation, whose ledger holds none of their candi
 since an interrupted update starts again first, for that and to look for
 Paper runs begun since, a ledger kept on this computer too; a failed publish stops the update here), stops the project, archives the ledger's data into
 `$TRADE_DATA/archive/<UTC time>-<revision>/` (the contents of `dolt`, `dolt/paper`, `ledgers` and `dolt-backups` by
-rename, the `trade-dolt-data` volume as a tgz before it removes the volume), and starts the ledger alone. Its first
+rename, the ledger's volume as `trade-dolt-data.tgz` before it removes the volume), and starts the ledger alone. Its first
 start reads `main`: when it holds the earlier line, it pushes `main`'s head as the branch of that line's name (never
 forced: a branch of that name holding other history stops it, `main` unchanged), fetches that branch back and checks
 its head, and only then makes the new ledger, pushes its line tag and force-pushes it to `main` in place of the old
 line's, checking that `main` now holds its head. The owner starting the release workflow for the version is the
 authority for that rewrite. When another workstation already put the line's ledger on `main`, it fetches that instead.
 The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above.
+A deployment from before 0.10 is compose project `trade-ide`, whose names were other ones (`trade-ide-ledger-1`,
+`trade-ide_trade-dolt-data`; today's are in [`names.py`](names.py)). Only this move takes it to `atelier`: once the new
+ledger is healthy it removes the old project's containers, networks and volumes by their fixed names, the old
+ledger's volume having gone when it was archived. A volume or network another container still uses, a
+[Demo](../live/README.md) say, stays and is named; the Demo reaches the new ledger once you run
+`python3 -m deploy.live_demo up` again from a 0.10 checkout. Nothing removes what stayed later: `docker network rm` and
+`docker volume rm` do, by the names given. A version that starts no new data generation there is refused, since it would start
+an empty ledger beside the one in use.
 A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
 and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
 line's ledger; only its market data (`market`, `market-retired`) goes. That holds for good: once a local ledger has
@@ -375,7 +388,7 @@ created from a checkout, a worktree or a deleted directory (`--no-deps` keeps on
 ledger):
 
 ```bash
-docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" up -d --no-deps paper
+docker compose -p atelier --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" up -d --no-deps paper
 ```
 
 A version's images are admitted some minutes after its tag, once CI has checked it; until then nothing moves to it,
@@ -384,7 +397,7 @@ and the status bar keeps saying behind. A service's revision is the image label
 
 ```bash
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-  "$(docker inspect -f '{{.Image}}' trade-ide-paper-1)"
+  "$(docker inspect -f '{{.Image}}' atelier-paper)"
 ```
 
 docker-api runs the digest in `compose.yaml` (the default of `TRADE_DOCKER_API_IMAGE`, which only the release host's
@@ -401,7 +414,7 @@ Each restart takes seconds; what it interrupts decides when to make it:
   trial within the restart's seconds fails; `docker ps --filter network=none` lists running replay
   stages.
 - **paper**: its runs are containers of their own and keep running; a comparison runs inside the
-  daemon and is lost. `docker top trade-ide-paper-1` shows a running `paper compare`.
+  daemon and is lost. `docker top atelier-paper` shows a running `paper compare`.
 - **docker-api**: a comparison's replay attaches through it for up to an hour; the same check.
 - **market-import**: an import under way stops; the next round imports it again, since a file takes its place only
   once it is whole, and an abandoned temporary file is removed at the next import.

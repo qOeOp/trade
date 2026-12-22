@@ -63,7 +63,6 @@ from entry.rules import RULES
 
 
 SERVICE = "http://mcp:13340/mcp"  # the services' MCP server, by its compose name on the `mcp` network
-NETWORK = "trade-ide_mcp"  # the compose project's `mcp` network (deploy/compose.yaml, project trade-ide)
 SKILLS = "io.modelcontextprotocol/skills"  # the MCP Skills extension, which the services serve and this forwards
 ENTRY_EXTENSION = "io.github.qoeop/entry"  # where the services name the oldest entry version they speak to
 # §7: these read the release list first: the tools of `registration add`, `replay run` and `line history`, which the
@@ -90,13 +89,16 @@ class Refused(Exception):
         self.answer = answer
 
 
-def join_network(socket_path: str | None = None, network: str = NETWORK, container: str | None = None) -> None:
+def join_network(socket_path: str | None = None, network: str | None = None, container: str | None = None) -> None:
     """Connect this container to the services' `mcp` network through the Docker API; already connected is fine."""
     container = container or socket.gethostname()  # Docker names a container's host after its id
     socket_path = socket_path or docker_api.SOCKET
     try:
+        network = network or docker_api.services_network(socket_path)
+        if network is None:
+            raise Refused(refusal("SERVICES_NOT_READY", "there are no services, or they have no network yet", SET_UP))
         status, body = docker_api._docker(socket_path, "POST", f"/networks/{network}/connect", {"Container": container})
-    except (OSError, http.client.HTTPException) as error:
+    except (RuntimeError, OSError, http.client.HTTPException) as error:  # RuntimeError: Docker refused a read
         raise Refused(refusal("SERVICES_UNREACHABLE", f"the Docker connection {socket_path} cannot be used: {error}",
                               "Check the plugin's Docker connection setting, then call `status`.")) from error
     if status == 200 or (status == 403 and "already exists" in body):

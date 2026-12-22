@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 from deploy import generation, setup
 from deploy.images import write_env
+from deploy.names import EARLIER, PROJECT, container
 from deploy.paper_host import CONTROLLER_PROBE
 from deploy.release_host import IDENTITY
-from deploy.update import PAPER, PROJECT, read_env
+from deploy.update import read_env
 
 DIGEST = "@sha256:" + "a" * 64
 REVISION, NEWER = "1" * 40, "2" * 40
@@ -48,6 +49,7 @@ class Engine:
         self.images: list[dict] = []
         self.volumes: list[str] = []  # dangling anonymous ones
         self.mounted: list[str] = []  # the ledger container's anonymous volumes
+        self.project = PROJECT  # whose the containers are
         self.barriers: list[int] = []  # the calls made before each take of Paper's lifecycle lock
         self.after_barrier = lambda: None
 
@@ -60,9 +62,10 @@ class Engine:
     def inspect(self, kind: str, ids: list[str]) -> list[dict]:
         if kind == "image":
             return self.images
-        return [{"Name": f"/{PROJECT}-{name}-1", "State": {"Status": item["state"]}, "Image": f"sha256:{name}",
+        return [{"Name": f"/{container(name, self.project)}", "State": {"Status": item["state"]}, "Image": f"sha256:{name}",
                  "Mounts": [{"Type": "volume", "Name": volume} for volume in self.mounted if name == "ledger"],
-                 "Config": {"Labels": {"com.docker.compose.project": PROJECT, "com.docker.compose.service": name,
+                 "Config": {"Labels": {"com.docker.compose.project": self.project,
+                                       "com.docker.compose.service": name,
                                        "com.docker.compose.config-hash": item["hash"],
                                        "com.docker.compose.project.environment_file": item["env"]}}}
                 for name, item in self.containers.items() if name in ids]
@@ -73,7 +76,8 @@ class Engine:
             return json.dumps({"OSType": "linux", "Architecture": self.architecture, "MemTotal": 8 << 30, "NCPU": 4,
                                "OperatingSystem": self.system})
         if args[:2] == ("ps", "-aq"):
-            return "" if "label=trade.runtime.contract" in args else "\n".join(self.containers)
+            return "\n".join(self.containers) if args[-1] in (
+                "-aq", f"label=com.docker.compose.project={self.project}") else ""
         if args[0] == "ps" and "label=trade.runtime.contract" in args:
             return "\n".join(self.replays)
         if args[0] == "ps" and ("label=trade.paper.role=runner" in args or "label=trade.paper.ledger" in args):
@@ -88,9 +92,9 @@ class Engine:
             return json.dumps(self.listing)
         if args[:3] == ("inspect", "--format", IDENTITY):
             return json.dumps({"id": args[3], "restarts": int(self.restarts and any("up" in call for call in self.calls))})
-        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
+        if args == ("inspect", "--format", "{{.State.Status}}", container("paper", self.project)):
             return self.containers.get("paper", {}).get("state", "")
-        if args == ("inspect", "--format", "{{json .Config.Cmd}}", PAPER):
+        if args == ("inspect", "--format", "{{json .Config.Cmd}}", container("paper", self.project)):
             return json.dumps(["paper", "serve", f"--runtime={self.runtime}"])
         if args[:2] == ("image", "ls"):
             return "\n".join(image["Id"] for image in self.images)
@@ -384,6 +388,36 @@ class SetupTests(unittest.TestCase):
         cutover.return_value.begin.assert_called_once_with({})
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+
+    def test_a_deployment_of_the_earlier_names_moves_by_a_cutover_alone_which_stops_its_own_project(self):
+        """#5928: a release of its own line would start an empty ledger beside the one in use."""
+        self.prepare()
+        self.docker.project = EARLIER
+        self.docker.calls.clear()
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = None
+            cutover.return_value.assess.return_value = ({}, "same")
+            _, state = self.prepare(release("0.8.6", NEWER), task="t2")
+            self.assertEqual(cutover.call_args.kwargs["project"], EARLIER)
+        self.assertEqual((state["code"], self.ups(every=True)), ("EARLIER_NAMES", []), state)
+        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
+        self.assertFalse((self.data / "deploy" / NEWER).exists(), "nothing written")
+        with patch.object(setup, "Cutover") as cutover:
+            cutover.return_value.pending.return_value = {"line": "v0.9", "archive": "a", "phase": "archiving"}
+            self.docker.listing["starting"] = 1  # asked of the project in place: the new one's Paper is not there yet
+            self.assertEqual(self.prepare(release("0.9.0", NEWER), task="t3")[1]["code"], "BUSY")
+            cutover.return_value.run.assert_not_called()
+            self.docker.listing["starting"] = 0
+            self.prepare(release("0.9.0", NEWER), task="t4")
+        _, now, before = cutover.return_value.run.call_args.args
+        self.assertEqual([call[call.index("-p") + 1] for call in (now, before)], [PROJECT, EARLIER])
+
+    def test_no_ledger_starts_beside_an_earlier_one_whose_containers_are_gone(self):
+        self.docker.volumes = ["trade-ide_trade-dolt-data"]  # `docker compose down`, and another data directory
+        _, state = self.prepare(release("0.9.0", NEWER))
+        self.assertEqual((state["code"], self.ups(every=True)), ("EARLIER_NAMES", []), state)
+        self.assertIn("trade-ide_trade-dolt-data", state["message"])
+        self.assertFalse(self.env.exists(), "nothing written")
 
     def test_a_cutover_goes_on_after_an_interruption_with_the_confirmation_archived(self):
         self.prepare()

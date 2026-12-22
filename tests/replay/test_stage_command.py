@@ -74,7 +74,7 @@ class StageCommandTests(unittest.TestCase):
         # which docker-api's start check cannot resolve.
         self.assertEqual([value.split(",")[0].split("=")[1] for i, value in enumerate(command)
                           if command[i - 1] == "--mount"], ["bind", "volume"])
-        for wrong, readonly in ((volume, False), (container.Volume("trade-ide_trade-ide-agent"), True),
+        for wrong, readonly in ((volume, False), (container.Volume("atelier-ledger-readers"), True),
                                 (container.Volume("trade-inputs-x"), True),
                                 (container.Volume(volume.name + ",readonly=false"), True)):
             with self.subTest(volume=wrong.name, readonly=readonly), self.assertRaisesRegex(ValueError, "volume"):

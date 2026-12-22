@@ -23,10 +23,14 @@ import urllib.parse
 from entry.releases import Release, _left
 
 SOCKET = "/var/run/docker.sock"
-SERVICES_CONTAINER = "trade-ide-mcp-1"  # mcp's container: its labels name the data directory, its user the owner
-LEDGER_CONTAINER = "trade-ide-ledger-1"  # mounts the service directory, where the IDE's page writes CONFIRMED
+# The services' containers and network are found by the labels compose gives them, never by name: this entry also drives
+# the move from an earlier line, whose names were others. Its projects are deploy/names.py PROJECT and EARLIER.
+PROJECT, SERVICE, NETWORK = (f"com.docker.compose.{label}" for label in ("project", "service", "network"))
+PROJECTS = ("atelier", "trade-ide")
+MCP = "mcp"  # the service whose labels name the data directory and its user the owner, and the network it answers on
+LEDGER = "ledger"  # the service that mounts the service directory, where the IDE's page writes CONFIRMED
 CONFIRMED = "dolt/cutover-confirmed.json"  # under the data directory: the user's move to a later line (deploy/setup.py)
-IDE_CONTAINER, IDE_PORT = "trade-ide-ide-1", "8765"  # the IDE's container and the port it publishes unless set
+IDE, IDE_PORT = "ide", "8765"  # the IDE's service and the port it publishes unless set
 PULL_SECONDS = 300  # a pull may report nothing this long while it extracts a layer
 SETUP = "trade-setup"  # the setup container's fixed name (§4.2): while it runs, the services are being moved
 JOIN_SECONDS = 30  # a Docker API step, at most; less when the call has less time left (_left)
@@ -74,13 +78,43 @@ def _caller(socket_path: str) -> Callable[..., str]:
     return call
 
 
+def _labelled(call: Callable[..., str], path: str, label: str) -> list[dict]:
+    """What Docker lists at `path` with `label`, of the services' projects."""
+    query = urllib.parse.urlencode({"all": "1", "filters": json.dumps({"label": [label]})})
+    return [item for item in json.loads(call("GET", f"{path}?{query}"))
+            if (item["Labels"] or {}).get(PROJECT) in PROJECTS]
+
+
+def held(call: Callable[..., str], name: str) -> dict | None:
+    """The container of compose service `name`, as Docker lists it: the running one, else the newest (a move to another
+    line has both projects' for a while). None when there is none; a read that fails raises."""
+    return max(_labelled(call, "/containers/json", f"{SERVICE}={name}"), default=None,
+               key=lambda item: (item["State"] == "running", item["Created"]))
+
+
+def service(call: Callable[..., str], name: str) -> dict:
+    """The container `held` finds; RuntimeError when there is none."""
+    if (found := held(call, name)) is None:
+        raise RuntimeError(f"there is no {name} service here")
+    return found
+
+
+def services_network(socket_path: str) -> str | None:
+    """The name of the network the mcp service answers on, None while there is none."""
+    call = _caller(socket_path)
+    if (found := held(call, MCP)) is None:
+        return None
+    networks = {item["Name"] for item in _labelled(call, "/networks", f"{NETWORK}={MCP}")}
+    return next((name for name in found["NetworkSettings"]["Networks"] if name in networks), None)
+
+
 def services_home(call: Callable[..., str]) -> tuple[Path, str]:
     """The data directory and its owner, from the running services: the env file compose names, mcp's user."""
-    services = json.loads(call("GET", f"/containers/{SERVICES_CONTAINER}/json"))
+    services = json.loads(call("GET", f"/containers/{service(call, MCP)['Id']}/json"))
     env = (services["Config"]["Labels"] or {}).get("com.docker.compose.project.environment_file", "")
     data, user = Path(env).parent.parent, services["Config"]["User"]
     if not env.endswith("/deploy/.env") or not re.fullmatch(r"\d+:\d+", user or ""):
-        raise RuntimeError(f"{SERVICES_CONTAINER} was not started by the setup container (env file {env!r}, user "
+        raise RuntimeError(f"the {MCP} service was not started by the setup container (env file {env!r}, user "
                            f"{user!r})")
     return data, user
 
@@ -89,18 +123,22 @@ def earlier_home(socket_path: str) -> tuple[Path, str] | None:
     """The data directory and owner of a deployment whose services are down, from the mcp container Docker still holds:
     its --workspace lies there however it was started (services_home's env file may be a checkout's). None when Docker
     has no such container or it names none; a read that fails raises, never a deployment taken for none."""
-    held = json.loads(_caller(socket_path)("GET", f"/containers/{SERVICES_CONTAINER}/json", ok=(200, 404)) or "{}")
-    given = next((item for item in held.get("Config", {}).get("Cmd") or [] if item.startswith("--workspace=")), None)
-    return (Path(given.split("=", 1)[1]).parent, held["Config"]["User"]) if given else None
+    call = _caller(socket_path)
+    if (found := held(call, MCP)) is None:
+        return None
+    config = json.loads(call("GET", f"/containers/{found['Id']}/json"))["Config"]
+    given = next((item for item in config["Cmd"] or [] if item.startswith("--workspace=")), None)
+    return (Path(given.split("=", 1)[1]).parent, config["User"]) if given else None
 
 
 def confirmation(socket_path: str) -> dict | None:
     """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
     through the ledger's container, which mounts it; None when there is none or it cannot be read."""
     with suppress(Exception):
-        data, _ = services_home(_caller(socket_path))
+        call = _caller(socket_path)
+        data, _ = services_home(call)
         query = urllib.parse.urlencode({"path": str(data / CONFIRMED)})
-        status, archive = _docker(socket_path, "GET", f"/containers/{LEDGER_CONTAINER}/archive?{query}", raw=True)
+        status, archive = _docker(socket_path, "GET", f"/containers/{service(call, LEDGER)['Id']}/archive?{query}", raw=True)
         if status == 200:
             with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 member = tar.next()
@@ -113,7 +151,7 @@ def confirmation(socket_path: str) -> dict | None:
 def ide_port(socket_path: str) -> str:
     """The host port the IDE publishes (TRADE_IDE_PORT, deploy/compose.yaml), the default where it cannot be read."""
     with suppress(Exception):
-        status, text = _docker(socket_path, "GET", f"/containers/{IDE_CONTAINER}/json")
+        status, text = _docker(socket_path, "GET", f"/containers/{service(_caller(socket_path), IDE)['Id']}/json")
         if status == 200:
             bound = json.loads(text)["HostConfig"]["PortBindings"][f"{IDE_PORT}/tcp"][0]["HostPort"]
             if re.fullmatch(r"[0-9]{1,5}", bound):
