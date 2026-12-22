@@ -50,13 +50,11 @@ def main_checkout() -> Path:
 
 def compose_env(docker: Docker) -> Path:
     """The env file the workstation's services were started from, as compose labels the ledger's container: the setup
-    container's `$TRADE_DATA/deploy/.env`, or another a compose command named (deploy/README.md)."""
-    named = docker("inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.environment_file"}}',
-                   LEDGER, check=False).strip()
-    if not named:
-        raise RuntimeError(f"no container {LEDGER} names the deployment's env file: start the services, or name it "
-                           "with --env")
-    return Path(named)
+    container's `$TRADE_DATA/deploy/.env`, or another a compose command named (deploy/README.md). The label is empty when
+    compose found `.env` beside its definition by itself."""
+    labels = docker.inspect("container", [LEDGER])[0]["Config"]["Labels"]
+    return Path(labels.get("com.docker.compose.project.environment_file")
+                or Path(labels["com.docker.compose.project.working_dir"]) / ".env")
 
 
 def demo_key(text: str, source: Path) -> tuple[str, str]:

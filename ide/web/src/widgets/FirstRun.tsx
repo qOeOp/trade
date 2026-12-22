@@ -10,7 +10,7 @@ import { Typing } from "../ui/Typing";
 
 const POLL_MS = 1000;
 const PAPER_GRACE_MS = 60_000;  // compose starts paper once ledger reports healthy, which takes a while
-const UP = 'docker compose --env-file "$TRADE_DATA/deploy/.env" -f deploy/compose.yaml up -d';
+const UP = "docker compose -p trade-ide start paper";
 
 export function Failure({ refusal }: { refusal: SetupRefusal }) {
   return (
