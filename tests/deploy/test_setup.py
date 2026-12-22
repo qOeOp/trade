@@ -1,6 +1,6 @@
 """If this fails, the setup container (deploy/setup.py) could install over another manager's deployment, move a
-machine backwards or across a version line without the user, interrupt Paper or a replay, start market-import on a
-first install, or report a move that did not happen. Docker is a stand-in; nothing here reaches a host."""
+machine backwards or across a version line without the user, interrupt Paper or a replay, or report a move
+that did not happen. Docker is a stand-in; nothing here reaches a host."""
 
 from contextlib import contextmanager, redirect_stdout
 import io
@@ -149,6 +149,8 @@ class Dead(Engine):
         if args[0] == "compose" and "up" in args and "ledger" in self.containers and self.deaths != 0:
             self.containers["ledger"]["state"] = "exited"
             self.deaths -= 1
+            if check:  # `up --wait` exits 1 for it
+                raise RuntimeError("docker compose up failed: container trade-ide-ledger-1 exited (1)")
         return out
 
 
@@ -254,8 +256,9 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-            self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
+            self.assertEqual(state["code"], "SETUP_FAILED", "its own ledger says why")
             self.assertIn("ledger", [step["step"] for step in state["steps"]])
+            self.assertEqual(self.ups()[-1][-len(setup.FIRST):], setup.FIRST, "it moved forward to its own definition")
             cutover.return_value.assess.assert_not_called()
             engine.containers = self.docker.containers
             self.docker = engine
@@ -612,11 +615,15 @@ class SetupTests(unittest.TestCase):
     def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):
         """A patch release often keeps compose.yaml: only the env file's images tell the two apart."""
         self.prepare()
-        write_env(self.env, {"TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64})
-        _, state = self.prepare(task="t2")
-        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
-        self.assertIn("TRADE_SERVICE_IMAGE", state["message"])
-        self.assertEqual(len(self.ups()), 1, "nothing moved back")
+        for key in ("TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE"):
+            with self.subTest(key):
+                installed = read_env(self.env)[key]
+                write_env(self.env, {key: installed.replace("a" * 64, "b" * 64)})
+                _, state = self.prepare(task=f"t-{key}")
+                self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+                self.assertIn(key, state["message"])
+                self.assertEqual(len(self.ups()), 1, "nothing moved back")
+                write_env(self.env, {key: installed})
 
     def test_an_update_whose_ledger_did_not_start_on_the_new_definition_goes_on_from_that_release(self):
         """It wrote the env file after its checks passed; the next session of that release starts it, and one of

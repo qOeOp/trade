@@ -66,7 +66,9 @@ class ReleaseList(unittest.TestCase):
         entry = "ghcr.io/qoeop/trade-entry@sha256:" + "e" * 64
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            release_list.plugin(root, "0.9.0", entry)
+            done = subprocess.run([sys.executable, str(SCRIPT), "plugin", str(root), "0.9.0", entry],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
             plugin = root / "plugins" / "atelier"
             server = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["research"]
             # GUI apps on macOS start it with PATH=/usr/bin:/bin:/usr/sbin:/sbin, where docker is not (#5915)

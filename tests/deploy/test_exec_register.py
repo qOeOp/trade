@@ -23,7 +23,8 @@ class RegisterTests(unittest.TestCase):
 
         def run(command, **kwargs):
             if command[0] == "ssh-keyscan":
-                return subprocess.CompletedProcess(command, 0, self.scanned, "")
+                return subprocess.CompletedProcess(command, 0, self.scanned if kwargs.get("text") else
+                                                   self.scanned.encode(), "")
             return real(command, **kwargs)
 
         patcher = patch.object(exec_register.subprocess, "run", side_effect=run)

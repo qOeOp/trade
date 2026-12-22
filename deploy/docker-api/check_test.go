@@ -215,6 +215,8 @@ func TestCreateRefusals(t *testing.T) {
 		"mount missing":      mounts(`"Source":"` + root + `/missing","Target":"/reports"`),
 		"writable elsewhere": mounts(`"Source":"` + root + `/out","Target":"/inputs"`),
 		"mount at /proc":     mounts(`"Source":"` + root + `/out","Target":"/proc/x","ReadOnly":true`),
+		"mount at /sys":      mounts(`"Source":"` + root + `/out","Target":"/sys/x","ReadOnly":true`),
+		"mount at /dev":      mounts(`"Source":"` + root + `/out","Target":"/dev","ReadOnly":true`),
 		"mount at /":         mounts(`"Source":"` + root + `/out","Target":"/","ReadOnly":true`),
 		"not a bind":         {`"Type":"bind"`, `"Type":"volume"`},
 		"mount options":      mounts(`"Source":"` + root + `/out","Target":"/reports","BindOptions":{"Propagation":"rshared"}`),
