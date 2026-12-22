@@ -1,8 +1,8 @@
 name: release
 
-# Releases one version (CHANGELOG.md, To release a version). Starting it with a version is the owner's release decision;
-# everything after is automatic: the bump pull request (pyproject.toml, uv.lock, the changelog section) merges once its
-# checks pass, and the GitHub release, which creates the version tag, goes on the commit carrying that version once
+# Releases one version (deploy/remote/README.md, Releasing a version). Starting it with a version is the owner's
+# release decision; everything after is automatic: the bump pull request (pyproject.toml, uv.lock, the changelog
+# section) merges once its checks pass, and the GitHub release, which creates the version tag, goes on the commit carrying that version once
 # main-ready admits it. release-ready then admits the version to deploy-ready. For a version that changes the ledger
 # schema generation, starting it is also the owner's authority for the new ledger every deployment then starts on its
 # own (AGENTS.md; docs/plans/data-generation-in-release-20261123.zh.md).
