@@ -1,6 +1,6 @@
 # Paper 与 Live 的成交流：与回放同源的推断报价和逐笔成交
 
-状态：待做（所有者 2026-12-13 批了设计与字段，未实现：Paper 订阅成交仍以 `TRADES_NOT_SERVED` 停止，见 `engine/strategy.py`，2026-12-14 核对）。
+状态：实施中（所有者 2026-12-13 批了设计与字段）。P0 原生探测 2026-12-22 做了 ①②③⑤，⑥ 只做了一小时（第 7.1 节），改了第 3 节的注入方式；P0b（Sandbox 强平）等上游；其余未实现，Paper 订阅成交仍以 `TRADES_NOT_SERVED` 停止。
 
 2026-12-13。设计评审，未实现。本文不改产品代码；代码等所有者读完本文再做。
 
@@ -156,9 +156,10 @@ Binance /market @aggTrade ──Nautilus BinanceDataClient──► TradeTick (d
                                         Recorder（已有的 Paper/Live 行情演员）
                           ├─ 按 a 检查连续：跳号 → 暂存该合约，REST fromId 补齐（第 5 节）
                           ├─ 逐笔推断（与 market.quotes 同一个函数）→ 报价变了：原生 QuoteTick，
-                          │     ts_event = ts_init = T，两侧数量 max_quantity，经 DataEngine.process 进缓存与
-                          │     data.quotes.BINANCE.<sym> → Paper：Sandbox 报价撮合；Live：只进缓存
-                          ├─ CustomData(trade_data_type(iid), tick) → 订阅了成交的源码
+                          │     ts_event = ts_init = T，两侧数量 max_quantity，经仓库的 Python 数据客户端
+                          │     （第 7.1 节）进 DataEngine：缓存与 data.quotes.BINANCE.<sym> → Paper：Sandbox 报价撮合；
+                          │     Live：只进缓存
+                          ├─ CustomData(trade_data_type(iid), tick)，同一个客户端、排在报价之后 → 订阅了成交的源码
                           └─ 迟到的成交：late_trade 行（第 4 节）
 ```
 
@@ -167,9 +168,13 @@ Binance /market @aggTrade ──Nautilus BinanceDataClient──► TradeTick (d
   的 `l` 时接受重复 id（`market/aggtrades.py` 约 72-80 行；归档里真有这种重复，SOLUSDT 2025-07-16）。实时只能看 `a`
   和 `T`：同 id、`T` 更晚的当作新成交送入推断（与归档的合法重复一致），同 id 同 `T` 的当作 WS 重发丢掉；`f`、`l` 的
   检查留给对账时导入归档。两者分歧时对账记 `failed`。推断只用 `m` 和价格，其余都不用。
-- **报价走 `DataEngine.process`**，不直接发消息总线：回放里源码能读 `cache.quote_tick`，实时也要让缓存里有同样的报价。
-  源码不能订阅报价（`subscribe_quote_ticks` 在三条路径都拒绝，`engine/strategy.py` 约 57-63 行），所以 Live 不向源码
-  “送”报价，只让缓存一致。演员这样注入的报价 Sandbox 收不收得到，P0 探测。
+- **报价与成交经一个 Python 数据客户端进 DataEngine**（P0 探测后改，第 7.1 节）：回放里源码能读缓存里的报价，实时也要
+  让缓存里有同样的报价。rc7 的 Python 演员够不到 `DataEngine.process`（`Cache` 没有 `add_quote`；`publish_message` 走
+  无类型的 `publish_any`，Sandbox 按类型订阅 `subscribe_quotes`，收不到）。原生办法是 rc7 的 Python 适配器基类
+  `nautilus_trader.live.clients.MarketDataClient`：`add_data_client` 注册，`_handle_data` 把报价和 CustomData 送进同一条
+  数据通道，DataEngine 更新缓存并按类型发布。这个客户端不开网络、不建撮合，只是推断结果的入口；`venue` 必须为空（不用 `add_data_client` 的 `RoutingConfig`；设成
+  `BINANCE` 时 DataEngine 把源码的 `subscribe_trades` 有时路由给它，4 次里 1 次）。源码不能订阅报价（三条路径都拒绝，
+  `engine/strategy.py` 约 57-63 行），所以 Live 不向源码“送”报价，只让缓存一致。
 - **包装**：复用 `engine/run.py` 的 `trade_data_type(iid)` 和按合约缓存的 DataType；`ts_init` 是收到时刻（Nautilus
   给的；源码按 `ts_event` 读）。
 - **Live**：成交只作信号，订单在真实场所成交；推断报价只进缓存，不进任何撮合。Live 的数据节点本来就有 Nautilus
@@ -217,8 +222,8 @@ Binance /market @aggTrade ──Nautilus BinanceDataClient──► TradeTick (d
    Sandbox 撮合也跟着晚，次序与回放相同。
 3. **持有回调**：Paper 今天把源码的数据回调扣到下一次数据派发（`engine/paper.py` 约 27-34 行，`release_before`），
    使 Sandbox 在 K 线上的成交先进缓存。报价撮合下，成交 k 的回调要在报价 k+1 进 Sandbox **之前**放出，否则回调里
-   下的单按报价 k+1 成交，回放按报价 k。P0 探测 `DataEngine.process` 注入的报价与 `release_before` 的先后；不成立
-   就由演员在注入下一笔报价前先放出持有的回调。
+   下的单按报价 k+1 成交，回放按报价 k。P0 ③（第 7.1 节）：报价与成交经同一条数据通道依次注入时，成交 k 的
+   回调在报价 k+1 之前运行、它下的单按报价 k 成交，看来成交回调不必持有；是否持有由 P2 的回环测试定。
 4. **跨合约**：同一毫秒两个合约的到达次序不一定是回放的合约次序。不做排序缓冲，差异归 `late_trade` 或现有的
    `consequence`。
 
@@ -300,7 +305,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 
 | 阶段 | 做什么 | 验收 |
 |---|---|---|
-| P0 原生探测（rc7，不改产品） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 演员经 `DataEngine.process` 注入的 QuoteTick 进 Sandbox 和缓存，市价单按推断的 ask 成交；③ 注入的报价与 `release_before` 的先后（第 3.2 节第 3 条）；④（移到 P0b）；⑤ `subscribe_trades` 3 个合约跑通，1 000 条/秒时演员的 CPU；⑥ Demo 上一天全量 WS vs 归档逐 id 对照，含重复 id | 每项有可重跑的探测脚本和结果，记在本文；①②③任一不成立就回到设计 |
+| P0 原生探测（rc7，不改产品；2026-12-22 做了 ①②③⑤，⑥ 一小时，第 7.1 节） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 注入的 QuoteTick 进 Sandbox 和缓存，市价单按推断的 ask 成交；③ 注入的报价与 `release_before` 的先后（第 3.2 节第 3 条）；④（移到 P0b）；⑤ `subscribe_trades` 3 个合约跑通，1 000 条/秒时演员的 CPU；⑥ Demo 上一天全量 WS vs 归档逐 id 对照，含重复 id | 每项有可重跑的探测脚本和结果，记在本文；①②③任一不成立就回到设计 |
 | P0b 前置：账户一致 | 随 rc10 升级（#4512）给 Sandbox 传 `StandardMarginModel`；强平等 Nautilus 支持（附录 A 的 issue，所有者批准后发）；在此之前报价撮合的 Paper 拒绝启动 | 原生探测：同一组订单在 Sandbox 与回放的保证金、拒单相同；强平：上游实现后同一场景两边都强平。不满足就不进 P2 |
 | P1 抽出逐笔推断 | 把 `market.quotes` 的内层循环抽成实时与批处理共用的函数；统计 `increment != tick` 的天数；证明任意起点的收敛 | 行为不变：`engine/README.md` 的配对原生回放，报价撮合加成交的研究回放前后逐字节相同 |
 | P2 Paper | 执行方式跟随候选（F3）；订阅、推断、次序（第 3.2 节）；F1、F2；REST 补缺；回环场所加 `@aggTrade` 推送与 `/fapi/v1/aggTrades`（`tests/live_loopback/venue.py` 已有 `@kline_1m` 推送的同样形状） | 回环故障测试：断线、跳号补齐、补不到、重复 id、重启续接、冷启动、安静合约。**回环精确一致测试**：回环场所按实时速度推送一天的归档，确定性的单合约源码，Paper 的决策与成交必须与同一归档的回放逐字节相同——把设计缺口和网络噪声分开 |
@@ -309,6 +314,20 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 | P5 放大 | 按 P3 测得的对账成本定池的上限，再开大池 | 一次 209 合约（或测得的上限）Paper 运行的对账在控制器内存内完成 |
 
 每个阶段一个 PR，基于 `main`。日志多了新行、checkpoint 多了键是破坏性的 Paper 变更，按 #5334 不进同一版本线的小版本。
+
+### 7.1 P0 结果（2026-12-22，rc7，Binance 公共行情，无密钥）
+
+探测脚本和原始输出附在 #5955 的说明里。节点照 `engine.realtime.node_base`，Sandbox 关 K 线撮合与成交撮合
+（`bar_execution=False`、`trade_execution=False`、L1_MBP），推断报价经第 3 节的 Python 数据客户端注入；每项跑过两到四次，
+结果相同。
+
+| 项 | 结果 | 结论 |
+|---|---|---|
+| ① 成交不动簿 | 收到 50 笔以上 BTC 成交、没注入报价时，市价单被拒 `No market for BTCUSDT-PERP.BINANCE`；缓存报价为空 | 成立：`trade_execution=False` 的 Sandbox 不拿 TradeTick 建簿（第 1.1 节提醒的回测场所行为在 Sandbox 上不出现） |
+| ② 注入报价进缓存与 Sandbox | 注入远离市价的 1000/1001 后，缓存报价就是它，市价买单按 1001.00 成交；挂在 1250 的限价买单在注入 1240/1245 时按 1250 成交 | 成立，但不经 `DataEngine.process`（演员够不到），经数据客户端 |
+| ③ 次序 | 注入是排队的：同一回调里先注入再下单，单按**旧**报价成交，缓存也还是旧的。按“报价 k、CustomData(成交 k)、报价 k+1”连续注入时，成交 k 的回调里缓存是报价 k，报价 k 撮合的挂单成交已进缓存，回调里下的市价单按报价 k 成交（报价 k+1 已在它后面排队） | 成立：同一条数据通道先报价后成交，rc7 的实时运行器在下一条数据之前先处理执行事件与命令，所以“成交触发的单按这一毫秒最后的报价成交”可以原生做到，第 3.2 节第 1 条的同毫秒缓冲照旧，第 3 条不必由演员提前放出回调。Paper 今天对数据回调的持有（`release_before`）是 K 线撮合的需要；报价撮合下成交回调是否还要持有，P2 用回环测试定 |
+| ⑤ CPU | 每对（报价 + CustomData 成交）进 DataEngine、Sandbox 和源码回调约 4.3 µs（10 万对 0.43 s CPU，约 21 万对/秒）；真实 BTC/ETH/SOL 流上源码的 `on_trade` 每笔约 5 µs | 209 个合约约 440～800 条/秒，节点开销不到 1% 个核，不挡路 |
+| ⑥ WS 与来源逐 id 对照 | 2026-12-22 06:35～07:35 UTC 经 Nautilus `subscribe_trades` 收 BTC/ETH/SOL 共 163 082 笔，与 REST `fromId` 逐 id 比价、量、`T`、主动方：0 处不同，0 个 id 缺口，0 次重发，没有同 id 的重复；收到时刻（`ts_init`）比 `T` 晚中位 3～99 ms、p99 0.26～0.49 s、最大 0.70 s | 部分：只有一小时、不在 Demo、不是验收要的一整天；整天对照并入 P2 的 Demo 试跑。日归档那一段按第 1.4 节 REST 与归档逐 id 相同推过来，每次对账（P3）都会再核对，不一致记 `failed`。F1 的阈值 1 s 高于这一小时的最大延迟 |
 
 ## 8. 规模与风险
 
@@ -344,7 +363,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 | 2 | 挡路 | rc7 `SandboxExecutionClientConfig` 没有 `liquidation_enabled`、`margin_model`，初稿“用回放的 `execution_account`”不成立 | 采纳：所有者定一致为目标；原生探测后第 3.1 节改写为前置步骤 P0b |
 | 3 | 重要 | 回放同一毫秒先报价后成交、K 线在这一毫秒的成交之后；实时不知道一毫秒何时结束 | 采纳：第 3.2 节第 1、2 条，带等待上限；不再承诺多合约逐字节一致 |
 | 4 | 重要 | Paper 持有回调到下一次派发（`release_before`），报价 k+1 先进 Sandbox 会让成交 k 触发的单按 k+1 成交 | 采纳：第 3.2 节第 3 条，P0 ③ |
-| 5 | 重要 | 源码在三条路径都不能订阅报价；初稿说 Live 把报价“交给订阅了报价的源码”是错的；要紧的是缓存 | 采纳：报价经 `DataEngine.process` 进缓存，Live 只进缓存（第 3 节） |
+| 5 | 重要 | 源码在三条路径都不能订阅报价；初稿说 Live 把报价“交给订阅了报价的源码”是错的；要紧的是缓存 | 采纳：报价进缓存（P0 后经 Python 数据客户端），Live 只进缓存（第 3 节） |
 | 6 | 重要 | 重复 id 的规则要 `f`、`l`，Nautilus 丢了 | 采纳：实时按 `a` 与 `T`，对账核对与归档一致（第 3 节） |
 | 7 | 重要 | 冷启动没有预热；回放开始时是热的 | 采纳：启动也往前读 REST 预热（第 5 节）。审阅者核实了收敛的说法 |
 | 8 | 重要 | 重启续接的语义没写；按每分钟最后 id 续接会重送 cut 到分钟末之间的成交；REST 回溯初稿写 2 天、实测 1.5 天 | 采纳：id 进 checkpoint（F2），停机期间的成交照补回 K 线的处理（第 5 节）；统一按 1.5 天 |
