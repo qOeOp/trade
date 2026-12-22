@@ -246,6 +246,21 @@ def printed_refusal(stderr: str) -> dict | None:
     return None
 
 
+# What a restart changes of a container a release or an update must leave running (`docker inspect --format`).
+IDENTITY = ('{"id":{{json .Id}},"running":{{json .State.Running}},"started":{{json .State.StartedAt}},'
+            '"oom":{{json .State.OOMKilled}},"restarts":{{json .RestartCount}}}')
+
+
+def identities(docker, names: list[str]) -> dict[str, dict]:
+    """Each container's IDENTITY by name. `docker(*args)` returns what the command printed."""
+    return {name: json.loads(docker("inspect", "--format", IDENTITY, name)) for name in names}
+
+
+def paper_runs(docker) -> list[str]:
+    """Each Paper run's runner and egress container (paper/runs.py labels them with its ledger)."""
+    return docker("ps", "--filter", "label=trade.paper.ledger", "--format", "{{.Names}}").split()
+
+
 class DockerHost:
     CODE = Path(__file__).resolve().parent  # this control's deploy/: control/<revision>/deploy on a host
     STOP_SECONDS = "20"  # `docker stop --time` for this host's own containers
@@ -273,10 +288,8 @@ class DockerHost:
         return result.stdout if binary else result.stdout.strip()
 
     def inspect(self, name: str) -> dict:
-        template = (
-            '{"id":{{json .Id}},"revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}},'
-            '"running":{{json .State.Running}},"started":{{json .State.StartedAt}},'
-            '"oom":{{json .State.OOMKilled}},"restarts":{{json .RestartCount}},"image":{{json .Config.Image}}}'
+        template = IDENTITY.removesuffix("}") + (
+            ',"revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}},"image":{{json .Config.Image}}}'
         )
         return json.loads(self.docker("inspect", "--format", template, name))
 
@@ -409,16 +422,7 @@ class DockerHost:
         ]
 
     def protected(self) -> dict:
-        names = [LEDGER, DOCKER_API]
-        names += self.docker("ps", "--filter", "label=trade.paper.ledger", "--format", "{{.Names}}").splitlines()
-        return {
-            name: {
-                key: value
-                for key, value in self.inspect(name).items()
-                if key in {"id", "running", "started", "oom", "restarts"}
-            }
-            for name in names
-        }
+        return identities(self.docker, [LEDGER, DOCKER_API, *paper_runs(self.docker)])
 
     def ensure_protected(self, before: dict) -> None:
         for name, identity in before.items():
