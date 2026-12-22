@@ -228,6 +228,13 @@ def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -
 PLACEHOLDER_SHARE = 0.2  # incident minutes measured 100% of the liquid contracts flat, ordinary months at most 8%
 LIQUID_SHARE = 0.01  # a contract flat in fewer than 1% of its held minutes trades every minute in ordinary times
 MIN_LIQUID = 10  # fewer liquid contracts holding a minute are no cross-section: an outage is not told from a pause
+# The cross-section every bar import reads, whichever contracts it takes (#5131): the USDT perpetuals Binance listed
+# first, from 2019-09 to 2020-02, archived since. Read alone it finds the placeholder minutes of every month all
+# eligible contracts find, measured 2026-12-22 (#5874), and costs a narrowed import those contracts' downloads only.
+REFERENCE = frozenset({
+    "ADAUSDT", "ATOMUSDT", "BATUSDT", "BCHUSDT", "BNBUSDT", "BTCUSDT", "DASHUSDT", "EOSUSDT", "ETCUSDT", "ETHUSDT",
+    "IOSTUSDT", "IOTAUSDT", "LINKUSDT", "LTCUSDT", "NEOUSDT", "ONTUSDT", "QTUMUSDT", "TRXUSDT", "VETUSDT", "XLMUSDT",
+    "XMRUSDT", "XRPUSDT", "XTZUSDT", "ZECUSDT"})
 
 
 def placeholder_minutes(found: list[dict]) -> np.ndarray:

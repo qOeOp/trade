@@ -530,13 +530,16 @@ class AdditionTests(unittest.TestCase):
 
 class BarsReadyTests(unittest.TestCase):
     def test_a_contract_archived_the_day_before_is_waited_for_and_one_that_stopped_is_not(self):
-        archived = {"BTCUSDT": {"2025-01-30", "2025-01-31"}, "ETHUSDT": {"2025-01-30"}, "OLDUSDT": set()}
+        archived = {"BTCUSDT": {"2025-01-30", "2025-01-31"}, "ETHUSDT": {"2025-01-30"}, "ADAUSDT": {"2025-01-30"}}
 
         def daily(cache, kind, symbol, days):
-            return {day: Path(day) for day in days if day in archived[symbol]}
+            return {day: Path(day) for day in days if day in archived.get(symbol, ())}
         with patch.object(sources, "daily_archives", side_effect=daily):
             self.assertFalse(follow._bars_ready(Path("."), ["BTCUSDT", "ETHUSDT", "OLDUSDT"], date(2025, 1, 31)))
             archived["ETHUSDT"].add("2025-01-31")
+            # #5874: the import reads ADAUSDT, a reference contract, for the placeholders: waited for too
+            self.assertFalse(follow._bars_ready(Path("."), ["BTCUSDT", "ETHUSDT", "OLDUSDT"], date(2025, 1, 31)))
+            archived["ADAUSDT"].add("2025-01-31")
             self.assertTrue(follow._bars_ready(Path("."), ["BTCUSDT", "ETHUSDT", "OLDUSDT"], date(2025, 1, 31)))
 
 
