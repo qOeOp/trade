@@ -99,7 +99,7 @@
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [有效独立观测数 tau_int 与 N_eff，第二次尝试（#5352，2026-12-23，规则 A，找到会变的决定，未能校准，不定）](neff-rule-a-second-attempt-20261223.zh.md)
 - [有效独立观测数 tau_int 与 N_eff，第三次尝试（#5352，2026-12-23，规则 A，PASS 但取决于站不住的信号检验占比，未采用）](neff-rule-a-third-attempt-20261223.zh.md)
-- [有效独立观测数 tau_int 与 N_eff，第四次尝试（#5352，2026-12-23，规则 A，信号检验与配对区间分开，预注册）](neff-rule-a-fourth-attempt-20261223.zh.md)
+- [有效独立观测数 tau_int 与 N_eff，第四次尝试（#5352，2026-12-23，规则 A，信号检验与配对区间分开：前者不定，后者未通过）](neff-rule-a-fourth-attempt-20261223.zh.md)
 - [粗到细（Euler）网格（#5352，2026-12-22，规则 A 第一次尝试，未能校准，不定）](euler-grid-rule-a-experiment-20261222.zh.md)
 - [粗到细（Euler）网格第二次尝试（#5352，2026-12-23，规则 A，校准通过，FAIL；结论依赖网格摆法）](euler-grid-rule-a-second-attempt-20261223.zh.md)
 - [粗到细（Euler）网格第三次尝试：网格触及范围两端（#5352，2026-12-23，规则 A，FAIL；总体每线约 +0.002，一格越线）](euler-grid-rule-a-full-range-20261223.zh.md)
