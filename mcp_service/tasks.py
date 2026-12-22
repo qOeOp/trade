@@ -38,7 +38,7 @@ RUNNING = 6
 WAITING = 16  # tasks queued or running at most; another is refused TASK_LIMIT
 KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten first
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
-GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (compose's stop_grace_period is 60 s)
+GRACE_SECONDS = tools.GRACE_SECONDS  # a stop waits this long for the commands it sent SIGTERM
 
 HOLD = "task_hold"  # unlisted, the entry's alone: its upgrade is pending (shared.locks.hold)
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
@@ -159,7 +159,7 @@ class Tasks:
                 try:
                     task.work = work(lambda: task.cancelled or self._stopping)
                 except OSError as failed:
-                    return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
+                    return tools.tool_failed(tool, "starting its work", failed, wrote="not_written"), True
                 task.state, task.started, task.since = "running", _now(), time.monotonic()
             self._tasks[task.id] = task
             if work is None:
@@ -181,12 +181,12 @@ class Tasks:
                                            started=lambda process, stderr: self._started(task, process, stderr),
                                            notes=self.notes)
         except Exception as failed:  # noqa: BLE001 - a task's own failure is its result, not the service's
-            answer, error = refuse("TOOL_FAILED", f"{task.tool.name}: {failed}").as_dict(), True
+            answer, error = tools.tool_failed(task.tool, "running the task", f"{type(failed).__name__}: {failed}"), True
         with self._lock:
             if task.signalled and isinstance(answer, dict) and answer.get("code") == "TOOL_FAILED":
                 # A replay sealed as interrupted on SIGTERM exits 143 with no JSON (replay.entry).
-                answer = refuse("TASK_INTERRUPTED", f"task {task.id} was stopped with SIGTERM: "
-                                f"{answer['message']}").as_dict()
+                answer = refuse("TASK_INTERRUPTED", f"task {task.id} was stopped with SIGTERM: {answer['message']}",
+                                write_status=answer["write_status"]).as_dict()
             if task.stderr is not None:
                 os.close(task.stderr)
             task.stderr, task.process = None, None

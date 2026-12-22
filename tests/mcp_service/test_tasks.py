@@ -149,6 +149,7 @@ class TaskTests(unittest.TestCase):
         self.until(lambda: self.state(found, running)["state"] == "finished")
         answer, error = found.result(running)
         self.assertEqual((answer["code"], error), ("TASK_INTERRUPTED", True))
+        self.assertEqual(answer["write_status"], "unknown", "a replay sealed as interrupted has written (#5971)")
         self.assertIn("research runs", answer["next_actions"][0])
 
     def test_a_stop_ends_running_commands_with_sigterm(self) -> None:

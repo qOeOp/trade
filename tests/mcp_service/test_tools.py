@@ -496,6 +496,68 @@ class CallTests(unittest.TestCase):
         time.sleep(4)
         self.assertFalse(marker.exists(), "the command's own child outlived the timeout")
 
+    def test_a_write_that_ends_without_its_answer_says_what_it_wrote_is_unknown(self) -> None:
+        # A replay commits its trial before its container starts, so one killed after that has written (#5971).
+        home = Path(self.home.name)
+        script = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
+            write, _ = tools.call(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"}, home)
+            read, _ = tools.call(registry()["market_state"], {}, home)
+        self.assertEqual((write["code"], write["write_status"]), ("TOOL_FAILED", "unknown"))
+        self.assertIn("research runs", write["next_actions"][0])
+        self.assertEqual((read["code"], read["write_status"]), ("TOOL_FAILED", "not_written"))
+
+    def test_a_failure_of_the_service_while_a_write_runs_stops_it_and_names_the_stage(self) -> None:
+        # An fstat of the command's output file failed ENOENT mid-replay, with no path; the replay ran on while its
+        # call removed the directory its --output lay in, and left nothing to seal (#5973, #5974).
+        home = Path(self.home.name)
+        script = ("import pathlib, signal, sys, time\n"
+                  "def stop(*_):\n"
+                  f"    pathlib.Path({str(home / 'sealed')!r}).touch()\n"
+                  "    sys.exit(143)\n"
+                  "signal.signal(signal.SIGTERM, stop)\n"
+                  f"pathlib.Path({str(home / 'ready')!r}).touch()\n"
+                  "time.sleep(30)\n")
+        real = os.fstat
+
+        def fstat(fd):
+            if sys._getframe(1).f_code is tools._run.__code__ and (home / "ready").exists():
+                raise FileNotFoundError(2, "No such file or directory")
+            return real(fd)
+
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]), \
+                patch.object(tools.os, "fstat", fstat):
+            started = time.monotonic()
+            answer, error = tools.call(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"}, home)
+        self.assertTrue(error)
+        self.assertEqual((answer["code"], answer["write_status"]), ("TOOL_FAILED", "unknown"))
+        self.assertIn("running the command", answer["message"])
+        self.assertIn(tools.OUTPUT_ROOT, answer["message"])
+        self.assertTrue((home / "sealed").exists(), "the command was not sent SIGTERM")
+        self.assertLess(time.monotonic() - started, 20, "the command ran on")
+
+    def test_a_failed_copy_of_the_output_names_its_stage_and_the_file(self) -> None:
+        home = Path(self.home.name)
+        script = ("import json, pathlib, sys\n"
+                  "out = pathlib.Path(next(a for a in sys.argv if a.startswith('--output=')).split('=', 1)[1])\n"
+                  "out.write_text('report')\n"
+                  "print(json.dumps({'path': str(out)}))\n")
+        real = os.fdopen
+
+        def fdopen(fd, mode="r", *args, **kwargs):
+            if mode == "rb" and sys._getframe(1).f_code is tools.Staging._copy_out.__code__:
+                os.close(fd)
+                raise IsADirectoryError(21, "Is a directory")  # as a failed os.read: no file name
+            return real(fd, mode, *args, **kwargs)
+
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script, *line]), \
+                patch.object(tools.os, "fdopen", fdopen):
+            answer, error = tools.call(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"}, home)
+        self.assertTrue(error)
+        self.assertEqual((answer["code"], answer["write_status"]), ("TOOL_FAILED", "written"))
+        self.assertIn("copying its output into the workspace", answer["message"])
+        self.assertIn(str(home / "out"), answer["message"])
+
     def test_a_large_result_is_not_written_through_a_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as elsewhere, \
                 patch.object(tools, "INLINE_BYTES", 10):
