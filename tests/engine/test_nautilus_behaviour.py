@@ -277,10 +277,10 @@ class ThinMinuteTests(unittest.TestCase):
         self.assertEqual(self.other_contract(True, 2, traded, thin, thin, thin), ("ACCEPTED", "0.000"))
         with self.subTest("sent before its own flat bar, matched a minute later"):
             self.assertEqual(self.other_contract(False, 3, traded, flat, flat, thin), ("ACCEPTED", "0.000"))
-        with self.subTest("sent before its own bar, it meets that bar's legs, not bar 1's 100 at 100.00"):
-            # bar 2's own legs (30: its close repeats its open) and bar 3's 11, not bar 2's close again at bar 3's command
+        with self.subTest("sent before its own bar that trades, it still meets bar 1's 100 at 100.00"):
+            # rc7 matches it at once on the book's old level; the audit refuses that fill (FILL_BEYOND_MARKET)
             self.assertEqual(self.other_contract(False, 2, traded, (RANGED, "40.000"), (NEXT, "44.000")),
-                             ("PARTIALLY_FILLED", "41.000"))
+                             ("PARTIALLY_FILLED", "141.000"))
 
     def test_an_error_in_the_model_fails_the_run(self):
         self.addCleanup(strategy.clear_failures)

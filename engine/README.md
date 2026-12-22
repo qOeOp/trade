@@ -71,10 +71,11 @@ The runner takes the strategy reference, the inputs, the window and the account,
   four size steps of volume offers nothing. Any other limit there rests until the next bar that renews the level, or is
   cancelled if IOC or FOK. A market order sent at a flat minute's stamp takes what limits left of its close leg and the
   rest one tick worse, as the engine slips its own remainder, and is REJECTED if they left nothing, as in a minute
-  with a range; in a thinner minute it still takes the old level. A limit sent at a stamp before its own contract's
-  bar of that minute (from another contract's bar or a timer at the stamp) never meets the previous minute's level,
-  then or when another contract's command matches it again at the next stamp: it meets that bar's own legs. Paper has rc7's own behaviour there, as its Sandbox
-  takes built-in models only. A
+  with a range; in a thinner minute it still takes the old level. An order sent at a stamp before its own
+  contract's bar of that minute (from another contract's bar or a timer at the stamp) still meets the previous
+  minute's level: rc7 matches it at once, and a limit held back to that bar's legs rests as a maker and fills at its
+  own price, further from the market. The audit refuses such a limit fill (`FILL_BEYOND_MARKET`, below). Paper has
+  rc7's own behaviour there, as its Sandbox takes built-in models only. A
   resting limit fills at its price only when a bar trades through it (a touch alone never fills),
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
   close and the rest one tick worse). Each bar visits the extreme nearer its open first
@@ -506,7 +507,9 @@ high of the last execution bar stamped at or before the fill, in quotes executio
 of the last quote before its nanosecond and every quote at it, since a trade burst keeps several):
 a buy below the low or a sell above the high is `FILL_BEYOND_MARKET` (the engine's own `EXPIRATION-` fill at a
 priced termination takes the settlement price and is exempt). Worse prices pass, since the fill model gives
-them (a resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar); on
+them (a resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar),
+except a limit-priced fill past the other side of the market at a price not its own limit: that is a level the minute
+never traded, kept from an earlier one (#5317), and is `FILL_BEYOND_MARKET` too; on
 the working copies measured in December 2026 about a fifth of the fills were worse than their bar and none better. A
 working reduce-only stop whose unfilled quantity, from its side's average open price to its trigger, would lose more
 than the account balance then is `STOP_BEYOND_ACCOUNT`: it protects nothing the account still has (a position takes

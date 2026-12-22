@@ -5,10 +5,13 @@ size steps of volume, whose quarter rounds to zero, or a flat one at the previou
 minute met volume another minute had. Sent at that bar's stamp, it now meets the bar's own: the size a flat one leaves
 its close leg, at the close, once per side; nothing in the thinner one. Otherwise it rests until a bar renews the
 level. A market order sent at a flat one's stamp meets what is left of its close leg there and the rest one tick worse,
-as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. A limit sent at a stamp before its own contract's bar of that
-minute (from another contract's bar or a timer) meets that bar's own legs, never the previous minute's level. The
+as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. The
 stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and a source
-may neither read nor publish, so everything else, any other market order included, is the engine's own."""
+may neither read nor publish, so everything else, any other market order included, is the engine's own. An order sent
+at a stamp before its own contract's bar of that minute (from another contract's bar or a timer) still meets the
+earlier minute's level: rc7 gives no point between that bar's legs and the next data where it could meet the bar's
+close, and a limit kept back until then fills at its own price as a maker. The audit refuses such a limit fill beyond
+the minute's range (engine.audit_prices.fill_price_findings) or above its volume."""
 
 from collections.abc import Callable, Iterable, Iterator
 
@@ -19,7 +22,7 @@ from nautilus_trader.model import (
     TimeInForce,
 )
 
-from engine.config import EXECUTION_BAR_MINUTES, MINUTE_NS
+from engine.config import EXECUTION_BAR_MINUTES
 from engine.strategy import MINUTE_LEVEL, execution_failure
 from engine.warmup import bar_type
 
@@ -56,13 +59,12 @@ def minute_levels(events: Iterable, rows: Iterable[dict], count: list[int]) -> I
 class MinuteFillModel(FillModel):
     """Nautilus's default fill model with both probabilities 0 (a touch alone never fills a limit, no slippage), except
     that while a contract has a MINUTE_LEVEL a limit-priced order meets that level, or nothing, instead of the book's,
-    and one sent before its contract's bar of the minute meets nothing."""
+    and a market order sent at a flat one's stamp meets what is left of it."""
 
     def __init__(self):
         # contract -> the bar's stamp, its close, what each side can still take, whether its minute traded (flat)
         self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity], bool]] = {}
         self.now: Callable[[], int] = lambda: 0  # the replay's time, from MinuteLevels
-        self.last_bar: Callable[[object], Bar | None] = lambda _instrument_id: None  # the cache's, from MinuteLevels
 
     def is_limit_filled(self) -> bool:
         return False
@@ -75,23 +77,11 @@ class MinuteFillModel(FillModel):
 
     def get_orderbook_for_fill_simulation(self, _instrument, _order, _best_bid=None, _best_ask=None) -> OrderBook | None:
         try:
-            if self.before_own_bar(_instrument, _order, _best_bid, _best_ask):
-                return OrderBook(_instrument.id, BookType.L2_MBP)
             level = self.levels.get(str(_instrument.id))
             return None if level is None else self.take(_instrument, _order, *level)
         except Exception as exc:  # the engine only logs it and leaves the order unfilled: the run must fail
             execution_failure("fill_model", exc, None)
             raise
-
-    def before_own_bar(self, instrument, order, bid, ask) -> bool:
-        """Whether a limit-priced order sent at or after its contract's last bar is matched at the next bar's stamp
-        while the book still holds the last bar's close (`bid`, `ask`): sent from another contract's bar or a timer
-        before its own, or matched again on another contract's command. The engine hands each bar to the venue before
-        the cache, so the book's prices tell that next bar's own legs, which it meets, from the earlier level."""
-        last = self.last_bar(instrument.id)
-        return (getattr(order, "price", None) is not None and last is not None and order.ts_init >= last.ts_event
-                and last.ts_event + EXECUTION_BAR_MINUTES * MINUTE_NS == self.now()
-                and bid in (None, last.close) and ask in (None, last.close))
 
     def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity],
              flat: bool) -> OrderBook | None:
@@ -136,9 +126,6 @@ class MinuteLevels(DataActor):
 
     def on_start(self):
         self.model.now = self.clock.timestamp_ns
-        cache, kinds = self.cache, {}  # not the actor itself: a cycle through it is freed on another thread
-        self.model.last_bar = lambda instrument_id: cache.bar(kinds.get(instrument_id) or kinds.setdefault(
-            instrument_id, bar_type(instrument_id, f"{EXECUTION_BAR_MINUTES}-MINUTE")))
         self.subscribe_data(DataType(MINUTE_LEVEL))
 
     def on_data(self, data):
