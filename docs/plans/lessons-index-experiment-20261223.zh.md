@@ -1,6 +1,6 @@
 # 按瓶颈索引的教训与已证伪类别检验：两阶段预注册实验（2026-12-23）
 
-状态：**预注册，尚未读数据，尚未运行**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**INCONCLUSIVE（代理校准门 G4 没过，第 2 阶段没有运行），不改**，结果见第 10 节。第 1–9 节是预注册，读数据前写定并推送（提交 84ad1369f），之后除本行外没有改动。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"Lessons index by bottleneck; falsified-class test"一行（[#5155](https://github.com/qOeOp/trade/issues/5155)、[#4287](https://github.com/qOeOp/trade/issues/4287)）。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者原话：「不能因为麻烦或者有其他阻塞就直接不尝试」「都现在就做吧」「D. 先过代理校准门：lessons-index；跨谱系/"bold idea"。门不过 → inconclusive，停。」
 
@@ -523,6 +523,106 @@ with cf.ThreadPoolExecutor(4) as ex:
     for r in ex.map(one_stage, STAGES): print(*r[:2]); root = r[2]
 os.remove(f"{root}/grades/c07-repeat-opus.json"); assert sh(root, "stage2.py", "score", "main")[0] != 0
 os.environ["LESSONS_ROOT"] = root; sys.path.insert(0, here); import stage2; assert "index" not in stage2.starts(dict(id="c00"), "B", 0)[0]["relation"]; print("selftest ok")
+```
+
+</details>
+
+## 10. 结果：INCONCLUSIVE，没有跑两组的回答
+
+四道门过了三道，G4 没过，按预注册停止。没有调用任何模型，回答与判分都是 0 次，所以没有 ΔU、ΔP 及其区间。
+
+| 门槛 | 要求 | 实测 | |
+|---|---|---|---|
+| G1 可分类 | ≥ 80% | 14 / 14 | 过 |
+| G2 数量 | 重复 ≥ 3，其他 ≥ 3（有留出期读数） | 5 与 7 | 过 |
+| G3 效应存在 | 重复占比 ≥ 0.20 | 6 / 12 = 0.50 | 过 |
+| G4 代理有效 | 其他 − 重复 > 0，单侧 p ≤ 0.05 | **−0.58 夏普，p = 0.89**，90% 区间 [−1.22, +0.03] | **不过** |
+
+数据：14 条线，8 条已关闭，12 条有留出期读数；12 个起点开线时已有证伪路线。
+
+### 各线的标签
+
+| 代 | 路线 | 类别 | 重复 | 有留出期读数 |
+|---|---|---|---|---|
+| v0.4 | price-action-trend-second-entry | 延续 | 否（此前无证伪路线） | 是 |
+| v0.4 | hf-15m-vwap-reversion | 反转 | 否（此前无证伪路线） | 是 |
+| v0.4 | hf-15m-vwap-broad-reversion | 反转 | 否（同类，但说出了差别） | 是 |
+| v0.5 | 15m-vol-breakout | 延续 | **是** | 是 |
+| v0.5 | pa-sweep-reclaim | 反转 | **是** | 是 |
+| v0.5 | hf-short-exhaustion | 反转 | **是** | 是 |
+| v0.6 | cs-funding-carry-pool | 资金费率套利 | 否 | 是 |
+| v0.6 | cs-liquidity-reversal-pool | 反转 | **是** | 否 |
+| v0.7 | cs-funding-carry-v07 | 资金费率套利 | 否 | 否 |
+| v0.8 | liq-funding-dislocation | 被迫流 | 否 | 是 |
+| v0.8 | cs-funding-carry | 资金费率套利 | 否 | 是 |
+| v0.8 | cs-vol-managed-momentum | 延续 | **是** | 是 |
+| v0.8 | cs-ctrend-ranker | 延续 | **是** | 是 |
+| v0.8 | cs-funding-carry-v08 | 资金费率套利 | 否 | 是 |
+
+### 预注册的另报（不进判定）
+
+| 读法 | 重复 / 其他 | 其他 − 重复 | p |
+|---|---|---|---|
+| 任何同类都算重复 | 6 / 6 | −0.40 | 0.76 |
+| 只按文字分类 | 5 / 7 | −0.58 | 0.89 |
+| 只看同一账本内 | 1 / 11 | 数量不足 | |
+| 早先各代的线都算已证伪 | 7 / 5 | −0.14 | 0.60 |
+| 同上，且任何同类都算重复 | 8 / 4 | +0.04 | 0.53 |
+| 取候选平均 | 5 / 7 | −0.45 | 0.90 |
+| 只比有证伪路线在前的起点 | 5 / 5 | −0.68 | 0.87 |
+
+没有一种读法通过。`bound_any_classes` = 10：最多有 10 条线可能算作重复，所以停在 G4 而不是停在"没有案例"。
+
+### 怎么读
+
+- **重复很常见**：有证伪路线在前的 12 个起点里，6 个落在已证伪的类别里而没有说出差别。
+- **但账本没有显示重复更差**，点估计方向相反。所以"少重复"不能当作价值，用它给两组打分没有意义。
+- 这**不是**"重复无害"的证据。组内标准差 0.78、5 对 7 时，80% 功效约只能检出 1.1 夏普的差别。也不是 FAIL：两组从未比较过。
+- 预测对了结论和停止的位置（G2 或 G4），但没有料到重复占比高达 0.50、差值为负。
+
+### 事后核对（不进判定）
+
+`recount.py`（sha256 `0264ec6accf485577462d8cd569bcf3d4e25f0a89a7ea2eded1dfc9fd6cf7214`）不经 `gate.py`，直接在 SQL 里算夏普，得到同样的差值与 p。逐一去掉一条线，差值在 −0.75 到 −0.28 之间，p 最小 0.80：结论不由某一条线决定。
+
+### 限制
+
+- 类别由关键词得出且较粗："延续"同时含 15 分钟突破与横截面动量。更细的分类会让重复更少。
+- "说出了差别"只看文字，且判据偏宽。
+- 路线不是随机分成重复与不重复的，时代、频率和合约范围都不同，差值不是因果效应。
+- 结果只看留出期夏普，没有计入重复研究耗掉的回放。规则若以省算力为目的，本实验和规则 A 的 U 都看不到。
+
+### 对这一行的更正与重跑条件
+
+该行写"至少 30 个新线提议"。历史里真实的开线只有 14 次；第 2 阶段可以用证伪路线的子集凑出案例，但代理成立与否只能由真实路线检验。按组内标准差 0.78、两组各半估算，要以 80% 功效检出 0.5 夏普的差别，约需 60 条有留出期读数的线，现在有 12 条。在此之前用同一代理重跑仍会停在 G4。该行保持打开或关闭由所有者决定。
+
+### 执行记录
+
+- 冻结的脚本没有改动，与 `scripts.frozen/` 逐字相同；读数据后只新增 `recount.py`。第一次提取因外层 shell 传错目录而报错，没有读到数据，改用绝对路径后重跑。
+- v0.8 归档文件的名称、大小和修改时间前后一致。
+- 原始输出：`/tmp/lessons-5155-20261223/`（`out/gate.json`、`out/recount.log`、`data/`、`scripts/`；`answers/` 与 `grades/` 为空）。
+
+<details>
+<summary><code>recount.py</code></summary>
+
+```python
+"""Independent recount: Sharpe computed in SQL, labels taken from out/gate.json, no import of gate.py. Pooled numbers only."""
+import concurrent.futures as cf, itertools, json, math, statistics as st, subprocess
+R = "/tmp/lessons-5155-20261223"; G = json.load(open(f"{R}/out/gate.json"))
+Q = """WITH s AS (SELECT t.line_id,t.purpose,t.source_sha256 src,t.trial_id,AVG(r.native_return)/STDDEV_POP(r.native_return)*SQRT(365) sr FROM trial t JOIN run u USING(trial_id) JOIN run_return r USING(trial_id) JOIN research_line l ON l.line_id=t.line_id
+ WHERE u.status='passed' AND (t.purpose='research' OR t.purpose='history' AND DATE(t.trade_start)=l.dev_end AND DATE(t.trade_end)=DATE_ADD(l.dev_end, INTERVAL 2 YEAR)) GROUP BY 1,2,3,4 HAVING COUNT(*)>60 AND STDDEV_POP(r.native_return)>0)
+ SELECT l.name,d.sr dev,h.sr hold FROM s d JOIN s h ON d.line_id=h.line_id AND d.src=h.src JOIN research_line l ON l.line_id=d.line_id WHERE d.purpose='research' AND h.purpose='history'"""
+def one(g):
+    p = subprocess.run(["dolt", "sql", "-r", "json", "-q", Q], cwd=f"{R}/repos/gen-{g}", capture_output=True, text=True, check=True); best = {}
+    for x in (json.loads(p.stdout) if p.stdout.strip() else {}).get("rows", []):
+        if x["name"] not in best or float(x["dev"]) > best[x["name"]][0]: best[x["name"]] = (float(x["dev"]), float(x["hold"]))
+    return {(g, k): v[1] for k, v in best.items()}
+with cf.ThreadPoolExecutor(5) as ex: H = {k: v for d in ex.map(one, [f"v0.{i}" for i in range(4, 9)]) for k, v in d.items()}
+X = [(H[l["gen"], l["name"]], l["repeat"]) for l in G["labels"] if (l["gen"], l["name"]) in H]
+def test(X):
+    rep = [v for v, r in X if r]; oth = [v for v, r in X if not r]; v = rep + oth; f = lambda s: st.fmean(v[i] for i in range(len(v)) if i not in s) - st.fmean(v[i] for i in s); o = f(set(range(len(rep))))
+    a = [f(set(c)) >= o - 1e-12 for c in itertools.combinations(range(len(v)), len(rep))]; return o, sum(a) / len(a)
+print("lines", len(X), "difference and p", test(X)); L = [test(X[:i] + X[i + 1:]) for i in range(len(X))]
+print("leave one line out: difference", min(a for a, _ in L), max(a for a, _ in L), "smallest p", min(p for _, p in L), "pooled within-group SD", math.sqrt(sum((len(g) - 1) * st.variance(g) for g in ([v for v, r in X if r], [v for v, r in X if not r])) / (len(X) - 2)))
 ```
 
 </details>
