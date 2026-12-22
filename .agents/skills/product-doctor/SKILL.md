@@ -41,24 +41,8 @@ audit. A full one runs when the user names it or before a new version line.
 
 ## Full audit
 
-1. **Pin.** Your first message gives a time and token budget. Every line of [lenses.md](references/lenses.md) and every
-   object of `scan` runs, with the second passes, refutations and challenges, whatever it costs; the budget
-   limits only what is beyond those, and past 70% none is added. Fetch; judge `origin/main`, not the session's
-   checkout: the evidence directory's first row pins its commit for the rest of the audit.
-2. **Map and pass.** To `scan`'s objects add what the tree does not hold (`@name`). Nobody has the list: first a fresh
-   sub-agent, given the tree, works out what today's product runs, keeps, calls, publishes and
-   depends on, each with file and line, and what the bracketed scenarios of `lenses.md` miss or name in vain; a miss is
-   run too, and is a finding of this skill. A folded part that is a thing of its own gets its own pass. Pair every line and every object, first
-   what changed since the last audit. Give each pass to a fresh sub-agent with one
-   perspective and one object, or two whose contract it checks (from what one produces to what the other assumes),
-   evidence paths, the audit's one evidence directory, the ITEM and SUBJECTs to `doctor.py run` there, no suspects of
-   yours and no cap on findings. It lists the object's modes, tracks and states from the code before it runs any. It
-   names what it did not reach with `doctor.py unexamined` and ends when the object's paths are exercised, not at its
-   first findings. At most four passes at once, one of them heavy (replay, build); measure costs with nothing else
-   running. A script gathers; a sub-agent still judges. Once every line and object has had its pass, each object with
-   a `shown` finding not plainly minor (step 6) gets one more down every other path into the same state (cancel,
-   market exit, close, warm-up, restart). Suspects of yours still open after the
-   passes you probe yourself; no agent is briefed with them.
+1. **Pin**: [audit.md](references/audit.md).
+2. **Map and pass**: [audit.md](references/audit.md).
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe` under the pass's
    item (`--item`), whose control must give the other reading, on `origin/main` as the directory pinned it; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
@@ -78,10 +62,7 @@ audit. A full one runs when the user names it or before a new version line.
    fake. Any such row makes the audit partial: never `pass`, `clean` or `full`. Exchange behaviour is reachable
    on Binance Demo (`python3 -m deploy.live_demo`), never by its key; the real account and any change to the release
    host are outside every audit.
-5. **Challenge quiet choices.** Each full or slimming audit takes several choices that raised no alarm, beside the
-   first passes. A fresh sub-agent designs from the need before reading the code; a run on a scratch copy measures
-   the difference. Verdict: keep (with the premise whose failure reopens it), change, remove, or cannot tell. The
-   `docs/plans/doctor/index.zh.md` list is challenged only when its stated reason fails.
+5. **Challenge quiet choices**: [audit.md](references/audit.md).
 6. **Refute.** After the passes, fresh sub-agents get the recorded claims, step 5's included, at most eight each and those
    of one object together, as object, trigger, expected and observed, without their proof (your own guesses are not
    recorded claims and never go to a refuter), and try to break each: first
