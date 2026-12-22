@@ -374,9 +374,9 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     seen = _terms_history(market)
     stored_terms = {symbol: rows[-1] for symbol, rows in seen.items()}
     classified = {symbol: universe.contract_in_month(symbol, seen.get(symbol, []), by_symbol.get(symbol), month)
-                  for symbol in sorted({*candidates, *everyone})}
-    # Placeholders are a cross-section of every eligible contract, whichever ones this import takes (#5131).
-    members = sorted(symbol for symbol, item in classified.items() if item["eligible"])
+                  for symbol in sorted({*candidates, *series.REFERENCE.intersection(everyone)})}
+    # Placeholders are a cross-section of the eligible reference contracts, whichever ones this import takes (#5131).
+    reference = {symbol for symbol in series.REFERENCE if classified.get(symbol, {}).get("eligible")}
     classified = {symbol: classified[symbol] for symbol in candidates}
     excluded = {symbol: item["reason"] for symbol, item in sorted(classified.items()) if not item["eligible"]}
     eligible = sorted(symbol for symbol, item in classified.items() if item["eligible"])
@@ -395,13 +395,13 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                 appended_terms.append((symbol, observed, observed_terms))
 
     jobs: list[dict] = []
-    detected: list[dict] = []  # members this import does not take: read only for the placeholders
+    detected: list[dict] = []  # reference contracts this import does not take: read only for the placeholders
     stored_bars: dict[tuple[str, str], tuple[int, str]] = {}
     if start_ms < end_ms:  # a month on its first day: members only
         stored_bars = _stored_bars(market, start_ms, held_ms) if held_ms is not None else {}
         resumed = _present(market, start_ms - MINUTE, start_ms)
         empty = (0, hashlib.sha256().hexdigest())
-        for symbol in members:
+        for symbol in sorted({*eligible, *reference}):
             item = by_symbol.get(symbol)
             (jobs if symbol in eligible else detected).append({
                 "symbol": symbol, "cache": str(cache), "work": str(work), "start": start_ms, "end": end_ms,
@@ -418,8 +418,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     prepared: dict[str, str] = {}
     settlements: list[tuple[str, int, str]] = []
     # One worker prepares in this process, as does a lone prepared contract; more prepare in a process pool (speed
-    # only, same result). The members this import does not take are read for the placeholders only when it prepares
-    # a contract, in the same pool.
+    # only, same result). The reference contracts this import does not take are read for the placeholders only when
+    # it prepares a contract, in the same pool.
     detected = detected if jobs else []
     size, asking = min(workers, len(jobs) + len(detected)), max(1, min(workers, len(jobs)))  # detection asks no REST
     pool = ProcessPoolExecutor(size, initializer=pace,
@@ -427,7 +427,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         if size > 1 else None
     try:
         # The month's placeholder minutes span contracts (#5096): found before any contract is prepared.
-        found = list((pool.map if pool is not None else map)(flat, [*jobs, *detected]))
+        found = list((pool.map if pool is not None else map)(
+            flat, [*(job for job in jobs if job["symbol"] in reference), *detected]))
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")

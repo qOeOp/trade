@@ -130,7 +130,10 @@ first if you want another range; a range an Agent sets with mcp's `market_follow
 2020-01, so the monthly universe and the report's equal-weight basket hold every contract the universe rule
 describes, delisted ones included. Its first import takes 10 to 15 hours. `--bar-symbols A B C` narrows the bars to a
 list for a quick start, and narrows the universe and the basket with it: a list chosen today is the survivors, so
-multi-year pool results and the basket then overstate.
+multi-year pool results and the basket then overstate. Any bar import also downloads the minute archives of the 24
+reference contracts that find a month's incident minutes (`market/series.py` `REFERENCE`), dropped once read: BTCUSDT
+and ETHUSDT for 2026-11 downloaded 81 MB in 36 seconds on 2026-12-22, where every eligible contract's minutes would be
+1.56 GB.
 
 Add `--symbols BTCUSDT --metrics-from YYYY-MM-DD --trades-from YYYY-MM` only when a strategy needs
 aggTrades, quotes (a quote-execution export infers them from the aggTrades) or open interest. Add `--metrics-pool` for the open interest and long/short ratios of the monthly

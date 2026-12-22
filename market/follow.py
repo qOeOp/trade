@@ -23,7 +23,7 @@ import tempfile
 import threading
 import time
 
-from market import archives, files, klines, metrics, schema, sources, store, tradeimport, universe
+from market import archives, files, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
 from shared import clock
 from shared.files import atomic_write
@@ -156,11 +156,11 @@ def bar_months(through: dict[date, date], first: date, today: date) -> tuple[dat
 
 
 def _bars_ready(cache: Path, symbols: list[str], day: date) -> bool:
-    """The daily klines archive of `day` is out (downloaded into the cache the import reads) for every contract
-    whose archive of the day before is, so the import never seals a day from REST alone: a sealed day is never
-    compared with its archive again. A contract with neither has stopped trading and is not waited for."""
+    """The daily klines archive of `day` is out (in the cache the import reads) for every contract and every reference
+    contract (series.REFERENCE) whose archive of the day before is, so the import never seals a day from REST alone: a
+    sealed day is never compared with its archive again. A contract with neither has stopped trading: not waited for."""
     days = [(day - timedelta(days=1)).isoformat(), day.isoformat()]
-    for symbol in symbols:
+    for symbol in sorted({*symbols, *series.REFERENCE}):
         found = sources.daily_archives(cache, sources.KIND_OF["LAST"], symbol, days)
         if days[0] in found and days[1] not in found:
             return False

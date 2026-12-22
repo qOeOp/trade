@@ -1547,6 +1547,36 @@ class PlaceholderTests(unittest.TestCase):
         few = patch.object(series, "MIN_LIQUID", 3)  # a cross-section of the few contracts these months list
         few.start()
         self.addCleanup(few.stop)
+        reference = patch.object(series, "REFERENCE", frozenset({"AAAUSDT", "BTCUSDT", "DDDUSDT", "EEEUSDT"}))
+        reference.start()
+        self.addCleanup(reference.stop)
+
+    def test_a_narrowed_import_reads_the_reference_contracts_alone_for_its_placeholders(self):
+        """#5874: an import of BTCUSDT finds the placeholder minutes from the reference contracts and downloads no other
+        contract's archives, so a narrowed import downloads about what it stores; its rows equal an import of every
+        contract's."""
+        found = Exchange(server_time=day_ms(FEB))
+        incident = day_ms(date(2025, 1, 14)) + 13 * 60 * MINUTE
+        for symbol in ("AAAUSDT", "BTCUSDT", "DDDUSDT", "ZZZUSDT"):  # ZZZUSDT: eligible, no reference contract
+            found.contract(symbol)
+            traded = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), day_ms(FEB))]
+            found.klines("monthly", "LAST", symbol, "2025-01",
+                         [(*row[:5], "0", *row[6:]) if row[0] == incident else row for row in traded])
+            found.klines("monthly", "MARK", symbol, "2025-01", minutes(day_ms(JAN), day_ms(FEB), mark=True))
+            found.funding_month(symbol, "2025-01", [(at + 3, "0.0001") for at in range(day_ms(JAN), day_ms(FEB),
+                                                                                        EIGHT_HOURS)])
+            found.rest[("LAST", symbol)] = [(*row[:5], "4.0", *row[6:]) if row[0] == incident else row
+                                            for row in traded]
+        cache = tempdir(self.addCleanup, prefix="market-cache-")
+        alone, every = directory(self.addCleanup), directory(self.addCleanup)
+        with serving(found):
+            narrowed = store.import_month(alone, JAN, cache, 1, ["BTCUSDT"], log=lambda line: None)
+        self.assertEqual(narrowed["source_rows"]["rest"], 3)  # the placeholder and its two neighbours
+        self.assertEqual([url for url in found.requests if "ZZZUSDT" in url and url.startswith(sources.ARCHIVE)], [])
+        with serving(found):
+            store.import_month(every, JAN, tempdir(self.addCleanup, prefix="market-cache-"), 1, None,
+                               log=lambda line: None)
+        self.assertEqual(rows(alone, "bar", ["BTCUSDT"]), rows(every, "bar", ["BTCUSDT"]))
 
     def test_an_import_takes_a_placeholder_minute_of_every_contract_from_rest(self):
         found = Exchange(server_time=day_ms(FEB))
