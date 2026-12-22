@@ -249,9 +249,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   allocation rule. A rule merged from another version is still allocated in the same account and
   registered as one change. A ranking over the pool is computed by one instance subscribed to every
   contract and shared; N instances each following N contracts cost about N³.
-- A constant that scales size (the c of c/volatility, a normalisation or a quantile a size is read from) is
-  estimated on the line's development period only and frozen in the file, never on the full sample, which is
-  look-ahead.
+- A constant, normalisation or quantile that scales size is estimated on the development period only and
+  frozen in the file: the full sample is look-ahead.
 - A cap on order size as a share of bar volume is a constant in the file. An entry is one order,
   so cap it on a volume window longer than one minute; a one-minute cap makes the position a random
   function of one minute's volume.
