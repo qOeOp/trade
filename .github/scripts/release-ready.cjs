@@ -168,6 +168,14 @@ async function version(github, repo, main) {
   return null;
 }
 
+// Whether the release list (deploy/release-list.md) withdraws a tag's version. A list that cannot be read decides
+// nothing: the run fails and the channel stays. One not listed yet is not withdrawn: its tag comes before its entry.
+async function withdrawn(github, tag) {
+  const file = await github.rest.repos.getContent({ owner: 'qOeOp', repo: 'atelier', path: 'releases.json' });
+  const { releases } = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+  return releases.some((entry) => `v${entry.version}` === tag.name && entry.withdrawn);
+}
+
 async function channel(github, repo, branch) {
   let previous = null;
   try {
@@ -273,7 +281,7 @@ async function admittedBefore(github, repo, sha) {
 
 // deploy-ready: only the newest version's commit, decided on its own runs and checks whichever event woke the
 // publisher. The concurrency group keeps one pending run, so a newer main build's callbacks can replace the release
-// workflow's dispatch for the tag; each of them still admits the tag (#4900).
+// workflow's dispatch for the tag; each of them still admits the tag (#4900), and withholds it once it is withdrawn.
 async function production(job) {
   const { github, repo, core } = job;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -286,7 +294,8 @@ async function production(job) {
       core.info(`${tag.name} (${tag.sha}) is behind ${PRODUCTION} ${previousRecord.revision}; nothing changed`);
       return;
     }
-    const record = await assess(job, tag.sha, previousRecord, true);
+    const record = await withdrawn(github, tag) ? { revision: tag.sha, image: null, service: null, runtime: null }
+      : await assess(job, tag.sha, previousRecord, true);
     if (!record) {
       // quality runs on every main push: without it the commit's push runs have not started yet.
       if (!(await pushRuns(github, repo, tag.sha)).some((run) => run.name === 'quality')) {

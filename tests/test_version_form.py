@@ -22,7 +22,7 @@ class VersionFormTests(unittest.TestCase):
         # IDE page are other languages, so each keeps a copy.
         FORM = release_host.FORM
         self.assertEqual(releases.VERSION.pattern, f"v?{FORM}\\Z")
-        self.assertEqual(released.VERSION.pattern, f"v({FORM})")
+        self.assertEqual(released.VERSION.pattern, FORM)
         self.assertIn(f"const VERSION = /^v{FORM}$/;", (ROOT / ".github/scripts/release-ready.cjs").read_text())
         self.assertIn(f"const found = /^{FORM}$/.exec(version);",
                       (ROOT / "ide/web/src/widgets/ledger/ConfirmCutover.tsx").read_text())

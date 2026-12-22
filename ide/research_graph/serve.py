@@ -60,8 +60,8 @@ server's index.html read at each open, the same metas put in it here, and every 
 styles, Vite's client; an HTML answer, its page for an unknown path, is a 404) and its hot-update WebSocket go to that
 server, so the browser talks only to this origin and the token is put in the page here alone. Both must be on loopback.
 
-`/api/about` also names the newest released version, the product's latest GitHub release read anonymously at
-most once an hour, so a deployment that does not follow versions is told it is behind.
+`/api/about` also names the newest released version, the release list's newest that is not withdrawn, read
+anonymously at most once an hour, so a deployment that does not follow versions is told it is behind.
 
 An answer of at least 1 KB goes gzipped to a browser that takes it, as do the paper and overview services' answers,
 streams included. The page carries an ETag and is asked for again at each open (an unchanged page costs a 304); the

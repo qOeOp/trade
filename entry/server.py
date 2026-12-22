@@ -153,13 +153,13 @@ class Entry:
             self._release = (self.clock(), self.listed())
         return self._release[1]
 
-    def newest(self, version: str) -> tuple[Release, Release]:
-        """The newest release of `version`'s line, and the newest release of any line; Withdrawn when the list
-        withdraws `version` itself."""
+    def newest(self, version: str | None) -> tuple[Release, Release]:
+        """The newest release of the line of `version`, the services' (None: they give none, so this entry's line), and
+        the newest release of any line; Withdrawn when the list withdraws `version` itself."""
         found = self.released()
-        if any(release.withdrawn and release.version == parse(version) for release in found):
+        if version and any(release.withdrawn and release.version == parse(version) for release in found):
             raise Withdrawn(f"release {version} is withdrawn from the release list")
-        return newest(found, version)
+        return newest(found, version or self.version)
 
     def target(self, services: str) -> Release | None:
         """The release to move the services to, by the list a status or research call read last and not one started
@@ -292,7 +292,7 @@ async def _services_version(entry: Entry) -> tuple[str | None, dict | None]:
     return listing.version, None
 
 
-async def _newest(entry: Entry, version: str, again: str = "call `status` again") \
+async def _newest(entry: Entry, version: str | None, again: str = "call `status` again") \
         -> tuple[Release | None, Release | None, dict | None]:
     """The newest release of `version`'s line and of any line, or Nones and the refusal that says why (whose hint
     ends: Check the network, then `again`)."""
@@ -313,15 +313,16 @@ def _list_refusal(error: Exception, again: str) -> dict:
         return refusal("RELEASE_NOT_LISTED", str(error),
                        "Tell the user: services of a line the list does not name answer research reads only; "
                        "registration, replays and the history test wait until it names one.")
-    return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {error}",
+    return refusal("RELEASE_LIST_UNREADABLE", f"the release list could not be read: {str(error) or type(error).__name__}",
                    f"Check the network, then {again}.")
 
 
 async def _status(entry: Entry) -> dict:
     """Each part on its own bound, side by side, so one that hangs neither hides nor delays the other's answer. The
-    newest releases are of the services' line, or this entry's while the services give no version."""
+    newest releases are of the services' line: by the version they gave last, else this entry's."""
     part = CALL_SECONDS * 0.9  # within the call's own bound, which stays the backstop
-    found: dict[str, Any] = {}
+    last = entry.known.version if entry.known and _version_refusal(entry.known.version) is None else None
+    found: dict[str, Any] = {"release_refusal": None}
 
     async def services() -> None:
         try:
@@ -332,18 +333,11 @@ async def _status(entry: Entry) -> dict:
                 "SERVICES_NOT_READY", f"the services did not answer within {part:g} s", SET_UP)
 
     async def releases() -> None:
-        version = entry.known.version if entry.known and _version_refusal(entry.known.version) is None \
-            else entry.version
         try:
             with anyio.fail_after(part):
-                in_line, any_line, found["release_refusal"] = await _newest(entry, version)
-            found["newest_in_line"], found["newest_release"] = (in_line.text if in_line else None), \
-                (any_line.text if any_line else None)
-        except TimeoutError:
-            found["newest_in_line"] = found["newest_release"] = None
-            found["release_refusal"] = refusal("RELEASE_LIST_UNREADABLE", f"the release list was not read within "
-                                                                          f"{part:g} s",
-                                               "Check the network, then call `status` again.")
+                await anyio.to_thread.run_sync(entry.released, abandon_on_cancel=True)
+        except Exception as error:  # noqa: BLE001 - said by the answer; not read again in this call
+            found["release_refusal"] = _list_refusal(error, "call `status` again")
 
     async def port() -> None:  # the IDE's, for a link to its page: the default unless read in time
         found["port"] = docker_api.IDE_PORT
@@ -360,9 +354,14 @@ async def _status(entry: Entry) -> dict:
         group.start_soon(releases)
         group.start_soon(port)
         group.start_soon(outcome)
+    unknown = _version_refusal(found["services"]) if found["services"] is not None else None
+    in_line = any_line = None
+    if found["release_refusal"] is None:  # by the version the services gave in this very call (#6017)
+        in_line, any_line, found["release_refusal"] = await _newest(
+            entry, None if unknown else found["services"] or last)
     answer: dict[str, Any] = {"version": entry.version, "services": found["services"],
-                              "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
-    unknown = _version_refusal(answer["services"]) if answer["services"] is not None else None
+                              "newest_in_line": in_line.text if in_line else None,
+                              "newest_release": any_line.text if any_line else None}
     answer["research"] = "ready" if answer["services"] and unknown is None else "waiting"
     if answer["services"]:  # the IDE runs beside them: its pages are where the user acts
         answer["ide"] = f"http://127.0.0.1:{found['port']}/"
