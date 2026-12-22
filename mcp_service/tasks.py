@@ -42,10 +42,12 @@ GRACE_SECONDS = 50  # a stop waits this long for the commands it sent SIGTERM (c
 
 HOLD = "task_hold"  # unlisted, the entry's alone: its upgrade is pending (shared.locks.hold)
 ID = {"type": "string", "pattern": "^t-[0-9a-f]{12}$", "description": "the task_id a long tool's call answered"}
-# A call that waits for its task answers within the per-call limit a client gives a tool (tools.TIMEOUT_SECONDS): the
-# service sends no notice when a task ends, so without it an Agent learns of the end only by reading again (#5975).
-WAIT = {"type": "integer", "minimum": 0, "maximum": tools.TIMEOUT_SECONDS,
-        "description": f"seconds to wait for the task to finish before answering, at most {tools.TIMEOUT_SECONDS}; "
+# The longest wait of a task read: the service sends no notice when a task ends, so without it an Agent learns of the
+# end only by reading again (#5975). The entry answers a forwarded call within 55 s, its join and checks included
+# (entry/server.py CALL_SECONDS), under a client's 60 s per call.
+WAIT_SECONDS = 40
+WAIT = {"type": "integer", "minimum": 0, "maximum": WAIT_SECONDS,
+        "description": f"seconds to wait for the task to finish before answering, at most {WAIT_SECONDS}; "
                        "it answers as soon as the task finishes (default 0: at once)"}
 # The tools that follow a task, beside the command tools.
 TOOLS = {
@@ -175,7 +177,7 @@ class Tasks:
         self._threads = [*[item for item in self._threads if item.is_alive()], thread]
         thread.start()
         return {**task.status(), "next_actions": [
-            f"task_result task_id={task.id} wait_seconds={tools.TIMEOUT_SECONDS}, again while it answers "
+            f"task_result task_id={task.id} wait_seconds={WAIT_SECONDS}, again while it answers "
             f"TASK_RUNNING; task_status task_id={task.id} for its progress"]}, False
 
     def _run(self, task: Task) -> None:

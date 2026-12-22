@@ -167,7 +167,7 @@ class TaskTests(unittest.TestCase):
         self.assertFalse(error, answer)
         self.assertLess(time.monotonic() - started, 10, "the wait ran past the task's end")
         self.assertEqual(found.status(running, 20)[0]["state"], "finished")
-        self.assertLessEqual(tasks.WAIT["maximum"], tools.TIMEOUT_SECONDS)
+        self.assertLess(tasks.WAIT_SECONDS, 55, "over the entry's bound for a forwarded call")
 
     def test_a_stop_ends_running_commands_with_sigterm(self) -> None:
         found = self.tasks()
