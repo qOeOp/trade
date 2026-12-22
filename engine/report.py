@@ -586,8 +586,7 @@ def mark_timestamps(rows: list[dict]) -> int:
     """engine.report.mark_timestamps: distinct MARK update times over every contract, from the exported Parquet
     files' ts_event column. Updates stamped on a minute close (the export's) fill one bitmap over the
     files' minute range; any other stamp is counted exactly on its own. The files are read one at a time, twice (their
-    range, then the bitmap): holding every column at once took 8 bytes per contract minute at the run's end, 3.6 GiB of
-    a 638-contract two-year replay's 8.3 GiB peak (#5663)."""
+    range, then the bitmap), so one file's stamps are held at a time, not 8 bytes for every contract minute."""
     import numpy as np
     import pyarrow.parquet as parquet
     paths = []
