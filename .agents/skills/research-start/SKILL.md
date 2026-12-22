@@ -45,16 +45,9 @@ follows `research-round`.
 - A line stays open until it is closed; selecting another line leaves it open, and several open
   lines are normal. Close a line only when the user ends it, and never propose closing one beyond
   research-round's one hint that `line_history` can judge its recommended candidate; a
-  stopped line stays open. First run its closing history
-  test (`line_history`; after any interruption call it again, which resumes; `line_progress` reports how far it got, from any session): its first run fixes the candidates, and from then the
-  line takes no research registration or run (`LINE_ENDED`). Then read `research_history` with `line` and `holdout`, and `research_state` with `line` and
-  `full`, write the summary in the workspace as `line_close`'s `summary` argument describes, and call
-  `line_close`. When the user then picks a candidate, never offer one the
-  closing history test falsified. A session that ran or read a closing `line_history`, `research_history` or a summary designs, offers and researches no line whose holdout starts before they
-  end. It tells the user once that a fresh session started with `research-start` opens that line;
-  if the user keeps the line here, its `Earlier generations.` judgment
-  ([earlier-generations.md](references/earlier-generations.md)) names the old lines and segments
-  this session saw.
+  stopped line stays open. Closing one: [closing.md](references/closing.md). A session that ran or
+  read a closing `line_history`, `research_history` or a summary designs, offers and researches no
+  line whose holdout starts before they end (closing.md says what it tells the user).
 
 ## Offer lines and wait
 
@@ -95,8 +88,8 @@ Present the latest recommendation and the line options ([recommendation.md](refe
 When the user chooses, check readiness ([readiness.md](references/readiness.md)); a new root is then
 published, prechecked and reviewed (research-round's template.md, First report). `line_select`
 records a new line (a chosen open line is already recorded). When the `window` `line_select`
-returns is not the period you stated, tell the user both before registering anything. Line notes and
-summaries follow research-round's rule for ledger text (English, structured). The product fixes the
+returns is not the period you stated, tell the user both before registering anything. Line notes
+follow research-round's rule for ledger text (English, structured). The product fixes the
 closing rule's gates: ask for no target or anything else (no sizing, budgets or stages).
 
 An idea the user adds with the choice is one ordinary hypothesis in the line (research-round's
