@@ -99,7 +99,7 @@
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [粗到细（Euler）网格（#5352，2026-12-22，规则 A 第一次尝试，未能校准，不定）](euler-grid-rule-a-experiment-20261222.zh.md)
 - [粗到细（Euler）网格第二次尝试（#5352，2026-12-23，规则 A，校准通过，FAIL；结论依赖网格摆法）](euler-grid-rule-a-second-attempt-20261223.zh.md)
-- [粗到细（Euler）网格第三次尝试：网格触及范围两端（#5352，2026-12-23，规则 A，预注册）](euler-grid-rule-a-full-range-20261223.zh.md)
+- [粗到细（Euler）网格第三次尝试：网格触及范围两端（#5352，2026-12-23，规则 A，FAIL；总体每线约 +0.002，一格越线）](euler-grid-rule-a-full-range-20261223.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
 - [按瓶颈索引的教训与已证伪类别检验（#5155 #4287，2026-12-23，代理校准门没过，不定）](lessons-index-experiment-20261223.zh.md)
 - [前向引用与已关闭路线融合表：功效预注册（2026-12-19，不定）](forward-citations-and-fusion-table-power-20261219.zh.md)
