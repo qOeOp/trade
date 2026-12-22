@@ -111,8 +111,8 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 
 - Fills, costs, PnL and plan outcomes come only from product reports or `tables()`. Do not infer
   economic outcomes from signals or price touches, compute returns, PnL or drawdown of a rule that
-  never ran, rescaled stored returns included (to choose what to register either: explore or
-  register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
+  never ran (except on strategy-authoring.md's placebo markets), rescaled stored returns included (to
+  choose what to register either: explore or register it), or fill masked measures, not even as a labelled rough figure the user asks for. Additional statistics follow `nautilus-report-analysis`.
 - Your message with a recommendation or report gives the trials behind it from `research_status` (`multiple_testing`:
   `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline variants on the
   contract over an overlapping window), and names the other lines (open or closed) whose windows overlap. It gives
