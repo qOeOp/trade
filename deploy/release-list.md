@@ -71,8 +71,8 @@ It then starts `release-ready`, which keeps the release host off the version.
 The same push writes the Claude Code plugin beside the list, from [`deploy/atelier/`](atelier/): the marketplace
 (`.claude-plugin/marketplace.json`) and the plugin `atelier` (`plugins/atelier/`). Its MCP server `research` runs
 `docker run -i --rm` of the released commit's entry image by index digest, with the Docker connection the user
-configures (default `/var/run/docker.sock`). Its one skill checks Docker and the entry image, calls the status tool
-before work and states the distribution rules (plan §8). Research skills are not in it: the services serve them. Every
-file but `releases.json` is that of the newest listed version that is not withdrawn: a rerun of an older release's job
-leaves the plugin as it is, a withdrawal puts back that version's (with none left, it stays). Install it with
+configures (default `/var/run/docker.sock`). Its one skill checks Docker and the entry image, and calls the status
+tool before work; the rules (plan §8) are in the entry's server instructions (`entry/rules.py`). Research skills are
+not in it: the services serve them. Every file but `releases.json` is that of the newest listed version that is not
+withdrawn: a rerun of an older release's job leaves the plugin as it is, a withdrawal puts back that version's (with none left, it stays). Install it with
 `/plugin marketplace add qOeOp/atelier` and `/plugin install atelier@atelier`.

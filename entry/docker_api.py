@@ -85,6 +85,15 @@ def services_home(call: Callable[..., str]) -> tuple[Path, str]:
     return data, user
 
 
+def earlier_home(socket_path: str) -> tuple[Path, str] | None:
+    """The data directory and owner of a deployment whose services are down, from the mcp container Docker still holds:
+    its TMPDIR lies there however it was started (services_home's env file may be a checkout's); None without one."""
+    with suppress(Exception):
+        held = json.loads(_caller(socket_path)("GET", f"/containers/{SERVICES_CONTAINER}/json"))["Config"]
+        return Path(dict(item.split("=", 1) for item in held["Env"])["TMPDIR"]).parent, held["User"]
+    return None
+
+
 def confirmation(socket_path: str) -> dict | None:
     """The user's confirmation of a move to a later line, as the IDE's page wrote it (deploy/setup.py CONFIRMED), read
     through the ledger's container, which mounts it; None when there is none or it cannot be read."""
