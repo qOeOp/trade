@@ -20,15 +20,6 @@ and the uncertainty against its control (or the comparison's diagnosis). A readi
 empty, or that needs a missing exposure table, stays empty with the reason; never estimate it or
 show a number the reports do not have.
 
-## Trials
-
-Your message with a recommendation or report gives the trials behind it from `research_status`
-(`multiple_testing`: `effective_trials` to `trials_with_sweeps`, every line's trials and declared offline
-variants on the contract over an overlapping window), and names the other lines (open or closed) whose windows
-overlap. It gives the recommended run's deflated Sharpe range beside them, both ends, and its development
-gate, read on the effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
-[ratios](../../nautilus-report-analysis/references/ratios.md)).
-
 ## Recommendation
 
 Use research status at the cited commit for counts and its full comparison table, including older
