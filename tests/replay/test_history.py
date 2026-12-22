@@ -736,6 +736,49 @@ class HistoryRunTests(unittest.TestCase):
         self.assertIs(row["control_reproduces"], False)
         self.assertIsNone(row["summary"])
 
+    def test_a_row_without_a_verdict_is_named_with_its_reason_before_the_line_closes(self):
+        """#6022: a line whose control did not reproduce its run closed for good and nothing had said so. The reading
+        before `line close` names the row, what differs and that a closing is final, only once the test is whole."""
+        world = self.world
+        line = world.line["line"]
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["drifting"])
+        passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        same = world.fingerprint
+
+        def steps(holdout=True):
+            found = report_history.research_history(world.profile, lambda: world.market, line=line)
+            return (found if holdout else report_history.without_holdout(found))["lines"][0]["next_actions"]
+
+        def control():
+            return next(row["trial_id"] for row in reversed(lines.history_trials(world.conn, world.line["line_id"]))
+                        if row["trade_start"] == datetime(2026, 1, 1))
+        world.fingerprint = {**same, "fills": {"rows": 3, "sha256": "1" * 64, "by_utc_day": {}}}
+        while not any(row["trade_start"] == datetime(2026, 1, 1) for row in lines.history_trials(
+                world.conn, world.line["line_id"])):
+            history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)
+        self.assertEqual(steps(), [], "segments are left: line progress says to resume")
+        history.run_history(world.profile, world.market, MARKET_DAY, line)
+        (step,) = steps()
+        for said in (ref, f"control trial {control()}", f"run {passed['trial_id']}", "differ in fills)", "cannot be redone",
+                     "the user", f"`line close --line {line}`"):
+            self.assertIn(said, step)
+        self.assertEqual(steps(holdout=False), [step], "the default reading, without the holdout, says it too")
+        with patch.object(history, "running_trials", lambda ledger: set()):
+            self.assertIn("next_actions", history.progress(world.profile, world.market, line)["next_actions"][0])
+
+        read = lines.history_trials
+        voided = control()
+        with patch.object(lines, "history_trials", lambda *args: [
+                {**row, "status": "invalid", "failure_reasons": [{"code": "AUDIT_FINDINGS", "locator": "UNPROTECTED_POSITION:1"}]}
+                if row["trial_id"] == voided else row for row in read(*args)]):
+            (step,) = steps()
+        self.assertIn("invalid: UNPROTECTED_POSITION", step)
+        self.assertIn(f"`line history --line {line}`", step, "an invalid control may be replayed once more")
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        self.assertEqual(lines.close_line(world.profile, line, b"summary", lambda _: days)["line"], line, "no refusal")
+        self.assertEqual(steps(), [], "closed: nothing left to decide")
+
     def test_a_control_replays_the_run_s_own_window_when_the_period_starts_at_the_coverage_start(self):
         """#6020: the pool's first universe month is the period's first (the market's bars start earlier, so the run
         read its warm-up before it), and the control traded one warm-up later than the run it must reproduce. A test
