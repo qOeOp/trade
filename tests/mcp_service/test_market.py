@@ -37,7 +37,7 @@ class MarketFollowTests(unittest.TestCase):
         self.home = Path(home.name)
         self.market = market.Market(self.home / "scope" / "scope.json", self.home / "status.json", build_parser())
         self.tool = market.tool(build_parser())
-        self.tasks = tasks.Tasks(self.home, memory=lambda: 0)
+        self.tasks = tasks.Tasks(self.home)
         self.addCleanup(self.tasks.stop, 5)
         patcher = patch.object(market, "POLL_SECONDS", 0.01)
         patcher.start()

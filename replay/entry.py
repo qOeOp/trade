@@ -6,7 +6,8 @@ market day and compute their identity, probe the image for its effective configu
 coverage receipt, then write the trial, its binding and its start receipt in one transaction; only
 after that commit does the runner start, followed by the independent auditor and the semantic
 fingerprint in the same image (each its own named container), and the execution capture is sealed
-whatever the outcome. Explorations and prechecks take only a CI image of this repository, from any
+whatever the outcome. A sealed replay starts once the replays running on the host leave room for it in the
+Docker engine's memory (`admitted`, replay.room), waiting for it before its trial is written. Explorations and prechecks take only a CI image of this repository, from any
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
 directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
 invalid whenever the runner's output cannot be read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
@@ -36,7 +37,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck as source_precheck, register
 from registration import runner as registration_runner, seams as registration_seams
-from replay import seams
+from replay import room, seams
 from runtime import container, pairing
 from runtime.identity import IDENTITY_FIELDS, LAYOUT
 
@@ -330,6 +331,33 @@ def _terminate_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
 
 
+@contextlib.contextmanager
+def admitted(ledger: db.LedgerProfile, label: str) -> Iterator[None]:
+    """Holds room for one replay whose stages run at the whole stage limit (runtime.container.STAGE_MEMORY_BYTES)
+    among the replays every process on this host runs (replay.room): while those running leave none, it waits, saying
+    so on stderr (a task's progress), in arrival order (replay.room.Reservations.ticket), and starts once they do, or
+    once none runs. SIGTERM ends the wait as SIGINT
+    does; nothing has been written then."""
+    reservations, need = room.Reservations(ledger), container.STAGE_MEMORY_BYTES
+    with _terminate_as_interrupt():
+        handle = reservations.take(need, seams.current.memory)
+        if handle is None:
+            began, ticket = time.monotonic(), reservations.ticket()
+            try:
+                print(f"{label} waits for room in the host's replay reservations ({need / 2**30:g} GiB needed, "
+                      f"{reservations.held() / 2**30:.1f} GiB held)", file=sys.stderr, flush=True)
+                while (handle := reservations.take(need, seams.current.memory, ticket)) is None:
+                    time.sleep(room.POLL)
+            finally:
+                reservations.release(ticket)
+            print(f"{label} starts after waiting {round(time.monotonic() - began)} s for room", file=sys.stderr,
+                  flush=True)
+    try:
+        yield
+    finally:
+        reservations.release(handle)
+
+
 def _unwatched() -> None:
     pass
 
@@ -519,9 +547,10 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
         runner, exported = _export(market, at, runner_argv, False, ledger)
         inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
         registration_seams.current.require_ci_build(dict(identity), dict(inspection))
-        trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
-                                             runner_argv, runner["window"])
-        found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "explore"))
+        with admitted(ledger, "the exploration"):
+            trial_id, argv, mounts = stage_trial(ledger, output, "explore", revision, identity, inspection, exported,
+                                                 runner_argv, runner["window"])
+            found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "explore"))
         return {"purpose": "explore", "status": "passed" if not found else "invalid", "problems": found,
                 "path": str(output), "trial_id": trial_id, "image_ref": identity["image_ref"],
                 "market": exported["identity"], "metrics": _directory_report(output)}
@@ -555,9 +584,10 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
         registration_seams.current.require_ci_build(dict(identity), dict(inspection))
         config_sha256 = trials.comparable_config_sha256(inspection.get("effective_config"))
-        trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
-                                             runner_argv, runner["window"])
-        found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "precheck"))
+        with admitted(ledger, "the precheck"):
+            trial_id, argv, mounts = stage_trial(ledger, output, "precheck", revision, identity, inspection, exported,
+                                                 runner_argv, runner["window"])
+            found = audit_problems(output, *execute(ledger, trial_id, identity, mounts, output, argv, "precheck"))
         return {"purpose": "precheck", "trial_id": trial_id,
                 "source_sha256": revision["source_sha256"], "image_ref": identity["image_ref"],
                 "export_sha256": exported["identity"]["export_content_sha256"],
@@ -634,18 +664,20 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         else:
             assert history is not None  # REGISTRATION_REQUIRED above refuses neither or both
             purpose, binder = "history", lines.HistoryBinder(history)
-        trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
-                                             runner_argv, runner["window"], binder)
-        try:
-            execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory)
-        except Refusal as exc:
-            if exc.code != "EXECUTION_CAPTURE_LIMIT":
-                raise
-            with db.connect(ledger, "writer") as conn:  # execute stored the invalid run before it raised
-                stored = trials.ingest_capture_refusal(conn, trial_id, exc.message)
-            print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
-            return {"trial_id": trial_id, "image_ref": identity["image_ref"], "status": stored["status"],
-                    "failure_reasons": stored["failure_reasons"], "ledger_commit": stored["ledger_commit"]}
+        # A history segment holds the room replay.history took for it at its own limit.
+        with admitted(ledger, "the research run") if history is None else contextlib.nullcontext():
+            trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
+                                                 runner_argv, runner["window"], binder)
+            try:
+                execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory)
+            except Refusal as exc:
+                if exc.code != "EXECUTION_CAPTURE_LIMIT":
+                    raise
+                with db.connect(ledger, "writer") as conn:  # execute stored the invalid run before it raised
+                    stored = trials.ingest_capture_refusal(conn, trial_id, exc.message)
+                print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
+                return {"trial_id": trial_id, "image_ref": identity["image_ref"], "status": stored["status"],
+                        "failure_reasons": stored["failure_reasons"], "ledger_commit": stored["ledger_commit"]}
         host = []
         if (registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"]
                 != inputs["export_bytes_sha256"]):  # since market_inputs wrote it, however long a history test held it

@@ -3,9 +3,10 @@
 
 A task's state lives in this process only, never in the ledger: a restart forgets every task, and the commands it was
 running end as the command line's own interrupt ends them (a replay seals its trial as interrupted on SIGTERM, which
-`stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, as
-many at once as the Docker engine's memory holds replay stages at their limit (runtime.container.STAGE_MEMORY_BYTES:
-a replay runs one stage at a time); `line history` sizes its own width by that memory, so it runs alone. A task
+`stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, at
+most RUNNING commands at once, a bound on this service's own processes: what bounds the replays' memory in the
+Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, waits
+in its command for room, saying so in its progress (replay.room, #5920). A task
 of in-process work instead of a command (market.py's watch) starts at once and holds no slot. The entry's `task_hold`
 holds `line history` for the services' upgrade, which waits for every task to end (shared.locks.hold, #5898).
 """
@@ -28,12 +29,12 @@ from typing import Any
 import jsonschema
 
 from mcp_service import tools
-from runtime.container import STAGE_MEMORY_BYTES
 from shared.errors import Refusal
 from shared.refusals import refuse
 
-MARGIN = 2**30  # the engine's own memory beside its containers (replay.history.MARGIN)
-ALONE = frozenset({("line", "history")})  # a tool that fills the engine's memory itself
+# Commands running at once at most, each a process of this service, whose memory is capped (compose's mcp): the
+# replays' memory is the host's replay reservations' (replay.room). The width the 98 GiB engine gave before #5920.
+RUNNING = 6
 WAITING = 16  # tasks queued or running at most; another is refused TASK_LIMIT
 KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten first
 PROGRESS_BYTES = 4096  # the end of a running command's stderr task_status answers
@@ -58,21 +59,6 @@ TOOLS = {
 }
 
 
-def engine_bytes() -> int:
-    """The memory of the Docker engine (`docker info` MemTotal: the VM's on Docker Desktop), 0 when it does not
-    answer."""
-    try:
-        return int(subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
-                                  check=True, timeout=60).stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 0
-
-
-def slots(memory: int) -> int:
-    """How many replay stages at their limit `memory` bytes of the engine hold, at least one."""
-    return max(1, (memory - MARGIN) // STAGE_MEMORY_BYTES)
-
-
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -87,7 +73,7 @@ class Task:
     started: str | None = None
     since: float | None = None  # monotonic, when it started
     finished: str | None = None
-    weight: int = 0  # the slots it holds while running
+    weight: int = 0  # 1 while its command holds a slot
     process: subprocess.Popen | None = None
     stderr: int | None = None  # a duplicate of its stderr file's descriptor, while it runs
     answer: Any = None
@@ -122,11 +108,11 @@ class Task:
 
 
 class Tasks:
-    """The tasks of one service: `workspace` and `service` as tools.call takes them; `memory` answers the engine's
-    memory in bytes (engine_bytes), read as each task waits to start."""
+    """The tasks of one service: `workspace` and `service` as tools.call takes them; at most `running` commands run
+    at once."""
 
-    def __init__(self, workspace: Path, service: dict[str, str] | None = None, memory=engine_bytes) -> None:
-        self.workspace, self.service, self.memory = workspace, service, memory
+    def __init__(self, workspace: Path, service: dict[str, str] | None = None, running: int = RUNNING) -> None:
+        self.workspace, self.service, self.running = workspace, service, running
         self.notes: Callable[[str], str] | None = None  # tools.call's `notes`, which the server sets (wording.py)
         self._lock = threading.Condition()
         self._tasks: dict[str, Task] = {}
@@ -208,20 +194,18 @@ class Tasks:
             self._finish(task, answer, error)
 
     def _wait(self, task: Task) -> bool:
-        """Whether `task` got its slots: it is first in the queue and they are free (or nothing runs)."""
-        while True:
-            room = slots(self.memory())
-            with self._lock:
+        """Whether `task` got a slot: it is first in the queue and fewer than `running` commands run."""
+        with self._lock:
+            while True:
                 if task.cancelled:
                     return False
-                weight = room if (task.tool.noun, task.tool.verb) in ALONE else 1
-                if self._queue[0] is task and (self._held == 0 or self._held + weight <= room):
+                if self._queue[0] is task and self._held < self.running:
                     self._queue.pop(0)
-                    self._held += weight
-                    task.weight, task.state, task.started, task.since = weight, "running", _now(), time.monotonic()
+                    self._held += 1
+                    task.weight, task.state, task.started, task.since = 1, "running", _now(), time.monotonic()
                     self._lock.notify_all()
                     return True
-                self._lock.wait(30)  # woken when a task ends; else the engine's memory is read again
+                self._lock.wait()  # woken when a task ends, is cancelled or the service stops
 
     def _started(self, task: Task, process: subprocess.Popen, stderr: Any) -> None:
         with self._lock:

@@ -1,6 +1,7 @@
 """live.wallet_replay (user 2026-11-29, "Keep gates, add buttons"): the serving control's replays at a wallet, asked
 by the page and read by preparation. No Docker, no ledger: the replay and the sealed run it re-scales are stood in."""
 
+import dataclasses
 import json
 import threading
 import unittest
@@ -96,9 +97,7 @@ class WalletReplayTests(unittest.TestCase):
         def replayed(*args, **kwargs):
             events.append(("replay", args[7]))
             raise RuntimeError
-        stops = seams.Seams(container_command=seams.DEFAULT.container_command, run=seams.DEFAULT.run,
-                            stop=lambda name: events.append(("stop", name)), watch=seams.DEFAULT.watch,
-                            inputs=seams.DEFAULT.inputs)
+        stops = dataclasses.replace(seams.DEFAULT, stop=lambda name: events.append(("stop", name)))
         with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
                 patch.object(state, "existing", nullcontext), \
                 patch.object(state, "lock", lambda path: (events.append(("lock", path.name)), nullcontext())[1]), \
