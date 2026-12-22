@@ -39,7 +39,7 @@ import jsonschema
 
 from cli.common import RUNNER_EPILOG, RUNNER_REQUIRED, Command, _count
 from mcp_service import temporary
-from shared.errors import Refusal
+from shared.errors import Refusal, WriteStatus
 from shared.refusals import refuse
 
 # Commands served now: those that write nothing (docs/plans/product-distribution-20261208.zh.md §5.3).
@@ -76,6 +76,11 @@ ROOT = Path(__file__).resolve().parents[1]  # where `python -m cli.main` finds t
 INLINE_BYTES = 64 * 1024
 RESULT_BYTES = 32 * 1024 * 1024  # a larger answer is stopped, not kept in memory or written to the workspace
 TIMEOUT_SECONDS = 50  # under Codex's 60 s per tool call (§5.7); a LONG tool runs as a task, without a limit
+GRACE_SECONDS = 50  # a command sent SIGTERM is waited for this long (compose's stop_grace_period is 60 s)
+# Where a command's stdout and stderr files are made: the container's own file system, not the service's TMPDIR,
+# which compose mounts from the host. There, on Docker Desktop's file sharing (VirtioFS), an open file with no name
+# answered fstat ENOENT while its replay ran, ending the call mid-replay (#5974).
+OUTPUT_ROOT = "/tmp"
 # The notes the product itself writes for the Agent beside a tool's output (replay report --review's brief, a working
 # copy's notes from candidate new and export), by the command that writes them. They are rewritten as they are copied
 # into the workspace (wording.py); every other file, an exported evidence note too, is copied as made.
@@ -266,6 +271,7 @@ class Staging:
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
         self.files = 0
+        self.copying: Path | None = None  # what copy_out is copying, which a failed os.read or os.write does not name
 
     def place(self, path: str, workspace: Path, action: argparse.Action) -> str:
         """The stand-in for the workspace path `path` (an _in_workspace answer): a copy of an INPUTS file or tree, or
@@ -366,6 +372,7 @@ class Staging:
                     self._count(entry.stat(follow_symlinks=False).st_size, "--output")
 
     def _copy_out(self, source: Path, parent: int, name: str, kept: bool = False) -> None:
+        self.copying = source
         info = source.lstat()
         if stat.S_ISDIR(info.st_mode):
             os.mkdir(name, 0o755, dir_fd=parent)
@@ -464,12 +471,21 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     command's process and its stderr file once it runs (tasks.py); `notes` rewrites the notes the product writes for
     the Agent (NOTES) as they are copied into the workspace (Staging)."""
     with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
-        try:
-            return _call(tool, arguments, workspace, service,
-                         Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes,
-                                 NOTES.get((tool.noun, tool.verb), frozenset())), started)
-        except OSError as failed:  # the workspace gone, a full disk: the call's own failure, not the service's
-            return refuse("TOOL_FAILED", f"{tool.name}: {failed}").as_dict(), True
+        return _call(tool, arguments, workspace, service,
+                     Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, notes,
+                             NOTES.get((tool.noun, tool.verb), frozenset())), started)
+
+
+def tool_failed(tool: Tool, stage: str, error: OSError | str, path: Any = None,
+                wrote: WriteStatus = "unknown") -> dict[str, Any]:
+    """TOOL_FAILED for the service's own failure (the workspace gone, a full disk) in one `stage` of a call, naming
+    the path the error concerns (an os.read, os.write or os.fstat error names none, so `path` is said). `wrote` is
+    what a write tool wrote by then: unknown once its command started and before it answered, as a replay commits its
+    trial before its container starts (#5971, #5973); a read-only tool writes nothing."""
+    if isinstance(error, OSError) and error.filename is None and path is not None:
+        error = f"{error} ({path})"
+    return refuse("TOOL_FAILED", f"{tool.name}: {stage}: {error}",
+                  write_status=wrote if tool.writes else "not_written").as_dict()
 
 
 def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[str, str] | None,
@@ -484,6 +500,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                       expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
     except Refusal as refusal:
         return refusal.as_dict(), True
+    except OSError as lost:
+        return tool_failed(tool, "copying its inputs from the workspace", lost, workspace, "not_written"), True
     try:
         # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
         # --output is still made in its private directory, which lies in that TMPDIR.
@@ -492,8 +510,11 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
     except ValueError as invalid:  # a NUL byte or a lone surrogate in a value
         return refuse("USAGE_ERROR", f"{tool.name}: {invalid}",
                       expected=", ".join(tool.schema["properties"]) or "no arguments").as_dict(), True
-    except Refusal as refusal:
-        return refusal.as_dict(), True
+    except Refusal as refusal:  # stopped at its time limit or answer size: what a write wrote by then is unknown
+        return refuse(refusal.code, refusal.message, write_status="unknown" if tool.writes else "not_written"
+                      ).as_dict(), True
+    except OSError as lost:
+        return tool_failed(tool, "running the command", lost, f"its output files in {OUTPUT_ROOT}"), True
     for stream, error in ((done.stdout, done.returncode != 0), (done.stderr, True)):
         try:
             printed = _last_json(stream)
@@ -506,10 +527,13 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                 with contextlib.suppress(Refusal, OSError):  # the answer stays the command's refusal
                     staging.copy_out(workspace, kept=True)
             return _inline(tool.name, staging.rename(printed), workspace), error
-        except Refusal as refusal:
-            return refusal.as_dict(), True
-    return refuse("TOOL_FAILED", f"{tool.name} exited {done.returncode} without a JSON result: "
-                                 f"{done.stderr[-2000:]}").as_dict(), True
+        except Refusal as refusal:  # a write that answered wrote what it answered, whatever its copy-out says
+            return {**refusal.as_dict(), **({"write_status": "written"} if tool.writes and not error else {})}, True
+        except OSError as lost:
+            return tool_failed(tool, "copying its output into the workspace", lost,
+                               staging.rename(str(staging.copying)), "unknown" if error else "written"), True
+    return tool_failed(tool, "reading its answer", f"it exited {done.returncode} without a JSON result: "
+                                                   f"{done.stderr[-2000:]}"), True
 
 
 def _last_json(stream: str) -> Any:
@@ -531,30 +555,32 @@ def _run(argv: list[str], temporary: Path | None, timeout: float | None, started
     a timeout (none with `timeout` None) or an oversized answer stops it and every process it started. Its output goes
     to files, read only once it is known to be at most RESULT_BYTES."""
     environment = {**os.environ, **({"TMPDIR": str(temporary)} if temporary is not None else {})}
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+    with tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stdout, tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
                                    env=environment)
-        if started is not None:
-            try:
+        try:
+            if started is not None:
                 started(process, stderr)
-            except BaseException:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                raise
-        deadline = None if timeout is None else time.monotonic() + timeout
-        stopped = None
-        while process.poll() is None:
-            if deadline is not None and time.monotonic() > deadline:
-                stopped = refuse("TOOL_TIMEOUT", f"did not finish within {timeout} s")
-            elif max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
-                stopped = refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
-            if stopped:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                raise stopped
-            time.sleep(0.05)
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while process.poll() is None:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise refuse("TOOL_TIMEOUT", f"did not finish within {timeout} s")
+                if max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
+                    raise refuse("TOOL_FAILED", f"its answer passed {RESULT_BYTES} bytes; narrow the call")
+                time.sleep(0.05)
+        except Refusal:  # its time limit or answer size
+            _kill(process)
+            raise
+        except BaseException:
+            # The service's own failure while it runs: the command must not outlive its call, whose end removes
+            # the private directory a replay's --output (its working directory) lies in. SIGTERM first, so a replay
+            # seals its trial as interrupted (#5974).
+            with contextlib.suppress(ProcessLookupError):
+                process.send_signal(signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(GRACE_SECONDS)
+            _kill(process)
+            raise
         with contextlib.suppress(ProcessLookupError):  # whatever the command left running in its group
             os.killpg(process.pid, signal.SIGKILL)
         if max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > RESULT_BYTES:
@@ -563,6 +589,13 @@ def _run(argv: list[str], temporary: Path | None, timeout: float | None, started
         stderr.seek(0)
         return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(errors="replace"),
                                            stderr.read().decode(errors="replace"))
+
+
+def _kill(process: subprocess.Popen) -> None:
+    """Stop the command and every process it started."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
 
 
 def command(line: list[str]) -> list[str]:

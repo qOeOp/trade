@@ -9,8 +9,8 @@ research ledger. A market directory is named by `--market` the same way; without
 market profile in the profile directory. Runner arguments (window and instrument scope) follow `--`.
 
 A result is one JSON object on stdout. A refusal is one JSON object on stderr with exit 1: code,
-message, missing, expected, write_status (not_written, written or unknown; rerun with operation_id
-when unknown) and next_actions, the commands that supply what is missing. A Live refusal (engine/live_errors.py)
+message, missing, expected, write_status (not_written, written or unknown; when unknown, rerun with
+operation_id, or read what landed as next_actions say) and next_actions, the commands that supply what is missing. A Live refusal (engine/live_errors.py)
 prints in the same shape, not_written with no next_actions: a `live` command refuses before it writes, and the
 Live page's own effects, keyed by request ID, answer the page instead. A command that changes the
 ledger commits it locally and returns without publishing: the ledger service under compose publishes what
