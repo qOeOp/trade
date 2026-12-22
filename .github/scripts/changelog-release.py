@@ -16,6 +16,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))  # this checkout's deploy, whatever the cwd
+from deploy.generation import VERSION  # noqa: E402 - a product version, X.Y.Z
 FRAGMENTS = ROOT / "changelog.d"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
@@ -55,7 +57,7 @@ def notes(version: str) -> str:
 
 
 def main(version: str) -> None:
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    if not VERSION.fullmatch(version):
         raise SystemExit("usage: changelog-release.py [--notes] X.Y.Z")
     files = sorted(FRAGMENTS.glob("*.md"))
     if not files:

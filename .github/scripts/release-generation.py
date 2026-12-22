@@ -18,13 +18,16 @@ old runner's journal is not read by the new controller (#5332).
 """
 
 import ast
+from pathlib import Path
 import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # this checkout's deploy, whatever the cwd
+from deploy import generation  # noqa: E402 - the release host's versions and lines
+
 SOURCES = {"ledger/db.py": {"SCHEMA_VERSION": int, "PAPER_SCHEMA_VERSION": int}, "market/universe.py": {"RULE": str}}
 NAMES = tuple(name for names in SOURCES.values() for name in names)
-TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
 BREAKING_PAPER = re.compile(r"- Breaking\b.*\bpaper", re.I | re.S)
 ENTRY = re.compile(r"^- .*(?:\n[ \t]+\S.*)*", re.M)  # a list entry: "- " and its indented continuation lines
 
@@ -44,7 +47,7 @@ def generations(text: str, source: str = "ledger/db.py") -> dict[str, int | str]
 
 
 def parse(version: str) -> tuple[int, int, int]:
-    match = TAG.fullmatch(f"v{version}")
+    match = generation.VERSION.fullmatch(version)
     if match is None:
         raise SystemExit(f"{version} is not X.Y.Z")
     return int(match[1]), int(match[2]), int(match[3])
@@ -64,12 +67,10 @@ def refusal(version: str, previous: str, before: dict[str, int | str], after: di
 
 def next_line(version: str, previous: str) -> str | None:
     """The version that starts the next line when `version` stays on `previous`'s, else None."""
-    new, old = parse(version), parse(previous)
-    if old[0] == 0 and new[:2] == old[:2]:
-        return f"{old[0]}.{old[1] + 1}.0"
-    if old[0] > 0 and new[0] == old[0]:
-        return f"{old[0] + 1}.0.0"
-    return None
+    if generation.line(version) != generation.line(previous):
+        return None
+    major, minor, _ = parse(previous)
+    return f"0.{minor + 1}.0" if major == 0 else f"{major + 1}.0.0"
 
 
 def breaking_paper(version: str, previous: str, entries: str) -> str | None:
@@ -96,7 +97,7 @@ def git(*args: str) -> str:
 
 def main(version: str, ref: str = "HEAD") -> None:
     parse(version)
-    tags = [tag for tag in git("tag", "-l", "v*").split() if TAG.fullmatch(tag)]
+    tags = [tag for tag in git("tag", "-l", "v*").split() if generation.VERSION.fullmatch(tag[1:])]
     if not tags:
         return
     previous = max(tags, key=lambda tag: parse(tag[1:]))[1:]

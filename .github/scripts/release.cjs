@@ -1,13 +1,9 @@
 // The release workflow's release step: once main-ready admitted the commit that carries a version's product, create the
 // GitHub release (and with it the version tag) on that commit and wake release-ready, which admits it to deploy-ready.
 // A tag created with the workflow's token starts no workflow, so release-ready is dispatched instead of woken by it.
-const SHA = /^[0-9a-f]{40}$/;
-const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const STAGING = 'main-ready';
 const ready = require('./release-ready.cjs');
+const { SHA, VERSION, STAGING, compare } = ready;
 const MINUTE = 60 * 1000;
-const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
-  (await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` })).data.status);
 
 // The newest main commit at or before `merged` that built the product images. A commit that changes only documentation
 // builds none (deploy/remote/README.md, Releasing a version), so a version raised earlier is released on the newest
@@ -19,7 +15,7 @@ async function product(github, repo, merged) {
     for (const run of runs) {
       if (run.event === 'push' && run.head_branch === 'main' && SHA.test(run.head_sha)
           && run.head_repository?.full_name?.toLowerCase() === 'qoeop/trade'
-          && await atOrAfter(github, repo, run.head_sha, merged)) return run.head_sha;
+          && await compare(github, repo, run.head_sha, merged)) return run.head_sha;
     }
     if (runs.length < 100) break;
   }
@@ -40,11 +36,10 @@ async function admitted(github, repo, sha, before) {
   const commits = (await github.rest.repos.listCommits({ ...repo, sha: STAGING, per_page: 30 })).data;
   for (const commit of commits) {
     if (before && Date.parse(commit.commit.committer.date) > before) continue;
-    const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
-    const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
+    const record = await ready.recordAt(github, repo, commit.sha);
     if (!SHA.test(record.revision)) throw Error(`Invalid ${STAGING} record`);
     if (record.revision === sha) return record.image ? record : null;
-    if (!await atOrAfter(github, repo, sha, record.revision)) break;
+    if (!await compare(github, repo, sha, record.revision)) break;
   }
   return null;
 }
@@ -53,7 +48,7 @@ module.exports = async function release({ github, context, core, version, merged
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected repository');
-  if (!VERSION.test(version) || !SHA.test(merged) || !notes.trim()) throw Error('A version, its merged commit and its notes are required');
+  if (!VERSION.test(`v${version}`) || !SHA.test(merged) || !notes.trim()) throw Error('A version, its merged commit and its notes are required');
   const deadline = now() + minutes * MINUTE;
   const wait = async (what) => {
     if (now() > deadline) throw Error(`Gave up after ${minutes} minutes waiting for ${what}`);
