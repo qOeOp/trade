@@ -112,7 +112,8 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual([tool.name for tool in listed.tools], OWN)
                 self.assertEqual(self.call(built, "research_status"), (error, mock.ANY))
                 self.assertEqual(self.call(built, "research_status")[1]["code"], code)
-                self.assertEqual(self.call(built, "status")[1]["services_refusal"]["code"], code)
+                status = self.call(built, "status")[1]
+                self.assertEqual((status["services_refusal"]["code"], "ide" in status), (code, False))
 
     def test_its_instructions_name_the_tools_it_lists_while_the_services_are_down(self):
         self.assertTrue(all(f"`{name}`" in entry.INSTRUCTIONS for name in OWN))
@@ -266,7 +267,8 @@ class EntryTests(unittest.TestCase):
     def test_status_reports_the_three_versions_and_the_services_line(self):
         self.assertEqual(self.call(self.entry(released=lambda: [R("0.10.0"), R("0.9.0")]), "status")[1],
                          {"version": "0.9.0", "services": "0.9.0", "newest_in_line": "0.9.0",
-                          "newest_release": "0.10.0", "research": "ready", "upgrade_refusal": mock.ANY})
+                          "newest_release": "0.10.0", "research": "ready", "ide": mock.ANY,
+                          "upgrade_refusal": mock.ANY})
         built = self.entry("0.10.1", released=lambda: [R("0.10.2"), R("0.9.0")])
         self.call(built, "status")  # the first reads the services' version
         newer = self.call(built, "status")[1]
@@ -386,8 +388,9 @@ class EntryTests(unittest.TestCase):
                             setup=lambda: False, start=lambda release, task: started.append(release.text),
                             confirmed=lambda: reads.append(1) or confirmed[0], port=lambda: "8800",
                             clock=lambda: now[0])
-        refused = self.call(built, "status")[1]["upgrade_refusal"]
-        self.assertEqual(refused["code"], "CONFIRM_IN_IDE")
+        status = self.call(built, "status")[1]
+        refused = status["upgrade_refusal"]
+        self.assertEqual((status["ide"], refused["code"]), ("http://127.0.0.1:8800/", "CONFIRM_IN_IDE"))
         self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.10.1", refused["next_actions"][0])
         for agreed in (None, {"version": "0.10.0", "line": "v0.10", "from_line": "v0.9"},
                        {"version": "0.10.1", "line": "v0.11", "from_line": "v0.9"},

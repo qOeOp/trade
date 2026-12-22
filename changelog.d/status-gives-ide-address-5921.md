@@ -1,0 +1,1 @@
+- Fixed — entry: `status` gives the IDE's address (`ide`) once the services run, and the atelier plugin's README and skill say what the IDE is and that the Agent gives the user that address, never opening the page itself; research-start's page steps name it too (#5921).

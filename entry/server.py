@@ -358,6 +358,8 @@ async def _status(entry: Entry) -> dict:
                               "newest_in_line": found["newest_in_line"], "newest_release": found["newest_release"]}
     unknown = _version_refusal(answer["services"]) if answer["services"] is not None else None
     answer["research"] = "ready" if answer["services"] and unknown is None else "waiting"
+    if answer["services"]:  # the IDE runs beside them: its pages are where the user acts
+        answer["ide"] = f"http://127.0.0.1:{found['port']}/"
     if unknown or found["services_refusal"]:
         answer["services_refusal"] = unknown or found["services_refusal"]
     oldest = entry.known.min_entry if entry.known and answer["services"] else None
@@ -561,7 +563,8 @@ STATUS = types.Tool(name="status", description=(
     "research can run (`research`: ready or waiting, with the refusal that says why). The services move to the "
     "newest release of their line by themselves once none of their tasks runs; `upgrade_refusal` UPGRADE_REFUSED: "
     "that move was refused, tell the user. `plugin_refusal` PLUGIN_UPDATE: the "
-    "services speak to a newer plugin; research still runs."),
+    "services speak to a newer plugin; research still runs. `ide`, once the services run: the address of the IDE, "
+    "the user's pages (Paper, Research, History, Live, confirmations); give it to the user, never open it yourself."),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 PREPARE = types.Tool(name="prepare", description=(

@@ -9,4 +9,5 @@
 - Every option lists the same readings, those of
   [review.md](../../research-round/references/review.md#readings).
 - With an IDE deployed, link each option on a line to its view, so the user can check it there:
-  `http://127.0.0.1:8765/?line=LINE#VERSION` (another port: the deployment's `TRADE_IDE_PORT`).
+  `IDE?line=LINE#VERSION`, IDE being `status`'s `ide` address (`http://127.0.0.1:8765/` unless the
+  deployment's `TRADE_IDE_PORT` says otherwise).

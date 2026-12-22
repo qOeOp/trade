@@ -29,7 +29,7 @@ follows `research-round`.
 - Handoff files and session memory are not records; a conclusion they hold that the ledger does
   not is not used.
 - `LEDGER_UNKNOWN` is a new installation, with nothing to continue. Tell the user that its first
-  start is finished on the IDE page and that a published ledger makes strategy source and results
+  start is finished on the IDE page (`status`'s `ide` address) and that a published ledger makes strategy source and results
   public for good; creating the active ledger or market is theirs. A `status` whose `research` is
   `waiting` (an upgrade, services not ready) is a host outage ([host.md](references/host.md)).
   Offer no line until a read succeeds.

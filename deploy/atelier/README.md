@@ -25,6 +25,9 @@ where agy installed it.
 The plugin starts one small entry container per session (`docker run -i --rm`), pinned by digest. It forwards to
 Atelier's research services on your computer, which serve the research tools. The entry container is given your Docker connection, which is root on your computer.
 
+Once `prepare` has set up the services, the IDE serves the pages where you act yourself (Paper, Research, History,
+Live, confirming a new version line) at <http://127.0.0.1:8765/> (another port: the deployment's `TRADE_IDE_PORT`).
+
 ## What is here
 
 - `.claude-plugin/marketplace.json` and `plugins/atelier/`: the plugin, with its MCP configuration (`.mcp.json` for
