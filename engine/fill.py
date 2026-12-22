@@ -5,7 +5,7 @@ size steps of volume, whose quarter rounds to zero, or a flat one at the previou
 minute met volume another minute had. Sent at that bar's stamp, it now meets the bar's own: the size a flat one leaves
 its close leg, at the close, once per side; nothing in the thinner one. Otherwise it rests until a bar renews the
 level. A market order sent at a flat one's stamp meets what is left of its close leg there and the rest one tick worse,
-as the engine slips a remainder, not the earlier level. A limit sent at a stamp before its own contract's bar of that
+as the engine slips a remainder, not the earlier level; finding the leg taken it is rejected, as the engine's own is. A limit sent at a stamp before its own contract's bar of that
 minute (from another contract's bar or a timer) meets nothing at that stamp, so at the earliest that bar's close. The
 stream hands the model those minutes (`minute_levels`) as custom data the venue and the cache never see and a source
 may neither read nor publish, so everything else, any other market order included, is the engine's own."""
@@ -84,18 +84,19 @@ class MinuteFillModel(FillModel):
             raise
 
     def before_own_bar(self, instrument, order) -> bool:
-        """Whether a limit-priced order is matched at the stamp it was sent, while its contract's book still holds a
-        bar older than that minute: the engine hands each bar to the venue before the cache, so this also holds while
-        its own bar of that minute is matched, and it rests until a later bar."""
+        """Whether a limit-priced order is matched at the stamp it was sent, which is its contract's next bar's while
+        the book still holds the one before: the engine hands each bar to the venue before the cache, so this also
+        holds while that next bar is matched, and the order rests until a later bar."""
         last = self.last_bar(instrument.id)
-        return (getattr(order, "price", None) is not None and order.ts_init == self.now()
-                and (last is None or last.ts_event + EXECUTION_BAR_MINUTES * MINUTE_NS <= order.ts_init))
+        return (getattr(order, "price", None) is not None and order.ts_init == self.now() and last is not None
+                and last.ts_event + EXECUTION_BAR_MINUTES * MINUTE_NS == order.ts_init)
 
     def take(self, instrument, order, stamp: int, price: Price, offered: dict[OrderSide, Quantity],
              flat: bool) -> OrderBook | None:
         """The book an order meets, its quantity taken from what the level still offers. A limit meets nothing unless
         it is sent and matched at the bar's stamp, nor for a FOK order the level cannot fill whole. A market order sent
-        at a flat minute's stamp meets the rest one tick worse, as the engine slips its own remainder; any other keeps
+        at a flat minute's stamp meets the rest one tick worse, as the engine slips its own remainder, or nothing once
+        the leg is taken, which the engine rejects; any other keeps
         the engine's own book. What either fills is no longer offered."""
         book, buys, left = OrderBook(instrument.id, BookType.L2_MBP), order.side == OrderSide.BUY, offered[order.side]
         limit, quantity = getattr(order, "price", None), min(left, order.leaves_qty)
@@ -110,13 +111,13 @@ class MinuteFillModel(FillModel):
         if limit is None:
             if not (flat and at_stamp and order.order_type == OrderType.MARKET):
                 return None
+            if quantity.is_zero():  # the engine rejects a market order that finds its level taken (#5209)
+                return book
             rest, step = order.leaves_qty.raw - quantity.raw, instrument.price_increment.raw
             worse = price.raw + step if buys else price.raw - step
             if rest > 0 and worse > 0:
                 book.add(BookOrder(side, Price.from_raw(worse, price.precision),
                                    Quantity.from_raw(rest, quantity.precision), 2), 0, 2, 0)
-            if quantity.is_zero():
-                return book
         book.add(BookOrder(side, price, quantity, 1), 0, 1, 0)
         return book
 
@@ -133,8 +134,8 @@ class MinuteLevels(DataActor):
 
     def on_start(self):
         self.model.now = self.clock.timestamp_ns
-        kinds: dict = {}
-        self.model.last_bar = lambda instrument_id: self.cache.bar(kinds.get(instrument_id) or kinds.setdefault(
+        cache, kinds = self.cache, {}  # not the actor itself: a cycle through it is freed on another thread
+        self.model.last_bar = lambda instrument_id: cache.bar(kinds.get(instrument_id) or kinds.setdefault(
             instrument_id, bar_type(instrument_id, f"{EXECUTION_BAR_MINUTES}-MINUTE")))
         self.subscribe_data(DataType(MINUTE_LEVEL))
 

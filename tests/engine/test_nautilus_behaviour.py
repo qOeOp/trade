@@ -209,11 +209,12 @@ class ThinMinuteTests(unittest.TestCase):
                                              ["FILLED", "PARTIALLY_FILLED"]))
 
     def test_a_market_order_meets_what_a_limit_left_of_a_flat_minute_and_the_rest_one_tick_worse(self):
+        """As in a minute with a range (#5209), not on bar 1's 100 at 100.00."""
         market = (OrderSide.SELL, "30.000", None, {})
-        self.assertEqual(self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "10.000", "99.00", {}), market))[0],
-                         [("SELL", "10.000", "100.00"), ("SELL", "30.000", "99.99")])  # not bar 1's 100 at 100.00
-        self.assertEqual(self.fills((STILL, "40.000"), orders=(market,))[0],
-                         [("SELL", "10.000", "100.00"), ("SELL", "20.000", "99.99")])
+        self.assertEqual(self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "10.000", "99.00", {}), market)),
+                         ([("SELL", "10.000", "100.00")], ["FILLED", "REJECTED"]))
+        self.assertEqual(self.fills((STILL, "40.000"), orders=((OrderSide.SELL, "4.000", "99.00", {}), market))[0],
+                         [("SELL", "4.000", "100.00"), ("SELL", "6.000", "100.00"), ("SELL", "24.000", "99.99")])
 
     def test_a_market_order_and_an_immediate_limit_there(self):
         self.assertEqual(self.fills((MOVED, "0.000"), orders=((OrderSide.SELL, "10.000", None, {}),
