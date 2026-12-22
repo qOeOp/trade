@@ -108,3 +108,4 @@
 - [关线推荐三臂实验：现行、现行加紧缩夏普门槛、机构式（2026-12-19，两种模拟器结构都无法校准，不定）](dsr-closing-gate-experiment-20261219.zh.md)
 - [唯一的否决年只看回撤（2026-12-16，不通过）](veto-year-drawdown-only-20261216.zh.md)
 - [跨谱系取样与"大胆想法"指令（#5160，2026-12-23，代理校准门没过，不定）](cross-lineage-bold-idea-experiment-20261223.zh.md)
+- [跨谱系取样与"大胆想法"指令，第二次尝试：规则 A 校准模拟（#5160，2026-12-23，预注册）](cross-lineage-bold-idea-second-attempt-20261223.zh.md)
