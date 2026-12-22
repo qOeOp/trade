@@ -282,6 +282,46 @@ class ThinMinuteTests(unittest.TestCase):
             self.assertEqual(self.other_contract(False, 2, traded, (RANGED, "40.000"), (NEXT, "44.000")),
                              ("PARTIALLY_FILLED", "141.000"))
 
+    def test_a_resting_limit_meets_nothing_before_its_own_bar(self):
+        """#5964: a limit resting from bar 1, made marketable from bar 3 of another contract that comes first, meets
+        nothing at stamp 3, where its own minute did not trade; rc7 alone fills it there on what bar 2's close leg left."""
+        other = InstrumentId.from_str("BBBUSDT-PERP.BINANCE")
+        kind = BarType.from_str(f"{other}-1-MINUTE-LAST-EXTERNAL")
+
+        class Other(Script):
+            identity = "P-2"
+
+            def on_start(self):
+                self.subscribe_bars(BAR_TYPE)
+
+            def on_bar(self, bar):
+                if bar.ts_event == START + BAR_NS:
+                    self.submit_order(self.order_factory.limit(other, OrderSide.BUY, Quantity.from_str("100.000"),
+                                                               Price.from_str("99.00")))
+                elif bar.ts_event == START + 3 * BAR_NS:
+                    for order in self.cache.orders_open(instrument_id=other):
+                        self.modify_order(order.client_order_id, price=Price.from_str("100.45"))
+
+        engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+        self.addCleanup(engine.dispose)
+        add_venue(engine, fees())
+        engine.add_instrument(INSTRUMENT)
+        engine.add_instrument(CryptoPerpetual.from_dict(INSTRUMENT.to_dict() | {"id": str(other), "raw_symbol": "BBBUSDT"}))
+        engine.add_strategy(Script(lambda source, count: None))
+        engine.add_strategy(Other(lambda source, count: None))
+        own = ((STILL, "400.000"), (("100.00", "100.40", "100.00", "100.40"), "40.000"), (("100.20",) * 4, "0.000"),
+               (("100.30",) * 4, "44.000"))
+        data = [Bar(bar, *map(Price.from_str, prices), Quantity.from_str(volume), START + index * BAR_NS,
+                    START + index * BAR_NS)
+                for index, mine in enumerate(own, 1) for bar, prices, volume in ((BAR_TYPE, FLAT, "40.000"), (kind, *mine))]
+        rows = [{"instrument_id": iid, "instrument": INSTRUMENT} for iid in (INSTRUMENT_ID, other)]
+        engine.add_data(list(minute_levels(data, rows, [0])))
+        engine.run()
+        fills = [((row["ts_event"].value - START) // BAR_NS, row["last_qty"], row["last_px"])
+                 for row in engine.generate_fills_report().reset_index().to_dict("records")
+                 if str(row["instrument_id"]) == str(other)]
+        self.assertEqual(fills, [(4, "11.000", "100.30")])
+
     def test_an_error_in_the_model_fails_the_run(self):
         self.addCleanup(strategy.clear_failures)
         with mock.patch.object(strategy, "write_failures"), mock.patch("engine.fill.OrderBook", side_effect=ValueError("x")):

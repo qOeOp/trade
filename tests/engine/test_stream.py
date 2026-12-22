@@ -678,7 +678,8 @@ class StreamTests(unittest.TestCase):
                          for side in ("node", "stream")]
             klines = run.warmup.klines_held(rows, ("15-MINUTE",), window.start_ns, window.end_ns)  # beside the minutes
         expected = sum(sum(row["counts"].values()) for row in rows) + klines
-        self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
+        levels = sum(row["counts"]["last"] for row in rows)  # engine.fill.minute_levels: one before each minute
+        self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected + levels))
         self.assertTrue(node["fills"] and any(item[0] == "close" for item in node["seen"]["CCCUSDT-E1-PERP.BINANCE"]))
         for key in ("orders", "fills", "positions", "account", "seen", "observer"):
             with self.subTest(key=key):
@@ -836,8 +837,7 @@ class StreamTests(unittest.TestCase):
                              error=Refusal)
             self.assertEqual(caught.code, "METRICS_MISSING")
             self.assertIn("CCCUSDT 2026-01", str(caught))
-        self.assertEqual(iterations, sum(sum(row["counts"].values())
-                                         for row in rows))
+        self.assertEqual(iterations, sum(sum(row["counts"].values()) + row["counts"]["last"] for row in rows))
         for row in rows:
             found = [event for event in seen[row["coin"]] if event[0] == "metrics"]
             self.assertEqual(len(found), row["counts"].get("metrics", 0))
