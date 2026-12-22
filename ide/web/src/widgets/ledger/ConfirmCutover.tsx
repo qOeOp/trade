@@ -11,7 +11,7 @@ import { Failure } from "../FirstRun";
 
 /** The line of product version `version`, as deploy/generation.py names it: v0.<minor> before 1.0, v<major> after. */
 export const lineOf = (version: string) => {
-  const found = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  const found = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(version);
   return found ? (found[1] === "0" ? `v0.${Number(found[2])}` : `v${Number(found[1])}`) : null;
 };
 

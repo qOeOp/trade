@@ -16,8 +16,8 @@ from .registry import Registry
 
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
-# A product version, X.Y.Z (pyproject.toml): ASCII digits, no leading zeros. The isolated packages, release-ready.cjs
-# and release.yml keep copies of FORM; tests/test_version_form.py pins them to it.
+# A product version, X.Y.Z (pyproject.toml): ASCII digits, no leading zeros. The isolated packages, release-ready.cjs,
+# release.yml and the IDE page's ConfirmCutover.tsx keep copies of FORM; tests/test_version_form.py pins them to it.
 FORM = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 VERSION = re.compile(FORM + r"\Z")
 WEB = "trade-release-web-"
