@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import socketserver
 import tarfile
@@ -1031,6 +1032,20 @@ class ListingTests(unittest.TestCase):
         from cli.main import COMMANDS, build_parser
         from mcp_service import tools
         self.assertLessEqual(entry.RELEASE_CHECKED, set(tools.registry(COMMANDS, build_parser())))
+
+    def test_the_names_the_entry_and_the_services_share_are_the_same_on_both_sides(self):
+        # The entry imports no product package, so each side writes them; one renamed alone stops the hold silently.
+        from mcp_service import server as served, skills, tasks
+        self.assertEqual((entry.HOLD, entry.ENTRY_EXTENSION, entry.SKILLS),
+                         (tasks.HOLD, served.ENTRY_EXTENSION, skills.EXTENSION))
+        self.assertIn("task_status", tasks.TOOLS, "_busy asks it: unknown, idle services read as busy")
+
+    def test_the_services_ask_for_an_entry_that_makes_every_call_they_count_on(self):
+        since = {"name": "0.9.0", '"task_status"': "0.9.0", "HOLD": "0.9.1"}  # each call_tool and its first entry
+        self.assertEqual(set(re.findall(r"client\.call_tool\(([^,]+),", Path(entry.__file__).read_text())), set(since),
+                         "a new call of the entry's own: name the release that brings it, and raise MIN_ENTRY_VERSION")
+        from mcp_service import server as served
+        self.assertGreaterEqual(entry.parse(served.MIN_ENTRY_VERSION), max(map(entry.parse, since.values())))
 
 
 class IsolationTests(unittest.TestCase):
