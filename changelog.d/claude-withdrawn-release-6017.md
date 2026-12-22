@@ -1,0 +1,3 @@
+- Fixed — release: withdrawing a version puts back the plugin of the newest version that is not withdrawn; before, the published plugin went on starting the withdrawn version's entry image (#6017).
+- Fixed — IDE: "Behind vX.Y.Z" names the release list's newest version that is not withdrawn, the one the services move to, not GitHub's latest release (#6017).
+- Fixed — plugin: a session's first `status` checks the release the services run, not the plugin's own, against the release list, so a plugin of a withdrawn version no longer answers `RELEASE_WITHDRAWN` beside services that run a listed one (#6017).

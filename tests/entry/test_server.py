@@ -262,6 +262,17 @@ class EntryTests(unittest.TestCase):
         status = self.call(self.entry(released=lambda: [R("0.8.9")]), "status")[1]
         self.assertEqual(status["release_refusal"]["code"], "RELEASE_NOT_LISTED")
 
+    def test_a_sessions_first_status_judges_the_services_version_not_a_withdrawn_plugins(self):
+        """#6017: a plugin of the withdrawn 0.9.1 with the services moved to, or still on, 0.9.0; and with none."""
+        listed = lambda: [R("0.9.0"), R("0.9.1", withdrawn=True)]
+        status = self.call(self.entry("0.9.0", own="0.9.1", released=listed), "status")[1]
+        self.assertEqual((status["research"], status["newest_in_line"], status.get("release_refusal")),
+                         ("ready", "0.9.0", None))
+        status = self.call(self.entry(own="0.9.1", released=listed, join=down), "status")[1]
+        self.assertEqual((status["newest_release"], status.get("release_refusal")), ("0.9.0", None))
+        status = self.call(self.entry("0.9.1", own="0.9.0", released=listed), "status")[1]
+        self.assertEqual(status["release_refusal"]["code"], "RELEASE_WITHDRAWN", "the services run it")
+
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
         built = self.entry(released=lambda: reads.append(1) or [R("0.9.0")])

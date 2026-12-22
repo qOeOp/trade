@@ -5,8 +5,9 @@ The trust root of the distributed product
 released, and the images each one runs. The entry container reads it (`entry/releases.py`; the services reach no
 network): it checks by it that the services run the newest release of their line before research writes, and
 upgrades them to that release by starting its `TRADE_SERVICE_IMAGE` as the setup container with the entry, without
-`withdrawn`, as the release to install. It reads the list whole and refuses one not of this format. The IDE is to
-show a newer version by it.
+`withdrawn`, as the release to install. It reads the list whole and refuses one not of this format. The IDE shows
+a newer version by it (`ide/research_graph/released.py`). A release host does not read it: it follows
+`deploy-ready` ([README](remote/README.md)).
 
 ## Where
 
@@ -59,8 +60,9 @@ with the same commit and images changes nothing. It pushes with the deploy key t
 write key of `qOeOp/atelier` only), and a release does not start without it.
 
 Withdrawing a version is the owner's decision: start the `release` workflow with the version and `withdraw` checked
-(`gh workflow run release.yml -f version=X.Y.Z -f withdraw=true`). It releases nothing and only sets that entry's
-`withdrawn` to `true`; it refuses a version the list does not hold.
+(`gh workflow run release.yml -f version=X.Y.Z -f withdraw=true`). It releases nothing: it sets that entry's
+`withdrawn` to `true` and puts back the plugin of the newest version that is not withdrawn, from the commit that
+released it there. It refuses a version the list does not hold.
 
 ## The plugin
 
@@ -70,5 +72,5 @@ The same push writes the Claude Code plugin beside the list, from [`deploy/ateli
 configures (default `/var/run/docker.sock`). Its one skill checks Docker and the entry image, calls the status tool
 before work and states the distribution rules (plan §8). Research skills are not in it: the services serve them. Every
 file but `releases.json` is that of the newest listed version that is not withdrawn: a rerun of an older release's job
-leaves the plugin as it is, and a withdrawal changes only the list. Install it with
+leaves the plugin as it is, a withdrawal puts back that version's (with none left, it stays). Install it with
 `/plugin marketplace add qOeOp/atelier` and `/plugin install atelier@atelier`.
