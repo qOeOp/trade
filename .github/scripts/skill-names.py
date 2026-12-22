@@ -152,8 +152,8 @@ def check_call(span: str, tree: dict[str, dict[str, set[str]]], runners: set[str
 
 TOOL = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")
 TOOL_CALL = re.compile(rf"({TOOL.pattern})\((.*)\)")
-ARGUMENT = r"`[a-z_]+(?:: [^`]*)?`"  # `line`, or with its value `holdout: true`
-GIVEN = re.compile(rf"`({TOOL.pattern})`\s+with\s+({ARGUMENT}(?:(?:,\s+|\s+and\s+|,\s+and\s+){ARGUMENT}(?!\s+with\s))*)")
+ARGUMENT = r"`[a-z_]+(?:(?:: |=)[^`]*)?`"  # `line`, or with its value `holdout: true`, `holdout=true`
+GIVEN = re.compile(rf"`({TOOL.pattern})`\s+with\s+({ARGUMENT}(?:(?:,\s+(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){ARGUMENT}(?!\s+with\s))*)")
 
 
 def served_tools() -> tuple[dict[str, set[str]], set[str]]:
@@ -174,16 +174,18 @@ def served_tools() -> tuple[dict[str, set[str]], set[str]]:
 
 def check_tools(text: str, tools: dict[str, set[str]], unserved: set[str], words: set[str]) -> Iterator[tuple[int, str, str]]:
     """(line, span, reason) of each tool or argument the service does not list. A name whose first word starts a
-    tool's (`research_...`) is taken as a tool's unless the repository holds it as something else (a column)."""
+    tool's (`research_...`) is taken as a tool's unless the repository's code (`words`) holds it as something else (a
+    column); the name of a command the service does not serve is refused either way. What follows `tool` with is taken as its arguments: other text is worded another way."""
     nouns = {name.split("_")[0] for name in tools}
     for line, span in spans(text):
         call = TOOL_CALL.fullmatch(span)
         name = call[1] if call else span
         if name in tools:
-            bad = [given for given in re.findall(r"(?:^|, )([a-z_]+)=", call[2] if call else "") if given not in tools[name]]
+            bad = [given for given in re.findall(r"(?:^|,)\s*([a-z_]+)=", re.sub(r"""(["']).*?\1""", "", call[2]) if call else "")
+                   if given not in tools[name]]
             if bad:
                 yield line, span, f"the tool `{name}` takes no {', '.join(bad)}"
-        elif TOOL.fullmatch(name) and name.split("_")[0] in nouns and (name in unserved or name not in words):
+        elif name in unserved or (TOOL.fullmatch(name) and name.split("_")[0] in nouns and name not in words):
             yield line, span, f"no tool `{name}`"
     body = unfenced(text)
     for match in GIVEN.finditer(body):
@@ -245,7 +247,7 @@ def fenced_calls(text: str) -> Iterator[tuple[int, str]]:
 def rule_one(files: Iterable[Path]) -> list[str]:
     tree, runners, runner_options, required = command_tree()
     tools, unserved = served_tools()
-    words = words_at("HEAD")
+    words = words_at("HEAD", tests=False)  # a test names tools that do not exist
     findings = []
     for source in files:
         text = source.read_text(encoding="utf-8")
@@ -293,13 +295,13 @@ def outside_skill_text(path: str) -> bool:
 
 
 @functools.cache
-def words_at(commit: str) -> set[str]:
-    """Every identifier, dotted name and long option in the commit's files outside skill text."""
+def words_at(commit: str, tests: bool = True) -> set[str]:
+    """Every identifier, dotted name and long option in the commit's files outside skill text, `tests` or not."""
     batch = ""
     for entry in git("ls-tree", "-r", "-z", commit).split("\0"):
         if entry:
             meta, path = entry.split("\t", 1)
-            if meta.split()[1] == "blob" and outside_skill_text(path):
+            if meta.split()[1] == "blob" and outside_skill_text(path) and (tests or not path.startswith("tests/")):
                 batch += meta.split()[2] + "\n"
     blobs = subprocess.run(["git", "cat-file", "--batch"], input=batch.encode(), check=True, capture_output=True).stdout
     words: set[str] = set()
