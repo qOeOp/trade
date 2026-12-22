@@ -130,19 +130,24 @@ class ExtensionTests(unittest.TestCase):
 
 class ToolTests(unittest.TestCase):
     def call(self, arguments: dict) -> tuple[dict, bool]:
-        result = client_run(lambda client: client.call_tool("skill_read", arguments))
-        return json.loads(result.content[0].text), result.is_error
+        text, error = self.read(arguments)
+        return json.loads(text), error
 
-    def test_without_a_skill_it_lists_them_and_with_one_it_reads_a_file(self) -> None:
+    def read(self, arguments: dict) -> tuple[str, bool]:
+        result = client_run(lambda client: client.call_tool("skill_read", arguments))
+        return result.content[0].text, result.is_error
+
+    def test_without_a_skill_it_lists_them_and_with_one_it_reads_a_file_as_written(self) -> None:
         listed, error = self.call({})
         self.assertFalse(error)
         self.assertEqual({item["name"] for item in listed["skills"]}, set(skills.load()))
-        read, error = self.call({"skill": "research-start"})
+        read, error = self.read({"skill": "research-start"})
         self.assertFalse(error)
-        self.assertEqual(read["text"], (skills.ROOT / "research-start" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(read, (skills.ROOT / "research-start" / "SKILL.md").read_text(encoding="utf-8"))
         reference = next(path for path in listed["skills"][0]["files"] if path != "SKILL.md")
-        read, error = self.call({"skill": listed["skills"][0]["name"], "path": reference})
+        read, error = self.read({"skill": listed["skills"][0]["name"], "path": reference})
         self.assertFalse(error)
+        self.assertEqual(read, (skills.ROOT / listed["skills"][0]["name"] / reference).read_text(encoding="utf-8"))
 
     def test_an_unknown_skill_or_path_is_a_usage_refusal(self) -> None:
         for arguments in ({"skill": "nope"}, {"skill": "research-start", "path": "../../AGENTS.md"},

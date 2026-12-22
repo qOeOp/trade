@@ -196,6 +196,9 @@ def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_ta
         else:
             answer, error = await anyio.to_thread.run_sync(tools.call, tool, arguments, workspace, service, None,
                                                            words.text, limiter=calls)
+        if params.name == "skill_read" and not error and "text" in answer:
+            # A skill's file is its text as written, not JSON a client shows escaped on one line (#5930).
+            return types.CallToolResult(content=[types.TextContent(type="text", text=answer["text"])], is_error=False)
         if params.name != "skill_read":  # a skill's text is served as written
             answer = words.answer(answer, error, tool)
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(answer, ensure_ascii=False))],
