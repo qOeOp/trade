@@ -1,0 +1,1 @@
+- Added — market: `market coverage --klines` (and the MCP `market_coverage` tool's `klines`) adds each contract's stored klines per interval and the UTC days on which a stored 3m–1d kline differs in open, high, low or close from its stored minutes (public REST's, stored on Binance incident days), read from what is stored after the import's output is gone (#5187).

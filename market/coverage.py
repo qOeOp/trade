@@ -6,7 +6,8 @@ minutes of its one-minute LAST and MARK bars in the input interval, how the two 
 funding settlement count and bounds; `market coverage` adds the settlement spacing and the settlements
 missing inside it (`funding_spacing`), its complete trade and metrics months and stored bounds, the quote months those
 trades give
-(`metrics_facts`) and the terms row an export of the market day trades on (`market.terms`); none is part of an export receipt. First
+(`metrics_facts`), the terms row an export of the market day trades on (`market.terms`) and, when asked, the stored
+klines and the days they differ from the minutes (`_kline_facts`); none is part of an export receipt. First
 and last data are proxies of listing and delisting, no exchange fact. Nothing here drops a contract,
 shortens a window, fills data or judges an economic failure.
 """
@@ -23,7 +24,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, instrument, lifecycle, metrics, quotes, schema, series, sources, store, universe
+from market import files, instrument, klines, lifecycle, metrics, quotes, schema, series, sources, store, universe
 from market.sources import MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -81,24 +82,24 @@ def read_funding(market: files.Market, market_day: str, symbol: str, start_ms: i
             for at, rate in zip(batch.column("funding_time").to_pylist(), batch.column("rate").to_pylist(), strict=True)]
 
 
-def _bar_runs(market: files.Market, market_day: str, entry: files.DataFile, symbols: list[str]
-              ) -> Iterator[tuple[str, str, np.ndarray, np.ndarray]]:
-    """(symbol, price type, ts_open, volume) of each series of `symbols` in one bar file at the market day. The file is
+def _bar_runs(market: files.Market, market_day: str, entry: files.DataFile, symbols: list[str],
+              columns: tuple[str, ...] = ("ts_open", "volume")) -> Iterator[tuple[str, str, dict[str, np.ndarray]]]:
+    """(symbol, price type, {column: values}) of each series of `symbols` in one bar file at the market day. The file is
     in key order, so a series is one run of rows and is finished before the next."""
     key: tuple[str, str] | None = None
-    pending: list[tuple[np.ndarray, np.ndarray]] = []
+    pending: list[dict[str, np.ndarray]] = []
 
-    def finish() -> Iterator[tuple[str, str, np.ndarray, np.ndarray]]:
+    def finish() -> Iterator[tuple[str, str, dict[str, np.ndarray]]]:
         if key is not None:
-            yield *key, np.concatenate([part[0] for part in pending]), np.concatenate([part[1] for part in pending])
+            yield *key, {name: np.concatenate([part[name] for part in pending]) for name in columns}
 
     for batch in files.file_batches(files.file_source(market, entry), schema.BAR, symbols, None,
                                     files.visible("bar", market_day, None),
-                                    columns=["symbol", "price_type", "ts_open", "volume"]):
+                                    columns=["symbol", "price_type", *columns]):
         names, kinds = (pc.dictionary_encode(batch.column(name)) for name in ("symbol", "price_type"))
         symbol_at, kind_at = names.indices.to_numpy(), kinds.indices.to_numpy()
-        times, volume = batch.column("ts_open").to_numpy(), batch.column("volume").to_numpy()
-        bounds = [0, *(np.flatnonzero(np.diff(symbol_at) | np.diff(kind_at)) + 1).tolist(), len(times)]
+        values = {name: batch.column(name).to_numpy() for name in columns}
+        bounds = [0, *(np.flatnonzero(np.diff(symbol_at) | np.diff(kind_at)) + 1).tolist(), len(symbol_at)]
         for low, high in zip(bounds, bounds[1:], strict=False):
             if low == high:
                 continue
@@ -109,7 +110,7 @@ def _bar_runs(market: files.Market, market_day: str, entry: files.DataFile, symb
                                  missing=(entry.relative,))
                 yield from finish()
                 key, pending = found, []
-            pending.append((times[low:high], volume[low:high]))
+            pending.append({name: part[low:high] for name, part in values.items()})
     yield from finish()
 
 
@@ -128,7 +129,7 @@ def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_
         asked[entry.relative] |= wanted
         into = edges.setdefault(entry.relative, {})
         for symbol, runs in groupby(_bar_runs(market, market_day, entry, sorted(wanted)), key=lambda run: run[0]):
-            parts = {price_type: {"ts_open": times, "volume": volume} for _, price_type, times, volume in runs}
+            parts = {price_type: part for _, price_type, part in runs}
             for price_type, part in parts.items():
                 into[symbol, price_type] = int(part["ts_open"].min()), int(part["ts_open"].max())
             yield symbol, parts
@@ -157,6 +158,38 @@ def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_
         bounds.append(reached)
     return {symbol: (bars, {price_type: (bounds[0].get((symbol, price_type)), bounds[1].get((symbol, price_type)))
                             for price_type in series.PRICE_TYPES}) for symbol, bars in found.items()}
+
+
+def _kline_facts(market: files.Market, market_day: str, symbols: list[str], start_ms: int, end_ms: int
+                 ) -> dict[str, dict]:
+    """{symbol: {intervals {interval: {rows}}, unlike_minutes [{day, intervals {interval: klines}}]}} at the market day:
+    the stored klines (market.klines) that open and close in [start_ms, end_ms), and per UTC day those whose bucket
+    holds every stored minute and whose open, high, low or close differs from those minutes (market.derive_bars). The
+    import stores such a kline only as public REST gives it (Binance incident days, #5095), so this is its unlike_minutes
+    read again from what is stored. Every bucket lies in one month, so each bar file is read once for every contract."""
+    found: dict[str, dict] = {symbol: {"intervals": {}, "unlike_minutes": {}} for symbol in symbols}
+    for entry in files.entries(market, "bar", None, start_ms, files.visible("bar", market_day, end_ms)):
+        for symbol, price_type, minutes in _bar_runs(market, market_day, entry, sorted(symbols), series.COLUMNS):
+            if price_type != "LAST":
+                continue
+            table = pa.Table.from_batches(list(files.read_table(market, market_day, "kline", [symbol], max(
+                entry.start_ms, start_ms), min(entry.end_ms, end_ms))), schema.KLINE.schema)
+            for interval in pc.unique(table.column("interval")).to_pylist():
+                step = schema.KLINE_INTERVALS[interval]
+                own = table.filter(pc.equal(table.column("interval"), interval))
+                bars = {name: own.column(name).to_numpy() for name in series.COLUMNS}
+                keep = (bars["ts_open"] >= start_ms) & (bars["ts_open"] + step <= end_ms)
+                bars = {name: values[keep] for name, values in bars.items()}
+                held = found[symbol]["intervals"].setdefault(interval, {"rows": 0})
+                held["rows"] += int(keep.sum())
+                for opened in klines.compare(bars, minutes, step)[2][3]:
+                    day = found[symbol]["unlike_minutes"].setdefault(clock.ms_day(opened).isoformat(), {})
+                    day[interval] = day.get(interval, 0) + 1
+    order = schema.KLINE_INTERVALS.__getitem__
+    return {symbol: {"intervals": {interval: facts["intervals"][interval] for interval in sorted(facts["intervals"], key=order)},
+                     "unlike_minutes": [{"day": day, "intervals": {interval: counts[interval] for interval in sorted(counts, key=order)}}
+                                        for day, counts in sorted(facts["unlike_minutes"].items())]}
+            for symbol, facts in found.items()}
 
 
 def _edges(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int,
@@ -392,9 +425,11 @@ def universe_members(profile: dict, at: str | None, start: str, end: str) -> lis
 
 
 def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: str, end: str,
-                      lifecycle_bundle: tuple[dict, dict[str, bytes]] | None) -> dict:
+                      lifecycle_bundle: tuple[dict, dict[str, bytes]] | None, with_klines: bool = False) -> dict:
     """market.diagnose_coverage: coverage facts of an explicit contract list at the market day `at` names,
-    with the validated lifecycle episodes of a given lifecycle bundle; never a partial result."""
+    with the validated lifecycle episodes of a given lifecycle bundle; never a partial result. `with_klines` adds each
+    contract's stored klines and the days they differ from its minutes (`_kline_facts`), which reads every stored
+    minute's prices."""
     start_ms, end_ms = _ms(start), _ms(end)
     _interval(start_ms, end_ms)
     if not symbols or len(set(symbols)) != len(symbols):
@@ -419,6 +454,7 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         # out) is no month of its data: only the eve's next month has its members before its bars.
         if member in months and (month > day or _within(stored[member][1]["LAST"], month)):
             months[member].append(month)
+    held_klines = _kline_facts(market, market_day, symbols, start_ms, end_ms) if with_klines else {}
     found = []
     for symbol in symbols:
         bars, edges = stored[symbol]
@@ -426,7 +462,8 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol])},
                       **_trades(market, market_day, symbol, start_ms, end_ms),
                       "metrics": metrics_facts(market, market_day, symbol, start_ms, end_ms),
-                      "terms": {key: value for key, value in terms[symbol].items() if key != "symbol"}})
+                      "terms": {key: value for key, value in terms[symbol].items() if key != "symbol"},
+                      **({"klines": held_klines[symbol]} if with_klines else {})})
     return {"market_day": market_day, "scope": "explicit_symbols", "input_interval_ms": [start_ms, end_ms], "coverage": found,
             "lifecycle": None if episodes is None else {symbol: episodes.get(symbol, []) for symbol in symbols},
             "lifecycle_missing": [] if episodes is None else [symbol for symbol in symbols if symbol not in episodes],

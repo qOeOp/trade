@@ -205,23 +205,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     reads). `settled` lists their opens, `unlike_minutes` counts those of them whose REST kline still differs from the
     minutes: on some of those days Binance's REST kline is built from part of the trades its own minutes hold.
     `checked` counts the klines over every minute that end equal in price to them (#5126)."""
-    derived = series.derive_bars(minutes, step)
-    opens = series.buckets(np.asarray(minutes["ts_open"], np.int64), step)
-    counts = dict(zip(*np.unique(opens, return_counts=True), strict=True))
-    whole = step // MINUTE
-    index = {int(ts): i for i, ts in enumerate(derived["ts_open"])}
-    checked, unchecked, without, differs = 0, 0, 0, []
-    for k, ts in enumerate(klines["ts_open"].tolist()):
-        i = index.get(ts)
-        if i is None:
-            without += 1
-            continue
-        if counts[ts] != whole:
-            unchecked += 1
-            continue
-        checked += 1
-        if any(int(klines[name][k]) != int(derived[name][i]) for name in PRICES):
-            differs.append(ts)
+    derived, index, (checked, unchecked, without, differs) = compare(klines, minutes, step)
     settled, unlike = [], 0
     if differs and rest is not None:
         runs: list[list[int]] = []
@@ -250,6 +234,31 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
                   and ts + step <= int(minutes["ts_open"][-1]) + MINUTE)
     return {"checked": checked - unlike, "unchecked": unchecked, "without_minutes": without, "missing": missing,
             "settled": settled, "unlike_minutes": unlike}
+
+
+def compare(klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray], step: int
+            ) -> tuple[dict[str, np.ndarray], dict[int, int], tuple[int, int, int, list[int]]]:
+    """The klines of one interval against the minutes (market.derive_bars): the derived bars, the row of each derived
+    open, and (checked: klines over every minute, unchecked: over missing minutes, without minutes, the opens of the
+    checked ones whose open, high, low or close differs from those minutes)."""
+    derived = series.derive_bars(minutes, step)
+    opens = series.buckets(np.asarray(minutes["ts_open"], np.int64), step)
+    counts = dict(zip(*np.unique(opens, return_counts=True), strict=True))
+    whole = step // MINUTE
+    index = {int(ts): i for i, ts in enumerate(derived["ts_open"])}
+    checked, unchecked, without, differs = 0, 0, 0, []
+    for k, ts in enumerate(klines["ts_open"].tolist()):
+        i = index.get(ts)
+        if i is None:
+            without += 1
+            continue
+        if counts[ts] != whole:
+            unchecked += 1
+            continue
+        checked += 1
+        if any(int(klines[name][k]) != int(derived[name][i]) for name in PRICES):
+            differs.append(ts)
+    return derived, index, (checked, unchecked, without, differs)
 
 
 def _rows(symbol: str, interval: str, bars: dict[str, np.ndarray]) -> pa.Table:

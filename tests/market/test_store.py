@@ -1218,6 +1218,11 @@ class KlineTests(unittest.TestCase):
         self.assertEqual((reading["rows"], reading["source_rows"], reading["unlike_minutes"], reading["checked"]),
                          (31, {"monthly": 30, "daily": 0, "rest": 1}, 1, 30))  # #5126: each kline counted once
         self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["high"].to_pylist()[3], 201 * 10**8)
+        # #5187: the day is read again from what is stored, after the import's output is gone.
+        found = coverage.diagnose_coverage(self.profile, None, ["BTCUSDT"], "2025-01-02T00:00:00Z",
+                                           "2025-02-01T00:00:00Z", None, with_klines=True)["coverage"][0]["klines"]
+        self.assertEqual(found, {"intervals": {"1d": {"rows": 29}},  # 2025-01-02 through the market day 2025-01-30
+                                 "unlike_minutes": [{"day": "2025-01-04", "intervals": {"1d": 1}}]})
 
     def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
         other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]
