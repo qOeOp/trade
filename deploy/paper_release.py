@@ -11,7 +11,8 @@ A rollback stops the candidate, or routes the previous controller back when a re
 import os
 from pathlib import Path
 from .paper_host import PAPER, PaperHost
-from .release_host import RELEASE_MEMORY_MIB, RUNTIME_REF, revision, sync_directory
+from .durable import sync_directory
+from .release_host import RELEASE_MEMORY_MIB, RUNTIME_REF, revision
 from .refusals import HostCondition
 
 

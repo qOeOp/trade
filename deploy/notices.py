@@ -12,7 +12,8 @@ import time
 from .control import NOTICED
 from .generation import JOURNAL
 from .live_configuration import ROOT
-from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT, durable_json
+from .durable import durable_json
+from .release_host import FOLLOWERS, LEDGER, NOTICE_TEXT
 from .telegram import RETRIED, Failure, settings, telegram
 
 

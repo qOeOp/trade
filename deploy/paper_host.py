@@ -7,12 +7,13 @@ import re
 import select
 import subprocess
 
+from .durable import durable_json
 from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, DockerHost,
-                           RUNTIME_REF, answered, contained, limits, durable_json, printed_refusal, proxy, revision,
+                           RUNTIME_REF, answered, contained, limits, printed_refusal, proxy, revision,
                            router, until_ready, upstream)
 from .refusals import DockerFailure, ReaderFailure
 
-# Like release_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
+# Like web_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
 # The listing's facts are whether it is a list, how many runs are starting and each run's state (`quiet`). The optional
 # second argument is the Host the controller is asked under (a workstation's allows only paper:8767).
 CONTROLLER_PROBE = """import json,sys,urllib.error,urllib.request

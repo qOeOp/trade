@@ -19,8 +19,9 @@ from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
-from .release_host import (IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
-                           read_journal, revision, sync_directory, until_ready)
+from .durable import durable_json, sync_directory
+from .release_host import IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, read_journal, revision, until_ready
+from .web_host import WebHost
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
 from .services import Follow, drift, settled
@@ -97,7 +98,7 @@ class Release:
     it, or all stay on the previous version and `failed/<revision>` blocks it. The Web route is the commit; the Paper
     controller is switched right after it, under the same Live account lock (deploy/paper_release.py)."""
 
-    def __init__(self, host: DockerHost, github: GitSource, live=None, paper: PaperRelease | None = None):
+    def __init__(self, host: WebHost, github: GitSource, live=None, paper: PaperRelease | None = None):
         self.host = host
         self.github = github
         self.state = host.state
@@ -470,7 +471,7 @@ def main() -> None:
             notices.send()
         return
     config = Config.installed()
-    host = DockerHost(config)
+    host = WebHost(config)
     config.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (config.state / "lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -496,7 +497,7 @@ def main() -> None:
             release.verify()
 
 
-def tick(host: DockerHost, notices: Notices) -> bool:
+def tick(host: WebHost, notices: Notices) -> bool:
     """One timer tick, then the failure notices of what it and the routed Web saw; True when it handed control over."""
     github = GitSource(host.state)  # one fetch of the channel for the whole tick (GitSource.approved)
     release = None

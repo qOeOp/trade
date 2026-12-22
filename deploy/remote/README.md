@@ -540,7 +540,8 @@ Below, `NEW` is the bad version's commit and `OLD` the previous one.
    python3 - NEW OLD <<'EOF'
    import fcntl, sys
    from deploy.paper_host import PAPER, PaperHost
-   from deploy.release_host import WEB, Config, DockerHost, durable_json
+   from deploy.durable import durable_json
+   from deploy.release_host import WEB, Config, DockerHost
    new, old = sys.argv[1:3]
    config = Config.installed()
    web, paper = DockerHost(config), PaperHost(config)
@@ -790,7 +791,8 @@ one is open, is recovered by the next tick as usual.
    import fcntl
    from deploy.paper_host import PAPER, PaperHost
    from deploy.paper_release import PaperRelease
-   from deploy.release_host import Config, DockerHost, read_journal, revision, sync_directory
+   from deploy.durable import sync_directory
+   from deploy.release_host import Config, DockerHost, read_journal, revision
    config = Config.installed()
    web, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
@@ -818,7 +820,7 @@ one is open, is recovered by the next tick as usual.
 ### When the running control fails before it hands over
 
 A tick runs, in order, `Config.installed()` (`deploy/release.py` `main`), then `Release.tick`: `handoff()` first, and
-only when it does not hand over `DockerHost.prepare()` and `recover()` (the release journal). A control
+only when it does not hand over `WebHost.prepare()` and `recover()` (the release journal). A control
 whose preparation or recovery fails therefore still hands over to the next admitted version, and that version's
 control recovers whatever is pending (in its own journal format only, see above): nothing below is needed then. Only a
 control that fails before or inside `handoff()` (reading the env file, importing, reading `deploy-ready`, the handoff

@@ -161,6 +161,11 @@ class PaperReleaseTests(unittest.TestCase):
                 host.stop(name)
         host.docker.assert_not_called()
 
+    def test_a_controller_host_has_none_of_the_web_s_methods(self):
+        """#5721: a Web's profiles, creation, probes and warm-up are WebHost's; a Paper controller called on one fails."""
+        for method in ("prepare", "create", "probe", "exec_probe", "exec_health", "health", "warm"):
+            self.assertFalse(hasattr(PaperHost, method), method)
+
     def test_a_controller_stops_and_starts_only_when_it_exists_in_the_other_state(self):
         """#5531: PaperHost's own stop() skipped DockerHost's exists() guard; it now inherits start() and stop()."""
         name, calls = PAPER + A, []

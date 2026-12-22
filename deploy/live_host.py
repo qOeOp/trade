@@ -12,8 +12,9 @@ import stat
 import subprocess
 import time
 
+from .durable import durable_json, sync_directory
 from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
-                           durable_json, revision, sync_directory, until_ready)
+                           revision, until_ready)
 from .refusals import ReleaseRefusal
 from .live_configuration import (CONTROL, EXECUTION, HOST_FIELDS, PASSPHRASE_DIR, PASSPHRASE_MOUNT, SOCKET_CLIENT, READER, ROOT,
                                  absolute, read_object, snapshot)

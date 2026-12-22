@@ -31,8 +31,8 @@ import time
 import urllib.request
 
 from . import generation
-from .images import (CHANNELS, admitted, architecture_of, channel_source, env_line, records, resolve, withheld, write_env,
-                     write_file)
+from .durable import write_file
+from .images import CHANNELS, admitted, architecture_of, channel_source, env_line, records, resolve, withheld, write_env
 from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, barrier_run, lifecycle_barrier, mismatch,
                          open_runs, profiles, quiet, read_only, runner_names, runtime_default, schema_check)
 from .release_host import Registry, answered

@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 from cli import live_commands
 from deploy.release import Release
-from deploy.release_host import durable_json, route_config
+from deploy.durable import durable_json
+from deploy.release_host import route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
 from live import authority, control, release, runs, state
@@ -268,7 +269,7 @@ with os.fdopen(descriptor, "rb") as locked:
         host = self.process('''
 import fcntl, os, sys
 from pathlib import Path
-from deploy.release_host import durable_json
+from deploy.durable import durable_json
 from live import release
 root, metadata = map(Path, sys.argv[1:3])
 descriptor = os.open(root / "account.lock", os.O_RDONLY | os.O_NOFOLLOW)

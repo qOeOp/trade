@@ -16,7 +16,7 @@ from unittest.mock import patch
 from decimal import Decimal
 
 from deploy import live_configuration, live_demo
-from deploy.release_host import durable_json
+from deploy.durable import durable_json
 from engine.live_errors import LiveRefusal
 from live import authority, control, credentials, demo_probe, inventory, runs, state
 from tests.helpers import refused

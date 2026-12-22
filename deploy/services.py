@@ -24,6 +24,7 @@ from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, EXEC, PAPER_ROUTER,
                            SERVICES, WEB, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, ReaderFailure, ReleaseRefusal
 from .source import GitSource
+from .web_host import WebHost
 
 # The services whose image a version names through a variable of deploy/compose.yaml: only these are put back on the
 # image they ran before when a move fails. The others change only with the definition, which a move cannot put back.
@@ -66,7 +67,7 @@ def followers(host: DockerHost) -> dict[str, tuple[str, dict]]:
             if (found := host.follower(container)) is not None}
 
 
-def drift(host: DockerHost, github: GitSource, present: dict[str, tuple[str, dict]] | None = None) -> dict[str, str]:
+def drift(host: WebHost, github: GitSource, present: dict[str, tuple[str, dict]] | None = None) -> dict[str, str]:
     """What on the host does not follow the active version (doctors 20261116-04, 20261122-33): each running compose
     service whose container differs from what the version's own definition creates (`follows`), once the release no
     longer moves it: it was created after the routed Web (a move undone, or by hand) and its retries are spent.
