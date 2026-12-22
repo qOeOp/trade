@@ -47,7 +47,7 @@ class Hardening(unittest.TestCase):
         self.assertIn("exec", self.services(*COMPOSE, profiles=("exec",)))
 
     def test_the_setup_container_starts_every_service_the_workstation_runs_by_default(self):
-        """A service it never names stays on the version deploy/update.sh left (#5914: live and docker-api-live)."""
+        """A service it never names stays on the version before (#5914: live and docker-api-live)."""
         self.assertLessEqual(set(self.services("compose.yaml", profiles=())), {*setup.FIRST, setup.MARKET_IMPORT})
 
 

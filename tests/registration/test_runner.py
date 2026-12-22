@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import unittest
 
 from ledger import trials
@@ -104,14 +105,29 @@ class RunnerTests(unittest.TestCase):
 
     def test_the_identity_probe_is_given_the_exported_market_to_read(self):
         from unittest import mock
-        from runtime import image
+        from runtime import container, image, inputs as runtime_inputs
         identity = {key: f"<{key}>" for key in IDENTITY_FIELDS}
-        with mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
-            seams._inspect_runtime(identity, ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z"],
-                                   {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
-                                    "root": "/x", "membership_file": "/x/membership.json"})
-        self.assertEqual({(str(source), target) for source, target, _ in probe.call_args.args[2]},
-                         {("/x", runner.MARKET_ROOT), ("/x/membership.json", runner.MEMBERSHIP)})
+        volume = container.Volume(container.inputs_volume_name())
+        # On Docker Desktop the probe reads the volume the stages read: over the bind mount's VirtioFS a full pool's
+        # probes ran past their limit and refused the segments of a history test (#6053).
+        for desktop, market in ((False, Path("/x")), (True, volume)):
+            with self.subTest(desktop=desktop), mock.patch.object(runtime_inputs, "wanted", lambda: desktop), \
+                    mock.patch.dict(runtime_inputs._held, {"/x": volume}), \
+                    mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
+                seams._inspect_runtime(identity, ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z"],
+                                       {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
+                                        "root": "/x", "membership_file": "/x/membership.json"})
+                self.assertEqual(probe.call_args.args[2],
+                                 [(market, runner.MARKET_ROOT, True), (Path("/x/membership.json"), runner.MEMBERSHIP, True)])
+
+    def test_an_export_whose_volume_cannot_be_filled_is_refused(self):
+        from unittest import mock
+        from runtime import inputs as runtime_inputs
+        with mock.patch.object(runtime_inputs, "mounted", side_effect=RuntimeError("docker cp failed: no space left")):
+            caught = refused(seams._inspect_runtime, {key: f"<{key}>" for key in IDENTITY_FIELDS}, [],
+                             {"identity": {"market_day": "c" * 32}, "root": "/x", "membership_file": "/x/m.json"})
+        self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
+        self.assertIn("no space left", caught.message)
 
     def test_the_engine_configuration_is_comparable(self):
         from engine import config

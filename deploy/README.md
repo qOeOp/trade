@@ -4,7 +4,8 @@
 linux/arm64 or linux/amd64 Docker engine. `.github/workflows/ide-image.yml` builds and exercises
 all three images on each native CPU, then publishes a shared platform manifest. The Dockerfile selects
 the checksum-pinned Dolt 2.7.2 binary for that architecture; no CPU emulation is used.
-Five services on one Docker engine:
+Seven services on one Docker engine with no profile named, and mcp with its own docker-api under the `mcp` profile
+([The research tools over MCP](#the-research-tools-over-mcp)):
 
 - **ide**: the trade IDE page and the Market page's overview ([`ide/`](../ide/README.md)). Image `ghcr.io/qoeop/trade-ide`. It reads ledger with the
   reader account only, and the market directory through a read-only mount: its profiles (compose configs, `kind` null) name the reader-only
@@ -50,10 +51,15 @@ Five services on one Docker engine:
   image probes only, without a network, mounting from `$TRADE_DATA/mcp-tmp` alone; it runs with mcp's profile.
   Both also admit a replay's inputs volume (`trade-inputs-*`, `runtime/inputs.py`): on Docker Desktop an export is
   copied once into one through a `-fill` container that is created and never started (its one mount, the volume, is
-  writable at `/reports`; `docker cp` writes it), and stages mount it read-only, since a stage reading its export
+  writable at `/reports`; `docker cp` writes it), and the identity probe and stages mount it read-only, since a container reading its export
   through the VirtioFS bind mount takes about twice as long (#5907). The name's `<owner>` part is a hash of the
   creating process's temporary root, so each instance admits only volumes of its own roots. No other volume, and no start of a fill container
   or of any container that would write such a volume, passes.
+- **live**: the Live control (`live serve`) in its research-only form: for a remote host's Live, it reads candidates and
+  their evidence, replays at a wallet, the closing history test and Paper reconciliation, which the IDE asks for through
+  its socket. It holds no exchange key and takes no account action. Same image; its memory is capped at 2 GiB.
+- **docker-api-live**: live's only way to Docker, a third instance with docker-api's rules, mounting from
+  `$TRADE_DATA/live-admission` alone.
 
 The design is in [`docs/plans/paper-compose-deployment.zh.md`](../docs/plans/paper-compose-deployment.zh.md)
 and [`docs/plans/ledger-compose-service.zh.md`](../docs/plans/ledger-compose-service.zh.md); the market import's
@@ -150,8 +156,11 @@ contracts, 2026-11-07:
 | quotes | none: inferred from the aggTrades at export | stored until 0.8 (23 GB for the same 3 contracts) |
 | ledger volume | 2.09 GB after 2,358 trials | about 0.9 MB a trial |
 
-In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. Paper runs share a 3.5 GiB
-budget, each runner limited to 512 MiB plus 8 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored, a few GB of archive cache
+In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. A Paper run
+reserves 512 MiB plus 8 MiB a contract, rounded up to 64 MiB, and 64 MiB for its egress proxy. A new one starts when that
+fits the memory the host has available, less what running Paper and Live containers may still grow by, paused runs
+take back, a Live comparison takes and a release needs; `TRADE_PAPER_MEMORY` caps the runs' total. Where the host's
+memory cannot be read, that cap alone counts, 3.5 GiB unless it is set (`paper/runs.py` `memory_state`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored, a few GB of archive cache
 while a month imports, and days of importing; it has never been run whole. A pool replay needs far more memory than one over
 a few contracts (214 contracts over a year exhausted 48 GB).
 
@@ -224,9 +233,8 @@ docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA
 ```
 
 The command works once `current` names a version that has mcp, and its tools reach the ledger once ledger runs a
-version that writes mcp's service file (the update to that version recreates it). Once mcp is created,
-`deploy/update.sh` moves it with the other services at every update, and a new data generation stops it with them; an
-update never creates it on a workstation that has not.
+version that writes mcp's service file (the update to that version recreates it). The setup
+container starts mcp and moves it with the other services, and a new data generation stops it with them.
 
 A workstation running Paper must stay awake. In system sleep Docker's VM sleeps too, so every running run misses those
 minutes: each journals a `data_gap` per contract, its stops are not watched meanwhile, and nothing backfills the
@@ -262,7 +270,7 @@ A deployment runs images by digest, so a pull cannot change what it runs. A tag 
   Compose refuses to run without them. `deploy/images.py` writes them from a channel branch
   where CI records a commit once every check of it has passed: by default `deploy-ready`, which holds only versions
   and is what the author's host releases ([How a version reaches the host](remote/README.md#how-a-version-reaches-the-host)); with `--channel main`, `main-ready`,
-  which holds every checked `main` build (staging). A workstation follows versions with `deploy/update.sh` (Updating). It needs
+  which holds every checked `main` build (staging). It needs
   Python 3.12 or newer (`python3 -m deploy.images` on a server, always the default channel). It reads public data
   with no credential and pulls nothing.
 - **docker-api**: the digest in `compose.yaml`, moved only by a pull request (and on the release host by the release
@@ -276,40 +284,32 @@ Images of pull requests share the packages and are never deployed.
 
 ## Updating
 
-A workstation follows released versions with one command, run from a checkout:
+The plugin's setup container (`setup.py`) keeps a deployment on the newest release of its line: the entry starts it by
+itself once no task runs, and an Agent's `prepare` starts it when the owner asks. It moves only what it installed, on
+`$TRADE_DATA/deploy/.env`: a deployment composed by hand (above) is refused (`NOT_MANAGED_HERE`) and nothing updates
+it. To follow releases, install through the plugin into an empty data directory. The release host's release tick moves
+that host ([remote/README.md](remote/README.md)).
 
-```bash
-deploy/update.sh --check   # what it would do; changes nothing
-deploy/update.sh           # staging: deploy/update.sh --channel main
-```
+A move pulls the release's images, keeps the release's own `compose.yaml` and image names at
+`$TRADE_DATA/deploy/<revision>/`, names the images in the env file and runs `up -d`, which recreates exactly the
+services whose image or definition changed. It checks that every service runs that definition, then points
+`$TRADE_DATA/deploy/current` at it.
 
-It refuses while a `paper compare` runs in paper. Open Paper runs keep running through a version of the ledger's line
-(the owner, 2026-12-12, 「同线内升级不停运行」): their runner and egress containers are not compose services and never
-reach the ledger or docker-api, so the update moves the Paper controller, Web, market import, ledger and docker-api
-around them, as the release host's service moves do. It refuses instead while new runs would start on another runtime
-image than the running Paper controller's, or while a Paper operation is in progress (a run starting, stopping, or
-about to be resumed or sealed; it first takes and releases Paper's lifecycle lock, so one admitted before has
-finished), and fails if a run container was restarted or replaced by `up -d`. With no runner running, it still refuses while a Paper operation is in progress, since the Paper controller it recreates would be resuming or sealing an ended run. A version of a later line ends the
-runs instead (a new data generation, below). While the channel withholds the
-version a service runs (a check on its commit is still running or failed), it holds and changes nothing, as the
-release host does (a pending cutover still goes on), rather than moving back to the version before (`--revision` names one). When the checkout's `deploy/*.py` are
-not those of the version it moves to, it runs that version's own, read from the channel's Git source, with the same
-arguments, as the release tick runs each version's own control code; a checkout behind or ahead never decides another
-version's move. Otherwise it names the newest admitted version's images in `.env`
-(`deploy/images.py`) and keeps that version's own `compose.yaml` (not the checkout's, which may be ahead of the
-images) with the three images it admitted at `$TRADE_DATA/deploy/<revision>/`. It prints each service's state, image
-revision, the definition it was created from and whether `up -d` will recreate it, and flags a service built from a
-commit the admitted version does not contain (an unreleased build, which the update moves back to the version). It then
-pulls and runs `docker compose -p trade-ide up -d` from that file, which recreates exactly the services whose image or
-definition changed (ledger only when its own did), docker-api included, and leaves Paper's run containers alone; it
-checks that every service now runs that definition and points `$TRADE_DATA/deploy/current` at it. Last, it removes
-what nothing uses: replay stage containers exited over an hour ago, dangling anonymous volumes, and images no container
-runs that neither the definition, `.env` nor a tag other than `pr-N` names (this repository's, and nameless ones).
-Docker still refuses to remove an image a container uses. A replay of an older trial pulls its pinned runtime digest
-again when it is gone. `TRADE_ENV` names another env file; other arguments go to `deploy/update.py`. The workstation
-has no Live control but the Demo-only one an Agent starts ([live/README.md](../live/README.md#demo-on-a-workstation)). The IDE's status bar says "Behind vX.Y.Z" while a newer version is released than the page's own
-(read from GitHub at most hourly); `.env` and the services move only when you run the command. The release host
-refuses it: its release tick moves it ([remote/README.md](remote/README.md)).
+Open Paper runs keep running through a version of the ledger's line (the owner, 2026-12-12, 「同线内升级不停运行」): their
+runner and egress containers are not compose services and never reach the ledger or docker-api, so the move recreates
+the services around them, as the release host's service moves do. It refuses (`BUSY`) while a replay or a
+`paper compare` runs, while new runs would start on another runtime image than the running Paper controller's, or while
+a Paper operation is in progress, with a runner running or not (a run starting, stopping, or about to be resumed or
+sealed; it first takes and releases Paper's lifecycle lock, so one admitted before has finished). It fails if a run
+container was restarted or replaced by `up -d`. A version of a later line ends the runs instead (a new data
+generation, below).
+
+Last, it removes what nothing uses: replay stage containers exited over an hour ago, the services' own dangling
+anonymous volumes, and this repository's images that no container runs and that neither the definition, the env file
+nor a tag other than `pr-N` names; never another project's volume or an image without a name. Docker still refuses to
+remove an image a container uses. A replay of an older trial pulls its pinned runtime digest again when it is gone. The
+IDE's status bar says "Behind vX.Y.Z" while a newer version is released than the page's own (read from GitHub at most
+hourly).
 
 A version of a later line (a new minor version before 1.0, a new major one from 1.0) starts a new data generation,
 even when its schema did not change, and the update does it before `up -d`
@@ -354,8 +354,7 @@ under way it waits for; after 30 minutes it stops, the first start untouched, an
 killed midway (out of memory, a power loss, a stop that took longer than Docker waits) leaves files without
 `service.json`: `ledger service check` fails, the log says `BOOTSTRAP_REFUSED` and the update fails after its 30-minute
 wait, until you reset it as [First start](#first-start) says and update again (the old ledger is in the archive and on
-its line's branch; the new one is made again, or fetched when `main` already holds it). `--check` says whether the
-version starts a new generation and changes nothing. A refusal before the cutover's archiving step (the first
+its line's branch; the new one is made again, or fetched when `main` already holds it). A refusal before the cutover's archiving step (the first
 publish, the research repository, Paper runs that do not end) comes before the env file names the new images. One in
 the archiving step or after it (the publish after the other services stopped, the line's ledger not done with its
 first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: update again, which
@@ -374,8 +373,8 @@ ledger):
 docker compose -p trade-ide --env-file "$TRADE_DATA/deploy/.env" -f "$TRADE_DATA/deploy/current/compose.yaml" up -d --no-deps paper
 ```
 
-A version's images are admitted some minutes after its tag, once CI has checked it; until then the command resolves the
-version before, and the status bar keeps saying behind. A service's revision is the image label
+A version's images are admitted some minutes after its tag, once CI has checked it; until then nothing moves to it,
+and the status bar keeps saying behind. A service's revision is the image label
 `org.opencontainers.image.revision`:
 
 ```bash
@@ -386,7 +385,7 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 docker-api runs the digest in `compose.yaml` (the default of `TRADE_DOCKER_API_IMAGE`, which only the release host's
 release sets), and no pull moves it. A change to `docker-api/` takes two pull requests:
 the change, then, after its `main` build, the digest of `ghcr.io/qoeop/trade-docker-api:sha-<commit>` in `compose.yaml`.
-The next version moves it on a workstation (`deploy/update.sh`) and on the release host
+The next version moves it on a workstation (Updating) and on the release host
 ([remote/README.md](remote/README.md#compose-services)).
 Reverting that line goes back to the previous proxy. A `main` build warns while the source is ahead of the pin.
 
@@ -402,25 +401,3 @@ Each restart takes seconds; what it interrupts decides when to make it:
 - **market-import**: an import under way stops; the next round imports it again, since a file takes its place only
   once it is whole, and an abandoned temporary file is removed at the next import.
 - **ide**: the page reconnects by itself.
-
-### Handing a workstation to the setup container
-
-From 0.9.0 the plugin's setup container keeps a deployment on the newest release (deploy/setup.py). A move within the
-line keeps open Paper runs running and refuses (`BUSY`) by the same rules as `deploy/update.sh` above, or while a replay
-runs. After a move it removes stale replay containers, this repository's unused images and the services' own dangling
-anonymous volumes, never another project's volume or an image without a name. It takes over a
-`deploy/update.sh` deployment only when the containers were made from `$TRADE_DATA/deploy/.env`, the env file it reads,
-and only when that deployment runs the very release being prepared. Moving to a new line stays an update the owner
-runs with `deploy/update.sh`. The env file is the owner's to move, and no Agent reads or moves it. Once the deployment
-runs the release's line, the owner runs these two commands in the checkout. They write the data directory's path
-itself in place of `/path/to/data` (the shell does not set `TRADE_DATA`), and the release's commit in place of
-`REVISION`. `prepare`'s refusal gives both commands, filled in:
-
-```bash
-mv deploy/.env /path/to/data/deploy/.env
-TRADE_ENV=/path/to/data/deploy/.env deploy/update.sh --revision REVISION
-```
-
-The plugin's `prepare` then adopts it. It reads the ledger's line with the release's own code, refuses a ledger of an
-earlier line (`ADOPT_ACROSS_LINES`) or a deployment on another commit (`ADOPT_OTHER_REVISION`), and from then on
-`deploy/update.sh` refuses that deployment.

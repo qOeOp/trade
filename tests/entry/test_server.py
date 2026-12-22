@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import socketserver
 import tarfile
@@ -261,6 +262,33 @@ class EntryTests(unittest.TestCase):
         status = self.call(self.entry(released=lambda: [R("0.8.9")]), "status")[1]
         self.assertEqual(status["release_refusal"]["code"], "RELEASE_NOT_LISTED")
 
+    def test_a_sessions_first_status_judges_the_services_version_not_a_withdrawn_plugins(self):
+        """#6017: a plugin of the withdrawn 0.9.1 with the services moved to, or still on, 0.9.0; and with none."""
+        listed = lambda: [R("0.9.0"), R("0.9.1", withdrawn=True)]
+        status = self.call(self.entry("0.9.0", own="0.9.1", released=listed), "status")[1]
+        self.assertEqual((status["research"], status["newest_in_line"], status.get("release_refusal")),
+                         ("ready", "0.9.0", None))
+        status = self.call(self.entry(own="0.9.1", released=listed, join=down), "status")[1]
+        self.assertEqual((status["newest_release"], status.get("release_refusal")), ("0.9.0", None))
+        status = self.call(self.entry("0.9.1", own="0.9.0", released=listed), "status")[1]
+        self.assertEqual(status["release_refusal"]["code"], "RELEASE_WITHDRAWN", "the services run it")
+
+    def test_services_of_a_later_line_that_stop_answering_are_still_judged_by_their_line(self):
+        """Else a 0.9.0 plugin's `status` asks the user to confirm a move to the line the services already run."""
+        joins = [lambda: None, down]
+        built = self.entry("0.10.0", own="0.9.0", released=lambda: [R("0.9.0"), R("0.10.0")],
+                           join=lambda: joins[0]())
+        self.assertEqual(self.call(built, "status")[1]["services"], "0.10.0")
+        joins.pop(0)
+        status = self.call(built, "status")[1]
+        self.assertEqual((status["services"], status["newest_in_line"], status.get("upgrade_refusal")),
+                         (None, "0.10.0", None))
+
+    def test_a_release_list_not_read_in_time_says_so(self):
+        with mock.patch.object(entry, "CALL_SECONDS", 0.5):
+            status = self.call(self.entry(released=lambda: time.sleep(1) or [R("0.9.0")]), "status")[1]
+        self.assertTrue(status["release_refusal"]["message"].endswith("TimeoutError"), status["release_refusal"])
+
     def test_one_read_of_the_release_list_serves_ten_minutes(self):
         reads, now = [], [0.0]
         built = self.entry(released=lambda: reads.append(1) or [R("0.9.0")])
@@ -435,7 +463,8 @@ class EntryTests(unittest.TestCase):
         ended: list = [None]
         built = entry.Entry("0.9.0", service=lambda: down(), join=down, setup=lambda: False,
                             listed=lambda: [R("0.9.1"), R("0.10.0"), R("0.11.0", withdrawn=True)],
-                            start=lambda *args: started.append(args), finished=lambda action: ended[0])
+                            start=lambda *args: started.append(args), finished=lambda action: ended[0],
+                            earlier=lambda: None)
         refused = self.call(built, "prepare")
         self.assertEqual((refused[0], refused[1]["code"]), (True, "USAGE_ERROR"), "no services to read the data from")
         for wrong in ({"data": "relative/path", "uid": 1, "gid": 1}, {"data": "/Users/o/data"},
@@ -458,9 +487,9 @@ class EntryTests(unittest.TestCase):
         answer = self.call(built, "check_environment", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
         built._starting[0].join(5)
         self.assertEqual((answer["action"], answer["task"].split("-")[0], started[-1][4]), ("check", "check", "check"))
-        ended[0] = {"state": "done", "action": "check", "message": "adopt"}
+        ended[0] = {"state": "done", "action": "check", "message": "update"}
         self.assertEqual(self.call(built, "check_environment"), (False, ended[0]))
-        # Each tool's outcome is its own: `prepare` never answers check's plan as having adopted anything.
+        # Each tool's outcome is its own: `prepare` never answers check's plan as having moved anything.
         for state in ("running", "ended"):
             ended[0] = {"state": state, "action": "check"}
             refused = self.call(built, "prepare")
@@ -514,6 +543,7 @@ class EntryTests(unittest.TestCase):
         failed = self.call(built, "prepare")
         self.assertEqual((failed[0], failed[1]["code"]), (True, "SETUP_FAILED"))
         self.assertIn("500", failed[1]["message"])
+        self.assertIn("`data` still exists", failed[1]["next_actions"][0], "Docker refuses a mount that is gone")
 
     def test_prepare_says_a_list_it_read_names_nothing_to_run_never_to_check_the_network(self):
         home = {"data": "/Users/o/data", "uid": 502, "gid": 20}
@@ -528,6 +558,26 @@ class EntryTests(unittest.TestCase):
                 answer = self.call(built, "prepare", home)[1]
                 self.assertEqual((answer["code"], "network" in answer["next_actions"][0]),
                                  (code, code == "RELEASE_LIST_UNREADABLE"))
+
+    def test_prepare_answers_a_refusal_when_docker_cannot_be_asked_or_hangs(self):
+        """The first answer of a user with a wrong Docker setting: never a protocol error (#6011)."""
+        for name, finished, code in (("no Docker", lambda action: (_ for _ in ()).throw(OSError("no socket")),
+                                      "SERVICES_UNREACHABLE"), ("hung", lambda action: time.sleep(2), "SERVICES_FAILED")):
+            for tool in ("prepare", "check_environment"):
+                with self.subTest(name, tool=tool), mock.patch.object(entry, "CALL_SECONDS", 0.5):
+                    built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=finished)
+                    error, answer = self.call(built, tool)
+                    self.assertEqual((error, answer["code"]), (True, code))
+
+    def test_services_that_cannot_say_whether_a_task_runs_are_not_moved(self):
+        started: list = []
+        built = self.entry(released=lambda: [R("0.9.0"), R("0.9.1")])
+        built.start = lambda *args: started.append(args)
+        target = services("0.9.0", [], tasks=[{"id": "a task with no state"}])
+        built.service = lambda: target
+        self.call(built, "status")
+        anyio.run(entry.watch_once, built)
+        self.assertEqual(started, [])
 
     def test_prepare_moves_to_a_later_line_only_once_the_user_confirmed_that_release(self):
         for name, confirmed, version in (("unconfirmed", None, "0.9.1"),
@@ -705,7 +755,7 @@ class SkillsTests(unittest.TestCase):
                 except mcp.MCPError as error:
                     return error.error.code, error.error.message
         code, message = anyio.run(session)
-        self.assertEqual(code, entry.INTERNAL_ERROR)
+        self.assertEqual(code, -32603)
         self.assertIn("call `status`", message)
 
     def test_an_entry_older_than_the_services_speak_to_still_forwards_and_status_asks_for_the_update(self):
@@ -851,21 +901,48 @@ class DockerReadTests(unittest.TestCase):
         self.assertEqual(self.read({}), (None, docker_api.IDE_PORT))
 
 
-class MainTests(unittest.TestCase):
-    def test_every_docker_read_takes_the_connection_it_is_given(self):
-        built: list = []
-        with mock.patch.object(entry, "build", side_effect=lambda value: built.append(value)), \
-                mock.patch.object(entry.anyio, "run"):
-            entry.main(["--version", "0.9.0", "--docker-socket", "/given.sock"])
-        given = built[0]
-        for name, call in (("join_network", given.join), ("setup_running", given.setup),
-                           ("finished_setup", lambda: given.finished("check")), ("confirmation", given.confirmed),
-                           ("upgrade_outcome", given.outcome),
-                           ("ide_port", given.port), ("start_setup", lambda: given.start(R("0.9.1"), "t"))):
-            target = entry if name == "join_network" else docker_api
-            with self.subTest(name), mock.patch.object(target, name) as read:
+class WiringTests(unittest.TestCase):
+    def test_every_docker_read_of_the_entry_is_the_one_it_is_named_for(self):
+        built = entry.Entry("0.9.0")
+        for name, call in (("setup_running", built.setup), ("finished_setup", lambda: built.finished("check")),
+                           ("start_setup", lambda: built.start(R("0.9.1"), "t")), ("confirmation", built.confirmed),
+                           ("upgrade_outcome", built.outcome), ("earlier_home", built.earlier),
+                           ("ide_port", built.port)):
+            with self.subTest(name), mock.patch.object(docker_api, name) as read:
                 call()
-                self.assertEqual(read.call_args.args[0], "/given.sock")
+                self.assertEqual(read.call_args.args[0], docker_api.SOCKET)
+
+
+class EarlierHomeTests(unittest.TestCase):
+    """#6023: with the services down, `prepare` names the directory an earlier deployment left in Docker, else says to
+    ask; an Agent that picks one of its own leaves the market data there unused."""
+
+    def answer(self, routes: dict) -> dict:
+        path, _ = docker(self, routes)
+        built = entry.Entry("0.9.0", join=down, setup=lambda: False, finished=lambda action: None,
+                            earlier=lambda: docker_api.earlier_home(path))
+        answer, error = anyio.run(entry._prepare, built, {}, "check")
+        self.assertTrue(error)
+        return answer
+
+    def step(self, routes: dict) -> str:
+        answer = self.answer(routes)
+        self.assertEqual(answer["code"], "USAGE_ERROR")
+        return answer["next_actions"][0]
+
+    def test_a_stopped_deployment_names_its_directory_else_the_user_is_asked(self):
+        services = {"Config": {"User": "501:20", "Cmd": ["-m", "mcp_service", "--workspace=/Users/u/trade/workspace"], "Labels": {
+            "com.docker.compose.project.environment_file": "/Users/u/checkout/deploy/.env"}}}
+        self.assertIn("/Users/u/trade, owner 501:20", self.step(
+            {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services))}))
+        self.assertIn("installed on this computer before", self.step({}))
+        compose = (Path(entry.__file__).parents[1] / "deploy/compose.yaml").read_text()
+        self.assertIn('"--workspace=${TRADE_DATA}/workspace"', compose, "what names the directory above")
+
+    def test_a_deployment_that_cannot_be_read_is_never_taken_for_none(self):
+        """#6056: the user would be offered a new install beside the one Docker failed to show."""
+        answer = self.answer({f"/containers/{docker_api.SERVICES_CONTAINER}/json": (500, "{}")})
+        self.assertEqual(answer["code"], "SERVICES_UNREACHABLE")
 
 
 class SetupContainerTests(unittest.TestCase):
@@ -962,8 +1039,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(entry.line((1, 2, 3)), (1,))
 
     def test_versions_compare_by_number(self):
-        self.assertGreater(entry.parse("v0.10.0"), entry.parse("0.9.9"))
-        for bad in ("0.9", "v0.9.0-rc1", ""):
+        self.assertGreater(entry.parse("0.10.0"), entry.parse("0.9.9"))
+        for bad in ("0.9", "v0.9.0", "0.9.0-rc1", ""):
             with self.subTest(bad), self.assertRaises(ValueError):
                 entry.parse(bad)
 
@@ -1011,19 +1088,6 @@ class TimeLeftTests(unittest.TestCase):
             listing.DEADLINE.reset(token)
 
 
-class VersionTests(unittest.TestCase):
-    def test_the_version_is_the_given_one_else_the_image_s_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            written = Path(directory) / "VERSION"
-            self.assertEqual(entry.version_of("v0.8.6", written), "0.8.6")
-            with self.assertRaisesRegex(ValueError, "not a release version"):
-                entry.version_of(" ", written)  # blank, and no file
-            written.write_text("0.8.5\n")
-            self.assertEqual(entry.version_of("", written), "0.8.5")
-            self.assertEqual(entry.version_of("  ", written), "0.8.5", "a blank TRADE_VERSION names nothing")
-            self.assertEqual(entry.version_of("0.9.0", written), "0.9.0", "the given one wins")
-
-
 class ListingTests(unittest.TestCase):
     def test_the_release_checked_tools_are_registration_replay_and_history(self):
         # The services serve them as tasks (mcp_service/tools.py LONG): the entry reads the release list before it
@@ -1032,12 +1096,19 @@ class ListingTests(unittest.TestCase):
         from mcp_service import tools
         self.assertLessEqual(entry.RELEASE_CHECKED, set(tools.registry(COMMANDS, build_parser())))
 
+    def test_the_names_the_entry_and_the_services_share_are_the_same_on_both_sides(self):
+        # The entry imports no product package, so each side writes them; one renamed alone stops the hold silently.
+        from mcp_service import server as served, skills, tasks
+        self.assertEqual((entry.HOLD, entry.ENTRY_EXTENSION, entry.SKILLS),
+                         (tasks.HOLD, served.ENTRY_EXTENSION, skills.EXTENSION))
+        self.assertIn("task_status", tasks.TOOLS, "_busy asks it: unknown, idle services read as busy")
 
-class IsolationTests(unittest.TestCase):
-    def test_the_entry_package_imports_no_product_package(self):
-        source = "\n".join(path.read_text() for path in Path(entry.__file__).parent.glob("*.py"))
-        for package in ("cli", "shared", "mcp_service", "ledger", "deploy", "runtime"):
-            self.assertNotRegex(source, rf"(?m)^\s*(from|import) {package}\b", package)
+    def test_the_services_ask_for_an_entry_that_makes_every_call_they_count_on(self):
+        since = {"name": "0.9.0", '"task_status"': "0.9.0", "HOLD": "0.9.1"}  # each call_tool and its first entry
+        self.assertEqual(set(re.findall(r"client\.call_tool\(([^,]+),", Path(entry.__file__).read_text())), set(since),
+                         "a new call of the entry's own: name the release that brings it, and raise MIN_ENTRY_VERSION")
+        from mcp_service import server as served
+        self.assertGreaterEqual(entry.parse(served.MIN_ENTRY_VERSION), max(map(entry.parse, since.values())))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """If this fails, the setup container (deploy/setup.py) could install over another manager's deployment, move a
-machine backwards or across a version line without the user, interrupt Paper or a replay, start market-import on a
-first install, or report a move that did not happen. Docker is a stand-in; nothing here reaches a host."""
+machine backwards or across a version line without the user, interrupt Paper or a replay, or report a move
+that did not happen. Docker is a stand-in; nothing here reaches a host."""
 
 from contextlib import contextmanager, redirect_stdout
 import io
@@ -149,6 +149,8 @@ class Dead(Engine):
         if args[0] == "compose" and "up" in args and "ledger" in self.containers and self.deaths != 0:
             self.containers["ledger"]["state"] = "exited"
             self.deaths -= 1
+            if check:  # `up --wait` exits 1 for it
+                raise RuntimeError("docker compose up failed: container trade-ide-ledger-1 exited (1)")
         return out
 
 
@@ -254,8 +256,9 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.assess.return_value = ({}, "same")
             _, state = self.prepare(release("0.8.6", NEWER), task="t2")
-            self.assertEqual(state["code"], "SERVICES_FAILED", "its own ledger says why")
+            self.assertEqual(state["code"], "SETUP_FAILED", "its own ledger says why")
             self.assertIn("ledger", [step["step"] for step in state["steps"]])
+            self.assertEqual(self.ups()[-1][-len(setup.FIRST):], setup.FIRST, "it moved forward to its own definition")
             cutover.return_value.assess.assert_not_called()
             engine.containers = self.docker.containers
             self.docker = engine
@@ -343,7 +346,7 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.assess.side_effect, self.docker.runners = None, []
             _, state = self.prepare(later, task="c-yes")
         self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
-        cutover.return_value.begin.assert_called_once_with({}, check=False)
+        cutover.return_value.begin.assert_called_once_with({})
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)
         self.assertEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
 
@@ -444,81 +447,35 @@ class SetupTests(unittest.TestCase):
         self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
         _, state = self.prepare()
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        self.assertIn("only the user's to remove", state["message"], "the ledger is in their volume (#6056)")
         self.assertFalse(self.env.exists())
+        self.docker.containers["ledger"]["env"] = str(self.env.resolve())  # its directory lost and made again empty
+        self.assertIn("is to be restored", self.prepare(task="t1b")[1]["message"])
         self.docker.containers.clear()
         (self.data / "deploy" / "x").mkdir(parents=True)
-        (self.data / "deploy" / "current").symlink_to("x")  # what deploy/update.py leaves
+        (self.data / "deploy" / "current").symlink_to("x")  # a definition the setup container did not install
         _, state = self.prepare(task="t2")
         self.assertEqual(state["code"], "NOT_MANAGED_HERE")
+        (self.data / "deploy" / REVISION).mkdir()  # a first install that failed here before it
+        (self.data / "deploy" / REVISION / setup.RELEASE).write_text(json.dumps(release()))
+        self.assertEqual(self.prepare(release("0.8.6", NEWER), task="t3")[1]["code"], "NOT_MANAGED_HERE")
         self.assertEqual(self.ups(), [])
 
-    def test_an_update_sh_deployment_is_adopted_on_its_line_once_its_owner_moved_its_env_file(self):
-        self.docker.containers["ledger"] = {"state": "running", "env": "/Users/me/trade/deploy/.env", "hash": "h"}
-        _, state = self.prepare()
-        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
-        self.assertIn(f"`mv deploy/.env {self.data.resolve()}/deploy/.env`", state["message"])
-        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
-                      state["message"], "the release's own commit: the one adopted")
-        # The owner moved it and updated once: deploy/update.py's definition, its containers made from ENV.
-        for revision in ("a", REVISION):
-            (self.data / "deploy" / revision).mkdir(parents=True, exist_ok=True)
-            (self.data / "deploy" / revision / "compose.yaml").write_text("services: {}\n")
-        (self.data / "deploy" / "current").symlink_to("a")
-        self.env.write_text(f"TRADE_DATA={self.data.resolve()}\nTRADE_RESEARCH_ORIGIN=local\n")
-        self.docker.containers["ledger"]["env"] = str(self.env.resolve())
-        _, state = self.prepare(task="t-other")
-        self.assertEqual(state["code"], "ADOPT_OTHER_REVISION", "this code cannot order two commits: never backwards")
-        self.assertIn(f"`TRADE_ENV={self.data.resolve()}/deploy/.env deploy/update.sh --revision {REVISION}`",
-                      state["message"])
-        self.assertNotIn("`mv ", state["message"], "the env file is there already")
-        (self.data / "deploy" / "current").unlink()
-        (self.data / "deploy" / "current").symlink_to(REVISION)
-        self.assertEqual(self.prepare(check=True, task="t-check")[1]["message"], "adopt")
-        self.docker.replays = ["replay-x-native"]
-        self.assertEqual(self.prepare(task="t-busy")[1]["code"], "BUSY")
-        self.docker.replays, self.docker.runners = [], [RUNNER]  # an open run keeps running through the adoption
-        for name, change, code in (
-                ("unhealthy", lambda cutover: setattr(self.docker, "health", "unhealthy"), "LEDGER_UNCHECKED"),
-                ("pending", lambda cutover: setattr(cutover.pending, "return_value", {"line": "v0.8"}),
-                 "LEDGER_UNCHECKED"),
-                ("across lines", lambda cutover: setattr(cutover.assess, "return_value", ({}, "cutover")),
-                 "ADOPT_ACROSS_LINES")):
-            with self.subTest(name), patch.object(setup, "Cutover") as cutover:
-                cutover.return_value.pending.return_value = None
-                cutover.return_value.assess.return_value = ({}, "same")
-                change(cutover.return_value)
-                _, state = self.prepare(task=f"t-{len(name)}")
-                self.docker.health = "healthy"
-                self.assertEqual(state["code"], code, state)
-                cutover.return_value.begin.assert_not_called()
-                self.assertEqual(self.ups(), [], "adoption never cuts over or moves what it cannot read")
-        # Interrupted after its writes: still deploy/update.sh's install until it has moved, so it is adopted again.
-        working, self.docker = self.docker, Missing(self.env)
-        self.docker.containers = working.containers
+    def test_a_refused_cutover_leaves_the_env_file_and_the_definition_as_they_were(self):
+        self.prepare()
+        before = self.env.read_text()
+        (self.data / setup.CONFIRMED).write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8"}))
         with patch.object(setup, "Cutover") as cutover:
             cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "same")
-            self.assertEqual(self.prepare(task="t-stale")[1]["code"], "SERVICES_FAILED")
-        self.assertFalse((self.data / "deploy" / REVISION / setup.RELEASE).exists(), "not installed until it moved")
-        self.docker = working
-        self.docker.system = "Docker Desktop"  # a Mac's data under /Users: its disks become the backup choices
-        with patch.object(setup, "Cutover") as cutover, patch.object(setup.Path, "is_relative_to", return_value=True):
-            cutover.return_value.pending.return_value = None
-            cutover.return_value.assess.return_value = ({}, "same")
-            _, state = self.prepare(task="t-adopt")
-        self.assertEqual(state["message"], "adopt", state)
-        self.assertEqual(os.readlink(self.data / "deploy" / "current"), REVISION)
-        self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], "local", "the owner's values are kept")
-        self.assertEqual(read_env(self.env)["TRADE_BACKUP_MEDIA"], setup.MAC_MEDIA)
-        self.assertEqual(self.prepare(task="t-again")[1]["message"], "same")
-
-    def test_an_adopted_env_file_must_name_this_data_directory(self):
-        (self.data / "deploy" / "a").mkdir(parents=True)
-        (self.data / "deploy" / "current").symlink_to("a")
-        self.env.write_text("TRADE_DATA=/Users/me/elsewhere\n")
-        _, state = self.prepare()
-        self.assertEqual(state["code"], "NOT_MANAGED_HERE")
-        self.assertEqual(self.ups(), [])
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            cutover.return_value.begin.side_effect = RuntimeError("its repository does not exist on DoltHub")
+            _, state = self.prepare(release("0.9.0", NEWER, TRADE_SERVICE_IMAGE="ghcr.io/qoeop/trade-service@sha256:"
+                                         + "b" * 64), task="t2")
+        cutover.return_value.begin.assert_called_once()
+        self.assertEqual(state["code"], "LEDGER_UNCHECKED")
+        self.assertEqual(self.env.read_text(), before)
+        self.assertFalse((self.data / "deploy" / NEWER).exists())
+        self.assertEqual(len(self.ups()), 1)
 
     def test_a_move_within_the_line_goes_ahead_around_an_open_paper_run(self):
         """The owner, 2026-12-12 (#5290), 「同线内升级不停运行」: on an update, and on one resumed."""
@@ -661,11 +618,15 @@ class SetupTests(unittest.TestCase):
     def test_the_same_release_never_moves_back_an_unfinished_update_of_the_same_definition(self):
         """A patch release often keeps compose.yaml: only the env file's images tell the two apart."""
         self.prepare()
-        write_env(self.env, {"TRADE_SERVICE_IMAGE": "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64})
-        _, state = self.prepare(task="t2")
-        self.assertEqual(state["code"], "UPDATE_UNFINISHED")
-        self.assertIn("TRADE_SERVICE_IMAGE", state["message"])
-        self.assertEqual(len(self.ups()), 1, "nothing moved back")
+        for key in ("TRADE_IDE_IMAGE", "TRADE_SERVICE_IMAGE", "TRADE_RUNTIME_IMAGE"):
+            with self.subTest(key):
+                installed = read_env(self.env)[key]
+                write_env(self.env, {key: installed.replace("a" * 64, "b" * 64)})
+                _, state = self.prepare(task=f"t-{key}")
+                self.assertEqual(state["code"], "UPDATE_UNFINISHED")
+                self.assertIn(key, state["message"])
+                self.assertEqual(len(self.ups()), 1, "nothing moved back")
+                write_env(self.env, {key: installed})
 
     def test_an_update_whose_ledger_did_not_start_on_the_new_definition_goes_on_from_that_release(self):
         """It wrote the env file after its checks passed; the next session of that release starts it, and one of

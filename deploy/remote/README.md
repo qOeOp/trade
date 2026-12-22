@@ -80,6 +80,22 @@ are never pruned. A whole-project `compose up` starts only the ledger, the Docke
 (its `ide` and `paper` services are workstation-only); it never updates the Web or Paper. The release control code
 changes only with an admitted version ([Release control code](#release-control-code)).
 
+### Withdrawing a version
+
+Starting the `release` workflow with a version and `withdraw` ([the release list](../release-list.md)) also keeps this
+host off that version: `release-ready` reads the list at every decision and appends an empty record for a withdrawn
+newest version, so no later build of `main` admits it again.
+
+- A host that has not switched to it never does, a release of it still being prepared stops before its commit, and
+  the host stays on its version until a later one is admitted. It does not go to an earlier version by itself.
+- A host already running it keeps running it: nothing is stopped or moved back, and Paper and Live go on. While the
+  record is empty a tick no longer recreates compose services that differ from the version's definition. The next
+  admitted version replaces it; to leave it sooner, [return to the previous version by
+  hand](#returning-to-the-previous-version-by-hand).
+- Withdrawing a version older than the newest one changes nothing here.
+
+When the release list cannot be read, `release-ready` fails and `deploy-ready` stays as it is; its next run decides.
+
 ### Releasing a version
 
 To release a version, start the `release` workflow with it (Actions, release, Run workflow, or

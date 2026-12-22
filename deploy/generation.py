@@ -30,7 +30,7 @@ differently (market/files.py REBUILT_LINE): market import builds it anew from th
 (`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/files.py retired:
 a table of an earlier version), which goes into the archive's `market-retired/`.
 
-`Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the workstation's.
+`Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the setup container's.
 """
 
 from collections.abc import Callable
@@ -451,10 +451,10 @@ class Generation:
         if not published:
             self.wait(sha, "published", f"main of its public repository {wanted['origin']} holds no ledger of line "
                                         f"{wanted['line']} and schema generation {wanted['research']} yet. A "
-                                        "workstation's deploy/update.sh puts it there.")
+                                        "workstation's update puts it there.")
         elif not kept:
             self.wait(sha, "held", f"{branch} of {wanted['origin']} does not hold the mirror's head {head} yet. A "
-                                       "workstation's deploy/update.sh keeps the old line there.")
+                                       "workstation's update keeps the old line there.")
         return kept
 
     def cut(self, target: dict, owner: str, ready: Callable[[], bool], wanted: dict, where: dict) -> None:
