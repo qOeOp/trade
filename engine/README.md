@@ -74,7 +74,10 @@ The runner takes the strategy reference, the inputs, the window and the account,
   with a range; in a thinner minute it still takes the old level. An order sent at a stamp before its own
   contract's bar of that minute (from another contract's bar or a timer at the stamp) still meets the previous
   minute's level: rc7 matches it at once, and a limit held back to that bar's legs rests as a maker and fills at its
-  own price, further from the market. The audit refuses such a limit fill (`FILL_BEYOND_MARKET`, below). Paper has
+  own price, further from the market. The audit refuses such a limit fill (`FILL_BEYOND_MARKET`, below). A limit
+  sent before that stamp meets nothing until its contract's bar of the stamp begins (#5964): rc7 would match it again
+  there on the rest of the last bar's last leg, and move the contract's last price to a maker's limit, so that its
+  next bar got a leg it never traded. The stream puts a level, or one without a price, before every bar. Paper has
   rc7's own behaviour there, as its Sandbox takes built-in models only. A
   resting limit fills at its price only when a bar trades through it (a touch alone never fills),
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
