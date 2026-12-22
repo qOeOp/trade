@@ -1,1 +1,0 @@
-- Fixed — mcp: `market_lifecycle` runs as a task (`task_status`, `task_result`), and its scan of the pool's halts uses two worker processes instead of four. On the full pool one worker holds up to 1.3 GiB and the scan takes about a minute, so four workers ran the MCP service out of its 4 GiB and the call could not finish within one call's 50 s (#5929).

@@ -1,1 +1,0 @@
-- Market: stopping or killing `market follow` ends the round it runs in a process of its own, and that round's import workers; before, they kept importing on their own (#5895).

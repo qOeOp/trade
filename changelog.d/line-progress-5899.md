@@ -1,1 +1,0 @@
-- Research: `line progress` (MCP `line_progress`) reports how far a line's closing history test got, at any time and from any session: segments passed, invalid, running (with their elapsed time) and left, the mean segment duration, the work left and an estimated finish, and whether to resume with `line history` (#5899).

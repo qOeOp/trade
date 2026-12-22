@@ -1,1 +1,0 @@
-- Market and ledger: the market import lock and the backup sync lock exclude a second process in a distributed install. Both lay on Docker Desktop bind mounts, where a flock does not exclude; compose now gives market-import, ledger and paper `TRADE_LOCKS` in their own file system, and a lock on such a mount is refused (`LOCK_UNSAFE`) instead of being taken for nothing (#5884).

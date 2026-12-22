@@ -1,1 +1,0 @@
-- Added — engine: `engine.run --held DIR` keeps one native replay at each day's cut. Each cut forks: the child ends the run there and writes its reports into `cut-<n>/`, which equal a replay from the start ended at that cut. The parent waits for the next day's whole-window export, or writes a rebuild when that export gives the engine something other than what it holds (#5082).
