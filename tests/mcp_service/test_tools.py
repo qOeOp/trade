@@ -507,6 +507,12 @@ class CallTests(unittest.TestCase):
         self.assertIn("research runs", write["next_actions"][0])
         self.assertEqual((read["code"], read["write_status"]), ("TOOL_FAILED", "not_written"))
 
+    def test_every_code_that_may_say_unknown_says_how_to_read_what_landed(self) -> None:
+        # The owner allowed write_status unknown without an operation_id only with next actions (#5990).
+        from shared.refusals import CATALOGUE
+        for code in ("TOOL_FAILED", "TASK_INTERRUPTED", "TOOL_TIMEOUT"):
+            self.assertRegex(" ".join(CATALOGUE[code]), r"(?i)read what", code)
+
     def test_a_failure_of_the_service_while_a_write_runs_stops_it_and_names_the_stage(self) -> None:
         # An fstat of the command's output file failed ENOENT mid-replay, with no path; the replay ran on while its
         # call removed the directory its --output lay in, and left nothing to seal (#5973, #5974).
