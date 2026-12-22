@@ -14,7 +14,6 @@ builds: Live backs a run only with replays whose `dependency_lock_sha256` equals
 (live/admission.py REPLAY_CODE).
 """
 
-import json
 import os
 import shlex
 from pathlib import Path
