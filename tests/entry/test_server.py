@@ -459,9 +459,9 @@ class EntryTests(unittest.TestCase):
         answer = self.call(built, "check_environment", {"data": "/Users/o/data", "uid": 502, "gid": 20})[1]
         built._starting[0].join(5)
         self.assertEqual((answer["action"], answer["task"].split("-")[0], started[-1][4]), ("check", "check", "check"))
-        ended[0] = {"state": "done", "action": "check", "message": "adopt"}
+        ended[0] = {"state": "done", "action": "check", "message": "update"}
         self.assertEqual(self.call(built, "check_environment"), (False, ended[0]))
-        # Each tool's outcome is its own: `prepare` never answers check's plan as having adopted anything.
+        # Each tool's outcome is its own: `prepare` never answers check's plan as having moved anything.
         for state in ("running", "ended"):
             ended[0] = {"state": state, "action": "check"}
             refused = self.call(built, "prepare")

@@ -66,7 +66,7 @@ const newer = (a: string, b: string) => {
 };
 
 /** A newer version than this deployment runs, when one is released: a machine set up by the atelier plugin moves by
- *  itself, a workstation by one command, the release host at its next release tick. The short text is the status bar's,
+ *  itself, the release host at its next release tick. The short text is the status bar's,
  *  the long one the About panel's. */
 export function releaseBehind(about: About): { short: string; long: string } | null {
   if (!about.version || !about.released || !newer(about.released, about.version)) return null;
@@ -74,7 +74,7 @@ export function releaseBehind(about: About): { short: string; long: string } | n
     short: `Behind v${about.released}`,
     long: `Version ${about.released} is released and this deployment runs ${about.version}. Set up by the atelier plugin, `
       + "the services move to a newer release of their line by themselves once no task runs, and to a later line once you "
-      + "confirm it on the page your Agent's status links. A workstation runs deploy/update.sh from its checkout; the "
+      + "confirm it on the page your Agent's status links. The "
       + "release host moves at its next release tick.",
   };
 }

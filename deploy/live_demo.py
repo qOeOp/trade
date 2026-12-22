@@ -27,8 +27,8 @@ from .live_configuration import LOCAL, READER, RUNTIME, SOCKET_CLIENT, local_sna
 from .images import env_line
 from .durable import durable_json
 from .live_host import CONTROL_RUNTIME
-from .release_host import READERS, until_ready
-from .update import LEDGER, NETWORK, Docker, read_env
+from .release_host import BACKEND, LEDGER, READERS, until_ready
+from .update import Docker, read_env
 from .web_host import reader_profiles
 
 
@@ -111,7 +111,7 @@ def run_args(name: str, service: str, file: Path) -> list[str]:
     directory, root, market = file.parent, Path(value["root"]), Path(value["market_root"])
     socket = Path(value["socket"]).parent
     return ["run", "-d", "--name", name, "--init", "--restart", "unless-stopped", "--memory", "768m",
-            "--cpus", "0.75", "--user", "0:0", *CONTROL_RUNTIME, "--network", NETWORK,
+            "--cpus", "0.75", "--user", "0:0", *CONTROL_RUNTIME, "--network", BACKEND,
             "--mount", f"type=bind,src={directory},dst={directory},readonly",
             "--mount", f"type=bind,src={root},dst={root}",
             # A volume: a Unix socket on a Docker Desktop host directory refuses its chmod (live/serve.py listener).

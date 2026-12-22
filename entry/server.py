@@ -28,7 +28,7 @@ the dedicated `mcp` network, which it joins through the Docker connection (§5.1
 - the services declare the oldest entry version they speak to (extension `io.github.qoeop/entry`,
   `minEntryVersion`): an older entry still forwards, and `status` asks for the plugin's update.
 
-Its own tools: `status` reports the three versions; `prepare`, the owner's (§12.15), installs, adopts or updates the
+Its own tools: `status` reports the three versions; `prepare`, the owner's (§12.15), installs or updates the
 services by the setup container in the background (entry/docker_api.py) and answers how it ended;
 `check_environment` says what `prepare` would do.
 """
@@ -574,13 +574,13 @@ STATUS = types.Tool(name="status", description=(
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
 PREPARE = types.Tool(name="prepare", description=(
-    "Install, adopt or update the local services by the setup container. The owner's own step: "
+    "Install or update the local services by the setup container. The owner's own step: "
     "ask the owner in chat before calling it. It starts in the background and answers `starting`; call it "
     "again for `running`, then the outcome once (`state` done, refused or failed, with `code` and `message`: a "
     "refusal says what to do). With the services running, the newest release of their line, its data directory and "
-    "owner read from them; otherwise (a first install, or a deploy/update.sh deployment without mcp) the newest "
+    "owner read from them; otherwise (a first install) the newest "
     "release, and give `data` (the data directory's absolute host path: an existing directory the owner owns) with "
-    "`uid` and `gid` (`id -u`, `id -g`). It adopts a deploy/update.sh deployment only of that very release, and moves "
+    "`uid` and `gid` (`id -u`, `id -g`). It moves "
     "to a later line only once the user confirmed it in the IDE (`status`). `check_environment` says first what it "
     "would do. While that one's setup runs or its outcome is unread, `prepare` refuses SETUP_BUSY."),
     input_schema={"type": "object", "properties": {
@@ -590,7 +590,8 @@ PREPARE = types.Tool(name="prepare", description=(
                                       open_world_hint=True))
 CHECK = types.Tool(name="check_environment", description=(
     "What `prepare` would do here: the setup container's check, with `prepare`'s arguments and "
-    "release. It installs and moves nothing; it pulls the release's service image. Its outcome's `message` is the plan (first, adopt, update or same), or a refusal says what to do "
+    "release. It installs and moves nothing; it pulls the release's service image. Its outcome's `message` is the plan "
+    "(first, update or same), or a refusal says what to do "
     "first; show it to the owner before asking for `prepare`. Answered as `prepare` is: `starting`, `running`, then "
     "the outcome once. One setup container runs at a time: while `prepare`'s runs or its outcome is unread, this "
     "refuses SETUP_BUSY."),
