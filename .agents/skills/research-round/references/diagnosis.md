@@ -26,3 +26,20 @@ each side could first decide.
 Read capital use beside drawdown (the nautilus-report-analysis skill) and the profit bridge beside
 account return. Size is part of the policy; the Sharpe the gates read does not change with it, and
 its account effect on drawdown is a reading.
+
+## Product defects
+
+For a suspected product defect, attribution may remain unresolved. A defect is confirmed when the same call,
+repeated, answers against its tool's description or refusal contract. Write a confirmed one as a report the
+user can paste into an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), and leave filing it
+to them: the tool and arguments called, what it answered, the product contract it conflicts with (a tool's
+description or a refusal), the version `status` gives and what it blocks, without a credential, strategy
+source or ledger content the user has not made public.
+
+## Corrections
+
+Correct evidence append-only with `evidence_add`: identify the original object and commit, correction and
+reason. Present the original with its correction; working copies and session memory do not replace either.
+When a run whose measures the user has seen loses economic evidence (`research_status` lists it under
+`without_economic_evidence`), the next message to the user names that run, the measures shown and the reason
+they no longer count.

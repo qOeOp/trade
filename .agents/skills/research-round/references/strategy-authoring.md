@@ -264,6 +264,11 @@ full streams stay in `output`.
 
 ## Publish and precheck
 
+Export candidate source into the workspace before editing. Read its duty header, edit only the lines of duties
+whose own rule changes and preserve the others byte for byte: `registration_add` stores the duty lines the
+grid headers change as the registration's `changed_duties` (the body does not write it), the same lines in
+every candidate.
+
 Publish a revision only to precheck and register it; parsing checks one top-level entry class
 without executing the file, which proves nothing about rules, clock or safety. A derivation names
 its parent and the difference; a root has none. A new revision of the same strategy ID states in
