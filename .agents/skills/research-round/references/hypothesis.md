@@ -61,6 +61,15 @@ Before execution, specify the response to improved, not_significant, loss, zero_
 invalid in prediction.outcomes. Conditions and outcomes are frozen with the registration; later
 interpretation belongs in judgments.
 
+## Retunes
+
+A retune is a registration whose candidates change only constants of their core, or code whose run trades its
+parent's cycles (a sizing change, or a rule that never fires), a neighbourhood grid included; the core is the
+nearest ancestor whose change added, removed or altered another rule. Its runs count as research runs and
+trials. After two retunes of one core, the next registration descending from it changes a rule: before each
+registration, read the count of the core it descends from in `research_state`'s `iteration.retunes` for the
+line and give the count in its priority judgment.
+
 ## Body and execution identity
 
 Use the [root](../templates/registration-root.json) or [derived](../templates/registration-derived.json) JSON template (`registration_add`'s description for what the

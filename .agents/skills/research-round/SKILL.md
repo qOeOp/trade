@@ -37,13 +37,7 @@ for a skill served over MCP, its resource `skill://research-round/<path>` (`skil
 and `path`), a `../<skill>/<path>` link that skill and path; never search for it.
 
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
-ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
-defect, attribution may remain unresolved. A defect is confirmed when the same
-call, repeated, answers against its tool's description or refusal contract. Write a confirmed one as a report the user can paste into
-an issue of `qOeOp/trade` (not a product-doctor attach or hand-off), and leave filing it to them: the tool and arguments called, what it
-answered, the product contract it conflicts with (a tool's description or a refusal), the version
-`status` gives and what it blocks, without a credential, strategy source or ledger content the user
-has not made public. Keep researching on what still works.
+ordinary strategy errors and a suspected product defect through [diagnosis.md](references/diagnosis.md). Keep researching on what still works.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
 liquidation use not yet validated, read `research-start`'s entry and readiness reference and return
@@ -77,13 +71,7 @@ holding it and its neighbours, each constant it tuned (sizing included) moved on
 either way, one at a time, has `development_passes` true (`research_status`'s table). A peak whose
 neighbours miss is a miss.
 
-A retune is a registration whose candidates change only constants of their core, or code whose run
-trades its parent's cycles (a sizing change, or a rule that never fires), a neighbourhood grid
-included; the core is the nearest ancestor whose change added, removed or altered another rule. Its
-runs count as research runs and trials. After two retunes of one core, the next
-registration descending from it changes a rule: before each registration, read the count of the
-core it descends from in `research_state`'s `iteration.retunes` for the line and give the count in
-its priority judgment.
+Before each registration, apply the retune limit of [hypothesis.md](references/hypothesis.md) (Retunes).
 
 - Keep iterating within the turn after interpreting results and recording priority. Reports,
   judgments and a due change of approach do not end the loop. Stop only for the user, an authority
@@ -149,10 +137,8 @@ its priority judgment.
   memory do not replace either. When a run whose measures the user has seen loses economic
   evidence (`research_status` lists it under `without_economic_evidence`), the next message to the
   user names that run, the measures shown and the reason they no longer count.
-- Export candidate source into the workspace before editing and publish the change as a new candidate.
-  Read its duty header, edit only the lines of duties whose own rule changes and preserve the others
-  byte for byte: `registration_add` stores the duty lines the grid headers change as the
-  registration's `changed_duties` (the body does not write it), the same lines in every candidate.
+- Export candidate source into the workspace before editing and publish the change as a new candidate
+  ([strategy-authoring.md](references/strategy-authoring.md), Publish and precheck).
 
 ## Conditional workflows
 
