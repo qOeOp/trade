@@ -10,6 +10,8 @@
 !market/
 !mcp_service/
 !.agents/skills/
+# product-doctor diagnoses this repository from a checkout: not distributed (product-distribution-20261208 §8)
+.agents/skills/product-doctor/
 !entry/
 !paper/
 !registration/
