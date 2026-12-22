@@ -396,12 +396,19 @@ FUNDING_INTERVAL = timedelta(hours=8)  # Binance's usual funding interval; a sho
 
 
 def trade_window(segment: Mapping, earliest: datetime, warmup: timedelta) -> dict | None:
-    """The window history_plan replays `segment` (history_segments) in: the run's `warmup` before a trade start no
-    earlier than the segment's start or than `earliest` (the run's coverage start plus that warm-up), {input_start,
-    trade_start, trade_end}; None when nothing of the segment is left to trade."""
-    start = max(datetime.combine(segment["start"], time()), earliest)
-    end = datetime.combine(segment["end"], time())
-    return {"input_start": start - warmup, "trade_start": start, "trade_end": end} if start < end else None
+    """The window history_plan replays `segment` (history_segments) in, {input_start, trade_start, trade_end}. The
+    control's is the research run's own: it trades the whole period (registration.register._check_window) after its
+    `warmup`, which may lie before the coverage start (#6020). Another segment trades from its start, but no earlier
+    than the first whole UTC day from `earliest` (the run's coverage start plus that warm-up), since a day traded in
+    part has no daily return (ledger.metrics.daily_returns), or from `earliest` itself with under a day left; cut so,
+    its input still starts at the coverage start. None when nothing of the segment is left to trade."""
+    start, end = (datetime.combine(segment[key], time()) for key in ("start", "end"))
+    if segment["kind"] == "control" or earliest <= start:
+        return {"input_start": start - warmup, "trade_start": start, "trade_end": end}
+    whole = datetime.combine(earliest, time())
+    whole += timedelta(days=whole < earliest)
+    return {"input_start": earliest - warmup, "trade_start": whole if whole < end else earliest,
+            "trade_end": end} if earliest < end else None
 
 
 def declared_holds(input_start: datetime, data_start: datetime, declared: Mapping[str, int]) -> datetime:
@@ -553,9 +560,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
                  market: Mapping, participants: list[dict], image: str | None = None) -> list[dict]:
     """Every pair of participant and segment of the line's closing history test (`participants`: the
     history_participants the test replays; history_segments), participant by participant: the segment with the
-    participant's `source_sha256`, its research run `trial_id`, `window` (input_start, trade_start, trade_end: the
-    run's warm-up before a trade start no earlier than the segment's or than the run's coverage start plus that
-    warm-up; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
+    participant's `source_sha256`, its research run `trial_id`, `window` (trade_window's, by the run's warm-up and
+    coverage start; None when nothing of the segment is left to trade), `done` (the latest history trial with a run that
     covers it, or None), `status` (that run's), `attempt` (a later history trial covering it without a run, as
     history_trials gives it: one running, or one an interrupt left, else None), `image` (the one it replays on) and `moved` (not its run's own). That is the research run's, unless
     the test moves (`image`) or has moved (closing_image) to a corrected one: then every segment of every participant
@@ -564,7 +570,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     `first_day` and its run_covered on `market` (registration.seams.coverage, `listed`: from the pool's first
     universe month, or its named contracts' listing, holding the data the run required), the first day when there
     is none: a year before it is no veto year to replay. A forward segment is covered by any history run trading from the holdout's end: its end moves with
-    the market. A veto segment's `uncovered` is true when the line's coverage (line_covered) holds its year whole but
+    the market. A closed line's segment is covered by the run it closed on, whatever window is planned now. A veto segment's `uncovered` is true when the line's coverage (line_covered) holds its year whole but
     the participant's does not: the run required data or named contracts the line's start did not, so that year
     reads nothing of it."""
     record = read_line(conn, line_id)
@@ -596,7 +602,8 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
                     holdout_end(dev_end), time())]
             else:
                 covering = [row for row in own if window is not None and row["image_ref"] == on
-                            and (row["trade_start"], row["trade_end"]) == (start, end)]
+                            and row["trade_end"] == end and (row["trade_start"] == start or record["closed"]
+                                                             and row["trade_start"].date() >= segment["start"])]
             done = next((row for row in covering if row["status"] is not None), None)
             attempt = next((row for row in covering if row["status"] is None
                             and row["trial_id"] > (done["trial_id"] if done else 0)), None)
