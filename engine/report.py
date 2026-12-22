@@ -322,7 +322,8 @@ class HeldPositions:
 
     The cache hands out copies, each with every funding adjustment of its position, so copying every open position at
     every label made a year-long hold cost ever more (#5977). A copy is kept until its position can have changed: by a
-    fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement."""
+    fill (an order closed, or an open one's filled quantity moved) or by its contract's next funding settlement,
+    which is never stamped at a label (the cache shows an update of that instant before it settles)."""
 
     def __init__(self) -> None:
         self.copies: list = []  # the open positions as last copied
