@@ -92,7 +92,7 @@
 - [研究流程变更验收规则：严格改进 vs 非劣效界的预注册实验（2026-12-19，不通过；之后所有者采用规则 A）](acceptance-rule-noninferiority-experiment-20261219.zh.md)
 - [用 Binance 原始成交归档补 aggTrades 序列缺口（2026-12-15，#5423）](agg-trade-gap-fill-20261215.zh.md)
 - [REVIEW_DUE 经济红队按规则 A 重跑（2026-12-19，不通过）](economic-red-team-review-due-rerun-20261219.zh.md)
-- [归因里的反后见之明条款（#5155，2026-12-23，已预注册）](anti-hindsight-attribution-experiment-20261223.zh.md)
+- [归因里的反后见之明条款（#5155，2026-12-23，规则 A，FAIL）](anti-hindsight-attribution-experiment-20261223.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
 - [改换做法时的并行专家预研（#5155，2026-12-22，规则 A，FAIL）](specialist-preresearch-experiment-20261222.zh.md)
