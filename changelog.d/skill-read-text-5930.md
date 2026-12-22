@@ -1,0 +1,1 @@
+- Fixed — mcp: `skill_read` with `skill` answers the file's text as written, not a JSON object holding it in escaped form, so a client that saves a large answer to a file (Antigravity) reads the skill line by line instead of decoding it with a script; the skills' list and a binary file are still JSON (#5930).
