@@ -42,7 +42,7 @@ def replay_run(args):
 
 def replay_analyze(args):
     from replay import analysis
-    return analysis.analyze(Path(args.script), Path(args.inputs) if args.inputs else None, Path(args.output),
+    return analysis.analyze(research_profile(args), Path(args.script), Path(args.inputs) if args.inputs else None, Path(args.output),
                             args.runtime, list(args.runner_argv))
 
 
@@ -90,9 +90,10 @@ COMMANDS = [
          option("--script", required=True, help="the Python file to run; it imports the runtime's engine and "
                                                  "Nautilus and the product's market and shared"),
          option("--inputs", help="a directory it reads at /work/inputs"),
-         OUTPUT, RUNTIME, runner=True,
+         LEDGER, OUTPUT, RUNTIME, runner=True,
          epilog="The paired runtime image (in a product image), with no network, a read-only root and a stage's "
-                "memory limit, for at most 4 hours. The script reads /work (a copy of itself, --inputs, and the "
+                "memory limit, for at most 4 hours; it waits for room among the replays running on the ledger's host, as "
+                "a replay does. The script reads /work (a copy of itself, --inputs, and the "
                 "product's market and shared packages) and writes /reports only; the arguments after -- are its "
                 "own; write only regular files there (over MCP a link or special file refuses the copy back to the "
                 "workspace). For native probes, the scenarios of research-round's assets, recovery checks and "

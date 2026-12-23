@@ -1,13 +1,17 @@
 """replay analyze: an Agent's script in a replay stage's isolated container, reading a copy of itself, its inputs and
 the product's market and shared packages at /work, writing only /reports."""
 
+import contextlib
+import io
 import os
 from pathlib import Path
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from replay import analysis, seams
+from replay import analysis, room, seams, source
 from runtime import container, image, pairing
 from tests.helpers import refused
 from tests.replay.test_stage_command import IDENTITY
@@ -27,6 +31,7 @@ class AnalysisTests(unittest.TestCase):
             patcher = patch.object(target, value, (lambda ref=None: IDENTITY) if value == "resolve" else (lambda _: None))
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.ledger = SimpleNamespace(service_root=self.root / "service")  # its lock directory holds the reservations
         (self.root / "probe.py").write_text("print('x')")
         (self.root / "in").mkdir()
         (self.root / "in" / "bars.csv").write_text("1")
@@ -44,7 +49,7 @@ class AnalysisTests(unittest.TestCase):
             stdout.write(b"done\n")
             return 0
         with seams.use(run=run):
-            found, code = analysis.analyze(self.root / "probe.py", self.root / "in", self.root / "out", None, ["--a"])
+            found, code = analysis.analyze(self.ledger, self.root / "probe.py", self.root / "in", self.root / "out", None, ["--a"])
         self.assertEqual((code, found["exit_code"], found["stdout_tail"]), (0, 0, "done\n"))
         self.assertEqual((seen["script"], seen["inputs"], seen["market"]), ("print('x')", "1", True))
         command = seen["command"]
@@ -62,15 +67,53 @@ class AnalysisTests(unittest.TestCase):
             stderr.write(b"Traceback\n")
             return 2
         with seams.use(run=failing):
-            found, code = analysis.analyze(self.root / "probe.py", None, self.root / "failed", None, [])
+            found, code = analysis.analyze(self.ledger, self.root / "probe.py", None, self.root / "failed", None, [])
         self.assertEqual((code, found["exit_code"], found["stderr_tail"]), (1, 2, "Traceback\n"))
         self.assertEqual((self.root / "failed" / "analysis.stderr.txt").read_text(), "Traceback\n")
 
         def killed(command, stdout, stderr, timeout):
             raise seams.MemoryLimit(137)
         with seams.use(run=killed):
-            self.assertEqual(analysis.analyze(self.root / "probe.py", None, self.root / "oom", None, [])[0]["exit_code"],
+            self.assertEqual(analysis.analyze(self.ledger, self.root / "probe.py", None, self.root / "oom", None, [])[0]["exit_code"],
                              137)
+
+    def test_it_holds_room_among_the_hosts_replays_and_waits_while_there_is_none(self):
+        """#6187: the analysis started a container at the stage limit with no reservation. If this fails, an analysis
+        beside a full room puts the limits past the engine's memory, and the kernel kills a replay's stage."""
+        reservations, limit = room.Reservations(self.ledger), container.STAGE_MEMORY_BYTES
+        other, held, waits = reservations.take(limit, lambda: (0, 0)), [], threading.Event()
+
+        def run(command, stdout, stderr, timeout):
+            held.append((reservations.held(), command[command.index("--memory") + 1]))
+            return 0
+
+        class Progress(io.StringIO):
+            def write(self, text):
+                if "waits for room" in text:
+                    waits.set()
+                return super().write(text)
+        done = []
+        with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
+              seams.use(run=run, memory=lambda: (limit + room.MARGIN, 0))):  # an engine with room for one replay
+            analysing = threading.Thread(target=lambda: done.append(analysis.analyze(
+                self.ledger, self.root / "probe.py", None, self.root / "waited", None, [])))
+            analysing.start()
+            self.assertTrue(waits.wait(30), "the analysis waits for the running replay's room")
+            self.assertEqual(held, [], "no container started while it waited")
+            reservations.release(other)
+            analysing.join(30)
+        self.assertEqual((done[0][1], held), (0, [(limit, container.STAGE_MEMORY)]), "it ran holding its own limit")
+        self.assertEqual(reservations.held(), 0, "its reservation went with it")
+
+    def test_the_source_reader_runs_at_a_limit_that_needs_no_room(self):
+        seen = []
+
+        def run(command, stdout, stderr, timeout):
+            seen.append(command[command.index("--memory") + 1])
+            return 1
+        with seams.use(run=run), patch.object(source, "allowed", lambda *_: None):
+            self.assertEqual(refused(source.source, self.ledger, "image", "engine/run.py").code, "TOOL_FAILED")
+        self.assertEqual(seen, ["256m"])
 
     def test_a_name_the_script_made_in_reports_is_never_followed(self):
         secret = self.root / "secret.txt"
@@ -81,15 +124,15 @@ class AnalysisTests(unittest.TestCase):
             stdout.write(b"real\n")
             return 0
         with seams.use(run=linking):
-            found, _ = analysis.analyze(self.root / "probe.py", None, self.root / "linked", None, [])
+            found, _ = analysis.analyze(self.ledger, self.root / "probe.py", None, self.root / "linked", None, [])
         self.assertEqual((found["stdout_tail"], found["streams_kept"]), ("real\n", ["analysis.stderr.txt"]))
         self.assertEqual(secret.read_text(), "SECRET")
 
     def test_a_missing_script_or_inputs_is_refused_before_any_container(self):
         with seams.use(run=lambda *a: self.fail("ran")):
-            self.assertEqual(refused(analysis.analyze, self.root / "none.py", None, self.root / "o1", None, []).code,
+            self.assertEqual(refused(analysis.analyze, self.ledger, self.root / "none.py", None, self.root / "o1", None, []).code,
                              "USAGE_ERROR")
-            self.assertEqual(refused(analysis.analyze, self.root / "probe.py", self.root / "probe.py",
+            self.assertEqual(refused(analysis.analyze, self.ledger, self.root / "probe.py", self.root / "probe.py",
                                      self.root / "o2", None, []).code, "USAGE_ERROR")
 
     def test_the_container_takes_only_reports_writable(self):
