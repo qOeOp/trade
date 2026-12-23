@@ -38,6 +38,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import strategy, unsent
 from engine.fill import minute_levels
+from engine.warmup import bar_type
 from engine.live_records import strategy_ids
 from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
@@ -45,6 +46,16 @@ from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INS
 
 GATE = ExecAlgorithmId("TEST-GATE")
 
+
+def with_levels(data: list, rows: list[dict]) -> list:
+    """`data` as the replay streams it (engine.run.market_events): each contract's one-minute bars through
+    engine.fill.minute_levels, the rest as they are."""
+    steps = {bar_type(row["instrument_id"], "1-MINUTE"): row["instrument"].size_increment for row in rows}
+    carried, out = {kind: [None] for kind in steps}, []
+    for event in data:
+        kind = getattr(event, "bar_type", None)
+        out.extend(minute_levels([event], steps[kind], carried[kind], [0]) if kind in steps else [event])
+    return out
 
 class Script(Strategy):
     """Calls `act(self, n)` on the n-th one-minute bar; keeps the denials."""
@@ -92,7 +103,7 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
         volumes = [volume] * bars if isinstance(volume, str) else volume
         data = [Bar(BAR_TYPE, *(Price.from_str(value) for value in (prices or {}).get(index, FLAT)),
                     Quantity.from_str(volumes[index - 1]), START + index * BAR_NS, START + index * BAR_NS) for index in range(1, bars + 1)]
-        engine.add_data(list(minute_levels(data, [{"instrument_id": INSTRUMENT_ID, "instrument": instrument}], [0])))
+        engine.add_data(with_levels(data, [{"instrument_id": INSTRUMENT_ID, "instrument": instrument}]))
         engine.run()
         fills = [(str(row["order_side"]).rsplit(".", 1)[-1], row["last_qty"], row["last_px"])
                  for row in engine.generate_fills_report().reset_index().to_dict("records")]
@@ -267,7 +278,7 @@ class ThinMinuteTests(unittest.TestCase):
                 for index, own in enumerate(bars, 1)
                 for bar, prices, volume in ((BAR_TYPE, RANGED if index % 2 else FLAT, "40.000"), (kind, *own))]
         rows = [{"instrument_id": iid, "instrument": INSTRUMENT} for iid in (INSTRUMENT_ID, other)]
-        engine.add_data(list(minute_levels(data, rows, [0])))
+        engine.add_data(with_levels(data, rows))
         engine.run()
         (order,) = second.cache.orders(instrument_id=other)
         return order.status.name, str(order.filled_qty)
@@ -314,7 +325,7 @@ class ThinMinuteTests(unittest.TestCase):
                     START + index * BAR_NS)
                 for index, mine in enumerate(own, 1) for bar, prices, volume in ((BAR_TYPE, FLAT, "40.000"), (kind, *mine))]
         rows = [{"instrument_id": iid, "instrument": INSTRUMENT} for iid in (INSTRUMENT_ID, other)]
-        engine.add_data(list(minute_levels(data, rows, [0])))
+        engine.add_data(with_levels(data, rows))
         engine.run()
         fills = sorted(((row["ts_event"].value - START) // BAR_NS, str(row["order_side"]).rsplit(".", 1)[-1],
                         row["last_qty"], row["last_px"])

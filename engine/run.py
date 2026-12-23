@@ -29,7 +29,6 @@ from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
     StandardMarginModel, CryptoPerpetual,
     AccountType,
-    Bar,
     BarType,
     BookType,
     Currency,
@@ -379,8 +378,9 @@ def capital_observer(instrument_ids: tuple[str, ...], exposure_path: Path,
 # The input stream. BacktestNode, given one data configuration per contract and type, loads every
 # configuration whole and merge-sorts them before streaming chunks to its engine, so its memory grows
 # with the window. The runner streams the same events in the same order straight from the exported
-# Catalogs: bars, MARK updates (and quotes and trades) through ParquetDataCatalog queries, one per data type
-# and SESSION_WINDOW of time over only the files that hold it, each sorted by ts_init and merged; the few
+# Catalogs: bars, MARK updates (and quotes and trades) through ParquetDataCatalog queries, one per file and window
+# of whole SESSION_WINDOWs that holds about SESSION_EVENTS of them (a Nautilus query costs about 2 ms a file
+# whatever it reads, so a day of 600 contracts' minutes spent more time there than in the engine); the few
 # funding and lifecycle events read whole, metrics (custom data, one row per five minutes) file by file. Equal
 # ts_init keep the order of the configurations the node would have had, contract by contract MARK, quotes,
 # trades, metrics, funding, bars, status, close: a market order a
@@ -391,7 +391,8 @@ def capital_observer(instrument_ids: tuple[str, ...], exposure_path: Path,
 STREAM_TYPES = ("MarkPriceUpdate", "QuoteTick", "TradeTick", "Metrics", "FundingRateUpdate", "Bar",
                 "InstrumentStatus", "InstrumentClose")
 RUN_ID = "r1-native-replay"
-SESSION_WINDOW_NS = 86_400 * 10**9  # one day of every contract's minutes in memory at a time
+SESSION_WINDOW_NS = 86_400 * 10**9  # a stream window is whole days
+SESSION_EVENTS = 2_000_000  # about the most input events of a window, held at once (~0.3 KB each at the peak)
 SLOTS = 16  # a stream type's order slots: one per bar period (engine.warmup.PERIODS)
 
 
@@ -399,21 +400,6 @@ def _small_events(row: dict, kind: str) -> list:
     """The funding, status or close events of one contract, in ts_init order."""
     catalog = ParquetDataCatalog(str(row["catalog_path"]))
     return catalog.query(getattr(NautilusDataType, kind), identifiers=[str(row["instrument_id"])])
-
-
-def _windowed(files: list[tuple], start: int, end: int):
-    """The bars, MARK updates and quotes of [start, end) in ts_init order: per SESSION_WINDOW of time, one
-    catalog query per data type over the files that hold rows of that window, merged."""
-    import heapq
-    for low in range(start - start % SESSION_WINDOW_NS, end, SESSION_WINDOW_NS):
-        high = low + SESSION_WINDOW_NS
-        parts = []
-        for native in dict.fromkeys(item[0] for item in files):
-            held = [path for kind, path, first, last in files if kind == native and first < high and last >= low]
-            if held:
-                parts.append(ParquetDataCatalog(str(Path(held[0]).parents[3])).query(
-                    native, files=held, start=low, end=high - 1))
-        yield from heapq.merge(*parts, key=lambda event: event.ts_init)
 
 
 def _keyed(events, order: int, bound: tuple[int, int] | None = None):
@@ -447,77 +433,91 @@ def _metrics_events(row: dict):
 
 
 def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, periods: tuple[str, ...] = (),
-                  held: bool = False):
+                  levels: list | None = None, held: bool = False):
     """Every input event of the replay in BacktestNode's order, streamed (see above); `start` and `end`
     bound the exported events' ts_init. A contract's bars of one ts_init come one-minute first, then Binance's klines of
     the declared `periods`, the shorter first (Paper and Live hold a kline for its minute: engine.paper_session). Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
-    likewise (the entry's --metrics), as metrics_data_type. Funding, status, close and metrics events are all the
+    likewise (the entry's --metrics), as metrics_data_type. With `levels`, each one-minute bar that renews no level
+    in the book comes after its MINUTE_LEVEL (engine.fill.minute_levels): `levels[0]` grows by the levels given and
+    `levels[1]` carries each contract's last level across calls. Funding, status, close and metrics events are all the
     export's (a recovered instance's funding history precedes `start`), or with `held` only those in [start, end)."""
     import heapq
+    from operator import attrgetter
+    import pyarrow.parquet as parquet
     bound = (start, end) if held else None
-    bars, order, small, files = {}, {}, [], []
-    wrapped: dict = {}
+    sources, small = [], []  # (order, native type, path, first, last, one-minute bar step or None, carried level)
     for index, row in enumerate(rows):
         base, instrument_id = index * len(STREAM_TYPES), row["instrument_id"]
+        bars = {}
         for rank, period in enumerate(sorted({f"{EXECUTION_BAR_MINUTES}-MINUTE", *periods}, key=warmup.period_ns)):
             bars[warmup.bar_type(instrument_id, period)] = (base + STREAM_TYPES.index("Bar")) * SLOTS + rank
-        for kind in ("MarkPriceUpdate", "QuoteTick", "TradeTick"):
-            order[kind, instrument_id] = (base + STREAM_TYPES.index(kind)) * SLOTS
         kinds = [("Bar", NautilusDataType.Bar), ("MarkPriceUpdate", NautilusDataType.MarkPriceUpdate)]
         if quotes:
             kinds.append(("QuoteTick", NautilusDataType.QuoteTick))
         if "trade" in row["counts"]:
             kinds.append(("TradeTick", NautilusDataType.TradeTick))
+        carried = levels[1].setdefault(str(instrument_id), [None]) if levels is not None else [None]
         for kind, native in kinds:
             for path in catalog_files(row, kind):
-                if kind == "Bar" and BarType.from_str(unquote(Path(path).parent.name)) not in bars:
-                    continue  # klines of an undeclared period, never replayed (names are %-encoded)
+                if kind == "Bar":
+                    order = bars.get(BarType.from_str(unquote(Path(path).parent.name)))
+                    if order is None:
+                        continue  # klines of an undeclared period, never replayed (names are %-encoded)
+                else:
+                    order = (base + STREAM_TYPES.index(kind)) * SLOTS
                 bounds = file_bounds(path)
                 if bounds is not None:
-                    files.append((native, path, *bounds))
+                    step = row["instrument"].size_increment if levels is not None and order % SLOTS == 0 \
+                        and kind == "Bar" else None
+                    rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
+                    sources.append((order, native, path, *bounds, step, carried, rate * (1 if step is None else 2)))
         if "metrics" in row["counts"]:
             small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
         small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
                      for kind in ("FundingRateUpdate", "InstrumentStatus", "InstrumentClose"))
+    sources.sort(key=lambda source: (source[0], source[3]))  # a stream's files in time order
     pending = heapq.merge(*small, key=lambda item: item[:3])  # each source is in file (ts_init) order
     following = next(pending, None)
+    stamp, wrapped, trades = attrgetter("ts_init"), dict[Any, DataType](), any("trade" in row["counts"] for row in rows)
 
-    def flush(group, ts):
-        nonlocal following
-        while following is not None and following[0] < ts:
-            yield following[3]
+    def density(low: int, high: int) -> float:  # about the events of [low, high), each file at its mean rate
+        return sum(source[-1] * (min(high, source[4] + 1) - max(low, source[3])) for source in sources
+                   if source[3] < high and source[4] >= low)
+    # Per window (whole days, widened while about SESSION_EVENTS hold), each file's events of it, the streams in
+    # configuration order, and the few small events due before its end; one stable sort by ts_init then gives
+    # BacktestNode's order: time, then configuration, then each stream's own.
+    low = start - start % SESSION_WINDOW_NS
+    while low < end:
+        high, parts = low + SESSION_WINDOW_NS, []
+        while high < end and density(low, high + SESSION_WINDOW_NS) <= SESSION_EVENTS:
+            high += SESSION_WINDOW_NS
+        for order, native, path, first, last, step, carried, _ in sources:
+            # a kline before the window is a warm-up history's (engine.warmup.klines_held), never streamed
+            low_at, high_at = (max(low, start), min(high, end)) if order % SLOTS else (low, high)
+            if first >= high_at or last < low_at:
+                continue
+            events = ParquetDataCatalog(str(Path(path).parents[3])).query(  # this file only: an optimized query
+                native, files=[path], start=low_at, end=high_at - 1, optimize_file_loading=False)  # reads its directory
+            if step is not None:
+                events = minute_levels(events, step, carried, levels or [0])
+            parts.append((order, events))
+        due: dict[int, list] = {}
+        while following is not None and following[0] < high:
+            due.setdefault(following[1], []).append(following[3])
             following = next(pending, None)
-        while following is not None and following[0] == ts:
-            group.append((following[1], following[3]))
-            following = next(pending, None)
-        group.sort(key=lambda item: item[0])  # stable: one configuration keeps its own order
-        for _, event in group:
-            yield event
-
-    group: list[tuple[int, object]]
-    group, ts = [], None
-    for event in _windowed(files, start, end):
-        at = event.ts_init
-        if type(event) is Bar and bars[event.bar_type] % SLOTS and not start <= at < end:
-            continue  # a kline before the window is a warm-up history's (engine.warmup.klines_held)
-        if at != ts:
-            if group:
-                yield from flush(group, ts)
-            group, ts = [], at
-        cls = type(event)
-        if cls is Bar:
-            group.append((bars[event.bar_type], event))
-        elif cls is TradeTick:
-            data_type = wrapped.get(event.instrument_id) or wrapped.setdefault(
-                event.instrument_id, trade_data_type(event.instrument_id))
-            group.append((order["TradeTick", event.instrument_id], CustomData(data_type, event)))
-        else:
-            group.append((order[cls.__name__, event.instrument_id], event))
-    if group:
-        yield from flush(group, ts)
+        parts.extend(due.items())
+        parts.sort(key=lambda part: part[0])  # stable: a stream's parts stay in time order
+        window = [event for _, events in parts for event in events]
+        del parts
+        window.sort(key=stamp)  # stable
+        for event in window:
+            yield CustomData(wrapped.get(event.instrument_id) or wrapped.setdefault(event.instrument_id, trade_data_type(
+                event.instrument_id)), event) if trades and type(event) is TradeTick else event
+        del window  # before the next window's queries
+        low = high
     while following is not None:
         yield following[3]
         following = next(pending, None)
@@ -742,13 +742,12 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     engine.add_actor(observer)
     account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
-    first = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
+    levels: list[Any] = [0, {}]  # the levels given, each contract's last (engine.fill.minute_levels); none with quotes
+    events = market_events(rows, window.start_ns, window.end_ns, quotes, periods, None if quotes else levels)
     if held is not None:
         held.begin(rows, window, limitations, held_replay.holding(rows, inputs), (observer.exposures(), account_report))
-        first = held.feed(first, lambda instruction: held.advance(*following(instruction),
-                                                                  lambda found, at: market_events(found, at[0], at[1], quotes,
-                                                                                                  periods, held=True)))
-    events = minute_levels(first, [] if quotes else rows, levels := [0])
+        events = held.feed(events, lambda instruction: held.advance(*following(instruction), lambda found, at:
+                           market_events(found, at[0], at[1], quotes, periods, None if quotes else levels, held=True)))
     if cuts is not None:
         events = cuts.mark(events, settled, trade_start_by_strategy.values())
     del stamps, settled, inputs  # read only to plan and construct: not held through the stream (#4792)
