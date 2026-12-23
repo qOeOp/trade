@@ -43,6 +43,154 @@
 - 最多 2 个进程（回放与模型调用合计）。失败或审计不通过的回放重试一次；再失败就没有 V，照实列出，不换点、不换窗口。
 - 全部补跑结束之前不计算任何 V。
 
+## 5a. 补跑的命令和脚本（2026-12-24 写，早于任何补跑结果；第 2–4、6、7 节未改）
+
+**第一道门**：420 个案例，填满 41 个的 13 条线。按案例加权的功效平均 0.764（0.524–0.851），45% 的填补 ≥ 0.80，放行。
+
+**能补 23 个，不是 41 个**：另外 18 个里，17 个已有失败的留出期回放，1 个回放通过但夏普算不出；这些不补，照旧没有 V：同一源码、同一镜像、同一窗口再放一次，预计还是同样的审计结果。这比第 5 节写的 41 个少，是读到失败记录后、任何补跑之前定的。只填这 23 个时：409 个案例、13 条线，功效平均 0.777（0.683–0.836），37.5% 的填补 ≥ 0.80，仍过第一道门的 10%。连同 3 个缺读数的对照，共 **26 次回放**：
+
+| 线 | 记录的构建 | 镜像 | 行情日 | 回放数 | 参数取自的 trial |
+|---|---|---|---|---|---|
+| v0.6/cs-funding-carry-pool | `ac57c2d93` | `54082e96` | 2026-11-30 | 7 | 8, 6, 22, 26, 28, 36, 40 |
+| v0.6/cs-funding-carry-pool | `25891e93a` | `beed6c55` | 2026-11-30 | 2 | 57, 59 |
+| v0.6/cs-liquidity-reversal-pool | `dde382357` | `621f1535` | 2026-12-04 | 7 | 239, 219, 252, 259, 255, 262, 265 |
+| v0.6/cs-liquidity-reversal-pool | `453c80322` | `89e880a2` | 2026-12-04 | 4 | 279, 298, 308, 317 |
+| v0.8/cs-funding-carry-v08 | `bac701ec0` | `265dfddc` | 2026-12-11 | 6 | 1189, 75, 1205, 1219, 1229, 1242 |
+
+- **若 v0.6 补不成**：只补 v0.8 的 6 个时功效平均 0.767、最高 0.797，40 次填补没有一次 ≥ 0.80，按案例和按线都是。那样就 INCONCLUSIVE，不再补跑。
+
+**入口**：用产品的 `replay.entry.replay_unrecorded`，它与正式回放走同一条路（钉住的镜像、导出的行情、配置探测、运行器、审计器），但不在任何账本里登记 trial。不用另外两条路，因为 `explore` 拒绝留出期窗口，而 `line history` 是产品自己的收盘流程。绕开的是"留出期只在收盘时读一次"的登记限制：这些线都在已归档的世代里，读数只进 `/tmp`，不回写，也不用来选策略。
+
+**环境**：参数取自该提议开发期那次回放，只把窗口换成 2024-10-01 至 2026-10-01，预热长度不变。
+
+- **v0.8** 用本仓库当前代码的入口，`ledger temp` 里只存生命周期证据。
+- **v0.6** 用各次回放记录的构建自己的入口（`git archive` 到 `/tmp`，自带 `.venv`）。原因：#5065 改了最小变动价位的写法，#5640 改了 K 线成交量，v0.6 的回放都早于两者。不打开账本，证据字节取自只读副本。
+- 四份 v0.6 副本的 `market/instrument.py` 相同，都加了 #5101 的 `inferred` 函数：行情目录已不再存放下架合约推断出的条款，改为使用时计算，规则与 v0.6 导入时相同。产品代码未改。
+
+**复现检查**（每代一个已有留出期读数的版本，限 0.01）：
+
+| 代 | trial | 环境 | 结果 | 夏普差 | 最大日收益差 |
+|---|---|---|---|---|---|
+| v0.8 | 1899 | 当前代码 | 通过，730 天 | 0.00007 | 0.0003 |
+| v0.6 | 140 | 当前代码 | **审计不通过**，63 个拒单，都是 YFIUSDT | 0.265 | — |
+| v0.6 | 140 | 记录的构建 | 通过，730 天 | 0.00023 | 0.00001 |
+
+- v0.6 第一次没有复现，查明是上面两处改动后换成记录的构建重做，才通过。换环境是第 5 节本来的要求（"执行环境用那次回放记录的"），第一次没有做到。
+- 重建的 v0.6 行情导出，合约都是 638 个，配置与记录一致，但**导出哈希与 trial 140 存的不同**。账本只存总哈希，查不出是哪个文件。注册的检验是夏普差，不是哈希。
+- 四个 v0.6 构建的导出都做过同样的核对：638 个合约，配置与记录一致。
+- **没有覆盖到**：v0.6 只有 trial 140 一次通过的留出期回放，它在 funding-carry 线、行情日 2026-11-30。liquidity-reversal 线（2026-12-04，另两个构建）没有可比的读数，它的复现性是推断。
+- v0.6 在同一镜像上存有 11 次审计不通过的留出期回放，所以这次也可能有一些不通过。
+
+**运行规则**（`driver.py`）：
+
+- 从 1 个进程开始；5 分钟负载低于 14 才开第 2 个，高于 16 就暂停第 2 个。只改进程数。
+- 每次回放自身限时 16 小时；16.5 小时仍未结束，或容器消失满 20 分钟，用 SIGKILL 结束，并按确切名字删自己的容器。
+- 失败或审计不通过的重试一次（共 2 次）。容器还没启动就结束的（镜像被本机清理、Docker 不可用）没有发生回放，不算一次，最多 5 次；这种情况在检查时出现过一次。
+- 再不通过就没有 V，列出名单。`extra.py write` 在 26 个全部结束后才能运行，只读通过的，只打印个数。
+- **提前停止**（`stop.py`）：每条线补完后，用第一道门同一条规则重算：回放没通过的提议（含对照没通过的）留空，其余仍随机填，40 次。能到 0.80 的填补不足 10%，就 INCONCLUSIVE，不再补跑，不调用模型。它只看通过与否，不读任何收益；v0.6 全部不通过时它会停，已试过。
+- 次序：v0.6 funding-carry、v0.6 liquidity-reversal、v0.8 funding-carry-v08。`run.sh` 依次执行。
+
+**到此为止的修正**：`extra.py` 起初把预热期的日子也算进比较，改为只取交易开始之后的，与账本存法一致。`driver.py` 起初没有重试审计不通过的回放，已按第 5 节补上，并用假回放试过。两处都早于任何补跑。
+
+| 文件 | sha256 |
+|---|---|
+| `jobs.json` | `93cb58d84370c40f91c9b38ac5ad6192a57b5d1235cfbbfe4653d53bc9b8952a` |
+| `replay4.py（v0.8 入口）` | `4d2460f25a1246059a4440303beef4773057be154878027e8510a6dbb48e27f1` |
+| `replay_old.py（v0.6 入口）` | `7d133ed1607cb2d6b5da8710b0f7c1e87644f015fadcaa1b668d1b504fa2d975` |
+| `driver.py` | `6151f7e8890c0ebc6e6498dab0450b63059e854a7fa3bfa198022ad05b387083` |
+| `extra.py` | `1873f05a853ee5d48967b33597033f64ef67d080f6badcd0d3eb8d9a8649debb` |
+| `stop.py` | `2601443ce2a48174b0eb92cea69b0d4ffd7f3949bc30804ef0f7cd96d8ca83fc` |
+| `fillable.py` | `1036bc0f1c0fe076a45baedf92d32959cf83595c390712a6e7094fd9090cba05` |
+| `run.sh` | `4a0a0fd8d16c30dc57ef226eae1e92e4cdd6c635dcdd9244d0c6c04204706bdb` |
+| `加了 inferred 的 instrument.py` | `6767f914c68a6265758094c364156fff33c31e31696aad2c3d33cc7396796ec4` |
+
+<details>
+<summary><code>replay_old.py</code></summary>
+
+```python
+"""A v0.6 replay through the product's replay entry at the build revision the proposal's own replay recorded (git archive of it in old-<rev>), because later exports write other contract terms (#5065) and bar volumes (#5640).
+Run from that directory. The lifecycle bundle's bytes come from the read-only ledger copy; no ledger is opened. Prints no return.
+usage: replay_old.py probe JOB | run JOB"""
+import contextlib, json, os, sys, time
+sys.path.insert(0, os.getcwd()); sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
+import replay4 as n
+R = n.R
+def main(what, k):
+    from replay import entry; from ledger import trials; from registration import seams, inputs as ri; from market import export
+    j = json.load(open(f"{R}/data/jobs.json"))[k]; out = f"{R}/runs/{k}"; mk = json.load(open(os.path.expanduser("~/.local/share/trade/ledgers/market.json"))); src = n.source(j); t = time.time()
+    if what == "run" and os.path.exists(f"{out}.json"): return
+    b = j["argv"][j["argv"].index("--lifecycle-bundle") + 1]; files = {r["path"]: bytes.fromhex(r["b"]) for r in n.q(j["gen"], f"SELECT e.path,HEX(c.content) b FROM evidence e JOIN evidence_content c USING(sha256) WHERE e.bundle='{b}'")}
+    ri.db.connect = lambda *a: contextlib.nullcontext(); ri.evidence.load_bundle = lambda conn, name: dict(files=files)
+    real = export.export_catalogs; export.export_catalogs = lambda *a, **y: real(*a, **{**y, "workers": 1, "root": f"{R}/old-exports"})      # the machine limit; one export per window, kept and shared
+    whole = entry._export; entry._export = lambda m, at, argv, fresh, *x, **y: whole(m, at, argv, False, *x, **y)
+    open(f"{out}.owned", "a").write(f"pid {os.getpid()}\n")
+    if what == "probe":
+        _, x = entry._export(mk, j["market_day"], j["argv"], False, None); ident = seams.current.resolve_runtime(j["image"])
+        try: ins = seams.current.inspect_runtime(ident, list(j["argv"]), x); print(k, "contracts", len(x["symbols"]), "config as recorded:", trials.comparable_config_sha256(ins.get("effective_config")) == j["cfg"], "export as recorded:", x["identity"]["export_content_sha256"] == j["export"], round(time.time() - t), "s", x["root"])
+        finally: ri.cleanup(x)
+        return
+    d = entry.replay_unrecorded(mk, j["market_day"], src, j["entry"], j["image"], j["argv"], entry.Path(out), f"lessons-{k}", timeout=float(os.environ.get("REPLAY_SECONDS", 16 * 3600)), research=None)
+    ins = json.load(open(f"{d['path']}/runtime-inspection.json")); d |= dict(config_as_recorded=trials.comparable_config_sha256(ins.get("effective_config")) == j["cfg"], minutes=round((time.time() - t) / 60, 1)); json.dump(d, open(f"{out}.json", "w"), default=str)
+    print(k, d["status"], [p.get("code") for p in d["problems"]], "config as recorded:", d["config_as_recorded"], d["minutes"], "min", flush=True)
+if __name__ == "__main__": main(*sys.argv[1:])
+```
+
+</details>
+
+<details>
+<summary><code>driver.py</code></summary>
+
+```python
+"""Runs replay jobs one at a time, two while the 5-minute load is below 14, one again above 16 (the second is paused, not lost).
+Each replay has its own timeout; a caller still there after it, or without a container for 20 min once one ran, is killed with SIGKILL and its containers removed by exact name.
+usage: driver.py JOB... | leftovers"""
+import json, os, signal, subprocess, sys, time
+R = os.environ["CHOICE_ROOT"]; INNER, OUTER, IDLE = 16 * 3600, 16.5 * 3600, 1200; J = json.load(open(f"{R}/data/jobs.json"))
+def run(*a):
+    try: return subprocess.run(a, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired: return subprocess.CompletedProcess(a, 1, "", "timed out")      # a slow Docker is asked again in the next round
+stages = lambda k: [f"lessons-{k}-native", f"lessons-{k}-audit", f"lessons-{k}-native-fill", f"lessons-{k}-audit-fill"]
+def tree(k): return f"{R}/old-{J[k]['rev'][:9]}" if J[k]["gen"] == "v0.6" else None      # v0.6: the recorded build's own replay entry
+def command(k): return ["nice", "-n", "10", f"{tree(k)}/.venv/bin/python3" if tree(k) else sys.executable, f"{R}/scripts/replay{'_old' if tree(k) else '4'}.py", "run", k]
+def names(k):
+    n = set(stages(k)); f = f"{R}/runs/{k}.owned"
+    if os.path.exists(f): n |= {l.split()[1] for l in open(f) if l.startswith("container ")}
+    return n
+def alive(): return {l.split("\t")[0]: l.split("\t")[1] for l in run("docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}").stdout.splitlines() if l}
+def clean(k): return [n for n in names(k) & set(alive()) if run("docker", "rm", "--force", n).returncode == 0]
+def leftovers():
+    a = alive(); c = sorted(n for k in J for n in names(k) if n in a); v = set(run("docker", "volume", "ls", "-q").stdout.split()); o = sorted({l.split()[1] for k in J if os.path.exists(f"{R}/runs/{k}.owned") for l in open(f"{R}/runs/{k}.owned") if l.startswith("volume ")} & v); print("own containers left", len(c), c, "own volumes left", len(o), o, flush=True)
+def passed(k): f = f"{R}/runs/{k}.json"; return os.path.exists(f) and json.load(open(f))["status"] == "passed"      # failed or refused by its audit: tried once more
+def say(*a): print(time.strftime("%m-%d %H:%M"), *a, "load5 %.1f" % os.getloadavg()[1], flush=True)
+def main(todo):
+    todo = [k for k in todo if not os.path.exists(f"{R}/runs/{k}.json")]; live, tries, paused, early_ends = {}, {}, None, {}
+    while todo or live:
+        load = os.getloadavg()[1]; seen = alive()
+        for k, (p, t, last) in list(live.items()):
+            if any(n in seen for n in stages(k)[:2]): live[k][2] = time.time()
+            stuck = p.poll() is None and (time.time() - t > OUTER or (last and time.time() - last > IDLE))
+            if stuck: os.killpg(p.pid, signal.SIGKILL); p.wait(); say(k, "KILLED, removed", clean(k))
+            if p.poll() is not None:
+                del live[k]; paused = None if paused == k else paused; ok = passed(k); early = not ok and last is None and early_ends.get(k, 0) < 5; say(k, "ended", p.returncode, "passed" if ok else "ended before its container ran" if early else "not passed", "removed", clean(k))
+                if early: early_ends[k] = early_ends.get(k, 0) + 1; tries[k] -= 1      # no replay took place (image or Docker missing): not a try, at most 5
+                if not ok and tries[k] < 2:
+                    for f in (f"{R}/runs/{k}", f"{R}/runs/{k}.json"): os.path.exists(f) and os.rename(f, f"{f}.failed-{time.strftime('%d%H%M%S')}")
+                    todo.insert(0, k)
+                elif not ok and not os.path.exists(f"{R}/runs/{k}.json"): json.dump(dict(status="failed", problems=[dict(code="NO_RESULT")]), open(f"{R}/runs/{k}.json", "w"))      # no reading, listed
+        if paused and (load < 14 or len(live) == 1): run("docker", "unpause", f"lessons-{paused}-native"); say(paused, "resumed"); paused = None
+        if len(live) == 2 and load > 16 and not paused:
+            k = list(live)[1]
+            if seen.get(f"lessons-{k}-native") == "running" and run("docker", "pause", f"lessons-{k}-native").returncode == 0: paused = k; say(k, "paused")
+        if todo and (not live or (len(live) == 1 and load < 14 and not paused)):
+            k = todo.pop(0); tries[k] = tries.get(k, 0) + 1; e = dict(os.environ, EXPORT_WORKERS="1", REPLAY_SECONDS=str(INNER))
+            live[k] = [subprocess.Popen(command(k), cwd=tree(k), stdout=open(f"{R}/out/{k}.log", "a"), stderr=subprocess.STDOUT, env=e | ({'PYTHONPATH': tree(k)} if tree(k) else {}), start_new_session=True), time.time(), None]; say(k, "started, try", tries[k])
+        time.sleep(30)
+    leftovers()
+if __name__ == "__main__": leftovers() if sys.argv[1] == "leftovers" else main(sys.argv[1:])
+```
+
+</details>
+
 ## 6. 第二道门：补跑之后重算（`choice4.py count`）
 
 用真实读数，20,000 遍模拟，不输出 V 差的均值。按次序取第一个满足"线 ≥ 6，误报 ≤ 0.05，ΔU = 0.05 时功效 ≥ 0.80"的加权；都不满足 → **INCONCLUSIVE，不调用模型**。0.80 不四舍五入。
