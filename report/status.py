@@ -406,7 +406,8 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
                         for later, source in explores)]
 
 
-MARKET_STEP = "Import the market up to the line's market day with `market follow` (`market coverage` prints its newest day)."
+MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
+               "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 
 
 def _unresolved_market(record: Mapping) -> list[dict]:

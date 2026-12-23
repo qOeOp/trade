@@ -6,7 +6,7 @@ Read coverage facts, inferred quotes included, with `market_coverage` over the w
 Before gathering evidence or asking the user about a coverage anomaly or inferred quotes, write
 which decision the result could change (execution environment, contracts or a liquidation
 claim) and what result would suffice. When none, report what you know and continue, or hand the
-choice back in one sentence. Never invent data (a gap filled with zero or interpolated values included), thresholds or scope; never choose a contract
+choice back in one sentence. Never invent data, thresholds or scope, or offer to fill a gap with zero, interpolated or other invented data; never choose a contract
 removal, replacement input or changed market day yourself, or recommend one because an anomaly
 coincides with losses; never offer evidence that cannot be obtained.
 

@@ -246,7 +246,7 @@ with sparse trades may carry old inferred sides; trade gaps and activity are dia
 threshold. Validate suitability for each contract,
 period and intended liquidation use against observed BBO and matched native replay evidence;
 report missing evidence without automatically dropping contracts or shortening the window. See
-research-start's [`readiness.md`](../.agents/skills/research-start/references/readiness.md) for the boundary. `market coverage` gives each contract's
+research-start's [`readiness.md`](../.agents/skills/research-start/references/quotes.md) for the boundary. `market coverage` gives each contract's
 quote months: those of its stored aggTrades, and the parts of the interval no file covers.
 The historical four-day probe reported inferred BTCUSDT mid deviations within 0.7 bps at p99;
 its original reference files and contemporary hashes were not found. The subsequent

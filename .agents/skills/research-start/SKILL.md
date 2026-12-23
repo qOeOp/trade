@@ -115,8 +115,8 @@ kept only as evidence or split into changes of this line's source; the user choo
 ## Input checks inside an existing line
 
 Read [readiness.md](references/readiness.md) before the first replay of a line or of a session,
-when `market_coverage` shows a gap, zero-volume minutes or missing funding, and
-[quotes.md](references/quotes.md) before using inferred quotes for a new contract, period or
+when `market_coverage` shows a gap, zero-volume minutes or missing funding, and, with
+[quotes.md](references/quotes.md), before using inferred quotes for a new contract, period or
 liquidation scenario. Within a selected line this is
 not a new research session: return its full coverage disposition, even after a completed replay.
 Keep the selected line and its existing authority; do not restart selection or Goal setup.
