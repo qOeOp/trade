@@ -110,10 +110,10 @@ def room(each: int, most: int, label: str) -> Iterator[int]:
                     count = max(1, min(most, free // each))
                     handle = _held(folder / f"room-held-{name}", str(count * each))
                     break
-            if ticket is None:
-                ticket = _held(folder / f"room-wait-{time.time_ns():020d}-{name}")
-                print(f"{label} waits for memory in this container ({each / 2**30:.2f} GiB needed, {held / 2**30:.2f} "
-                      f"GiB held of {limit / 2**30:g})", file=sys.stderr, flush=True)
+                if ticket is None:  # made under the lock: a look never meets a ticket its holder has not locked yet
+                    ticket = _held(folder / f"room-wait-{time.time_ns():020d}-{name}")
+                    print(f"{label} waits for memory in this container ({each / 2**30:.2f} GiB needed, "
+                          f"{held / 2**30:.2f} GiB held of {limit / 2**30:g})", file=sys.stderr, flush=True)
             time.sleep(POLL)
     finally:
         if ticket is not None:
