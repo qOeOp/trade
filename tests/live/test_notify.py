@@ -126,6 +126,7 @@ class Sending(Base):
         notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(42)]))
         self.facts = []
         notify._TROUBLES.clear()
+        notify._WAITING.clear()
         self.unwatched = patch.object(notify, "watch")  # the runs of most tests write no minutes for hours
         self.unwatched.start()
         self.addCleanup(patch.stopall)
@@ -169,6 +170,102 @@ class Sending(Base):
         self.assertNotIn(notify._fill_key(self.facts[0], self.facts[0]["orders"][0]), self.record()["done"])
         self.assertEqual(len(texts), 2 * notify.MAX_PER_TICK)
         self.assertFalse(any("SELL" in text for text in texts))  # the fill past the shown rows is not sent again
+
+    def outage(self, count, start=DAY + HOUR):
+        """`count` fills, 50 a pass with only the last 200 shown, while every send fails; the time after it."""
+        fills = [fill(f"t{n}", start + n * 10**9) for n in range(count)]
+        now = start
+        for end in range(50, count + 50, 50):
+            now += notify.MAX_BACKOFF_NS
+            self.facts[0]["orders"] = fills[:end][-views.MAX_ROWS:]
+            self.assertEqual(len(self.tick(now, Telegram(failures=[notify.Failure("network")])).calls), 1)
+        return now + notify.MAX_BACKOFF_NS
+
+    def test_fills_that_left_the_shown_rows_in_an_outage_are_told_once_in_one_message_with_what_follows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(450)
+        self.facts[0]["host"]["state"] = "unresolved"
+        texts = self.tick(now).texts()
+        self.assertEqual(texts[0], "Live run run-a (example): 450 fills from 2026-11-09 01:00:00 UTC to 2026-11-09 "
+                                   "01:07:29 UTC could not be told in time; this one message stands for all of them.")
+        self.assertEqual(len(texts), 2)
+        self.assertIn("is UNRESOLVED and needs attention now", texts[1])  # its own message, in the same pass
+        self.assertEqual(set(self.record()), set(notify.FRESH))
+        self.assertEqual(self.record()["attempts"], {})
+        self.facts[0]["orders"] = self.facts[0]["orders"][1:] + [fill("later", now)]
+        self.assertEqual(self.tick(now + 10).texts(),
+                         ["Live run run-a (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."])
+        self.assertEqual(self.tick(now + 20).calls, [])
+
+    def test_a_few_fills_held_back_are_told_one_by_one_even_past_the_shown_rows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        first = [fill(f"t{n}", DAY + HOUR + n, side="SELL") for n in range(notify.TOGETHER)]
+        self.facts[0]["orders"] = first
+        self.tick(DAY + HOUR, Telegram(failures=[notify.Failure("network")]))
+        self.facts[0]["orders"] = [{"event_type": "OrderAccepted"}] * views.MAX_ROWS
+        texts, now = [], DAY + HOUR + notify.BACKOFF_NS
+        for _ in range(5):
+            texts += self.tick(now).texts()
+            now += 10**10
+        self.assertEqual(texts, ["Live run run-a (example) fill: SELL 0.001 BTCUSDT-PERP.BINANCE at 75000."] * len(first))
+
+    def test_a_message_for_many_fills_is_tried_again_or_dropped_as_one(self):
+        for status, dropped in ((502, 0), (400, 1)):
+            with self.subTest(status=status):
+                self.facts = [run(f"run-{status}")]
+                self.tick(DAY)
+                now = self.outage(300, start=DAY + HOUR + status * 10**9 * 60)
+                self.tick(now, Telegram(failures=[notify.Failure("http", status)]))
+                texts = self.tick(now + notify.MAX_BACKOFF_NS).texts()
+                self.assertEqual(len(texts), 1 - dropped)
+                self.assertEqual(notify.view(self.root)["dropped"], dropped)
+
+    def test_an_unsaved_message_for_many_fills_is_not_sent_again(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(len(self.tick(now).texts()), 1)
+            self.assertEqual(self.tick(now + 10).texts(), [])
+        self.assertEqual(self.tick(now + 20).texts(), [])
+
+    def test_fills_another_control_may_have_told_are_not_told_from_memory(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        memory, left = dict(notify._WAITING), list(notify._LEFT)
+        notify._WAITING.clear()  # a second control, started in the outage: it tells the shown ones
+        self.assertIn(" 200 fills ", self.tick(now).texts()[0])
+        self.facts[0]["orders"] = [{"event_type": "OrderAccepted"}] * views.MAX_ROWS
+        self.tick(now + 10)  # their keys are dropped again: `done` reads as the first one left it
+        notify._WAITING.update(memory)  # the first one again
+        notify._LEFT[:] = left
+        self.assertEqual(self.record()["done"], left[0])
+        self.assertEqual(self.tick(now + 20).texts(), [])
+
+    def test_a_test_message_in_an_outage_keeps_the_held_fills(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        notify.execute(self.config, "notify_test", {}, call=Telegram())
+        self.assertIn(" 300 fills ", self.tick(now).texts()[0])
+
+    def test_a_burst_queues_no_more_messages_than_the_shown_rows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        fills, texts, now = [fill(f"t{n}", DAY + HOUR + n) for n in range(600)], [], DAY + HOUR
+        for end in (200, 400, 600):
+            self.facts[0]["orders"] = fills[end - views.MAX_ROWS:end]
+            now += 10**10
+            texts += self.tick(now).texts()
+        for _ in range(views.MAX_ROWS // notify.MAX_PER_TICK + 1):
+            now += 10**10
+            texts += self.tick(now).texts()
+        self.assertEqual(self.tick(now + 10**10).calls, [])
+        together = [int(text.split(": ")[1].split()[0]) for text in texts if "stands for" in text]
+        self.assertEqual(sum(together) + len(texts) - len(together), 600)  # each told once
 
     def test_two_controls_never_both_send_and_a_held_lock_skips_the_tick(self):
         self.tick(DAY)
