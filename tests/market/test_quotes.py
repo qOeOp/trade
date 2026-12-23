@@ -4,6 +4,7 @@ the stored complete aggTrades at use, with the coverage that names their months.
 from datetime import UTC, date, datetime
 from decimal import Decimal
 import gc
+import os
 from pathlib import Path
 import random
 import tempfile
@@ -388,3 +389,15 @@ class ExportWorkersTests(unittest.TestCase):
         # docker run --cpus 1 (the Live comparison container) gives one process, and so does the MCP service's 4 GiB
         # on a 3-year pool window (four were OOM-killed, #5943); a workstation keeps MOST_WORKERS.
         self.assertEqual(found, cases)
+
+    def test_a_worker_starts_with_one_thread_per_library_and_the_caller_keeps_its_own_setting(self):
+        from market import export
+        with patch.dict(os.environ, {"OMP_NUM_THREADS": "7"}):
+            os.environ.pop("OPENBLAS_NUM_THREADS", None)
+            with export.worker_pool(1) as pool:
+                # Read where the libraries read them, in the spawned process: 16 threads each met the MCP service's
+                # process limit and broke the pool (#6054).
+                inside = dict(zip(export.WORKER_THREADS, pool.map(os.getenv, export.WORKER_THREADS)))
+            after = {name: os.environ.get(name) for name in export.WORKER_THREADS}
+        self.assertEqual(inside, {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "ARROW_IO_THREADS": "1"})
+        self.assertEqual(after, {"OPENBLAS_NUM_THREADS": None, "OMP_NUM_THREADS": "7", "ARROW_IO_THREADS": None})
