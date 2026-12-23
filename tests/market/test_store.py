@@ -401,8 +401,34 @@ class ImportTests(unittest.TestCase):
             os.environ.pop("TRADE_LOCKS", None)
             assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
                            ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
-        self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
+        self.assertEqual([path.name for path in root.rglob("*") if path.is_dir() and path.parent != root],
+                         [f"history-x{export.exporter_sha256()[:16]}-f"])  # what its bar files gave is kept
         self.assertEqual((given, list(cgroup.glob("room-*"))), ([2], []))
+
+    def test_a_contract_is_exported_once_for_every_set_and_another_window_reads_only_its_own_bar_files(self):
+        start, end, day = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR]
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        def held(done: dict, symbol: str) -> dict:
+            return {path.relative_to(done["root"]).as_posix(): path.read_bytes()
+                    for path in (Path(done["root"]) / symbol).rglob("*") if path.is_file()}
+        pair = export.export_catalogs(self.profile, day, ["CCCUSDT", "BTCUSDT"], start, end, root=root)
+        with patch.object(history, "contract_history", side_effect=AssertionError("exported again in another set")):
+            one = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, end, root=root)
+        self.assertEqual((one["cached"], one["root"] != pair["root"], held(one, "BTCUSDT")),
+                         (1, True, held(pair, "BTCUSDT")))
+        read, batches = [], files.file_batches
+
+        def reading(data, table, *args, **kwargs):
+            read.append(table)
+            return batches(data, table, *args, **kwargs)
+        with patch.object(files, "file_batches", reading), \
+                patch.object(export.pools, "worker_pool", lambda workers, computes: ThreadPoolExecutor(workers)):
+            moved = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, ns(date(2025, 2, 10)), root=root)
+        fresh = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, ns(date(2025, 2, 10)), fresh=True,
+                                       root=root / "fresh")
+        self.assertEqual((read.count(schema.BAR), moved["receipts"], held(moved, "BTCUSDT")),
+                         (1, fresh["receipts"], held(fresh, "BTCUSDT")))  # February's file; the others' facts are kept
 
     def test_a_cached_export_reads_no_bar_file_and_one_missed_reads_each_once(self):
         start, end, day, scope = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR], ["CCCUSDT", "BTCUSDT"]
