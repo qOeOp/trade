@@ -33,7 +33,7 @@ from unittest import mock
 from ledger import db, paper as records, strategies
 from crosscheck import run_journal
 from shared.errors import Refusal
-from paper import compare, journal as paper_journal, runs, serve
+from paper import journal as paper_journal, runs, serve
 from crosscheck import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, kline, line, snapshot, START, MINUTE
@@ -44,6 +44,12 @@ HOST = "paper.test:8767"
 FAILURE = {"format": "runtime-failure", "stage": "on_bar", "exception_type": "AttributeError",
            "instrument_id": "BTCUSDT-PERP.BINANCE", "code": None, "message": "no attribute 'is_flat'",
            "traceback": "Traceback (most recent call last):\n", "count": 4}
+
+
+def journal_of(lines: list[dict]) -> serve.Journal:
+    found = serve.Journal()
+    found.add(lines)
+    return found
 
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict]]:
@@ -321,15 +327,12 @@ class JournalTests(unittest.TestCase):
             write(path, lines, '{"kind": "snapshot", "wall')
             found = serve.Journal()
             found.read(path)
-        self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
-        self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed, \
-                mock.patch.object(run_journal.Reading, "see", autospec=True, side_effect=run_journal.Reading.see) as seen, \
-                mock.patch.object(run_journal, "missing_bars", wraps=run_journal.missing_bars) as missing:
+                mock.patch.object(run_journal.Reading, "see", autospec=True, side_effect=run_journal.Reading.see) as seen:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
-        self.assertEqual((seen.call_count, missing.call_count), (len(found.lines), 0),
-                         "#4786: one pass over the lines, and no bar counts the Journal keeps read from them")
+        self.assertEqual(seen.call_count, 0, "#4786: each line is read once, as it arrives")
+        self.assertEqual((live["bars"], live["last_bar_ns"]), (1, START + MINUTE - 10**6))
         sealed = run_journal.readings(ROW, lines, 0, None, None, None)
         self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
                          (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
@@ -361,7 +364,6 @@ class JournalTests(unittest.TestCase):
         keys = ("funding_usdt", "final_equity_usdt", "total_return", "max_drawdown")
         for found in (running, captured):
             self.assertEqual({key: serve.readings(ROW, found)[key] for key in keys}, {key: sealed[key] for key in keys})
-        self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
         """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_events,
@@ -382,10 +384,32 @@ class JournalTests(unittest.TestCase):
             write(path, lines)
             found = serve.Journal()
             found.read(path)
-        self.assertEqual([item["kind"] for item in found.lines], ["started"])
         self.assertEqual((serve.readings(ROW, found)["late_bars"], run_journal.readings(ROW, lines, 0, None, None, None)["late_bars"]),
                          (2, 2))
         self.assertEqual([item["kind"] for item in lines if paper_journal._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
+
+    def test_the_page_counts_late_and_missing_bars_as_the_seal_does_whatever_the_clocks_and_order(self):
+        """The page counted a bar an hour late as missing, no late repeat, and no gap once the host's clock had stepped
+        back, while the seal of the same journal did."""
+        iid = "BTCUSDT-PERP.BINANCE"
+        close = lambda minute: START + minute * MINUTE - 10**6  # noqa: E731
+        bar = lambda minute, at: line("bar", at, instrument_id=iid, ts_event=close(minute), ts_init=at)  # noqa: E731
+        started = line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START)
+        sent = [kline(close(minute), iid, close(minute), close(minute)) for minute in range(1, 91)]
+        taken = [bar(minute, close(minute) + 10**8) for minute in range(1, 91) if minute != 3]
+        for name, more, stopped, late, missing in (
+                ("a gap", [], None, 0, 1),
+                ("an hour late", [bar(3, close(90) + 10**9)], None, 1, 0),
+                ("a late repeat", [bar(90, close(90) + 3 * 10**9)], None, 1, 1),
+                ("the clock stepped back", [line("metrics", close(80))], None, 0, 1),
+                ("stopped before the last bars", [], close(60) + 3 * 10**9, 0, 1)):
+            with self.subTest(name):
+                lines = [started, *sent, *taken, line("snapshot", close(90) + 10**8 + 3), *more]
+                stop = stopped or lines[-1]["wall_ns"]
+                live = serve.readings(ROW, journal_of(lines), stopped)
+                sealed = run_journal.readings(ROW, lines, 0, {"stopped_ns": stop}, 0, None)
+                self.assertEqual((live["late_bars"], live["missing_bars"], live["last_bar_ns"]), (late, missing, close(90)))
+                self.assertEqual((sealed["late_bars"], sealed["missing_bars"]), (late, missing))
 
     def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
         """#4214: a pool run that received every bar on time but took each two minutes later read healthy."""
@@ -421,22 +445,16 @@ class JournalTests(unittest.TestCase):
             found, without = serve.Journal(), serve.Journal()
             found.read(path)
             without.read(plain)
-            self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
             self.assertEqual((serve.readings(ROW, found)["metrics"], serve.readings(ROW, without)["metrics"]),
                              (True, False), "it says the run streams metrics, which paper.parity reserves for")
             kept = ("bars", "last_bar_ns", "missing_bars", "metrics")  # read from the bars and metrics, kept as counts
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
-            for waiting in (found.receipts, found.sent):
-                self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
-                self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
-            with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed, \
-                    mock.patch.object(serve.compare, "held_since", wraps=serve.compare.held_since) as held:
+            with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed:
                 for _ in range(3):
                     found.read(path)
                     serve.readings(ROW, found)
-                    found.derived("held_since", serve.compare.held_since)
-                self.assertEqual((computed.call_count, held.call_count), (0, 1), "the readings were derived above")
+                self.assertEqual(computed.call_count, 0, "the readings were derived above")
                 write(path, [snapshot(START + 3 * MINUTE, "99995", "0")])
                 found.read(path)
                 self.assertEqual(serve.readings(ROW, found)["equity"][-1][0], START + 3 * MINUTE)
@@ -466,19 +484,19 @@ class JournalTests(unittest.TestCase):
                 finally:
                     tracemalloc.stop()
             self.assertLess(peak, size // 2, f"peak {peak} bytes reading a {size}-byte journal")
-            self.assertEqual((found.offset, found.bars, found.late_bars, found.unreadable, found.lines),
-                             (size - len('{"kind": "snapshot", "wall'), whole.bars, whole.late_bars, 0, whole.lines))
-            self.assertEqual(found.bars, contracts * minutes + 1)
+            self.assertEqual((found.offset, found.unreadable, serve.readings(ROW, found)),
+                             (size - len('{"kind": "snapshot", "wall'), 0, serve.readings(ROW, whole)))
+            self.assertEqual(found.reading.kinds["bar"], contracts * minutes + 1)
 
     def test_waiting_input_boundary_is_derived_from_the_existing_journal(self):
-        found = serve.Journal(lines=[line("started", START, input_start_ns=START + 1440 * MINUTE),
-                                     line("waiting", START, until_ns=START + 1440 * MINUTE)])
+        found = journal_of([line("started", START, input_start_ns=START + 1440 * MINUTE),
+                            line("waiting", START, until_ns=START + 1440 * MINUTE)])
         live = serve.readings(ROW, found)
         self.assertEqual(live["input_start_ns"], START + 1440 * MINUTE)
         self.assertEqual((live["bars"], live["last_bar_ns"], live["equity"]), (0, None, []))
         self.assertIsNone(live["final_equity_usdt"])
         self.assertIsNone(serve.readings(ROW, serve.Journal())["input_start_ns"])
-        normal = serve.Journal(lines=[line("started", START, input_start_ns=START + MINUTE)])
+        normal = journal_of([line("started", START, input_start_ns=START + MINUTE)])
         self.assertIsNone(serve.readings(ROW, normal)["input_start_ns"], "a minute-boundary start is not a daily warm-up")
         before = {**live, "input_start_ns": None, "exceptions": 0}
         self.assertNotEqual(serve._changed(before), serve._changed({**before, "input_start_ns": START}),
@@ -712,7 +730,7 @@ class RestartTests(unittest.TestCase):
             daemon = self.daemon(Path("/nonexistent"))
             daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
             daemon.recovery_failures = {}
-            daemon.journal = mock.Mock(return_value=serve.Journal(lines=list(lines)))
+            daemon.journal = mock.Mock(return_value=journal_of(lines))
             with self.subTest(lines=lines), tempfile.TemporaryDirectory() as name, \
                     mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
                     mock.patch.object(runs, "run_dir", return_value=Path(name)), \
@@ -726,18 +744,18 @@ class RestartTests(unittest.TestCase):
         gap = lambda key, at: {"kind": "protection_gap", "wall_ns": at, "position_id": key,  # noqa: E731
                                "instrument_id": "BTCUSDT-PERP.BINANCE", "since_ns": at - 5}
         lines = [gap("P-0", 10), {"kind": "resumed", "wall_ns": 20},
-                 gap("P-1", 30), gap("P-2", 31),
+                 gap("P-1", 30), gap("P-2", 31), gap("P-4", 15),  # the host's clock stepped back
                  {"kind": "position", "wall_ns": 40, "position_id": "P-2", "type": "PositionClosed"},
                  {"kind": "position", "wall_ns": 41, "position_id": "P-1", "type": "PositionChanged",
                   "side": "LONG", "quantity": "0.5"},
                  gap("P-3", 42), {"kind": "position", "wall_ns": 43, "position_id": "P-3", "type": "PositionChanged",
                                   "side": "FLAT", "quantity": "0"}]
-        for declared, since, named in ((False, 20, ["P-1"]), (True, None, [])):
+        for declared, since, named in ((False, 20, ["P-1", "P-4"]), (True, None, [])):
             daemon = self.daemon(Path("/nonexistent"))
             daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
             daemon.recovery_failures = {}
             journalled = [{"kind": "started", "recovery_declared": declared}, *lines]
-            daemon.journal = mock.Mock(return_value=serve.Journal(lines=journalled))
+            daemon.journal = mock.Mock(return_value=journal_of(journalled))
             with tempfile.TemporaryDirectory() as name, \
                     mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
                     mock.patch.object(runs, "run_dir", return_value=Path(name)), \
@@ -745,8 +763,9 @@ class RestartTests(unittest.TestCase):
                 run = serve.Daemon._runs(daemon)["runs"][0]
             self.assertEqual(run["held_since"], since)
             self.assertEqual([item["position_id"] for item in run["unprotected"]], named)
-        self.assertEqual(serve.unprotected(lines, 20)[0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
-                                                           "since_ns": 25})
+            if named:
+                self.assertEqual(run["unprotected"][0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
+                                                         "since_ns": 25})
         # A source declaring recovery is held once its recovery crossed a funding settlement: `resumed`, at once the
         # PAPER_RECOVERY_UNAVAILABLE refusal, then a bar (#4131). The daemon's journal keeps no bars, yet reads the
         # hold from the bar after the refusal on, as `paper compare` does; a bar before the refusal is a recovery
@@ -773,7 +792,7 @@ class RestartTests(unittest.TestCase):
                     run = serve.Daemon._runs(daemon)["runs"][0]
                     seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
                 self.assertEqual(seen, expected)
-                self.assertEqual(compare.held_since(read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
+                self.assertEqual(run_journal.Reading.of(read_lines(Path(name) / "out" / "events.jsonl", 0)[1]).held_since,
                                  expected[-1][0], "paper compare reads the same hold from the whole journal")
 
 
@@ -1370,18 +1389,21 @@ class StreamTests(unittest.TestCase):
         return conn.getresponse()
 
     def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
-        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time, its
-        journal forgets a kline event UNMATCHED_NS behind; the seal paired the whole journal, and its count stands."""
+        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time,
+        its journal pairs a kline event with a bar more than an hour of other contracts' bars later. A capture sealed
+        before #5332 has its send times in `kline_event` rows no reader takes: its seal's count stands."""
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
         others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
                        ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
-        lines = [*journal(), kline(0, iid, close, close + 10**9), *others,
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:],
+                 kline(0, iid, close, close + 10**9), *others,
                  line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
-        self.assertEqual(run_journal.late_bars(lines), 1)
+        self.assertEqual(serve.readings(ROW, journal_of(lines))["late_bars"], 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
+        stop = START + 5 * MINUTE
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": json.dumps({"status": "complete", "late_bars": run_journal.late_bars(lines)}).encode(),
+                "seal.json": json.dumps({"status": "complete", "late_bars": 2, "stopped_ns": stop}).encode(),
                 "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 512):
             response = self.stream()
@@ -1390,8 +1412,10 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(events(response), ("failures", []))
             kind, readings = events(response)
         self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]),
-                         ("readings", 2 + len(others), START + 69 * MINUTE, 1))
-        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 1}))
+                         ("readings", 2 + len(others), START + 69 * MINUTE, 2))
+        # Due by the seal's stop, not by the last bar the capture holds.
+        self.assertEqual(readings["missing_bars"], 2)
+        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 2, "stopped_ns": stop}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
         write(self.out / "events.jsonl", journal())

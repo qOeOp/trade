@@ -41,8 +41,8 @@ export type PaperRun = {
    *  before that line or when it has none. Without it an interruption ends the run, or holds it while a position is
    *  open (engine/paper.py, HELD_FLAT). */
   recovery_declared?: boolean | null;
-  /** When the run was first held (paper/compare.py held_since, wall ns), and the positions held since then with no
-   *  working stop (paper/serve.py unprotected); derived from the journal while it is not sealed. */
+  /** When the run was first held (crosscheck/run_journal.py held_since, wall ns), and the positions held since then with no
+   *  working stop (paper/journal.py unprotected); derived from the journal while it is not sealed. */
   held_since?: number | null;
   unprotected?: { position_id: string; instrument_id: string | null; since_ns: number | null }[];
   /** The running run's latest in-run comparison with its replay after a UTC day boundary (paper/serve.py

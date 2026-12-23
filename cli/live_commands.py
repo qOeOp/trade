@@ -111,7 +111,7 @@ def live_paper_compare(args):
     from paper import compare
     _killed_first()
     return reconcile.compare_one(args.root, args.paper_ledger, args.market_root, args.paper_id,
-                                 compare=compare.compare, held_since=compare.held_since)
+                                 compare=compare.compare)
 
 
 COMMANDS = [

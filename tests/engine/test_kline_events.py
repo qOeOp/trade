@@ -54,7 +54,7 @@ class Lines(unittest.TestCase):
         page.add(lines + bars)
         record = comparison.run_record(lines + bars)
         self.assertEqual(sorted(tuple(row.values()) for row in record["kline_events"]), sorted(found))
-        self.assertEqual((page.late_bars, run_journal.late_bars(lines + bars),
+        self.assertEqual((page.reading.closes.late, run_journal.Reading.of(lines + bars).closes.late,
                           sum(len(item["late"]) for item in kline_events.received(record["bars"], record["kline_events"]).values())),
                          (late, late, late))
 

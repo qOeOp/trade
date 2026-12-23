@@ -48,7 +48,7 @@ from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
-from paper import compare, memory, parity, runs
+from paper import memory, parity, runs
 from paper.comparisons import Failure, Keeper, Requested
 from paper.journal import START, Cursor, Journal, NotThePage, bars_between, batch, readings, sealed_chunks, sent_chunks
 from runtime import container
@@ -110,27 +110,6 @@ def held(directory: Path) -> dict | None:
         return None
     return {"minute_ns": state.get("minute_ns"), "positions": state.get("positions") or [],
             "orders": state.get("orders") or []}
-
-
-def unprotected(lines: list[dict], since: int | None) -> list[dict]:
-    """The positions of a run held since `since` (paper.compare.held_since) that have no working protective stop: a
-    `protection_gap` journalled after the held start (engine.paper_session journals one still open again then), with no
-    later event closing that position. Derived from the journal, never stored. The holder places no order, so a
-    position's stops only shrink while it is held; one whose quantity later fell within its remaining stops is still
-    named here until it closes."""
-    if since is None:
-        return []
-    found: dict[str, dict] = {}
-    for line in lines:
-        if (line.get("wall_ns") or 0) < since:
-            continue
-        key = line.get("position_id")
-        if line["kind"] == "protection_gap" and key:
-            found[key] = {"position_id": key, "instrument_id": line.get("instrument_id"), "since_ns": line.get("since_ns")}
-        elif line["kind"] == "position" and key in found and (
-                line.get("type") == "PositionClosed" or not run_journal.signed_quantity(line)):
-            del found[key]
-    return list(found.values())
 
 
 def equity_tail(sent: list | None, readings: dict) -> dict:
@@ -398,12 +377,11 @@ class Daemon:
                 run["readings"]["exceptions"] = sum(item["count"] for item in read_failures(directory / FAILURES))
                 # Whether an interruption can resume it: the runner's own verdict on its `started` line
                 # (engine.paper_session.declares_recovery); None before that line.
-                run["recovery_declared"] = journal.derived("recovery_declared", compare.recovery_declared)
+                run["recovery_declared"] = journal.reading.recovery_declared
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.
-                since = journal.derived("held_since", lambda lines, held=journal.fell.held: compare.held_since(lines, held))
-                run["held_since"], run["parity"] = since, parity.shown(self.parity.of(run["paper_id"]))
-                run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
+                run["held_since"], run["unprotected"] = journal.reading.held_since, journal.unprotected()
+                run["parity"] = parity.shown(self.parity.of(run["paper_id"]))
         found["starting"] = sorted(self.starting)
         self.listed = (time.monotonic(), found)
         return found
@@ -592,9 +570,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.send_event("resumed", False)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
-            if not known:  # the seal paired every bar (#4614); a few runs' readings are kept (#4910)
-                known = readings(row, journal) | {"exceptions": sum(item["count"] for item in failures),
-                                                  "late_bars": seal.get("late_bars", journal.late_bars)}
+            if not known:  # a few runs' readings are kept (#4910); a run sealed before #5332 has its E in rows no reader takes
+                known = readings(row, journal, seal.get("stopped_ns")) | {
+                    "exceptions": sum(item["count"] for item in failures),
+                    "late_bars": seal.get("late_bars", journal.reading.closes.late)}
                 daemon.sealed_readings = dict([*list(daemon.sealed_readings.items())[-(SEALED_KEPT - 1):], (key, known)])
             self.send_event("readings", equity_tail(None, known))
             self.send_event("end", seal)

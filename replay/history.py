@@ -488,19 +488,22 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         if ticket is not None:
                             reservations.release(ticket)
                         index, waited, ticket = queue.pop(0), None, None
-                        attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
-                                              planned[index], exports, stop, needs[index])
-                        slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
-                        reserved[attempt] = handle
+                        with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
+                            attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],
+                                                  chosen[index], planned[index], exports, stop, needs[index])
+                            slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
+                            reserved[attempt] = handle
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
                     if not running and waited is None:
                         break
-                    if running:
-                        ended = wait(running, timeout=HEARTBEAT if waited is None else room.POLL,
-                                     return_when=FIRST_COMPLETED).done
-                    else:  # wait() returns at once on no futures
-                        time.sleep(room.POLL)
-                        ended = set()
+                    until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
+                    ended: set[Future] = set()
+                    while not ended and (left := until - time.monotonic()) > 0:
+                        with stop.stage():  # at most 1 s: a signal inside wait() could leave a future's lock held
+                            if running:
+                                ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
+                            else:  # wait() returns at once on no futures
+                                time.sleep(min(left, 1))
                     if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
                         if waited is not None:  # the next line while it still waits, HEARTBEAT later
                             waited = time.monotonic()
