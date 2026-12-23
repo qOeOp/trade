@@ -12,7 +12,7 @@ Research conclusions and experiment choice belong to `research-round`.
 ## Boundaries
 
 - Read the checkout, transcripts, CI and service logs, and commands whose `--help` `writes` line names nothing in
-  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own; Paper runs, `doctor.py sandbox-up`'s, never faked Docker.
+  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own; Paper runs, `doctor.py sandbox-up`'s (its containers only; `sandbox-down` removes them), never faked Docker.
   AGENTS.md owns authority and credentials; a diagnosis grants none, picks no candidate and changes
   no target. Outside literature goes through `research-sources`, its keys included. The skill and `doctor.py` run
   as `origin/main` holds them: `scan` and `report` say whether they do (`doctor`).
