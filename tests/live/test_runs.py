@@ -262,6 +262,26 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(maintained(), ("clean_stopped", None))
         self.assertEqual(self.released(), ["native_and_venue_flat"])
 
+    def test_a_running_run_with_damaged_inputs_is_not_told_as_a_failed_key(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from live import control, serve
+        self.launch_record()
+        self.damage("missing")
+
+        @contextmanager
+        def mutation(*, maintenance):
+            with state.existing(self.root, exclusive=True):
+                yield self.root
+
+        with patch.object(host_runtime, "docker", side_effect=self.docker_view(self.inspected(), [])), \
+                patch.object(serve.authority, "retained", return_value=SimpleNamespace(mutation=mutation)), \
+                patch.object(control, "key_check_due", return_value=True):
+            serve.maintain_existing(SimpleNamespace(root=self.root, market_root=self.root, execution_only=False))
+        self.assertEqual(serve.refusal(self.run_id), "LIVE_IDENTITY_CHANGED")
+        self.key_limits.assert_not_called()
+        self.assertFalse([row for row in runs.host_events(self.directory) if row["event"] in runs.KEY_EVENTS])
+
     def test_damaged_inputs_release_a_run_that_never_armed(self):
         self.launch_record()
         self.damage("missing")
