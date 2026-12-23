@@ -1,6 +1,6 @@
 ---
 name: research-round
-description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop raising the recommended development Sharpe or a change of approach is due, or when recommending a candidate.
+description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop raising the recommended development Sharpe or a change of approach is due, when market coverage shows a gap or inferred quotes may not support a contract, period or liquidation scenario, or when recommending a candidate.
 ---
 
 # Research round
