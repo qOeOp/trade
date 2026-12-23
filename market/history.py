@@ -1,17 +1,21 @@
 """The stored one-minute bars, read a series at a time (`market.bar_runs`, `market.read_series`), and what an export
 takes from each contract's whole stored history (`market.contract_history`): the price grid's divisors, the first and
 last stored bars and where its stored trades stop and resume (`market.trade_halts`), from one read of each `bar` month
-file for every contract at once (a file holds every contract, so each file is one task)."""
+file for every contract at once (a file holds every contract, so each file is one task). The same read keeps each
+contract's bars of the export's window apart (`kept_series`), so no bar file is read a second time."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from math import gcd
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from market import files, lifecycle, schema, series
 from market.sources import DAY, MINUTE
@@ -84,17 +88,24 @@ def _gcd(values: np.ndarray) -> int:
     return int(np.gcd.reduce(values, axis=None)) if values.size else 0
 
 
-def _file_history(job: tuple[files.Market, str, files.DataFile, list[str], int | None]) -> dict[str, dict]:
+def _file_history(job: tuple[files.Market, str, files.DataFile, list[str], int | None, tuple[int, Path] | None]
+                  ) -> dict[str, dict]:
     """What one bar file gives contract_history of each contract of the job it holds: its LAST rows and their prices'
     divisors, each series' first and last minute, and the first and last traded minute (volume above zero) with the
-    halts between."""
-    market, market_day, entry, symbols, start_ms = job
+    halts between. With `kept` (end_ms, directory) each series' bars in [start_ms, end_ms) are written under the
+    directory for kept_series."""
+    market, market_day, entry, symbols, start_ms, kept = job
     found: dict[str, dict] = {}
     for symbol, kind, bars in bar_runs(market, market_day, entry, symbols,
                                        COLUMNS if start_ms is not None else ("ts_open", "volume")):
         own = found.setdefault(symbol, {"rows": 0, "gcd": 0, "gcd_start": 0, "edges": {}, "traded": None})
         opens = bars["ts_open"]
         own["edges"][kind] = int(opens[0]), int(opens[-1])
+        if kept is not None and (inside := (opens >= start_ms) & (opens < kept[0])).any():
+            (kept[1] / symbol).mkdir(parents=True, exist_ok=True)
+            pq.write_table(pa.table({name: values[inside] for name, values in bars.items()}),
+                           kept[1] / symbol / f"{entry.start_ms:020d}-{kind}", compression="zstd", use_dictionary=False,
+                           column_encoding=dict.fromkeys(COLUMNS, "DELTA_BINARY_PACKED"))
         if kind != "LAST":
             continue
         own["rows"] = len(opens)
@@ -109,15 +120,28 @@ def _file_history(job: tuple[files.Market, str, files.DataFile, list[str], int |
     return found
 
 
+def kept_series(directory: Path, symbol: str) -> dict[str, dict[str, np.ndarray]]:
+    """read_series of `symbol` over the window contract_history kept under `directory`: the same bars, from the
+    files that one read of each bar file wrote, in the bar files' order."""
+    parts = sorted((directory / symbol).glob("*")) if (directory / symbol).is_dir() else []
+    found = {kind: [pq.read_table(path) for path in parts if path.name.endswith(f"-{kind}")]
+             for kind in series.PRICE_TYPES}
+    return {kind: {name: np.concatenate([np.empty(0, np.int64), *(part.column(name).to_numpy() for part in tables)])
+                   for name in COLUMNS} for kind, tables in found.items()}
+
+
 def contract_history(market: files.Market, market_day: str, symbols: list[str], start_ms: int | None,
-                     pool: ProcessPoolExecutor | None = None) -> dict[str, dict]:
+                     pool: ProcessPoolExecutor | None = None, kept: tuple[int, Path] | None = None) -> dict[str, dict]:
     """market.contract_history: per contract of `symbols` what the export takes from its whole stored LAST history at
     the market day: `rows`, the greatest common divisors `gcd` of every price and `gcd_start` of those opening at or
     after `start_ms` (price_grid; both 0 with `start_ms` None, which reads no price), the first and last stored open
     time of its LAST and MARK bars (`edges`, coverage_facts) and its `halts` (trade_halts). Each bar file is read once
-    for every contract, by `pool` when given."""
+    for every contract, by `pool` when given; with `kept` (end_ms, a new directory) that read also keeps each
+    contract's bars of [start_ms, end_ms) under the directory (kept_series)."""
     names, end_ms = sorted(symbols), files.day_end("bar", market_day)
-    jobs = [(market, market_day, entry, names, start_ms) for entry in files.entries(market, "bar", None, 0, end_ms)]
+    jobs = [(market, market_day, entry, names, start_ms,
+             kept if kept is not None and entry.end_ms > start_ms and entry.start_ms < kept[0] else None)
+            for entry in files.entries(market, "bar", None, 0, end_ms)]
     found: dict[str, dict[str, Any]] = {
         symbol: {"rows": 0, "gcd": 0, "gcd_start": 0, "edges": {"LAST": (None, None), "MARK": (None, None)},
                  "halts": []} for symbol in names}
