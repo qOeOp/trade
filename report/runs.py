@@ -516,12 +516,13 @@ READ_MEMORY, READ_MEMORY_PER_BYTE = 2**28, 6
 
 def _holding_room(report):
     """`report(directory, ...)` holding room in its container's memory for one read of the directory's reports
-    (shared.pools.room): beside the service's other commands it waits for theirs instead of meeting the limit."""
+    (shared.pools.room): beside the service's other commands it waits for theirs instead of meeting the limit. A
+    directory with no file to read is refused at once."""
     @functools.wraps(report)
     def held(directory: Path, *args, **kwargs):
         base = Path(directory) / "reports" if (Path(directory) / "reports").is_dir() else Path(directory)
         size = sum(path.stat().st_size for path in base.glob("*") if path.is_file())
-        with pools.room(READ_MEMORY + READ_MEMORY_PER_BYTE * size, 1, "the report read"):
+        with pools.room(READ_MEMORY + READ_MEMORY_PER_BYTE * size, 1, "the report read") if size else contextlib.nullcontext():
             return report(directory, *args, **kwargs)
     return held
 
