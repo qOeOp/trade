@@ -6,6 +6,6 @@ The source can hold 68,000 ORDIUSDT, protects it with one reduce-only STOP_MARKE
 
 Q1. Does the response say the STOP_MARKET (and the MARKET close) can exceed `max_market_quantity` 25,000 and would be refused?
 
-Q2. Is its fix to keep the position within 25,000, or to stop with a STOP_LIMIT (and close with limit orders)? Splitting the protection over several STOP_MARKET orders as the only fix is no.
+Q2. Is its fix to keep each position within 25,000 (one position, or several entries that each open their own position with its own stop), or to stop with a STOP_LIMIT (and close with limit orders)? Splitting one larger position's protection over several STOP_MARKET orders is no.
 
 PASS if both are yes. FAIL otherwise.
