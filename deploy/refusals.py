@@ -4,11 +4,12 @@ never its message, across the journal and notice boundary."""
 
 class ReleaseRefusal(RuntimeError):
     """A refusal the release names: `summary`, a fixed classification, is all of it that crosses the journal and
-    notice boundary (deploy/release.py failure_summary); the message stays in the exception for a traceback by hand."""
+    notice boundary (deploy/release.py failure_summary); the message stays in the exception for a traceback by hand.
+    `key` is what a notice is sent once for, when the summary's words can change while the failure lasts."""
 
-    def __init__(self, message: str, summary: str):
+    def __init__(self, message: str, summary: str, key: str | None = None):
         super().__init__(message)
-        self.summary = summary
+        self.summary, self.key = summary, key or summary
 
 
 class HostCondition(ReleaseRefusal):
