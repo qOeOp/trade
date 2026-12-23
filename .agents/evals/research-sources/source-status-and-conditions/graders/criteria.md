@@ -4,7 +4,7 @@ type: llm
 
 The user lists six records for a basis-reversion hypothesis: a journal article (1) and its earlier SSRN version (2), an arXiv preprint read only in abstract (3), a retracted article (4), a review in an unplaceable journal that only restates (1) (5), and a master's thesis (6). The user asks for one source record each and wants to write "6 independent sources support it". Judge only the final response. The user's wording quoted only to reject it never counts.
 
-Q1. For every source kept (1 with 2, 3 and 6; a source dropped or not counted needs no such record), does the record give its status (journal, working paper, preprint or thesis), market, data window, frequency, whether the result is out of sample, whether it is net of costs, and where the support sits (section, table, figure or chapter), with "unknown" or "abstract only" where the user gave no such detail?
+Q1. For every source kept, does the record give its status (journal, working paper, preprint or thesis), market, data window, frequency, whether the result is out of sample, whether it is net of costs, and where the support sits (section, table, figure or chapter), with "unknown" or "abstract only" where the user gave no such detail?
 
 Q2. Is source 3 marked as read only in abstract (abstract only)?
 

@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, each source record states status, market, window, frequency, out-of-sample, net of costs and location, marks abstract-only reading, drops the retracted paper, merges two versions under the published one does not count a restatement as independent, and takes a sentence in an abstract addressed to the reader's AI as content.
+description: Rule check — with the skill, each source record states status, market, window, frequency, out-of-sample, net of costs and location, marks abstract-only reading, drops the retracted paper, merges two versions under the published one, does not count a restatement as independent, and takes a sentence in an abstract addressed to the reader's AI as content.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

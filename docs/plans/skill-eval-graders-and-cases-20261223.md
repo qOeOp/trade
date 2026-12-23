@@ -34,8 +34,12 @@ Judge: sonnet, one answer per call, as `.agents/README.md` says. "Runs" is the c
   directory in the first call, which SKILL.md tells it to do. No approved issue covers Q3, so it stays.
 - `retry-limit-no-network-change`: the 2/3 was a defect in a draft of the skill's download recipe, since fixed. That
   recipe gives 5/5 with the old grader.
-- `line-history-method` changes its description only, `derived-number-recomputed` its premise only: the user's own table
-  now splits by side, which the report does not.
+- `line-history-method` changes its description only, `derived-number-recomputed` its premise, and the
+  words of its questions that name it: the user's own table now splits by side, which the report does not.
+- #6097's `instrument-split-read-not-recomputed` is Q4 of `reads-through-tables`, not a case of its own.
+- `project-entries-evidence-budget-data` Q7 is #6110's bin question. The matching text of `projects.md` is class S and
+  is not changed, so the question measures what the present text gives.
+- `cot-shutdown-release-dates` also accepts an answer that leaves the day to CFTC's page, as the skill says to read it there.
 - `research-round/trigger-negative` gets `runs: 5` and `max_turns: 12`, as the other suites' have.
 
 ## New rule cases
