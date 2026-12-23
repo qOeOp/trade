@@ -67,7 +67,9 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   earliest one's, or after the last month a table the option needs is missing there; `line_select` writes the line) and, when it is shorter than three years, the contract whose late coverage or
   missing month shortens it. Say in one line what an option that fails lacks;
   months the archive holds you import once its line is chosen (readiness.md), never an option to
-  wait on. A frozen rule is never tested again on months already past, the holdout included.
+  wait on. Only months the market holds count: a start whose required tables cover fewer than 12
+  complete quarters up to the last quarter end is refused (`LINE_HISTORY_SHORT`, already at its
+  precheck). A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, the ledger has no candidate or the user says to leave
   every line: [new-starts.md](references/new-starts.md).
 - End with a question once the options are given. Until the user chooses, do not register,

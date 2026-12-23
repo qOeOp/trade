@@ -1,0 +1,1 @@
+- Fixed — skills: research-start says that only months the market holds count for a new line: a start whose tables cover fewer than 12 complete quarters is refused, already at its precheck (#6093).
