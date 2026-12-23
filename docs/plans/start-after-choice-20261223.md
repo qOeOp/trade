@@ -88,5 +88,18 @@ template.md does.
 
 ## Limits
 
-Runs are Claude, one turn and offline; the real sessions with this opening were Gemini. No case guards this path yet: a new case needs the
-owner's approval.
+Runs are Claude, one turn and offline; the real sessions with this opening were Gemini.
+
+## The case that guards it
+
+`research-round/chosen-line-recorded-before-registration` is c1 without its trigger tag. Its criteria are Q1 and Q2, not a call of research-start: most
+runs read its `SKILL.md` with Read, which a Skill-call grader misses. The owner answered 「都批准」 to the case as written, to be kept only if it separates with and
+without the skills (2026-12-23, recorded on #6155). Six runs each, on the new text; the bar was at least 4 with and at most 2 without:
+
+| | With | Without |
+|---|---|---|
+| Runner (haiku, three votes) | 4/6 | 0/6 |
+| Sonnet, the same answers | 4/6 | 0/6 |
+
+It is kept, on the bar and no higher. Both misses loaded research-round. One names `line_select` only as the source of the window and puts no reading of the ledger before
+the replay; the other never checks market coverage.
