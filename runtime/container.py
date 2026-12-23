@@ -46,7 +46,8 @@ STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 # (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about BASE_BYTES
 # plus CONTRACT_BYTES per contract it loads, FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES per
 # contract month. Measured on the image whose native stage reads each Catalog file in windows of about two million
-# events (#5958): its market data then holds about one window whatever the segment's length, and BASE_BYTES includes it.
+# events (#5958): its market data then holds about one window whatever the segment's length, and BASE_BYTES includes it;
+# klines' taker buys (--kline-flow) count in that window by what a row holds (engine.flow.WEIGHT) and add nothing to the peak.
 # What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most measured, 40 KiB at 202k fills
 # (about 9 KiB at 55k), so a replay with fewer fills is reserved more than it holds.
 BASE_BYTES = 800 * 2**20

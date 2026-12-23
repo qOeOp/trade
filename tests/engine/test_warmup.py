@@ -21,7 +21,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
 
-from engine import history, klines, run, warmup, warmup_log, warmup_read, warmup_venue
+from engine import flow, history, klines, run, warmup, warmup_log, warmup_read, warmup_venue
 from market import writers
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
@@ -500,7 +500,7 @@ def funding_page(url: str, times: list[int]) -> list[int]:
     return [at for at in times if int(query["startTime"]) <= at <= int(query["endTime"])][:int(query["limit"])]
 
 
-def binance(gaps=()):
+def binance(gaps=(), taker=False):
     """A stand-in for fapi/v1/klines: every kline in the asked window, `gaps` (open times in ms) left out, at most
     the asked limit a page; the URLs asked are kept."""
     asked = []
@@ -512,7 +512,8 @@ def binance(gaps=()):
                                      if name == query["interval"])) // 1_000_000
         opens = [stamp for stamp in range(int(query["startTime"]), int(query["endTime"]) + 1, step)
                  if stamp not in gaps][:int(query["limit"])]
-        return [[stamp, "100.123", "101.2", "99.3", "100.4", "12.3456", stamp + step - 1] for stamp in opens]
+        rest = ["1239.4983", 7, "5.1111", "513.1444", "0"] if taker else []
+        return [[stamp, "100.123", "101.2", "99.3", "100.4", "12.3456", stamp + step - 1, *rest] for stamp in opens]
     return get, asked
 
 
@@ -605,6 +606,36 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([bar.ts_event for bar in answers[1]], [cut_bucket - 15 * minute - NS, cut_bucket - NS])
         self.assertEqual([bar.ts_event for bar in answers[2]], [cut_bucket + 15 * minute - NS, cut_bucket + 30 * minute - NS])
         self.assertEqual([bar.ts_event for bar in answers[3]], list(range(cut_bucket + minute - NS, at, minute)))
+
+    def test_the_trades_and_taker_buys_come_with_the_klines_read_and_ask_nothing_more(self):
+        """engine.flow: of each longer history and back-fill, one a bar with the bar's own values, the same whether the
+        pre-read held the rows; the taker buys at the contract's size precision as the bar's volume."""
+        minute, at = 60_000 * NS, 1_767_225_600_000 * NS + 37 * 60_000 * NS
+        since = {"15-MINUTE": at - 37 * minute}
+        found = []
+        for flows, pre in ((None, False), ({}, False), ({}, True)):
+            history.clear()
+            get, asked = binance(taker=True)
+            if pre:
+                warmup_read.preread([IID], self.DECLARED, 0, at - 45 * history.SECOND_NS, None, get)
+            with tempfile.TemporaryDirectory() as root:
+                if pre:
+                    warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get, since=since, prime=True)
+                answers, _, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get, since=since,
+                                                  flows=flows)
+            found.append((flows, answers, asked))
+        self.assertEqual(found[0][2], found[1][2], "the same requests")
+        for flows, answers, _ in found[1:]:
+            self.assertEqual(set(flows), {("history", "15-MINUTE"), ("backfill", "15-MINUTE")})
+            for key, bars in ((("history", "15-MINUTE"), answers[1]), (("backfill", "15-MINUTE"), answers[2])):
+                self.assertEqual(len(flows[key]), 2)
+                for data, bar in zip(flows[key], bars, strict=True):
+                    row = data.data
+                    self.assertEqual([str(getattr(row, name)) for name in ("bar_type", "close", "volume", "ts_event")],
+                                     [str(getattr(bar, name)) for name in ("bar_type", "close", "volume", "ts_event")])
+                    self.assertEqual((row.count, str(row.quote_volume), str(row.taker_buy_base_volume),
+                                      str(row.taker_buy_quote_volume)), (7, "1239.4983", "5.111", "513.1444"))
+                    self.assertEqual(data.data_type, flow.data_type(bar.bar_type))
 
     def test_a_pre_read_leaves_t_only_the_bars_closed_since_and_changes_no_answer(self):
         """docs/plans/paced-two-phase-warmup-20261203.zh.md: what the pre-read holds and what T reads are made bars

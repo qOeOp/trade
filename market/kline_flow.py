@@ -54,6 +54,14 @@ def due(market: files.Market, month: date) -> dict[str, list[str]]:
     return found
 
 
+def stored(market: files.Market, market_day: str, symbol: str, end_ms: int) -> dict[str, pa.Table]:
+    """Per interval, the rows of the klines of `symbol` that open before `end_ms` at the market day, in open order."""
+    batches = list(files.read_table(market, market_day, "kline_flow", [symbol], None, end_ms))
+    rows = pa.Table.from_batches(batches, schema.KLINE_FLOW.schema)
+    return {interval: rows.filter(pc.equal(rows.column("interval"), interval)).sort_by("ts_open")
+            for interval in pc.unique(rows.column("interval")).to_pylist()}
+
+
 def import_contract(profile: dict, month: date, cache: Path, symbol: str, intervals: list[str], log=print) -> dict:
     """`fill` for market.follow's backfill, its sources read before the market's import lock is taken, so that other
     imports wait for the write only; read again when one changed the contract's klines or rows meanwhile."""

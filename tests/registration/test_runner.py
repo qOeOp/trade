@@ -89,19 +89,21 @@ class RunnerTests(unittest.TestCase):
                                 "--market-day", "c" * 32, "--universe", runner.MEMBERSHIP, "--symbols", "AAAUSDT"])
         self.assertEqual([read_only for _, _, read_only in mounts], [True, True], "a strategy never writes its inputs")
 
-    def test_metrics_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
+    def test_metrics_and_taker_buys_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
         from engine import config
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
-        self.assertFalse(runner.runner_inputs(window)["tracks"]["include_metrics"])
-        self.assertTrue(runner.runner_inputs([*window[:4], "--metrics", *window[4:]])["tracks"]["include_metrics"])
-        argv, _ = runner.container_runner_args([*window[:4], "--metrics", *window[4:]],
-                                              {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
-                                               "root": "/x", "membership_file": "/x/membership.json"})
-        self.assertEqual(argv[:5], [*window[:4], "--metrics"])
-        plain, given = (config.parse_configuration(["--describe", "--market-root", "/x", "--market-day", "a" * 32,
-                                                    *window, *extra]) for extra in ([], ["--metrics"]))
-        self.assertEqual((plain.metrics, given.metrics), (False, True))
-        self.assertEqual(config.effective_configuration(plain), config.effective_configuration(given))
+        for flag, track, name in (("--metrics", "include_metrics", "metrics"), ("--kline-flow", "include_flow", "kline_flow")):
+            with self.subTest(flag):
+                self.assertFalse(runner.runner_inputs(window)["tracks"][track])
+                self.assertTrue(runner.runner_inputs([*window[:4], flag, *window[4:]])["tracks"][track])
+                argv, _ = runner.container_runner_args([*window[:4], flag, *window[4:]],
+                                                      {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
+                                                       "root": "/x", "membership_file": "/x/membership.json"})
+                self.assertEqual(argv[:5], [*window[:4], flag])
+                plain, given = (config.parse_configuration(["--describe", "--market-root", "/x", "--market-day", "a" * 32,
+                                                            *window, *extra]) for extra in ([], [flag]))
+                self.assertEqual((getattr(plain, name), getattr(given, name)), (False, True))
+                self.assertEqual(config.effective_configuration(plain), config.effective_configuration(given))
 
     def test_the_identity_probe_is_given_the_exported_market_to_read(self):
         from unittest import mock

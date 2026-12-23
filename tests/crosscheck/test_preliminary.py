@@ -15,7 +15,7 @@ from unittest import mock
 
 import numpy as np
 
-from market import files, klines, read, sources
+from market import files, kline_flow, klines, read, series, sources
 from registration import seams as registration_seams
 from crosscheck import preliminary, rerun
 from shared.errors import Refusal
@@ -129,6 +129,29 @@ class Overlay(unittest.TestCase):
                                 Path(temporary) / "undeclared")
             self.assertEqual([item for item in asked if item[1] != "1m"], [], "no interval the run did not read")
         self.assertEqual(digests(Path(self.market["root"])), before)
+        # What Binance gives with each kline comes with it (market.kline_flow), from its own last stored row, only where the
+        # market holds any: here of the first of the three stored klines.
+        rows = kline_flow.rows_of(series.rows_table([(
+            DAY_MS, "100", "100", "100", "100", "5", DAY_MS + 3 * MINUTE - 1, "500", "4", "2", "200")],
+            kline_flow.SOURCE_SCHEMA), "BTCUSDT", "3m")
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "kline_flow", date(2026, 11, 1), "BTCUSDT", rows.to_batches())])
+
+        def full(*args, **kwargs):
+            return [(*row[:7], "202.0", "3", "1", "101.0") for row in rest(*args, **kwargs)]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", full), \
+                mock.patch.object(sources, "rest_funding", return_value=[]):
+            asked.clear()
+            profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6,
+                                                   False, Path(temporary) / "market", ("3m", "1h"))
+            self.assertIn(("LAST", "3m", DAY_MS + 3 * MINUTE, DAY_MS + 60 * MINUTE), asked)
+            self.assertEqual(fetched["fetched"]["BTCUSDT"]["klines"], {"3m": 17})
+            copy = files.open_market(profile, "reader")
+            found, bars = ([(at, value) for batch in files.read_table(copy, None, table, ["BTCUSDT"], None, None)
+                            for at, value in zip(batch["ts_open"].to_pylist(), batch[column].to_pylist(), strict=True)]
+                           for table, column in (("kline_flow", "count"), ("kline", "volume")))
+            self.assertEqual(found, [(DAY_MS + at * 3 * MINUTE, 3 if at else 4) for at in range(20)])
+            self.assertEqual([value for _, value in bars[:4]], [5 * SCALE] * 3 + [2 * 10**4])  # the stored klines stay
         # #5128: the periods the source declares, read on the run's image; one declared with no history is not in the
         # run's warm-up record (engine.history.requests), and the replay streams its klines all the same.
         asked_image = []

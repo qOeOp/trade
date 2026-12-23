@@ -1,12 +1,14 @@
 """Paper's and Live's order at a minute's close is the replay's (engine.boundary)."""
+import io
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from nautilus_trader.model import BarType
+from nautilus_trader.adapters.binance import BinanceBar
+from nautilus_trader.model import BarType, CustomData
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, strategy as strategy_runtime
+from engine import boundary, flow, strategy as strategy_runtime
 
 MINUTE, HOUR = 60_000_000_000, 3_600_000_000_000
 AAA, BBB = "AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE"
@@ -15,6 +17,15 @@ CLOSE = 10 * HOUR  # a close of the minute, the hour and the four hours
 
 def kline(period: str, close: int, iid: str = AAA):
     return SimpleNamespace(bar_type=BarType.from_str(f"{iid}-{period}-LAST-EXTERNAL"), ts_event=close - 1_000_000)
+
+
+def follows(value):
+    """What Binance's client sends right after the kline `value`."""
+    prices = dict.fromkeys(("open", "high", "low", "close"), "1.00")
+    return CustomData(flow.data_type(value.bar_type), BinanceBar.from_dict({
+        "type": "BinanceBar", "bar_type": str(value.bar_type), **prices, "volume": "2.000", "quote_volume": "2.0",
+        "count": 1, "taker_buy_base_volume": "1.000", "taker_buy_quote_volume": "1.0", "ts_event": value.ts_event,
+        "ts_init": value.ts_event}))
 
 
 class Source:
@@ -32,6 +43,16 @@ class Source:
     def bar(self, value):
         boundary.bar(self, value, self.deliver)
 
+    def flow(self, value):
+        """The kline's trades and taker buys, as they come from the client."""
+        def deliver(_, data):
+            self.seen.append(str(data.data.bar_type).split("BINANCE-")[1].removesuffix("-LAST-EXTERNAL") + " flow")
+        boundary.flow_row(self, follows(value), deliver)
+
+    def follow(self, *periods: str):
+        strategy_runtime.klines_of(self)["flows"].update(f"{AAA}-{period}-LAST-EXTERNAL" for period in periods)
+        return self
+
     def funding(self, at: int):
         boundary.event(self, at, lambda: self.seen.append("funding"))
 
@@ -42,7 +63,8 @@ class Source:
 class BoundaryTests(unittest.TestCase):
     def setUp(self):
         self.alerts: dict = {}
-        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: self.alerts.setdefault(at, callback),
+        self.now = CLOSE
+        clock = SimpleNamespace(timestamp_ns=lambda: self.now, set_time_alert_ns=lambda name, at, callback: self.alerts.setdefault(at, callback),
                                 cancel_timer=lambda name: self.alerts.pop(int(name.removeprefix("boundary-"))))
         for patch in (mock.patch.dict(strategy_runtime.STRATEGIES, {AAA: object(), BBB: object()}, clear=True),
                       mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock))):
@@ -134,6 +156,56 @@ class BoundaryTests(unittest.TestCase):
         boundary.unsubscribed(source, BarType.from_str(f"{AAA}-1-HOUR-LAST-EXTERNAL"))
         source.bar(kline("1-MINUTE", CLOSE + 2 * HOUR))
         self.assertEqual(source.seen[-1], "AAA 1-MINUTE")
+
+    def test_a_klines_trades_and_taker_buys_follow_it_whatever_order_the_klines_come_in(self):
+        source = Source("AAA 1-HOUR", "AAA 4-HOUR").follow("1-HOUR", "4-HOUR")
+        for period in ("4-HOUR", "1-HOUR"):
+            source.bar(kline(period, CLOSE))
+            source.flow(kline(period, CLOSE))
+            source.flow(kline(period, CLOSE))  # sent again
+        source.funding(CLOSE)
+        self.assertEqual(source.seen, [])
+        source.bar(kline("1-MINUTE", CLOSE))
+        self.assertEqual(source.seen, ["AAA 1-MINUTE", "AAA 1-HOUR", "1-HOUR flow", "AAA 4-HOUR", "4-HOUR flow", "funding"])
+        source.flow(kline("1-HOUR", CLOSE))
+        self.assertEqual((len(source.seen), self.alerts, boundary.pending(source)), (6, {}, False))
+
+    def test_a_bar_waits_a_minute_for_its_trades_and_goes_alone(self):
+        source = Source("AAA 1-HOUR").follow("1-HOUR")
+        source.bar(kline("1-MINUTE", CLOSE))
+        source.bar(kline("1-HOUR", CLOSE))
+        self.assertTrue(boundary.pending(source))
+        self.assertEqual(source.seen, [])
+        with mock.patch("sys.stderr", io.StringIO()) as said:
+            self.fire(CLOSE + MINUTE)
+        self.assertEqual(source.seen, ["AAA 1-MINUTE", "AAA 1-HOUR"])
+        self.assertIn("without its trades and taker buys", said.getvalue())
+        source.flow(kline("1-HOUR", CLOSE))  # too late: the source had the bar
+        self.assertEqual(len(source.seen), 2)
+
+    def test_a_late_bar_still_waits_for_its_trades(self):
+        for handed in (True, False):  # its close handed without it, or nothing of it ever waited
+            with self.subTest(handed=handed):
+                self.alerts.clear()
+                source = Source("AAA 1-HOUR").follow("1-HOUR")
+                if handed:
+                    source.bar(kline("1-MINUTE", CLOSE))
+                    self.fire(CLOSE + MINUTE)
+                self.now = CLOSE + 90_000_000_000
+                before = list(source.seen)
+                source.bar(kline("1-HOUR", CLOSE))
+                self.assertEqual((source.seen, list(self.alerts)), (before, [self.now + MINUTE]))
+                source.flow(kline("1-HOUR", CLOSE))
+                self.assertEqual((source.seen, self.alerts), ([*before, "AAA 1-HOUR", "1-HOUR flow"], {}))
+
+    def test_a_source_that_unsubscribes_on_the_bar_gets_nothing_after_it(self):
+        source = Source("AAA 1-HOUR").follow("1-HOUR")
+        source.deliver = lambda _, value: strategy_runtime.klines_of(source)["flows"].clear()
+        source.bar(kline("1-MINUTE", CLOSE))
+        strategy_runtime.klines_of(source)["flows"].add(f"{AAA}-1-HOUR-LAST-EXTERNAL")
+        source.bar(kline("1-HOUR", CLOSE))
+        source.flow(kline("1-HOUR", CLOSE))
+        self.assertEqual(source.seen, [])
 
 
 if __name__ == "__main__":

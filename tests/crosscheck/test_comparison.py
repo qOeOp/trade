@@ -730,6 +730,25 @@ class Replay(unittest.TestCase):
                              [(False, "replay"), (True, "replay-metrics")])
             self.assertEqual((status["status"], events, reports), ("passed", None, None))
 
+    def test_a_source_that_reads_metrics_and_klines_taker_buys_is_replayed_with_both(self):
+        """Each refused replay names one: the last has both, and one that still fails is not run a fourth time."""
+        from replay import entry
+        calls = []
+
+        def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end,
+                     memory=None, terms_day=None):
+            calls.append((list(argv)[-2:], output.name))
+            failures = Path(output) / "reports" / "runtime_failures.jsonl"
+            failures.parent.mkdir(parents=True)
+            failures.write_text(json.dumps({"code": ["KLINE_FLOW_NOT_SERVED", "METRICS_NOT_SERVED"][min(len(calls), 2) - 1]}) + "\n")
+            return {"path": str(output), "status": "invalid", "problems": []}
+
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(entry, "replay_unrecorded", side_effect=replayed):
+            rerun.replay({}, "c" * 32, b"", "S", "image", ["BTCUSDT"], START, START + MINUTE, "3", "1000",
+                         Path(name) / "replay", "n", None, {})
+        self.assertEqual([output for _, output in calls], ["replay", "replay-kline-flow", "replay-kline-flow-metrics"])
+        self.assertEqual(calls[-1][0], ["--kline-flow", "--metrics"])
+
     def test_an_entry_in_the_windows_last_order_lifetime_is_inside_the_replays_membership(self):
         """20261115-04: Paper and Live hold a contract's membership to its month's end (engine.membership); the
         comparison's replay holds the same, so a source checking an entry's GTD expiry against it sends an entry

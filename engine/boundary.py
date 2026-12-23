@@ -7,7 +7,10 @@ bar type the source subscribed to that closes at C has come, and an event due fr
 waits for what the source did not subscribe to, nor for a type whose close before C did not come (a delisted or
 stalled contract; the close at or before a subscription counts as come, as its warm-up history holds it), nor past the
 next minute: a clock alert a minute after C hands what C has, and is cancelled once C is handed, so a minute or kline
-Binance never sends delays the rest by at most a minute, once. A replay needs none of this; a Paper recovery's back-fill hands
+Binance never sends delays the rest by at most a minute, once. A kline the source also
+subscribed the trades and taker buys of (engine.flow; the client sends them right after it) waits for them, however late
+it comes, and hands them right after itself; without them within a minute it goes alone, said on stderr, and they are
+dropped if they still come. A replay needs none of this; a Paper recovery's back-fill hands
 its items in the replay's order itself (`passing`).
 
 What is released goes on through the source's `_boundary_hand(calls, trigger)` if it has one: Paper holds each call
@@ -16,12 +19,13 @@ until the fills of the one before are applied (engine.paper_source); Live runs t
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 
 from nautilus_trader.trading import Strategy
 
-from engine import strategy as strategy_runtime, warmup
+from engine import flow, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS
 
 KLINE = re.compile(r"(?P<iid>.+?)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-EXTERNAL")  # engine.strategy.KLINE_BARS
@@ -40,9 +44,12 @@ def passing():
 def _state(source) -> dict:
     """The source's kline subscriptions (bar type -> (instrument ID, period, from)), the latest close of each type
     that came, its waiting bars (close -> [(bar, deliver)]) and events ([(close before it, call, held)]), the closes a
-    clock alert is set for, the latest close handed and the latest instant seen."""
+    clock alert is set for, the latest close handed and the latest instant seen; of the klines' trades and taker buys
+    (`flows`), per bar type the latest that waits for its kline (close, data, deliver), and the latest close handed with or
+    without them (`paired`); `until`: when a late kline goes without them."""
     return source.__dict__.setdefault("_boundary", {"subscribed": {}, "came": {}, "bars": {}, "events": [],
-                                                    "alerts": set(), "handed": -1, "seen": -1})
+                                                    "alerts": set(), "handed": -1, "seen": -1, "flows": {}, "paired": {},
+                                                    "until": {}})
 
 
 def _parts(bar_type) -> tuple[str | None, str | None]:
@@ -76,12 +83,30 @@ def bar(source, value, deliver: Callable) -> None:
     state, close = _state(source), value.ts_event + warmup.MILLISECOND_NS
     kind = str(value.bar_type)
     state["came"][kind] = max(state["came"].get(kind, close), close)
-    if PASSING[0] or _parts(value.bar_type)[1] is None or close <= state["handed"]:
+    if kind in strategy_runtime.klines_of(source)["flows"] and not PASSING[0]:
+        now = max(state["seen"], Strategy.clock.__get__(source, type(source)).timestamp_ns())
+        if close <= state["handed"] or now >= close + MINUTE_NS:  # late: only what follows it is waited for
+            state["until"].setdefault(close, now + MINUTE_NS)
+    elif PASSING[0] or _parts(value.bar_type)[1] is None or close <= state["handed"]:
         # a back-fill, a type the run refuses, or late: its close was handed without it
         _hand(source, [(lambda: deliver(source, value), True)], value)
         return
     state["bars"].setdefault(close, []).append((value, deliver))
     _settle(source, state, close, value)
+
+
+def flow_row(source, data, deliver: Callable) -> None:
+    """Hand a kline's trades and taker buys (engine.flow) to `deliver(source, data)` right after the kline."""
+    row = data.data
+    if PASSING[0]:
+        _hand(source, [(lambda: deliver(source, data), True)], row)
+        return
+    state, kind, close = _state(source), str(row.bar_type), row.ts_event + warmup.MILLISECOND_NS
+    if close <= state["paired"].get(kind, -1):
+        return  # repeated, or its kline went without it
+    state["flows"][kind] = (close, data, deliver)
+    if any(str(value.bar_type) == kind for value, _ in state["bars"].get(close, ())):
+        _settle(source, state, close, row)
 
 
 def event(source, at: int, call: Callable[[], object], held: bool = True, trigger=None) -> None:
@@ -117,20 +142,38 @@ def _settle(source, state: dict, now: int, trigger) -> None:
             break
         close = min(closes)
         came = state["bars"].get(close, [])
-        if not (_expected(state, close) <= {str(value.bar_type) for value, _ in came}
-                or state["seen"] >= close + MINUTE_NS):
-            _alert(source, state, close + MINUTE_NS)
+        kinds, late = {str(value.bar_type) for value, _ in came}, state["until"].get(close)
+        follow = kinds & strategy_runtime.klines_of(source)["flows"]
+        alone = {kind for kind in follow if state["flows"].get(kind, (-1,))[0] != close}
+        until = close + MINUTE_NS if late is None else late
+        if not ((late is not None or _expected(state, close) <= kinds) and not alone or state["seen"] >= until):
+            _alert(source, state, until)
             break
+        for kind in sorted(alone):
+            print(f"{kind}: the kline closing at {close} came without its trades and taker buys within a minute; the "
+                  "source gets the bar alone", file=sys.stderr, flush=True)
         state["bars"].pop(close, None)
+        state["until"].pop(close, None)
         for value, deliver in sorted(came, key=lambda item: (rank.get(str(_parts(item[0].bar_type)[0]), len(rank)),
                                                              warmup.period_ns(str(_parts(item[0].bar_type)[1])))):
             calls.append(((lambda value, deliver: lambda: deliver(source, value))(value, deliver), True))
-        state["handed"] = close
-        if close + MINUTE_NS in state["alerts"]:  # handed before its alert: a timer left would hold a Paper cut
-            state["alerts"].discard(close + MINUTE_NS)
-            Strategy.clock.__get__(source, type(source)).cancel_timer(f"boundary-{close + MINUTE_NS}")
+            kind = str(value.bar_type)
+            if kind in follow:
+                state["paired"][kind] = close
+                if kind not in alone:
+                    _, data, handed = state["flows"].pop(kind)
+                    calls.append((_follow(source, kind, data, handed), True))
+        state["handed"] = max(state["handed"], close)
+        if until in state["alerts"]:  # handed before its alert: a timer left would hold a Paper cut
+            state["alerts"].discard(until)
+            Strategy.clock.__get__(source, type(source)).cancel_timer(f"boundary-{until}")
     if calls:
         _hand(source, calls, trigger)
+
+
+def _follow(source, kind: str, data, deliver: Callable) -> Callable[[], object]:
+    """The hand-over of a kline's trades and taker buys, unless the source unsubscribed from them on its bar."""
+    return lambda: deliver(source, data) if kind in strategy_runtime.klines_of(source)["flows"] else None
 
 
 def _alert(source, state: dict, at: int) -> None:
@@ -177,14 +220,16 @@ def callbacks(found: dict) -> dict:
     """Live's bar, funding and metrics callbacks of `found` (engine.strategy.guarded_callbacks) in the replay's order
     (`bar`, `event`); a metrics row is due at its ts_init, a funding settlement at its ts_event."""
     ordered = dict(found)
-    if found.get("on_bar"):
-        ordered["on_bar"] = (lambda method: lambda self, value: bar(self, value, method))(found["on_bar"])
+    on_bar = found.get("on_bar") or (found.get("on_data") and (lambda self, value: None))  # what follows a bar needs it
+    if on_bar:
+        ordered["on_bar"] = lambda self, value: bar(self, value, on_bar)
     if found.get("on_funding_rate"):
         ordered["on_funding_rate"] = (lambda method: lambda self, update: event(
             self, update.ts_event, lambda: method(self, update)))(found["on_funding_rate"])
     if found.get("on_data"):
         ordered["on_data"] = (lambda method: lambda self, data: event(self, data.ts_init, lambda: method(self, data))
-                              if is_metrics(data) else method(self, data))(found["on_data"])
+                              if is_metrics(data) else flow_row(self, data, method) if flow.is_flow(data)
+                              else method(self, data))(found["on_data"])
     return ordered
 
 

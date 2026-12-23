@@ -164,8 +164,9 @@ def _calendar(first: str, last: str) -> list[str]:
 
 
 # The contract table each market input of a replay reads (quotes are inferred from agg_trade at use), which its runner
-# then requires in every UTC month it trades (engine QUOTES_MISSING, TRADES_MISSING, METRICS_MISSING).
-TRACKS = {"include_quotes": "agg_trade", "include_trades": "agg_trade", "include_metrics": "metrics"}
+# then requires in every UTC month it trades (engine QUOTES_MISSING, TRADES_MISSING, METRICS_MISSING, KLINE_FLOW_MISSING).
+TRACKS = {"include_quotes": "agg_trade", "include_trades": "agg_trade", "include_metrics": "metrics",
+          "include_flow": "kline_flow"}
 
 
 def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, listed: bool = False,
