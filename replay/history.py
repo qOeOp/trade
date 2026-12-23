@@ -382,7 +382,7 @@ def _raised(future: Future) -> bool:
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
-                memory: Callable[[], tuple[int, int]] | None = None, runtime: str | None = None) -> dict:
+                memory: Callable[[str], tuple[int, int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
@@ -411,7 +411,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 
 
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
-         memory: Callable[[], tuple[int, int]] | None, runtime: str | None) -> dict:
+         memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
     """run_history on the open line `record`, holding its lock."""
     source = registration_seams.current.market(market)
     began = time.monotonic()

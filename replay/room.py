@@ -72,9 +72,10 @@ def _get(host: str, path: str):
     """What the engine at `host` (unix:// or tcp://, as DOCKER_HOST names it) answers a GET of `path`; None when it
     has none (a container that ended since it was listed)."""
     url = urlsplit(host)
+    connection: http.client.HTTPConnection
     if url.scheme == "unix":
         connection = _Unix(url.path)
-    elif url.scheme == "tcp":
+    elif url.scheme == "tcp" and url.hostname:
         connection = http.client.HTTPConnection(url.hostname, url.port, timeout=READ)
     else:
         raise ValueError(f"Docker host {host!r} is neither a socket nor a TCP address")
