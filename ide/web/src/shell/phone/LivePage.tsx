@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
 import { PhonePage } from "../../ui/PhoneBar";
-import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
+import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Unknown } from "../../ui/PhoneParts";
 import { Side } from "../../ui/Position";
 import { FormButton } from "../../ui/Field";
 import { useNow } from "../../ui/hooks/useNow";
@@ -48,19 +48,19 @@ export function LivePage({ id }: { id: string }) {
         </div>
         {points.length > 1 && <div className="px-3 pt-3"><EquityLine points={points} levels={levels} /></div>}
         {money && <div className="px-3 pt-3"><LossTrack money={money} /></div>}
-        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, true)} />
+        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, true, snap.heldUnknown)} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark ≈" : "Entry", "P&L ≈"]} rows={held.flatMap((h) => [
           [<Contract symbol={h.symbol} />, <Side long={h.long} />, fixed(h.qty), <EntryMark held={h} several={held.length > 1} />, <span className={pnlClass(h.pnl, 2)}>{signed(h.pnl)}</span>],
           [<StopLine triggers={h.stops} mark={h.mark} ended={!run.running} missing={heldGap(run.heldAlert, h.symbol, h.long)} />]])} />}
-        <PhoneHeading title="Open orders" aside={entries.length || "None"} />
+        <PhoneHeading title="Open orders" aside={entries.length || (snap.ordersUnknown ? <Unknown /> : "None")} />
         {entries.length > 0 && <PhoneTable head={["Type", "Side", "Qty", "Price"]} rows={entries.map((o) => [
           <span className="font-normal">{o.type}</span>, <Side long={o.buy} word={o.buy === null ? undefined : o.buy ? "Buy" : "Sell"} />, fixed(o.qty) ?? MISSING, fixed(o.trigger ?? o.price) ?? MISSING])} />}
-        <p className="px-3 pt-2 text-small text-fg-faint">As the run's native events last say. Binance is the account of record.</p>
+        <p className="px-3 pt-2 text-small text-fg-faint">{snap.heldUnknown || snap.ordersUnknown ? "The run's events cannot be read. Check Binance for what it holds." : "As the run's native events last say. Binance is the account of record."}</p>
         <PhoneHeading title="Facts" />
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 pb-4 text-dense">
           <dt className="text-fg-muted">Account check</dt><dd className="text-right">{check ? `${check.state}${check.readAt ? ` · ${clock(Date.parse(check.readAt), zone)}` : ""}` : MISSING}</dd>
           {run.entries && <><dt className="text-fg-muted">Entries</dt><dd className={`text-right ${run.entries.open ? "" : textClass("misses")}`}>{run.entries.text}</dd></>}
-          <dt className="text-fg-muted">Fills</dt><dd className="text-right tabular-nums">{fills}</dd>
+          <dt className="text-fg-muted">Fills</dt><dd className="text-right tabular-nums">{fills ?? <Unknown />}</dd>
           <dt className="text-fg-muted">Telegram last sent</dt><dd className="text-right">{view.notify?.configured ? sent !== null ? `${ago(sent, now)} ago` : "Not yet" : "Not set up"}</dd>
         </dl>
       </PhonePage>

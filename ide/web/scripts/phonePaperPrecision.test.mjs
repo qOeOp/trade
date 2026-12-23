@@ -17,7 +17,7 @@ const run = (positions) => ({
   readings: { input_start_ns: (NOW - 86_400_000) * NS, total_return: 0.01, max_drawdown: 0.02, final_equity_usdt: "10100", funding_usdt: "0",
     fills: 2, orders_submitted: 2, positions_closed: 0, missing_bars: 0, late_bars: 0, protection_gaps: 0, started_ns: (NOW - 86_400_000) * NS,
     bars: 1440, last_bar_ns: (NOW - 60_000) * NS, starting_balance_usdt: "10000", exceptions: 0,
-    outline: [[(NOW - 86_400_000) * NS, 10000], [(NOW - 60_000) * NS, 10100]], held: { minute_ns: (NOW - 60_000) * NS, orders: [], positions } },
+    outline: [[(NOW - 86_400_000) * NS, 10000], [(NOW - 60_000) * NS, 10100]], held: positions && { minute_ns: (NOW - 60_000) * NS, orders: [], positions } },
 });
 // The journal's fills (engine/paper.py order lines) carry each instrument's price decimals.
 const fill = (symbol, side, qty, px) => ({ kind: "order", wall_ns: (NOW - 3_600_000) * NS, client_order_id: `O-${symbol}`, type: "OrderFilled",
@@ -73,4 +73,11 @@ test("the Runs card's held line keeps a long contract's whole entry, wrapping it
     entry: 0.0123456, mark: 0.011987, pnl: 1448.25, stops: [] } }));
   assert.match(html, /<span class="whitespace-nowrap">@ 0\.0123456<\/span>/);
   assert.doesNotMatch(html, /truncate/);
+});
+
+test("no position is None open only when the run's state was read (#6172)", async () => {
+  assert.match(await page([], LINES), /None open/);
+  const unread = await page(null, LINES);
+  assert.match(unread, /Positions<\/h2><span[^>]*><span[^>]*>Unknown</);
+  assert.doesNotMatch(unread, /None open/);
 });

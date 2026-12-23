@@ -604,10 +604,14 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
     lines = [f"{environment} daily summary for {day} (UTC)"
              + (", Binance Demo Trading, not the real account" if environment == "Demo" else ""),
              f"Wallet: {wallet[1]} USDT, observed {when} by run {wallet[2]}" if wallet else "Wallet: no account observation"]
-    open_rows = []
+    open_rows, unread = [], []
     for run in facts:
-        if (run.get("host") or {}).get("state") in runs.ENDED:
+        host = run.get("host") or {}
+        if host.get("state") in runs.ENDED:
             continue  # an ended run's flat end is proven; its events are not positions now
+        if run.get("positions") is None and host.get("state") != "prepared" and host.get("account_owned") is not False:
+            unread.append(run["run_id"])  # its journal could not be read, and it may hold the account
+            open_rows.append(f"{run['run_id']} unknown, its events cannot be read: check Binance")
         latest: dict[str, dict] = {}
         for row in run.get("positions") or []:
             if row.get("position_id"):
@@ -616,7 +620,7 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
                       f"{row.get('quantity') or '?'}" for row in latest.values() if row.get("event_type") != "PositionClosed"]
     lines.append("Open positions (no recorded close): " + ("; ".join(open_rows) if open_rows else "none"))
     fills = sum((run.get("daily_fills") or {}).get(day, 0) for run in facts)
-    lines.append(f"Fills: {fills}")
+    lines.append(f"Fills: {fills}" + (f", without those of {', '.join(unread)}, which cannot be read" if unread else ""))
     return "\n".join(lines)
 
 

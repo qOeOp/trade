@@ -11,7 +11,7 @@ import { fixed, signed } from "../../lib/format";
 import { precisions } from "../../lib/journal";
 import { orders, ordersText, priceText, quantityText } from "../../model/events";
 import { follow, useStream } from "../../state/paperStream";
-import { paperEquity, paperHeld, paperIssues } from "../../model/runSnapshot";
+import { paperEquity, paperHeld, paperIssues, paperUnknown } from "../../model/runSnapshot";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { closeRun } from "../../state/phone";
 import { useResearchLines } from "../../state/researchLines";
@@ -89,7 +89,7 @@ export function PaperPage({ id }: { id: number }) {
         <div className="px-3 pt-3 text-dense">
           <Board f={facts(run, now)} />
         </div>
-        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, places(held[0]?.symbol ?? ""))} />
+        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, paperUnknown(run), places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [
           <Contract symbol={p.symbol} />, <Side long={p.long} />, fixed(p.qty), <EntryMark held={p} several={held.length > 1} places={places(p.symbol)} />,
           <span className={pnlClass(p.pnl, 2)}>{signed(p.pnl)}</span>])} />}

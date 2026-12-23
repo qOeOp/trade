@@ -1,0 +1,116 @@
+// A running Live run whose journal cannot be read is sent with null positions and orders (live/views.py). Every page
+// says they are unknown, and says none only for an empty list the control sent, or for a run that cannot hold anything (#6172).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Tooltip } from "radix-ui";
+import { find, hooks, text, walk } from "./harness.mjs";
+import { loader } from "./load.mjs";
+
+const T = Date.UTC(2026, 10, 11, 0, 10), ns = (ms) => String(BigInt(ms) * 1_000_000n);
+const run = (over = {}) => ({
+  id: "r1", candidate: "rsi@1", environment: "live", running: false, ended: false, symbols: ["BTCUSDT", "ETHUSDT"], observedNs: { account: null, terminal: null },
+  brake: { ratio: 0.15, start: null, peak: null }, hostState: null, accountOwned: true, stopRequested: false, accountCheck: null, equity: null,
+  orders: null, positions: null, ...over,
+});
+const EMPTY = { orders: [], positions: [], hostState: "running", running: true };
+const LONG = { event_type: "PositionOpened", ts_event: ns(T), observed_ns: ns(T), event_ref: { source: "native", cursor: "1" }, instrument_id: "BTCUSDT-PERP.BINANCE",
+  position_id: "P-1", side: "LONG", signed_qty: "0.002", avg_px_open: "75000" };
+const HELD = { ...EMPTY, positions: [LONG] };
+
+const words = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const draw = (element) => words(renderToStaticMarkup(createElement(Tooltip.Provider, null, element)));
+const load = (r, stubs = {}) => loader({ stubs: {
+  "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [r], requests: [], availability: "ready", notify: null }, actions: {} }) },
+  "state/timeZone": { useTimeZone: () => "UTC" }, "state/phone": { closeRun() {}, openRun() {}, phoneNow: () => false, usePhone: () => true },
+  "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) }, "ui/hooks/useNow": { useNow: () => T },
+  "icons/Icon": { Icon: () => null }, "shell/phone/PhoneTop": { PhoneTop: () => null }, "shell/phone/LossTrack": { LossTrack: () => null },
+  "widgets/phone/EquityLine": { EquityLine: () => null }, "ui/PhoneBar": { PhonePage: ({ children }) => children }, ...stubs,
+} }).namespace;
+
+const holdings = async (r) => draw(createElement((await load(r)("widgets/live/LiveHoldings.tsx")).LiveHoldings, { run: r }));
+const page = async (r) => draw(createElement((await load(r, { "shell/phone/StopSheet": { StopSheet: () => null } })("shell/phone/LivePage.tsx")).LivePage, { id: "r1" }));
+const card = async (r) => draw(createElement((await load(r)("shell/phone/RunCards.tsx")).LiveCard, { run: r, now: T }));
+
+test("the desktop's holdings: unknown, empty and held", async () => {
+  assert.match(await holdings(run()), /^Positions Unknown: the run's events cannot be read\. Check Binance\..*Open orders Unknown$/);
+  assert.match(await holdings(run(EMPTY)), /^Positions None open.*Open orders None$/);
+  assert.match(await holdings(run(HELD)), /^Positions BTCUSDT .*0\.002 @ 75,000/);
+  // Each list by itself, and a control that sends no such field.
+  assert.match(await holdings(run({ ...EMPTY, orders: undefined })), /^Positions None open.*Open orders Unknown$/);
+});
+
+test("a run that ended, was never started or gave its account slot up holds nothing, whatever could be read", async () => {
+  for (const over of [{ ended: true, hostState: "clean_stopped" }, { hostState: "prepared", accountOwned: null }, { accountOwned: false }])
+    assert.match(await holdings(run(over)), /^Positions None open.*Open orders None$/, JSON.stringify(over));
+  assert.match(await holdings(run({ accountOwned: null })), /Unknown/, "whether it has the slot is not known either");
+});
+
+test("the phone's page and card: unknown, empty and held", async () => {
+  const unknown = await page(run());
+  assert.match(unknown, /Positions Unknown Open orders Unknown The run's events cannot be read\. Check Binance for what it holds\./);
+  assert.match(unknown, /Fills Unknown/);
+  assert.match(await page(run(EMPTY)), /Positions None open Open orders None As the run's native events last say.*Fills 0/);
+  assert.match(await page(run(HELD)), /Position .*BTC ?USDT .*0\.002/);
+  assert.match(await card(run()), /Positions unknown: the run's events cannot be read/);
+  assert.doesNotMatch(await card(run(EMPTY)), /unknown/i);
+});
+
+test("what a stop does never says there is nothing to cancel or close when that is unknown", async () => {
+  const effects = async (r) => {
+    const ns_ = load(r), { StopEffects } = await ns_("widgets/live/LiveStop.tsx"), { liveSnapshot } = await ns_("model/runSnapshot.ts");
+    return draw(createElement(StopEffects, { snap: liveSnapshot(r) }));
+  };
+  const unknown = await effects(run());
+  assert.match(unknown, /Whether any is open now is unknown\. Closes any position it holds at market, one attempt\. What it holds now is unknown: check Binance\./);
+  assert.match(await effects(run(EMPTY)), /It has none open now\. The run ends/);
+
+  const sheet = async (r) => {
+    const { react, settle } = hooks(), HoldButton = () => null, Icon = () => null;
+    const { StopSheet } = await load(r, { react, "ui/Sheet": { Sheet: () => null }, "ui/HoldButton": { HoldButton }, "icons/Icon": { Icon },
+      "widgets/live/LiveActionState": { useLiveAction: () => ({ busy: false, failed: false, submit: (f) => f() }), LiveActionFailure: () => null } })("shell/phone/StopSheet.tsx");
+    const show = () => settle(StopSheet, { run: r, open: true, onClose() {} }).props.children;
+    find(show(), HoldButton).props.onHeld();
+    const steps = show();
+    const entries = walk(steps).find((el) => el.type === "li" && text(el).startsWith("Entry orders"));
+    return { text: text(steps), entries: find(entries, Icon).props.name };
+  };
+  const asked = await sheet(run());
+  assert.match(asked.text, /Entry orders cancelledClosing what it holds, which is unknown/);
+  assert.equal(asked.entries, "loading", "its entry orders are not said to be cancelled");
+  const empty = await sheet(run(EMPTY));
+  assert.doesNotMatch(empty.text, /unknown/);
+  assert.equal(empty.entries, "passed");
+});
+
+test("an unresolved run whose journal cannot be read says that what it left open is unknown", async () => {
+  const { unresolvedLine } = await loader().namespace("model/runSnapshot.ts");
+  assert.equal(unresolvedLine(run({ hostState: "unresolved" })), "Live run rsi@1 is unresolved; what it left open is unknown");
+  assert.equal(unresolvedLine(run({ hostState: "unresolved", orders: [], positions: [] })), "Live run rsi@1 is unresolved");
+});
+
+test("the chart's coins are not grouped as not traded, nor the chart said to have nothing yet", async () => {
+  const seen = [];
+  const stubs = { "state/shown": { useTargets: () => ({}), useShown: () => ({}) }, "widgets/charts/EquityChart": { EquityChart: () => null }, "widgets/charts/CandleChart": { CandleChart: () => null },
+    "ui/CoinMenu": { CoinChip: () => null, CoinMenu: ({ groups }) => { seen.push(groups.map((g) => g.title)); return null; },
+      coinGroups: () => [{ title: "Not traded", coins: [] }] } };
+  const { LiveSwitches } = await load(run(), stubs)("widgets/live/LiveSwitches.tsx");
+  for (const r of [run(), run(EMPTY)]) draw(createElement(LiveSwitches, { run: r, view: "coins", symbol: "BTCUSDT", onView() {}, onSymbol() {} }));
+  assert.deepEqual(seen, [["Contracts"], ["Not traded"]]);
+  const { LiveChart } = await load(run(), stubs)("widgets/live/LiveChart.tsx");
+  assert.match(draw(createElement(LiveChart, { run: run(), symbol: "BTCUSDT" })), /events cannot be read/);
+  assert.match(draw(createElement(LiveChart, { run: run(EMPTY), symbol: "BTCUSDT" })), /places this run in time yet/);
+});
+
+test("the phone's prices say that what a run holds of its contracts is unknown", async () => {
+  const coin = (base) => ({ symbol: `${base}USDT`, base, price: 1, change24h: 0, funding: 0 });
+  const market = async (r) => draw(createElement((await load(r, {
+    "state/market": { marketTabShown: { set() {} }, useOverviewService: () => "present", useSnapshot: () => ({ coins: ["BTC", "ETH", "SOL"].map(coin), sectors: [], categories: [], sources: {}, global: null }) },
+    "state/paper": { usePaperRuns: () => ({ runs: [] }) }, "widgets/market/CoinsWindow": { heldAge: () => "" },
+    "model/treemap": { layout: () => [], level: () => [] },
+  })("shell/phone/MarketTab.tsx")).MarketTab));
+  assert.match(await market(run()), /BTC .*Yours: Live unknown ETH .*Yours: Live unknown SOL (?!.*Yours)/);
+  assert.doesNotMatch(await market(run(EMPTY)), /Yours/);
+  assert.match(await market(run(HELD)), /Yours: Live long 0\.002/);
+});

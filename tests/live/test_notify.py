@@ -416,6 +416,20 @@ class Sending(Base):
         self.assertIn("Fills: 202", after[0])
         self.assertEqual(self.tick(DAY + 25 * HOUR).calls, [])
 
+    def test_the_summary_says_a_run_whose_journal_cannot_be_read_is_unknown_not_flat(self):
+        """#6172: its positions, orders and fills are None (live.views), never an empty list."""
+        unread = {"positions": None, "orders": None, "daily_fills": None, "minute_results": None}
+        flat = run("run-b", daily_fills={"2026-11-09": 2})
+        for damaged, held in ((run(state_=None, **unread), True), (run(state_="unresolved", **unread), True),
+                              (run(state_="prepared", **unread), False), (run(state_="clean_stopped", **unread), False),
+                              (run(host={"state": None, "mode": None, "account_owned": False}, **unread), False)):
+            with self.subTest(host=damaged["host"]):
+                summary = notify._summary([damaged, flat], "2026-11-09").splitlines()
+                self.assertEqual(summary[-2:], [
+                    "Open positions (no recorded close): run-a unknown, its events cannot be read: check Binance",
+                    "Fills: 2, without those of run-a, which cannot be read"] if held else [
+                    "Open positions (no recorded close): none", "Fills: 2"])
+
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
         demo = {"config": {"environment": "demo"}}
         self.facts = [run(account={"usdt_wallet": "100.5", "observed_ns": str(DAY - HOUR)}, config={"environment": "live"}),

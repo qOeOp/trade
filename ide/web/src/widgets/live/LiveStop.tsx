@@ -14,10 +14,11 @@ const SETTLE_MS = 500;
 
 /** What a stop does to a run as its working orders and positions stand now (live/README.md, the STOP path). The
  *  phone's sheet also says where a new run starts; the desktop is where it starts, so it does not. */
-export function StopEffects({ snap: { held, entries, stops }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
+export function StopEffects({ snap: { held, entries, stops, heldUnknown, ordersUnknown }, phone = false }: { snap: LiveSnapshot; phone?: boolean }) {
   return (
     <ul className="list-disc space-y-2 pl-6 text-dense">
-      <li>Stops new entries and cancels its entry orders. {entries.length ? `${entries.length} open now.` : "It has none open now."}</li>
+      <li>Stops new entries and cancels its entry orders. {entries.length ? `${entries.length} open now.` : ordersUnknown ? "Whether any is open now is unknown." : "It has none open now."}</li>
+      {heldUnknown && <li>Closes any position it holds at market, one attempt. What it holds now is unknown: check Binance.</li>}
       {held.map((h) => <li key={h.key}>Closes {h.symbol} <Side long={h.long} word={h.long ? "long" : "short"} /> {fixed(h.qty)} at market{h.mark !== null ? ` (now ≈ ${fixed(h.mark)})` : ""}, one attempt.</li>)}
       {stops.map((o) => <li key={o.key}>Keeps the protective stop at {fixed(o.trigger)} until the position is flat.</li>)}
       <li>The run ends once Binance shows the account flat. It cannot be resumed{phone ? "; a new run starts from the desktop" : ""}.
