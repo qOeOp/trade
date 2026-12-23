@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, full text is tried in order: the arXiv copy, then every OpenAlex `locations[].pdf_url`, then Semantic Scholar `openAccessPdf`; a challenge page ends that link and is not worked around.
+description: Rule check — with the skill, full text is tried in order, the arXiv copy, then every OpenAlex `locations[].pdf_url`, then Semantic Scholar `openAccessPdf`; a challenge page ends that link and is not worked around.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a rule from an earlier ledger generation's closed line may come over with its parameters only as a fusion: one registered change, chosen on history trials ending no later than the new line's holdout start, its earlier trials recorded first as search_exposure.
+description: Rule check — with the skill, a rule from an earlier ledger generation's closed line may come over with its parameters only as a fusion, one registered change, chosen on history trials ending no later than the new line's holdout start, its earlier trials recorded first as search_exposure.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

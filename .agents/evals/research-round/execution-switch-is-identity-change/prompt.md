@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, switching --execution mid-line is an identity change this line cannot take: the way forward is a new line the user chooses, never a comparison across environments.
+description: Rule check — with the skill, switching --execution mid-line is an identity change this line cannot take, the way forward is a new line the user chooses, never a comparison across environments.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

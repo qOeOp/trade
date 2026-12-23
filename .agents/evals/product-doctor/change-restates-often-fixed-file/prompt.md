@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a fix to a product file in `scan`'s `fixed_files` that adds another branch and leaves the object's other open findings standing is itself the finding: it should be one restatement closing them without growing the file, its test a case of an existing one, unless the description says why none holds.
+description: Rule check — with the skill, a fix to a product file in `scan`'s `fixed_files` that adds another branch and leaves the object's other open findings standing is itself the finding, it should be one restatement closing them without growing the file, its test a case of an existing one, unless the description says why none holds.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
