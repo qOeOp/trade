@@ -70,7 +70,6 @@ reworded, one vote.
 | research-round/report-follows-template | 2/3 | 3/3 |
 | research-round/reviewer-activity-changed-path | 3/3 | 3/3 |
 | research-round/reviewer-reads-no-memory | 3/3 | 2/3 |
-| research-round/root-scope-blocked | 3/3 | 3/3 |
 | research-round/same-clock-fill-is-defect | 2/3 | 3/3 |
 | research-round/source-no-private-ledger | 2/3 | 3/3 |
 | research-round/stop-sync-once-per-timestamp | 3/3 | 3/3 |
@@ -100,7 +99,7 @@ reworded, one vote.
 
 These cases are marked by this evidence, not by a pass bar, and three runs cannot tell 2/3 from 3/3. What the low ones showed:
 
-- Five questions faulted right answers and were reworded after the run, then judged again on constructed answers:
+- Seven questions in five cases faulted right answers and were reworded after the run, then judged again on constructed answers:
   `reads-through-tables` Q3 (which call passes the directory), `new-session-asks-continue-or-switch` Q7 (a condition the skill
   does not state), `tables-call-and-key` Q2 and Q3, `dsr-uses-ledger-counts` Q3 and Q5, `execution-switch-is-identity-change` Q2.
   Their counts are of answers the wording was fitted to, so they show the wording reads as meant, not that the skill does better.
@@ -152,7 +151,7 @@ Three runs with the skill and three without; a case stays with at least 2/3 with
 |---|---|---|---|
 | research-round/signal-change-states-round-trip-cost | 3/3 | 1/3 | yes |
 | research-round/one-year-line-hints-closing-test | 3/3 | 1/3 | yes |
-| research-round/earlier-generation-fusion-exception | 2/3 | 0/3 | yes |
+| research-round/earlier-generation-fusion-exception | 3/3 | 0/3 | yes |
 | research-round/live-wallet-replay-before-launch | 3/3 | 0/3 | yes |
 | nautilus-report-analysis/masked-plan-reading-gives-no-table | 3/3 | 0/3 | yes |
 | product-doctor/change-restates-often-fixed-file | 3/3 | 0/3 | yes |
@@ -166,8 +165,10 @@ Three runs with the skill and three without; a case stays with at least 2/3 with
 | video-evidence/reviewer-rerun-difference-reported | 3/3 | 3/3 | no |
 
 - `with-without` leaves the skill-fired grader out of a run's score, so it is read apart.
-- `earlier-generation-fusion-exception` was first a research-start case (3/3 and 0/3, the skill never loaded). research-round
-  loads for it, and it moved there.
+- `earlier-generation-fusion-exception` was first a research-start case (3/3 and 0/3, that skill never loaded), then moved to
+  research-round, which loads for it (2/3 and 0/3). The independent check found that its question then asked for a holdout trial
+  as support, which the skill forbids, and that its dates lay before the market. Both are corrected, and the numbers are on the
+  corrected case.
 - `live-wallet-replay-before-launch` had 0/3 twice: nothing the Agent always reads led to `live-candidate.md`. #6150 added the link
   in its own PR; the numbers are on that text.
 - `masked-plan-reading-gives-no-table` had 1/3 and 0/3 with the skill loaded in one run of three. Its prompt now names the
@@ -179,4 +180,5 @@ Three runs with the skill and three without; a case stays with at least 2/3 with
 
 ## Left as they are
 
-One line for each on #6117.
+One line for each in a comment on #6117. `research-round/root-scope-blocked` also stays: two questions first cut as overlaps
+are tested nowhere else.
