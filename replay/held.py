@@ -265,7 +265,7 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
         return from_start(output, name)
     output = paths.temporary_path(output)
     deadline = None if timeout is None else time.monotonic() + timeout
-    with entry._terminate_as_interrupt():
+    with seams.stopping():
         exported = None
         try:
             _, exported = entry._export(market, at, runner_argv, True, None, membership_end, terms_day)
