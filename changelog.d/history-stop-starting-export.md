@@ -1,0 +1,1 @@
+- Fixed — research: stopping `line history` while a segment exports always ends within a few seconds. Before, the stop could go unnoticed until a segment ended or 10 minutes passed, or miss the export of a segment just started, and then the command waited for that export, for good when it hung.
