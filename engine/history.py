@@ -49,7 +49,7 @@ from typing import Any
 from nautilus_trader.common import CacheConfig, DataActor
 from nautilus_trader.trading import Strategy
 
-from engine import flow, order_rules, warmup
+from engine import order_rules, warmup
 from engine.config import MINUTE_NS
 
 SECOND_NS = 1_000_000_000
@@ -233,8 +233,7 @@ class Warming:
             if rows is None:  # stopped
                 return None
             held = {row.data.ts_event for row in rows}
-            if [row.data.ts_event for row in rows] != [bar.ts_event for bar in received if bar.ts_event in held] or flow.unheld(
-                    len(received), len(rows)):
+            if [row.data.ts_event for row in rows] != [bar.ts_event for bar in received if bar.ts_event in held]:
                 return self._warming_stop("KLINE_FLOW_MISSING", f"{received[0].bar_type}: {len(rows)} of its warm-up's "
                                           f"{count} klines have their trades and taker buys")
             if rows:
@@ -246,7 +245,7 @@ class Warming:
     def _warming_flow(self, period: str, bar_type, first: int, last: int) -> list | None:
         """The trades and taker buys (engine.flow) of a declared history's klines, which Paper and Live read with them; a
         replay's come from its export (engine.run)."""
-        return self._warming_state()["flows"].get(("history", period), [])
+        return self._warming_state()["flows"][("history", period)]
 
     def _warming_complete(self) -> None:
         state = self._warming_state()

@@ -255,9 +255,9 @@ no data callback, so its `on_data` runs as the row is handed over.
 A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
 environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`
 exports them beside every kline (`data/binance_bars/`, counted in `counts.kline_flow`) and is passed on to the runner,
-which refuses `KLINE_FLOW_MISSING` when none of a contract's klines of a period in a UTC month has them, the warm-up's
-included. A single kline without them (on incident days Binance gives some with more taker buys than volume, which the
-market does not store) reaches the source alone, and the result's limitations list each by its open. The flag stays out of the
+which refuses `KLINE_FLOW_MISSING` when a contract's period lacks them on the last two or more klines read of a UTC month,
+the warm-up's included: the import has not reached them. A single kline without them (on incident days Binance gives some with more taker buys than volume, which the
+market does not store) reaches the source alone, and the result's limitations list up to 200 of them by their opens. The flag stays out of the
 effective configuration as `--metrics` does. A source subscribes after its bars, in all three modes:
 
 ```python

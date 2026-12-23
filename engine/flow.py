@@ -18,6 +18,7 @@ from engine.config import MINUTE_NS
 
 KIND = "BinanceBar"
 DIRECTORY = "binance_bars"  # under the export's data/, one directory a bar type, as its bars
+WEIGHT = 4  # a row held for the stream takes the memory of about this many bars (1,760 against 550 bytes, measured)
 ROWS: dict[str, dict] = {}  # a replay's: instrument ID -> the export row its warm-up reads from (engine.run.replay)
 
 
@@ -60,11 +61,6 @@ def history(row: dict, bar_type, first: int, last: int) -> list[CustomData]:
     return [data for path in files(row, bar_type) for data in read(path, bar_type, first, last)]
 
 
-def unheld(klines: int, rows: int) -> bool:
-    """Whether `klines` with only `rows` of theirs were never imported, not klines Binance gives no sound row of."""
-    return klines > 1 and not rows
-
-
 def replayed(source, served: set[str], bar_type, first: int, last: int) -> list[CustomData] | None:
     """The rows of a declared history's klines in a replay, from its export; the run stops when it streams none."""
     iid = str(bar_type.instrument_id)
@@ -76,13 +72,14 @@ def replayed(source, served: set[str], bar_type, first: int, last: int) -> list[
 
 
 def sources(row: dict, orders: dict, bounds) -> Iterator[tuple]:
-    """(order, bar type, path, first and last ts_init, rows a nanosecond) of every file a replay streams for the bar types
+    """(order, bar type, path, first and last ts_init, its rows' weight in bars a nanosecond) of every file a replay streams for the bar types
     of `orders` {bar type: its place in the stream}, where the export's receipt counts them (--kline-flow)."""
     import pyarrow.parquet as parquet
     for bar_type, order in orders.items() if "kline_flow" in row["counts"] else ():
         for path in map(str, files(row, bar_type)):
             if (held := bounds(path)) is not None:
-                yield order, bar_type, path, *held, parquet.ParquetFile(path).metadata.num_rows / max(held[1] - held[0], MINUTE_NS)
+                rows = parquet.ParquetFile(path).metadata.num_rows
+                yield order, bar_type, path, *held, WEIGHT * rows / max(held[1] - held[0], MINUTE_NS)
 
 
 def stamps(row: dict, bar_type, first: int, last: int) -> list[int]:

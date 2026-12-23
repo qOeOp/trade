@@ -100,11 +100,11 @@ class FlowTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def replay(self, symbols, *, source=WATCHER, drop=END, kline_flow=True):
+    def replay(self, symbols, *, source=WATCHER, drop=END, kline_flow=True, start=START):
         path = self.root / "watcher.py"
         path.write_text(source.replace("DROP", str(drop * 10**6)))
         loaded = load_strategy(path, "FlowWatcher", hashlib.sha256(path.read_bytes()).hexdigest())
-        window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
+        window = parse_window(utc_text(START * 10**6), utc_text(start * 10**6), utc_text(END * 10**6))
         rows = read_market(self.root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
         finished, strategies, self.limits = run.replay(rows, window, loaded, read_universe(None, symbols), self.root,
                                              kline_flow=kline_flow)
@@ -168,8 +168,15 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual(sum("-1-HOUR-" in event[1] for event in seen if event[0] == "flow"), days - (listed is not None))
                 self.assertEqual([text.partition("(by open): ")[2] for text in self.limits if "taker buys" in text],
                                  [listed] if listed else [])
-        for month, lacking in (("2025-12", range(START - 3 * hour, START, hour)), ("2026-01", range(START, END, hour))):
-            with self.subTest(month):
+        with self.subTest("a warm-up of klines without rows, the month's later ones held"):
+            shutil.rmtree(self.root / "market")
+            export(self.root / "market", "AAAUSDT", lacking=range(START + 5 * hour, START + 8 * hour, hour))
+            [seen] = self.replay(["AAAUSDT"], start=START + 8 * hour).values()
+            self.assertEqual([event[0] for event in seen[:2]], ["bars", "bar"])
+            self.assertIn("3 klines reached the source", str(self.limits))
+        for month, lacking in (("2025-12", range(START - 3 * hour, START, hour)), ("2026-01", range(START, END, hour)),
+                               ("2026-01", range(START + 30 * hour, END, hour))):
+            with self.subTest(month, lacking=lacking):
                 shutil.rmtree(self.root / "market")
                 export(self.root / "market", "AAAUSDT", lacking=lacking)
                 caught = refused(self.replay, ["AAAUSDT"], error=Refusal)

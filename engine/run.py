@@ -659,7 +659,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
     TRADES_MISSING or METRICS_MISSING. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
-    hold their trades and taker buys, or are listed as a limitation; none in a month is KLINE_FLOW_MISSING."""
+    hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)

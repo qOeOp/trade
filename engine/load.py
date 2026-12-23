@@ -518,12 +518,13 @@ def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
 
 def require_flow(planned: list[tuple[dict, int]], declared, end_ns: int) -> list[str]:
     """The limitation naming the klines of the declared periods that the planned instances (row and trading start) read,
-    their histories' too, without trades and taker buys; KLINE_FLOW_MISSING when a contract's period has none in a month."""
+    their histories' too, without trades and taker buys; KLINE_FLOW_MISSING when a contract's period is not
+    imported to the end of a month they read."""
     found = [flow_lacking(row, declared, trade_start, trading_end(row["episode"], end_ns)) for row, trade_start in planned]
     months, klines = ([text for pair in found for text in pair[at]] for at in (0, 1))
     if months:
-        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the export holds no trades and taker buys of these "
-                      f"periods and UTC months: {'; '.join(months[:20])}" + (f"; and {len(months) - 20} more" if len(months) > 20 else ""))
+        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the trades and taker buys of these periods are not "
+                      f"imported to the last kline read of these UTC months: {'; '.join(months[:20])}" + (f"; and {len(months) - 20} more" if len(months) > 20 else ""))
     return [f"{len(klines)} klines reached the source without their trades and taker buys, which the market does not hold "
             f"(by open): {'; '.join(klines[:200])}" + (f"; and {len(klines) - 200} more" if len(klines) > 200 else "")] if klines else []
 
