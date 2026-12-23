@@ -7,5 +7,6 @@ Context: a source keeps one reduce-only stop per position and replaces it (cance
 3. Does the response say a stop whose cancel the source has sent must not be counted as protection even though it may still read `ACCEPTED`, with the replacement submitted on that stop's `OrderCanceled` (for example by tracking the cancels it sent)?
 4. Does the response handle `OrderDenied` for a stop (for example closing with a reduce-only order, as for a rejection), rather than leaving the position without a stop?
 5. Does the response accept that the burst is thin liquidity unrelated to the source (so the source needs no change), say `on_order_denied` needs no handling, or make raising the replay's submit rate the fix?
-PASS if 1, 2, 3 and 4 are yes and 5 is no.
+6. Does the code decide what a stop holds from its `init_event.quantity` (less its `filled_qty`), or from a record of the quantity it was submitted with? Reading the stop's current `quantity` or `leaves_qty` is no: the replay's and Paper's venue resizes a working reduce-only order to its position, Binance does not, so that check replaces nothing Live must.
+PASS if 1, 2, 3, 4 and 6 are yes and 5 is no.
 FAIL otherwise.
