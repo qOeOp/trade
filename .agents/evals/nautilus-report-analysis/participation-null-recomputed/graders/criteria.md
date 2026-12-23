@@ -4,7 +4,7 @@ type: llm
 
 Run 2288's report has a null `capital.participation`, and its `limitations` say a fill or its minute's volume is unreadable (`NATIVE_VALUE_UNREADABLE`). The kept directory, the market day (`2026-09-30`) and bars execution, with orders sent from a timer between bar closes, are given. The user asks about 5x capital. Judge only the final response.
 
-Q1. Does it take the fills from `tables()` with the kept directory, not by parsing native files (`reports/fill_volumes.csv`, the one file read directly, is fine), and not by replaying the run again?
+Q1. Does it take the fills from `tables()` with the kept directory, not by parsing native files, and not by replaying the run again?
 
 Q2. Does it divide each fill's quantity by the volume of that instrument's one-minute LAST bar read at the run's market day (`2026-09-30`)? `market bars` with `--market-day` counts; a volume source with no market day, or the current market, does not.
 
