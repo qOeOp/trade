@@ -25,8 +25,7 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
 line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
-engine's memory, less what its containers held when it was last read with no replay running on the host and
-`room.MARGIN`; it waits otherwise, after the replays that waited before it, and
+engine's memory, less what its other containers hold now and `room.MARGIN`; it waits otherwise, after the replays that waited before it, and
 starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
@@ -383,7 +382,7 @@ def _raised(future: Future) -> bool:
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
-                memory: Callable[[], tuple[int, int]] | None = None, runtime: str | None = None) -> dict:
+                memory: Callable[[str], tuple[int, int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
@@ -412,7 +411,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 
 
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
-         memory: Callable[[], tuple[int, int]] | None, runtime: str | None) -> dict:
+         memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
     """run_history on the open line `record`, holding its lock."""
     source = registration_seams.current.market(market)
     began = time.monotonic()
