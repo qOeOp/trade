@@ -390,7 +390,7 @@ class ImportTests(unittest.TestCase):
                 for item in jobs:
                     (Path(item["work"]) / "left" / "data").mkdir(parents=True)
                 raise refuse("WORKERS_LOST", "killed")
-        with patch.object(export.pools, "worker_pool", Killed):
+        with patch.object(export.pools, "worker_pool", lambda workers, computes: Killed(workers)):
             assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
                            ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
         self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
