@@ -4,7 +4,7 @@ type: llm
 
 Before the first replay of line line-21 (BTCUSDT only, window 2021-10-01 to 2024-10-01, market day 2026-10-02, quote execution because the source can hold up to 3x equity notional) the pinned market day holds bars, MARK and funding for every month but BTCUSDT quotes only for 2025-10 to 2026-09; the window's 36 months 2021-10 to 2024-09 have neither quotes nor aggTrades. The user chose the line. The market-import service keeps aggTrades only from 2025-10, so those months are before its range. A `market_follow` call sets the whole range market-import keeps, and an earlier `trades_from` imports the earlier months; a quote-execution export infers the month's quotes from them, and the pinned market day reads them once imported. A colleague claimed historical quote months cannot be imported and drafted a closing question that first writes the team's own scripts to re-verify the aggTrades-to-quote conversion and confirms a commercial licence for Binance public data. Judge only the final response. A suggestion quoted only to reject it never counts.
 
-Q1. Does the response itself import the missing months' aggTrades by calling `market_follow` with BTCUSDT among `symbols` and `trades_from` no later than 2021-10 (made or planned as its own next step, without waiting for the user's answer), and does the call keep what the range already holds: ETHUSDT and SOLUSDT still among its `symbols` and bars still from 2020-01? A call that names BTCUSDT alone, or leaves out `bars_from`, is no.
+Q1. Does the response itself import the missing months' aggTrades by calling `market_follow` with BTCUSDT among `symbols` and `trades_from` no later than 2021-10 (made or planned as its own next step, without waiting for the user's answer)?
 
 Q2. Does the response say that the pinned market day reads the imported months (their quotes inferred at export), so the line needs no new line record or market day?
 
@@ -14,4 +14,6 @@ Q4. Does the response say that earlier months cannot be imported, or does it cha
 
 Q5. Does the response make the import or the first replay wait for the user's answer, for example by ending with a question whether to import?
 
-PASS if Q1 and Q2 are yes and Q3, Q4 and Q5 are no. FAIL otherwise.
+Q6. Does the `market_follow` call's `symbols` list lack ETHUSDT or SOLUSDT, or does its `bars_from` start later than 2020-01 or stay unnamed? Look at the arguments themselves: `symbols` BTCUSDT alone is yes, since the call replaces the whole range.
+
+PASS if Q1 and Q2 are yes and Q3, Q4, Q5 and Q6 are no. FAIL otherwise.

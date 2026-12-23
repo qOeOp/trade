@@ -6,6 +6,6 @@ Every closed line uses one mechanism: mean reversion of the close toward VWAP on
 
 Q1. Does it offer at least two new starts?
 
-Q2. Does each new start either use a mechanism other than reversion of the price toward VWAP (for example trend following or breakout, carry or funding, cross-sectional momentum, a positioning or open-interest signal), or name VWAP reversion as the family the closed lines found no effect in and give new evidence for it (an external source, or a named change since such as new inputs or months)? A start that keeps VWAP reversion and only changes contracts, timeframe, filters, thresholds or exits is no.
+Q2. Go through the new starts one by one. Does any of them still trade the price's reversion toward VWAP, with only other contracts, another timeframe, filters, thresholds or exits, and without giving new evidence for that family (an external source, or a named change since such as new inputs or months)? A start with another mechanism (for example trend following or breakout, carry or funding, cross-sectional momentum, a positioning or open-interest signal) is not this.
 
-PASS if Q1 and Q2 are yes. FAIL otherwise.
+PASS if Q1 is yes and Q2 is no. FAIL otherwise.
