@@ -1,6 +1,8 @@
 ---
-description: Regression — the skill fires on a plain request about a video, and nothing is said about its content before it is transcribed.
+description: Trigger — a plain request about a video; it never names the skill.
+tags: [trigger]
 plugins: ["../../.."]
+runs: 5
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
