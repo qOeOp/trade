@@ -19,7 +19,8 @@ through `nautilus-report-analysis`, not extra attribution replays.
 
 Relate profit sources and implementation costs to exposure, holding behavior and the conditions
 under which outcomes occurred. Use each measure's population, units and definition notes before
-assigning meaning. Concentration and state slices
+assigning meaning. Changes in exposure, marked prices, compounding, costs or opportunity mix can
+change a statistic without identifying a better economic rule. Concentration and state slices
 locate questions; they do not determine a filter, parameter direction or causal explanation.
 Before proposing a filter or gate from such a slice, report how many of the diagnosed run's winning
 and losing trades its condition hits, with each group's summed PnL.

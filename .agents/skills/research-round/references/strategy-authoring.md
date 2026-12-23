@@ -179,7 +179,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   it is submitted (rule 5 of `engine/order_rules.py`: Binance's 600 s plus Live's send margin). An
   order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
   `close_position`, `market_exit`) holds at most the contract's `max_market_quantity`
-  (`market_coverage`, `terms`): keep the position within it, or stop it with a STOP_LIMIT. A
+  (`market_coverage`, `terms`) where that is known: keep the position within it, or enter with a LIMIT
+  and stop with a STOP_LIMIT. A
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
@@ -322,7 +323,7 @@ is in `live/README.md`.
 
 - Live needs a passed replay of the candidate on exactly the run's symbols, in `bars`, at the run's
   leverage and from within 10% of the account's USDT wallet (`LIVE_EVIDENCE_MISSING`,
-  `LIVE_EVIDENCE_BALANCE`). When a research run already has those symbols, `bars` and leverage, point
+  `LIVE_EVIDENCE_BALANCE`). When a passed research run has those symbols, `bars` and leverage, point
   the user to Replay at wallet on the launch page, which makes it. Otherwise make it before the user starts:
   `candidate_export`, then `replay_explore` of that file on those symbols in `bars`, with the runner
   arguments `--starting-balance` the wallet the user names and `--leverage` the run's, inside one of
