@@ -391,7 +391,6 @@ demo run never takes the real account's slot. It has no release binding; its aut
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
 python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
 python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
-python3 -m deploy.live_demo probe DOGEUSDT 60        # the closing-stop probe below
 ```
 
 `up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
@@ -403,23 +402,9 @@ host's control never reads `.env`, and a `live` run binds only a version saved u
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
 
-`probe SYMBOL QUANTITY` (`live demo-probe`, `live/demo_probe.py`) asks what Binance does, in Hedge mode, with a closing
-stop larger than its leg, with no run: under the control's account lock and with its selected Demo key. It needs the
-account in Hedge mode with nothing on the contract, no Demo run holding the account, and three times the quantity, its
-largest order, within the market cap and 100 USDT.
-
-- It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
-  rc7 sends one) for all of it, two ticks under the price.
-- A MARKET SELL then halves the leg, and the stop's state is read.
-- A second stop of three times the quantity is placed, and canceled if Binance takes it.
-- The first stop is left to trigger, up to 15 minutes.
-- Then it cancels what is left and closes the leg with SELL limits.
-
-It prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
-else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
-`LIVE_RELEASE_UNAVAILABLE`).
-
-The loopback venue expires such a stop at trigger (#5281); Binance's documentation does not say.
+In Hedge mode Binance takes a closing stop larger than its leg, leaves it as it is while the leg shrinks, and at the
+trigger fills what the leg holds, never past zero (asked on Binance Demo, 2026-12-23, #5652). The loopback venue still
+expires such a stop (#6197).
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the

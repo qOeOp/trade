@@ -1,1 +1,1 @@
-- Changed — Live: `python3 -m deploy.live_demo probe SYMBOL QUANTITY` is the Hedge closing-stop probe alone, and `--kind` is gone. The market-cap probe is removed: Binance Demo answered it on 2026-11-29 (#3869).
+- Removed — Live: the Demo order probe (`python3 -m deploy.live_demo probe`, `live demo-probe`). Binance Demo has answered both of its questions: closing orders above a contract's market cap are refused at placement (2026-11-29, #3869), and a closing stop larger than its Hedge leg closes the leg (2026-12-23, #5652).
