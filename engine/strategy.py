@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from nautilus_trader.adapters import binance
 from nautilus_trader.model import DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
@@ -122,7 +123,8 @@ class Subscriptions:
 
     def subscribe_data(self, data_type, *args, **kwargs):
         kind = data_type.type_name
-        if kind == MINUTE_LEVEL:
+        # The Binance client's own types (BinanceBar with every kline, tickers): Paper and Live only, never a replay.
+        if kind == MINUTE_LEVEL or hasattr(binance, kind):
             return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
         if kind in NOT_SERVED:
             served = (data_type.metadata or {}).get("instrument_id")
