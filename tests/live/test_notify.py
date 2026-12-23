@@ -219,9 +219,9 @@ class Sending(Base):
                              daily_fills={"2026-11-09": notify.TOGETHER})
         self.tick(now, Telegram(failures=[notify.Failure("network")]))  # the first fill waits to be tried again
         self.facts[0]["host"]["state"] = "clean_stopped"
-        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": "1", "text": "has NO STOP."}]
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": str(now), "text": "has NO STOP."}]
         self.assertEqual(self.tick(now + 1).texts(), ["Live run run-b (example) has NO STOP."])
-        self.assertIn("run-b:restart:held_uncovered:1", self.record()["done"])
+        self.assertIn(f"run-b:restart:held_uncovered:{now}", self.record()["done"])
         for second in range(6):
             texts += self.tick(DAY + 24 * HOUR + second * 10**10).texts()
         self.assertEqual([" fill: " in text for text in texts], [True] * notify.TOGETHER + [False] * 2)
@@ -234,7 +234,7 @@ class Sending(Base):
         now = DAY + HOUR
         self.facts[0]["orders"] = [fill(f"t{n}", now + n) for n in range(notify.TOGETHER)]
         self.tick(now, Telegram(failures=[notify.Failure("network")]))
-        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": "1", "text": "has NO STOP."}]
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": str(now), "text": "has NO STOP."}]
         texts = self.tick(now + 1).texts()  # the alert alone: the first fill waits to be tried again
         self.assertEqual(texts, ["Live run run-b (example) has NO STOP."])
         for memory in (notify._WAITING, notify._LEFT, notify._UNSAVED, notify._TROUBLES):
@@ -244,33 +244,28 @@ class Sending(Base):
             texts += self.tick(now + second * notify.BACKOFF_NS).texts()
         self.assertEqual(texts, ["Live run run-a (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."] * notify.TOGETHER)
 
-    def test_alerts_told_late_keep_their_order_and_say_what_is_over(self):
+    def test_alerts_told_late_keep_their_order_and_say_when_they_were_and_that_the_run_ended(self):
         self.facts = [run(), run("run-b"), run("run-c")]
         self.tick(DAY)
+        at, now = DAY + HOUR, DAY + 2 * HOUR
         bare = {"event": "held_uncovered", "text": "has NO STOP."}
         self.facts[0].update(
-            restarts=[{**bare, "observed_ns": "1"}, {"event": "held_covered", "observed_ns": "2", "text": "has its stop back."},
-                      {**bare, "observed_ns": "3"}],
-            gate=[{"event": "connection_lost", "observed_ns": "1"}, {"event": "entries_opened", "observed_ns": "2"},
-                  {"event": "connection_lost", "observed_ns": "3"}],
-            key_checks=[{"event": "key_check_failed", "code": "X", "observed_ns": "1"},
-                        {"event": "key_check_passed", "code": None, "observed_ns": "2"}])
-        self.facts[1]["restarts"] = [{"event": "restart_limited", "observed_ns": "1"},
-                                     {"event": "resuming", "observed_ns": "2", "held": False}]
+            restarts=[{**bare, "observed_ns": str(at)},
+                      {"event": "held_covered", "observed_ns": str(at + 1), "text": "has its stop back."},
+                      {**bare, "observed_ns": str(now)}],
+            gate=[{"event": "connection_lost", "observed_ns": str(at)}, {"event": "entries_opened", "observed_ns": str(now)}],
+            key_checks=[{"event": "key_check_failed", "code": "X", "observed_ns": str(at)}])
         self.facts[2].update(host={"state": "clean_stopped", "mode": "run", "exit_code": 0},
-                             restarts=[{**bare, "observed_ns": "1"}])
-        self.facts[2]["orders"] = [fill("t1", 1)]
-        texts = [text for second in range(3) for text in self.tick(DAY + HOUR + second * 10**10).texts()]
-        found = [(text.split()[2], next((said for said in ("connection has been down", "entries are open", "NO STOP", "stop back",
-                                                          "failed the periodic", "passes the", "no longer started", "started again",
-                                                          "fill:", "ended: stopped flat") if said in text), text),
-                  text.endswith((notify.OVER, "The run has ended since: stopped flat."))) for text in texts]
-        self.assertEqual(found, [
-            ("run-a", "connection has been down", True), ("run-a", "entries are open", False),
-            ("run-a", "connection has been down", False), ("run-a", "NO STOP", True), ("run-a", "stop back", False),
-            ("run-a", "NO STOP", False), ("run-a", "failed the periodic", True), ("run-a", "passes the", False),
-            ("run-b", "no longer started", True), ("run-b", "started again", False), ("run-c", "NO STOP", True),
-            ("run-c", "fill:", False), ("run-c", "ended: stopped flat", False)])
+                             restarts=[{**bare, "observed_ns": str(at)}], orders=[fill("t1", at)])
+        self.facts[1]["restarts"] = [{"event": "restart_limited", "observed_ns": str(at)}]
+        texts = [text for second in range(3) for text in self.tick(now + second * 10**10).texts()]
+        late = "Told late, this was at 2026-11-09 01:00:00 UTC: "
+        said = [("connection has been down", True), ("entries are open", False), ("run-a (example) has NO STOP", True),
+                ("has its stop back", True), ("run-a (example) has NO STOP", False), ("failed the periodic", True),
+                ("no longer started", True), ("run-c (example) has NO STOP. The run has since ended: stopped flat.", True),
+                ("run-c (example) fill:", False), ("run-c (example) ended: stopped flat.", False)]
+        self.assertEqual([(part in text, text.startswith(late)) for (part, _), text in zip(said, texts, strict=True)],
+                         [(True, dated) for _, dated in said])
 
     def test_a_message_for_many_fills_is_tried_again_or_dropped_as_one(self):
         for status, dropped in ((502, 0), (400, 1)):

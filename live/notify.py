@@ -37,6 +37,7 @@ BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refu
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
 TOGETHER = 20  # more of a run's fills than this held back (_hold) are told in one message, not one by one
+LATE_NS = 120 * 10**9  # a notice told this long after its event says when that was
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
@@ -356,9 +357,6 @@ def title(run: dict) -> str:
     return "Demo" if demo(run) else "Live"
 
 
-OVER = " This is over since."  # on an alert told late, whose end is already on record
-
-
 def _messages(run: dict) -> list[tuple[str, str]]:
     run_id, host = run["run_id"], run.get("host") or {}
     name = f"{title(run)} run {run_id} ({run.get('source_name')})"
@@ -376,7 +374,7 @@ def _messages(run: dict) -> list[tuple[str, str]]:
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
     if current in FINAL:
-        result = [(key, f"{text} The run has ended since: {NAMES[current]}.") for key, text in result]
+        result = [(key, f"{text} The run has since ended: {NAMES[current]}.") for key, text in result]
     result.extend(_fill_messages(run, name))
     if current in FINAL:
         attention = []
@@ -405,7 +403,6 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
     passed for ten minutes, a reason that holds them closed for the run, the contract not trading, and the reopening
     after a notice."""
     result, noticed = [], False
-    opened = max((int(row["observed_ns"]) for row in run.get("gate") or [] if row["event"] == "entries_opened"), default=-1)
     for row in run.get("gate") or []:
         key = f"{run['run_id']}:gate:{row['observed_ns']}"
         event, reasons = row["event"], row.get("reasons") or []
@@ -439,8 +436,6 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
         elif event == "entries_opened" and noticed:
             noticed = False
             result.append((key, f"{name}: Binance and the run agree again; entries are open."))
-        if result and result[-1][0] == key and int(row["observed_ns"]) < opened and event != "entries_opened":
-            result[-1] = key, result[-1][1] + OVER
     return result
 
 
@@ -453,13 +448,11 @@ def _brake_and_key_messages(run: dict, name: str) -> list[tuple[str, str]]:
                        f"{name} hit its drawdown brake: equity {fired.get('equity')} USDT is {fired.get('drawdown')} "
                        f"below its highest {fired.get('peak')} USDT. It closes its positions and stops; it is not "
                        f"started again."))
-    checks = run.get("key_checks") or []
-    for index, row in enumerate(checks):
+    for row in run.get("key_checks") or []:
         key = f"{run['run_id']}:key:{row['event']}:{row['observed_ns']}"
         if row["event"] == "key_check_failed":
             result.append((key, f"{name}: its API key failed the periodic check ({row.get('code')}). The run goes "
-                                f"on; fix the key at Binance (no withdrawals, IP restricted) or stop the run."
-                           + (OVER if any(later["event"] != "key_check_failed" for later in checks[index:]) else "")))
+                                f"on; fix the key at Binance (no withdrawals, IP restricted) or stop the run."))
         else:
             result.append((key, f"{name}: its API key passes the periodic check again."))
     return result
@@ -520,14 +513,6 @@ def _compared(run: dict, last: str | None, newest: str) -> bool:
     return DAILY + (date.fromisoformat(last) + timedelta(days=COMPARE_GRACE_DAYS)).isoformat() < newest
 
 
-def _ends(alert: str, later: dict) -> bool:
-    """Whether `later` shows that a held start's missing stop, or the control's limit on starts, is over."""
-    event = later["event"]
-    if alert == "held_uncovered":
-        return event in ("held_covered", "venue_flat_while_held", "warmup") or event == "resuming" and not later.get("held")
-    return alert == "restart_limited" and event in ("resuming", "finishing")
-
-
 def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
     """An interruption, each start again of the same run (trading, or holding around an open position), what a held
     start's reads show of the stops at Binance, the account flat while held, and the control's limit on automatic
@@ -542,8 +527,8 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
                                 "automatically: it closed no position and cancelled no stop at Binance, and nothing "
                                 "checks them now. Look at the run, then start or stop it."}
     result: list[tuple[str, str]] = []
-    rewarming, restarts = False, run.get("restarts") or []
-    for index, row in enumerate(restarts):
+    rewarming = False
+    for row in run.get("restarts") or []:
         key, event = f"{run['run_id']}:restart:{row['event']}:{row['observed_ns']}", row["event"]
         text: str | None
         if event == "warmup":
@@ -563,8 +548,7 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
             text = texts.get(event)
             rewarming = rewarming or event == "rewarming"
         if text:
-            over = any(_ends(event, later) for later in restarts[index + 1:])
-            result.append((key, f"{name} {text}" + (OVER if over else "")))
+            result.append((key, f"{name} {text}"))
     return result
 
 
@@ -632,6 +616,14 @@ def _last_day(run: dict) -> str | None:
     return max(days) if days else None
 
 
+def _dated(key: str, text: str, now: int) -> str:
+    """A notice of one recorded event (its key ends in when that was) told LATE_NS after it says when it was: what it
+    says may have changed since, which only later notices tell."""
+    parts = key.split(":")
+    at = _ns(parts[-1]) if parts[1] in {"gate", "restart", "key"} else None
+    return text if at is None or now - at <= LATE_NS else f"Told late, this was at {utc(at)}: {text}"
+
+
 def _log(line: str) -> None:
     print(line, flush=True)
 
@@ -697,6 +689,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                     save()
                     continue
                 text = _summary(facts, day)
+            else:
+                text = _dated(key, text, now)
             said = " / ".join(line.strip() for line in text.splitlines() if line.strip())  # one log line
             try:
                 send(text[:4000])
