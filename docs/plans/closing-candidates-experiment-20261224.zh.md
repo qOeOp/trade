@@ -1,0 +1,354 @@
+# 关线历史测试回放哪些候选：规则 A 预注册（2026-12-24）
+
+状态：**预注册，尚未运行**。第 1–9 节与脚本在拟合推荐模型和任何比较之前提交。关联 [#6236](https://github.com/qOeOp/trade/issues/6236)。属 S2/S3 类（[change-classes](../../.agents/skills/product-doctor/references/change-classes.md)），按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改产品、技能、账本或门槛。
+
+所有者原话（2026-12-24）：「你说说什么算到位 给个标准 不至于错过好的策略 也不至于局部大量调参浪费算力 造成close line的压力」；对"最多回放 5 个推荐版本"的提议：「开会话做实验，两个分开测」。"什么时候建议关线"是另一个实验，不在本文内。
+
+## 1. 今天的做法（代码核对）
+
+- 参与者：路线上每个有通过的研究运行、且在第一个历史试验之前登记的源码（`ledger.lines.history_participants`），再去掉没有经济证据的（`report.history.candidates`）。网格邻点和纯调参都在内。
+- 每个参与者回放每一段：否决年、开发期对照、留出期、前向段。
+- 留出期门槛是紧缩夏普 ≥ 0.5，等价于"留出期夏普 ≥ SR0"，SR0 = √V × f(N)。N = 参与者数 + 此前看过这段留出期的搜索；V = 参与者留出期夏普的样本方差。
+- 第一次运行就固定候选，不能重做。
+
+## 2. 各组
+
+"规则不同"沿用产品现有定义：去掉数字后语法树不同（`report.iteration.rules_of`）；只改数字的版本算同一条规则。
+
+| 组 | 回放哪些 |
+|---|---|
+| 现行 | 全部参与者 |
+| G（去掉网格点） | 每条规则一个版本：有站上平台的取其中开发期夏普最高者，否则取最高者 |
+| K5、K3、K1 | 最终推荐版本，加上最近的、规则不同的较早推荐版本，共 5、3、1 个 |
+
+关线后的选择各组相同：在回放过的候选里，取开发期门槛与平台、否决年、留出期都过的开发期夏普最高者。
+
+**参与者变少同时改变三件事，分开测：**
+
+| 门槛 | N | V | 用途 |
+|---|---|---|---|
+| own | 回放数 + 此前搜索 | 回放者的留出期方差 | **判决**：现行公式直接套在小集合上 |
+| matched | 全部参与者 + 此前搜索 | 全部参与者的**开发期**夏普方差 | **判决**：门槛按全线的搜索量算，不需要多回放 |
+| count | 全部 + 此前 | 回放者的留出期方差 | 只报告：只改回 N |
+| spread | 回放数 + 此前 | 全部的开发期方差 | 只报告：只改回 V |
+| same | 现行的门槛原样 | | 只报告：纯粹"少看几次"的作用；实际中不回放全部就算不出 |
+
+**哪个计数是对的。** 开发期的挑选不读留出期，所以在留出期上能"碰巧通过"的只有真正回放过的候选，加上此前看过这段留出期的搜索；开发期的搜索量已经由开发期门槛的有效试验数收费。按多重检验，own 的 N 是诚实的。own 的问题在 V：两三个互相相似的推荐版本给出的方差又小又不稳，门槛会随机塌下去；只有 1 个时没有定义，产品判"未定"，所以 K1/own 永远不通过。把 N 留在全数是更保守的选择，不是更正确的选择。
+
+## 3. 目标与判决
+
+- U = E[1{推荐} × (真实样本外夏普 − 0.5)]，P = P(推荐了真实样本外夏普 ≥ 1 的候选)，δ = 0.02，差值都是新 − 现行。
+- **共 8 个设置**：{G, K5, K3, K1} × {own, matched}。Bonferroni：每个区间取 99.375%。
+- **规则 A**：总体上 ΔU 区间整体 > 0，ΔP 估计 ≥ 0 且下端 ≥ −δ；每一格 ΔU、ΔP 下端 ≥ −δ。不过的条款全都分辨不清（总体 U：上端 ≥ δ；其余：半宽 > δ）→ INCONCLUSIVE；否则 FAIL。多个通过时取 P 最高的。
+- **另报"守住"读数**（回答所有者的问题，**不能据此改产品**）：总体 ΔU 下端 ≥ −0.02，ΔP 下端 ≥ −min(0.02, 现行 P 的 10%)，并且每一格 ΔU、ΔP 下端 ≥ −0.02。界限的理由：0.02 是规则 A 对"损失"的现有定义；现行 P 可能只有 0.1 出头，0.02 会放过六分之一的损失，所以再加"最多丢十分之一的好线"。
+- 规则 A 要求 U **严格提高**，而本提议主要是省时间。少看几次本身只会少找到，不会多找到，所以预期很难通过。要不要为省时间接受"守住"，是改验收标准（M 类），由所有者决定。
+
+## 4. 模拟器与校准
+
+- **沿用** [Euler 第二次](euler-grid-rule-a-second-attempt-20261223.zh.md)的模型与 552 个接受向量（`euler_sim.py` SHA-256 `80ac5b18…4b60`，`fit.npz` `e127afed…9c59`）：14 条线、531 个研究运行，13 项账本读数两次独立重读全中。各组读**同一条**模拟线，配对是天然的。
+- **新增一项：推荐模型。** 按规则出现的先后，某条规则的版本开发期夏普高于（当前推荐者 − t）时，推荐换成它。t 是唯一的新参数，取值 {0, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0}。
+  - 目标（只读开发期一侧，已测）：14 条线合计推荐过 97 条不同规则（每条线 2–14，中位 7）；最终推荐者在本线各规则里的开发期分位平均 0.938。
+  - 容差：两项都落在该向量、该 t 模拟 100 份账本的 2.5%–97.5% 区间内。至少 50 个不同向量被接受才比较，否则 INCONCLUSIVE，不报告比较。接受的（向量, t）组成总体。
+- **此前搜索数**：各线实测，同代其他线交易窗口与留出期重叠、有运行的试验数，0–153，中位约 90。没有按合约筛，是上限。
+
+## 5. 总体、格子、功效
+
+- **总体**：约 400,000 条线。区间用两级自助法（向量重抽，加线内正态误差）。
+- **格子** 192 个，每格 40,000 条线：真实优势 {0, 0.7, 1.3, 2.0} × 样本外延续 {0.3, 0.9} × 年化波动 {15%, 30%} × 曲面 {平台, 尖峰} × 搜索形状 {24 条规则无网格；12 条规则带 4 个 5 点网格，共 28 点；6 条规则全是网格，共 42 点} × 此前搜索 {0, 150}。避开优势恰为 1（[仓位常数实验](sizing-constant-rule-a-experiment-20261223.zh.md)第 13.4 节的教训）。其余参数取接受集中位，t 取接受集中位。
+- **功效**：检出 δ、双侧 0.00625、功效 80% 需 n = ((2.73 + 0.84)·σ/δ)² ≈ 32,000（σ 保守取 1）。每格 40,000 条够用；总体更够。
+- **只报告的总体**：此前搜索为 0；为 250；以及不要求开发期门槛与平台（`anypass`：产品的 Live 准入只看否决年与留出期）。
+- **成本读数**：每条线回放的候选数 × 段数；时间用账本实测的每段中位分钟数（0.3–30 分钟）。
+
+种子 202612241。运行后不加样本、不换种子。
+
+## 6. 早先结论哪些还成立
+
+- **成立的机制**：#5177 第 5 轮的门 H 只检验一个按开发期选出的候选，在低波动、有优势的格子里丢 P，因为旧流程"每条线看留出期约 40 次"本身就能多找到一些真策略。本文的 `same` 列直接量这一项。
+- **不能照搬的数字**：那时的门槛是 20/15 点阈值，不随看的次数变严，也不看波动；今天的 SR0 随 N 变严，多看的好处已被抵掉一部分。那时推荐"最后一个过关者"，今天取开发期最高者。那时的校准世界里没有真实夏普 ≥ 0.5 的线，P 恒为 0；现在的校准世界里有。
+- [紧缩夏普门槛实验](dsr-closing-gate-experiment-20261219.zh.md)的两种模型没校准成功，本文不用。
+
+## 7. 第二种设计：已关闭路线的留出期重读（描述，不参与选择）
+
+主实验判决写定之后再做。取归档账本（v0.4、v0.5、v0.8）里已关闭的线，用存下的留出期与否决年读数，按每个设置重算谁通过。
+
+- 能说明：在真实路线上，各设置会不会改变通过名单，省多少段回放。
+- 不能说明：哪个设置更会找好策略。留出期就是检验本身，没有另一份"真值"；只有 8 条线，留出期重叠且已用过；它们是按旧目标研究的。
+- 不用它选 K。不读 `pa-intraday-session-momentum`，也不读现行账本。
+
+## 8. 预测（运行前写下）
+
+- 推荐模型能校准（把握约七成），t 约 0.1–0.3。
+- `same` 下 ΔP 全为负：G 很小，K5 约 −0.01，K1 最大，约 −0.03。
+- own 门槛在 K3 塌得最厉害，噪声推荐上升，格子里 ΔU 有明显损失；K1/own 永不通过，丢掉全部 P。
+- matched 与现行门槛接近。G/matched 最可能"守住"；K5/matched 在总体上守住，在"24 条规则"的格子里可能不过。
+- 规则 A：八个设置都 FAIL 的把握约八成。
+
+## 9. 局限（事先知道的）
+
+- 真实的推荐是 Agent 的判断，模型只用开发期夏普加一个容差。
+- 否决年与留出期的真实夏普取相同，留出期之后不再衰减。
+- 网格邻点按坐标定；15 个参数对 13 项读数，沿用的结构是看过第一次拟合后选的。
+- 14 条线多数按旧的 20/15 目标研究，新规则下推荐的节奏可能不同。
+- 若采用，被略去的候选永远不能再测：第一次运行就固定了候选，之后不能补。候选名单必须能从第一次历史试验之前的推荐记录推出，不需要新字段。
+
+## 10. 脚本
+
+`rec.sh 账本目录 代 输出目录`（只读归档副本）；仓库根目录 `PYTHONPATH=. python ledger_facts.py EULER_DATA 输出目录 W/data/facts.json`；`closing_sim.py recfit W`、`pop W measured|zero|p250|anypass`、`cells W i n`、`judge W`。`euler_sim.py` 全文在 Euler 第二次的文档里。冒烟（`smoke.py`，编造的参数）：现行组与 `euler_sim.score` 逐条相同；K1/own 永不通过；`same` 下 K1 ⊆ K3 ⊆ K5 ⊆ G ⊆ 现行。
+
+### rec.sh
+
+SHA-256 `fdb170a1ae1965793e77cfe659c77b6f1bf4297fda2cd0040d30ed76849abde5`
+
+```sh
+#!/bin/zsh
+# Read-only SELECTs from one archived ledger copy. Usage: rec.sh LEDGER_DIR GEN OUT_DIR
+set -e
+cd $1; G=$2; O=$3
+q() { dolt sql -r csv -q "$2" > $O/$G.$1.csv }
+q recs "SELECT j.judgment_id, j.line_id, j.created_at, j.supersedes, s.seq, s.role, s.source_sha256 AS c FROM judgment j JOIN judgment_subject s ON s.judgment_id = j.judgment_id WHERE j.kind = 'recommendation' AND s.source_sha256 IS NOT NULL ORDER BY j.judgment_id, s.seq"
+q alltrials "SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256 AS c, t.trade_start AS s, t.trade_end AS e, t.created_at AS opened, r.status, r.created_at AS sealed FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id ORDER BY t.trial_id"
+q lines "SELECT line_id, name, dev_start, dev_end FROM research_line ORDER BY line_id"
+```
+
+### ledger_facts.py
+
+SHA-256 `d1798ea603736016afc2466f8df7f6ee1a40e748356c94fcfd59b953412267c4`
+
+```python
+"""Development-side facts of the archived lines for the recommendation model and the closing cost. Reads no holdout
+return. Usage (repository root): PYTHONPATH=. python ledger_facts.py EULER_DATA RECS_DATA OUT.json"""
+import base64, csv, json, math, statistics as st, sys
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+import numpy as np
+from report import iteration
+csv.field_size_limit(10**9)
+E, D, OUT = sys.argv[1:4]
+rd = lambda p: list(csv.DictReader(open(p)))
+T = lambda s: datetime.fromisoformat(s.strip()).replace(tzinfo=timezone.utc) if s and s.strip() else None
+sr = lambda x: float(np.mean(x) / np.std(x, ddof=1) * math.sqrt(365)) if len(x) > 2 and np.std(x) > 0 else None
+out = []
+for g in ("v04", "v05", "v06", "v07", "v08"):
+    cands = {c["c"]: c for c in rd(f"{E}/{g}.cands.csv")}; rules = {}
+    def rule(c):
+        if c not in rules:
+            try: rules[c] = iteration.rules_of(base64.b64decode(cands[c]["b64"]))
+            except SyntaxError: rules[c] = c
+        return rules[c]
+    def core(c):
+        while c in cands and cands[c]["parent"] in cands and rule(cands[c]["parent"]) == rule(c): c = cands[c]["parent"]
+        return c
+    recs, al = rd(f"{D}/{g}.recs.csv"), rd(f"{D}/{g}.alltrials.csv")
+    research = {t["trial_id"]: t for t in al if t["purpose"] == "research" and t["status"] == "passed"}
+    ret = defaultdict(list)
+    for r in rd(f"{E}/{g}.ret.csv"):
+        if r["trial_id"] in research: ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
+    for l in rd(f"{D}/{g}.lines.csv"):
+        lid, de = l["line_id"], T(l["dev_end"]); he = de.replace(year=de.year + 2)
+        mine = [t for t in al if t["line_id"] == lid]; dev = {}
+        for t in mine:
+            if t["trial_id"] in research:
+                a, b = T(t["s"]).timestamp() * 1e9, T(t["e"]).timestamp() * 1e9
+                v = [q for ts, q in sorted(ret[t["trial_id"]]) if a <= ts < b]
+                if len(v) >= 180 and sr(v) is not None: dev[t["c"]] = sr(v)
+        best = {}
+        for c, v in dev.items(): best[core(c)] = max(v, best.get(core(c), -9))
+        seq = [r["c"] for r in recs if r["line_id"] == lid and r["role"] == "recommended" and r["c"] in dev]
+        vers = list(dict.fromkeys(core(c) for c in reversed(seq)))
+        hist = [t for t in mine if t["purpose"] == "history" and T(t["sealed"])]
+        prior = sum(1 for t in al if t["line_id"] != lid and t["status"] and T(t["s"]) and T(t["s"]) < he and de < T(t["e"]))
+        m = [(T(t["sealed"]) - T(t["opened"])).total_seconds() / 60 for t in hist]
+        out.append(dict(gen=g, name=l["name"], runs=len(dev), groups=len(best), rec_groups=len(vers), prior=prior,
+                        final_pct=float(np.mean([v < best[vers[0]] - 1e-12 for k, v in best.items() if k != vers[0]])) if vers and len(best) > 1 else None,
+                        segment_minutes=round(st.median(m), 1) if m else None, history_trials=len(hist)))
+        print(json.dumps(out[-1]))
+json.dump(out, open(OUT, "w"), indent=1)
+```
+
+### closing_sim.py
+
+SHA-256 `bc8ce1179ad635fc4493845a951cf27d7389a2c5af9cc24f282e16785d1c4a9e`
+
+```python
+"""Rule A experiment: which candidates a line's closing history test replays. Specification:
+docs/plans/closing-candidates-experiment-20261224.zh.md. Lines come from euler_sim.sim (arm "hist") unchanged; every
+arm reads the SAME simulated line, so the comparison is paired by construction.
+Usage: python closing_sim.py CMD W [PROCS]
+  recfit W   tolerance of the recommendation model on the accepted vectors -> W/out/recfit.json, recfit.npz
+  pop W TAG  population TAG (measured | zero | p250 | anypass)              -> W/out/pop_TAG.npz
+  cells W I N   cells I::N                                                  -> W/out/cells_I.npz
+  judge W    intervals and verdicts                                        -> W/out/judge.json
+"""
+import itertools, json, math, os, sys
+from concurrent.futures import ProcessPoolExecutor
+import numpy as np
+import euler_sim as S
+
+SEED, DELTA = 202612241, 0.02
+SETS, BARS = ("G", "K5", "K3", "K1"), ("own", "count", "spread", "matched", "same")
+JUDGED = [(s, b) for s in SETS for b in ("own", "matched")]           # 8 settings: Bonferroni
+ALPHA = 0.05 / len(JUDGED); Z = S.ND.inv_cdf(1 - ALPHA / 2)
+TOL = (0.0, 0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0)                  # tolerance grid, annualized development Sharpe
+R_REC, POP_LINES, CELL_LINES, BOOT, MIN_ACC = 100, 400000, 40000, 2000, 50
+_n = np.arange(2, 2001); FACTOR = np.concatenate([[0, 0], [(1 - S.EG) * S.ND.inv_cdf(1 - 1 / k) + S.EG * S.ND.inv_cdf(1 - 1 / (k * math.e)) for k in _n]])
+bar = lambda V, N: np.maximum(0, np.sqrt(V) * FACTOR[N])               # SR0 at integer trial counts, annualized
+
+
+def plateau(read, sk, xs):
+    """Trials that pass the development gate together with every grid neighbour (as euler_sim.recommend)."""
+    R, T, _ = read.shape; dev = read[..., 0]; r = np.arange(R)[:, None, None]; ms = np.clip(S.msc(sk), 0, 1)
+    dp = dev >= S.floor(dev.var(1, ddof=1), T / (1 + (T - 1) * ms))[:, None]; plat = dp.copy(); at = 0
+    for x in xs:
+        K = x.shape[1]
+        if K > 1: plat[:, at:at + K] &= dp[:, at:at + K][r, S.near(x)].all(2)
+        at += K
+    return plat
+
+
+def versions(dev, plat, sizes, tol):
+    """rep [R, E]: each rule's version (highest development Sharpe among those on a plateau, else among all). back
+    [R, E]: 0 for the finally recommended rule, 1 for the recommended one before it, ...; -1 never recommended. A rule is
+    recommended when its version reads above the recommended one's reading less `tol`."""
+    R = len(dev); key = dev + 100.0 * plat; reps, at = [], 0
+    for K in sizes: reps.append(at + key[:, at:at + K].argmax(1)); at += K
+    rep = np.stack(reps, 1); rd = np.take_along_axis(dev, rep, 1); inc = np.full(R, -np.inf); took = np.zeros(rep.shape, bool)
+    for i in range(rep.shape[1]): took[:, i] = rd[:, i] > inc - tol; inc = np.where(took[:, i], rd[:, i], inc)
+    back = np.where(took, took[:, ::-1].cumsum(1)[:, ::-1] - 1, -1); return rep, back, rd
+
+
+def arms(read, oos, sk, xs, vol, prior, tol, anypass=False):
+    """Per line: columns (u, p, recommended, true <= 0, replayed) for `cur`, then for every set x bar."""
+    R, T, _ = read.shape; dev, hold = read[..., 0], read[..., 1]; r = np.arange(R); plat = plateau(read, sk, xs)
+    rep, back, _ = versions(dev, plat, [x.shape[1] for x in xs], tol); veto = (read[..., 2:] >= vol / 2).all(2)
+    ok = veto if anypass else veto & plat; Vh, Vd = hold.var(1, ddof=1), dev.var(1, ddof=1); full = np.full(R, T + prior)
+    def out(mask, b):
+        k = np.where(mask & ok & (hold >= b[:, None]), dev, -np.inf); i = k.argmax(1); rec = k[r, i] > -np.inf; th = oos[r, i]
+        return [rec * (th - 0.5), rec & (th >= 1), rec, rec & (th <= 0), mask.sum(1)]
+    now = bar(Vh, full); cols = out(np.ones((R, T), bool), now)
+    for s in SETS:
+        keep = back >= -1 if s == "G" else (back >= 0) & (back < int(s[1:])); mask = np.zeros((R, T), bool)
+        np.put_along_axis(mask, rep, keep, 1); n = mask.sum(1); mu = np.where(mask, hold, 0).sum(1) / n
+        with np.errstate(divide="ignore", invalid="ignore"): V = np.where(n > 1, (np.where(mask, hold - mu[:, None], 0) ** 2).sum(1) / (n - 1), np.inf)  # one reading: undefined, never passes
+        for b in (bar(V, n + prior), bar(V, full), bar(Vd, n + prior), bar(Vd, full), now): cols += out(mask, b)
+    return np.stack(cols, 1).astype(np.float32)
+
+
+def batch(job):
+    l, p, R, key, prior, tol, anypass = job; read, oos, sk, xs = S.sim(l, p, R, np.random.default_rng(key), "hist"); return arms(read, oos, sk, xs, l["vol"], prior, tol, anypass)
+
+
+# ------------------------------------------------------------------ recommendation model
+def recjob(job):
+    i, p = job; H = S.G["hist"]; rng = np.random.default_rng([SEED, 1, i]); com = np.stack([rng.standard_normal((R_REC, len(H))) @ S.between(C, p["h"]).T for C in S.G["cross"]], 2)
+    n, pct = np.zeros((len(TOL), R_REC)), np.zeros((len(TOL), R_REC))
+    for li, l in enumerate(H):
+        read, _, sk, xs = S.sim(l, p, R_REC, rng, "hist", com[:, li]); plat = plateau(read, sk, xs)
+        for t, tol in enumerate(TOL):
+            rep, back, _ = versions(read[..., 0], plat, [x.shape[1] for x in xs], tol)
+            best = np.stack([read[:, a:b, 0].max(1) for a, b in itertools.pairwise(np.cumsum([0] + [x.shape[1] for x in xs]))], 1); last = best[np.arange(R_REC), (back == 0).argmax(1)]
+            n[t] += (back >= 0).sum(1); pct[t] += (best < last[:, None] - 1e-12).sum(1) / (best.shape[1] - 1) / len(H)
+    return [[*np.quantile(n[t], [.025, .5, .975]), *np.quantile(pct[t], [.025, .5, .975])] for t in range(len(TOL))]
+
+
+def vectors(W):
+    S.init(W); H = S.G["hist"]; A = np.unique(np.load(f"{W}/out/fit.npz")["accepted"], axis=0); return H, [S.params(v, H, S.G["obs"]["rho_grid"]) for v in A], A
+
+
+def recfit(W, procs):
+    H, ps, A = vectors(W); F = json.load(open(f"{W}/data/facts.json")); assert [f["name"] for f in F] == [l["name"] for l in H]
+    obs = (sum(f["rec_groups"] for f in F), float(np.mean([f["final_pct"] for f in F])))
+    with ProcessPoolExecutor(procs, initializer=S.init, initargs=(W,)) as ex: q = np.array(list(ex.map(recjob, list(enumerate(ps)), chunksize=4)))
+    ok = (q[..., 0] <= obs[0]) & (obs[0] <= q[..., 2]) & (q[..., 3] <= obs[1]) & (obs[1] <= q[..., 5]); pairs = np.argwhere(ok)
+    d = len(np.unique(pairs[:, 0])); np.savez(f"{W}/out/recfit.npz", pairs=pairs)
+    res = dict(observed=dict(recommended_rules=obs[0], final_percentile=obs[1]), per_tolerance={str(t): dict(accepted=int(ok[:, i].sum()), rules=np.median(q[:, i, 1]).item(), percentile=np.median(q[:, i, 4]).item()) for i, t in enumerate(TOL)},
+               pairs=len(pairs), distinct_vectors=d, gate=d >= MIN_ACC); json.dump(res, open(f"{W}/out/recfit.json", "w"), indent=1); print(json.dumps(res, indent=1))
+
+
+# ------------------------------------------------------------------ population and cells
+def population(W, tag, procs):
+    H, ps, _ = vectors(W); F = json.load(open(f"{W}/data/facts.json")); pairs = np.load(f"{W}/out/recfit.npz")["pairs"]; assert json.load(open(f"{W}/out/recfit.json"))["gate"]
+    per = math.ceil(POP_LINES / len(pairs) / len(H)); prior = lambda j: {"zero": 0, "p250": 250}.get(tag, F[j]["prior"])
+    jobs = [(l, ps[i], per, [SEED, 2, a, j], prior(j), TOL[t], tag == "anypass") for a, (i, t) in enumerate(pairs) for j, l in enumerate(H)]
+    with ProcessPoolExecutor(procs) as ex: x = np.stack(list(ex.map(batch, jobs, chunksize=16)))
+    np.savez_compressed(f"{W}/out/pop_{tag}.npz", x=x.reshape(len(pairs), len(H), per, -1), vec=pairs[:, 0]); print(tag, x.shape)
+
+
+def cells(base):
+    """Edge x share kept out of sample x volatility x surface x shape of the search x earlier searches. The edge avoids
+    1, where P's threshold turns on rounding (sizing-constant experiment, section 13.4)."""
+    one = dict(x=[[0.0]], flat=False, eligible=False, D=1); g = lambda K, D: dict(x=S.design(K, D).tolist(), flat=False, eligible=False, D=D); out = {}
+    shapes = dict(rules=[one] * 24, mixed=[one, one, g(5, 1)] * 4 + [one] * 4, grids=[g(5, 1), g(9, 2)] * 3)
+    for edge, keep, vol, (surf, (a, lam)), (sh, eps), prior in itertools.product((0.0, 0.7, 1.3, 2.0), (0.3, 0.9), (0.15, 0.30), dict(plateau=(0.5, 0.5), spike=(0.5, 0.1)).items(), shapes.items(), (0, 150)):
+        out[f"edge={edge} keep={keep} vol={vol} {surf} {sh} prior={prior}"] = (dict(episodes=eps, n_veto=1, dev_days=1096, vol=vol), dict(base, m=edge, s=0.0, a=a, lam=lam, phi_c=keep, phi_g=keep), prior)
+    return out
+
+
+def runcells(W, i, n, procs):
+    f = json.load(open(f"{W}/out/fit.json")); base = {k: f["quantiles"][k][1] for k in [*S.NAMES, "n"]}; pairs = np.load(f"{W}/out/recfit.npz")["pairs"]; tol = float(np.median(np.array(TOL)[pairs[:, 1]]))
+    cs = cells(base); names = list(cs)[i::n]; B = 20; idx = {k: c for c, k in enumerate(cs)}; keep = [0, 1, 2, 3, 4]
+    jobs = [(cs[k][0], cs[k][1], CELL_LINES // B, [SEED, 3, idx[k], b], cs[k][2], tol, False) for k in names for b in range(B)]
+    with ProcessPoolExecutor(procs) as ex: x = np.stack(list(ex.map(batch, jobs, chunksize=1))).reshape(len(names), CELL_LINES, -1)
+    c = lambda s, b: 5 * (1 + SETS.index(s) * len(BARS) + BARS.index(b)); m = lambda v, z=Z: [float(v.mean()), float(v.mean() - z * v.std(ddof=1) / math.sqrt(len(v))), float(v.mean() + z * v.std(ddof=1) / math.sqrt(len(v)))]
+    json.dump({k: dict(cur=y[:, :5].mean(0).tolist(), **{f"{s}/{b}": dict(dU=m(y[:, c(s, b)] - y[:, 0]), dP=m(y[:, c(s, b) + 1] - y[:, 1]), arm=y[:, c(s, b):c(s, b) + 5].mean(0).tolist()) for s in SETS for b in BARS}) for k, y in zip(names, x)}, open(f"{W}/out/cells_{i}.json", "w"))
+    print("cells", i, len(names))
+
+
+# ------------------------------------------------------------------ judging
+def summary(W, tag):
+    """Two-level bootstrap: parameter vectors resampled (all tolerances of a vector together), then the normal error within."""
+    z = np.load(f"{W}/out/pop_{tag}.npz"); x, vec = z["x"].astype(float), z["vec"]; u = np.unique(vec); g = np.random.default_rng([SEED, 4]); res = {}
+    pair_mean = lambda d: (np.array([d[vec == v].mean() for v in u]), np.array([math.sqrt((d[vec == v].reshape(d[vec == v].shape[0], -1).var(1, ddof=1) / d[0].size).mean() / (vec == v).sum()) for v in u]))
+    ii = g.integers(0, len(u), (BOOT, len(u))); e = g.standard_normal(ii.shape)
+    def q(d):
+        m, s = pair_mean(d); b = (m[ii] + s[ii] * e).mean(1); return [float(m.mean()), *map(float, np.quantile(b, [ALPHA / 2, 1 - ALPHA / 2]))]
+    lvl = lambda c: [float(pair_mean(x[..., c + k])[0].mean()) for k in range(5)]; res["cur"] = lvl(0); res["lines"] = int(np.prod(x.shape[:3]))
+    for (a, s), (b, br) in itertools.product(enumerate(SETS), enumerate(BARS)):
+        c = 5 * (1 + a * len(BARS) + b); res[f"{s}/{br}"] = dict(dU=q(x[..., c] - x[..., 0]), dP=q(x[..., c + 1] - x[..., 1]), dNoise=q(x[..., c + 3] - x[..., 3]), arm=lvl(c), differ=float(((x[..., c] != x[..., 0]) | (x[..., c + 2] != x[..., 2])).mean()))
+    return res
+
+
+def judge(W):
+    pop = {t: summary(W, t) for t in ("measured", "zero", "p250", "anypass") if os.path.exists(f"{W}/out/pop_{t}.npz")}; cs = {}; i = 0
+    while os.path.exists(f"{W}/out/cells_{i}.json"): cs.update(json.load(open(f"{W}/out/cells_{i}.json"))); i += 1
+    assert len(cs) == 192, len(cs); main = pop["measured"]; verdict = {}; half = lambda c: (c[2] - c[1]) / 2
+    for s, b in JUDGED:
+        k = f"{s}/{b}"; m = main[k]; bad = []
+        if not m["dU"][1] > 0: bad.append(("rule 1 U", m["dU"][2] < DELTA))
+        if not (m["dP"][0] >= 0 and m["dP"][1] >= -DELTA): bad.append(("rule 1 P", half(m["dP"]) <= DELTA))
+        low = [(n, w, c[k][w]) for n, c in cs.items() for w in ("dU", "dP") if c[k][w][1] < -DELTA]; bad += [(f"rule 2 {w} {n}", half(v) <= DELTA) for n, w, v in low]
+        keep = m["dU"][1] >= -DELTA and m["dP"][1] >= -min(DELTA, 0.1 * main["cur"][1]) and not low
+        verdict[k] = dict(rule_a="PASS" if not bad else "FAIL" if any(r for _, r in bad) else "INCONCLUSIVE", keeps_finding_power=keep, clauses=[n for n, _ in bad if n.startswith("rule 1")], cells_failed=len(low),
+                          worst_dU=min((c[k]["dU"][0], n) for n, c in cs.items()), worst_dP=min((c[k]["dP"][0], n) for n, c in cs.items()))
+    json.dump(dict(population=pop, verdict=verdict, cells=cs), open(f"{W}/out/judge.json", "w"), indent=1); print(json.dumps(dict(population=pop, verdict=verdict), indent=1))
+
+
+if __name__ == "__main__":
+    cmd, W, *a = sys.argv[1:]
+    if cmd == "recfit": recfit(W, int(a[0]))
+    elif cmd == "pop": population(W, a[0], int(a[1]))
+    elif cmd == "cells": runcells(W, int(a[0]), int(a[1]), int(a[2]))
+    else: judge(W)
+```
+
+### smoke.py
+
+SHA-256 `e0846b6ee392d85412b180cb48e70a2bd83cc81b4d7abdbfb5580b939d7e1dbd`
+
+```python
+"""Invariants on invented parameters (not an accepted vector); prints no comparison number."""
+import sys, time, numpy as np, euler_sim as S, closing_sim as C
+p = dict(m=0.6, s=0.8, bF=0.5, sF=0.5, tau=0.5, phi_c=0.5, a=0.4, lam=0.7, phi_g=0.7, rho_c=0.5, kap=0.2, T=1.0, pb=0.1, B=1.0, h=0.4, n=0.3)
+cs = C.cells(p); assert len(cs) == 192; t = time.time()
+for name in list(cs)[100:192:13]:
+    st, q, prior = cs[name]; q = dict(p, a=q["a"], lam=q["lam"]); read, oos, sk, xs = S.sim(st, q, 3000, np.random.default_rng(1), "hist")
+    x = C.arms(read, oos, sk, xs, st["vol"], prior, 0.2); u, pp, k, th = S.score(read, oos, sk, xs, st["vol"], prior)
+    assert np.allclose(x[:, 0], u, atol=1e-5) and (x[:, 1] == pp).all() and (x[:, 2] == (k >= 0)).all()          # today's arm = the calibrated simulator's own closing rule
+    c = lambda s, b: 5 * (1 + C.SETS.index(s) * 5 + C.BARS.index(b))
+    assert x[:, c("K1", "own") + 2].sum() == 0 and x[:, c("K1", "count") + 2].sum() == 0                          # one participant: undefined, never passes
+    assert (x[:, c("K1", "same") + 2] <= x[:, c("K3", "same") + 2]).all() and (x[:, c("K3", "same") + 2] <= x[:, c("K5", "same") + 2]).all() and (x[:, c("K5", "same") + 2] <= x[:, c("G", "same") + 2]).all() and (x[:, c("G", "same") + 2] <= x[:, 2]).all()
+    assert (x[:, c("K1", "own") + 4] == 1).all() and (x[:, c("K5", "own") + 4] <= 5).all() and (x[:, c("G", "own") + 4] == len(st["episodes"])).all() and (x[:, 4] == read.shape[1]).all()
+    plat = C.plateau(read, sk, xs); rep, back, rd = C.versions(read[..., 0], plat, [y.shape[1] for y in xs], 0.0); last = rd[np.arange(3000), (back == 0).argmax(1)]
+    assert np.allclose(last, rd.max(1)) and ((back == 0).sum(1) == 1).all()                                       # tolerance 0: the final one is the best
+print("ok", round(time.time() - t, 1), "s for", 8 * 3000, "lines")
+```
+
