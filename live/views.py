@@ -453,18 +453,54 @@ def _gate(rows, sample: _Sample):
     return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 
+# What a start that holds around what it inherited (engine.live held) tells the user, after the run's name, on the Live
+# page and in Telegram alike. The user's decision of 2026-11-13 (docs/plans/live-continuous-step4-resume-20261113.zh.md):
+# say at once that the strategy no longer manages the inherited position, so it can be closed by hand.
+HELD_END = (" The run trades again by itself once the account is flat; close the position at Binance if you want to end "
+            "it sooner.")
+HELD_TEXT = ("started again and found a position or open orders it inherited. The strategy no longer manages its exits "
+             "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "
+             "Binance is being checked, now and every 30 seconds, and what the check finds is said here next." + HELD_END)
+HELD_COVERED = ("holds only positions that have their stop at Binance (stops of at least each position's size, read "
+                "every 30 seconds), and no entry order is working. Nothing else protects them: the strategy does not "
+                "manage their exits." + HELD_END)
+HELD_ORDERS = ("holds no position, but orders are still open at Binance. The run trades again by itself once the account "
+               "is flat; cancel them at Binance if nothing needs them.")
+HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance's answer could not be read. The run only "
+                   "observes while it holds: check the position and its stop at Binance now.")
+
+
+def held_text(row: dict) -> str:
+    """What a held start's check of the stops at Binance found (_held_verdict), in those words."""
+    if row["event"] == "held_covered":
+        return HELD_ORDERS if row["holding"] == 0 else HELD_COVERED
+    parts = []
+    if row["uncovered"]:
+        parts.append("has a position with NO STOP at Binance: " + "; ".join(
+            f"{item['symbol'] or '?'} {item['side'] or '?'} {item['position'] or '?'} (stops {item['stops'] or '?'})"
+            for item in row["uncovered"]) + ". Nothing will close it: the run only observes while it holds. Close it "
+            "or place a stop at Binance now.")
+    if row["entries"]:
+        parts.append(f"could NOT cancel {row['entries']} inherited entry order(s): they are still working at Binance. "
+                     "A fill has no stop: cancel them at Binance now." if row["entries_kept"] else
+                     f"has {row['entries']} inherited entry order(s) working at Binance and is cancelling them. A fill "
+                     "before they are gone has no stop.")
+    return " It also ".join(parts) or HELD_UNREADABLE  # `unreadable`, or a row that names nothing: no stop is shown
+
+
 def _held_verdict(row) -> dict:
     """A held start's verdict (engine.live_held.held_verdict): the positions short of stops at Binance, how many
     entry orders still work there and whether their cancel failed; a held_covered row only says how many it holds."""
     def rows(name):
         return row.get(name) if isinstance(row.get(name), list) else []
-    return {"holding": row.get("holding") if type(row.get("holding")) is int else None,
+    found = {"event": row["event"], "holding": row.get("holding") if type(row.get("holding")) is int else None,
             "uncovered": [{"symbol": _text(item.get("symbol"), SYMBOL),
                            "side": _enum(item.get("side"), {"LONG", "SHORT"}),
                            "position": _decimal(item.get("position")), "stops": _decimal(item.get("stops"))}
                           for item in rows("positions")[:MAX_ROWS] if isinstance(item, dict)],
             "entries": len(rows("entries")), "entries_kept": row.get("entries_kept") is True,
             "unreadable": row.get("unreadable") is True}
+    return {**found, "text": held_text(found)}
 
 
 def _restarts(native, lifecycle):
@@ -476,7 +512,8 @@ def _restarts(native, lifecycle):
                   and begun_stop(native[:index + 1]) is not None), len(native))
     rows = [{"event": "finishing" if row["event"] == "resuming" and index > begun else row["event"], "observed_ns": str(row["observed_ns"]),
              "held": row.get("held") if isinstance(row.get("held"), bool) else None, "retry": row.get("retry") is True,
-             **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else {})}
+             **(_held_verdict(row) if row["event"] in ("held_covered", "held_uncovered") else
+                {"text": HELD_TEXT} if row["event"] == "resuming" and row.get("held") is True and index <= begun else {})}
             for index, row in enumerate(native) if row.get("event") in RESTART_EVENTS and type(row.get("observed_ns")) is int]
     rows += [{"event": "restart_limited", "observed_ns": str(row["observed_ns"]), "held": None, "retry": False}
              for row in lifecycle if row.get("event") == "restart_limited" and type(row.get("observed_ns")) is int]

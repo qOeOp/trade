@@ -378,7 +378,7 @@ class Sending(Base):
 
     def test_an_interruption_each_start_again_and_the_restart_limit_are_noticed(self):
         restarts = [{"event": "interrupted", "observed_ns": "1", "held": None},
-                    {"event": "resuming", "observed_ns": "2", "held": True},
+                    {"event": "resuming", "observed_ns": "2", "held": True, "text": views.HELD_TEXT},
                     {"event": "venue_flat_while_held", "observed_ns": "3", "held": None},
                     {"event": "resuming", "observed_ns": "4", "held": False},
                     {"event": "held_flat", "observed_ns": "5", "held": None},
@@ -388,7 +388,7 @@ class Sending(Base):
         self.assertEqual(len(texts), 6)  # held_flat only ends a start; venue_flat_while_held already said so
         self.assertIn("interrupted without closing", texts[0])
         self.assertIn("The strategy no longer manages its exits and opens nothing", texts[1])
-        self.assertIn("the next message says what the check found", texts[1])
+        self.assertIn("what the check finds is said here next", texts[1])
         self.assertNotIn("protected", texts[1])  # no claim before the check (20261114-24)
         self.assertIn("close the position at Binance", texts[1])
         keys = [key for key, _ in notify.messages(run(restarts=restarts)) if ":restart:" in key]
@@ -447,14 +447,15 @@ class Sending(Base):
         bare = {"symbol": "BTCUSDT", "side": "LONG", "position": "0.002", "stops": "0"}
 
         def verdict(ns, event="held_uncovered", **fields):
-            return {"event": event, "observed_ns": ns, "held": None, "holding": 1, "uncovered": [], "entries": 0,
-                    "entries_kept": False, "unreadable": False, **fields}
+            row = {"event": event, "observed_ns": ns, "held": None, "holding": 1, "uncovered": [], "entries": 0,
+                   "entries_kept": False, "unreadable": False, **fields}
+            return {**row, "text": views.held_text(row)}
 
-        restarts = [{"event": "resuming", "observed_ns": "1", "held": True},
+        restarts = [{"event": "resuming", "observed_ns": "1", "held": True, "text": views.HELD_TEXT},
                     verdict("2", uncovered=[bare]), verdict("3", "held_covered"),
                     verdict("4", entries=2), verdict("5", entries=2, entries_kept=True),
                     verdict("6", uncovered=[bare], entries=1), verdict("7", unreadable=True, holding=None),
-                    verdict("8", "held_covered", holding=0)]
+                    verdict("8", "held_covered", holding=0), verdict("9")]
         sent = [(key, text) for key, text in notify.messages(run(restarts=restarts)) if ":restart:" in key]
         self.assertEqual([key for key, _ in sent], ["run-a:restart:resuming:1"] + [
             f"run-a:restart:{row['event']}:{row['observed_ns']}" for row in restarts[1:]])
@@ -467,6 +468,11 @@ class Sending(Base):
         self.assertIn("now. It also has 1 inherited entry order(s) working", texts[5])
         self.assertIn("cannot verify that its positions have stops", texts[6])
         self.assertIn("holds no position, but orders are still open at Binance", texts[7])
+        self.assertIn("cannot verify that its positions have stops", texts[8], "a check that names nothing is no pass")
+        for text in (texts[1], texts[4], texts[6]):
+            self.assertIn("at Binance now", text)
+        for text in (texts[0], texts[2], texts[7]):
+            self.assertIn("The run trades again by itself once the account is flat", text)
         for text in (texts[2], texts[3], texts[4], texts[6], texts[7]):
             self.assertNotIn("NO STOP", text)
 

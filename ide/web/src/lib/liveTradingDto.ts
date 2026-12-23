@@ -79,8 +79,10 @@ export type LiveRunDto = {
   /** The run's result at each minute's first mark and when it stopped, [minute_ns, result] (live/views.py). */
   minute_results: [string, string | null][] | null;
   /** Interruptions and starts again of the same run (live/views.py _restarts). A held start's verdict rows
-   *  (held_covered, held_uncovered) also say what its account read shows of the stops at Binance (_held_verdict). */
-  restarts: { event: string; observed_ns: string; held: boolean | null; holding?: number | null;
+   *  (held_covered, held_uncovered) also say what its account read shows of the stops at Binance (_held_verdict).
+   *  `text` is what a held start and each verdict tell the user, after the run's name; a control of another release may
+   *  send none. */
+  restarts: { event: string; observed_ns: string; held: boolean | null; text?: string; holding?: number | null;
     uncovered?: { symbol: string | null; side: string | null; position: string | null; stops: string | null }[];
     entries?: number; entries_kept?: boolean; unreadable?: boolean }[] | null;
   /** The entry gate's events (live/views.py _gate): when entries closed, why, and when they reopened. */

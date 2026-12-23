@@ -190,6 +190,7 @@ class LiveViewTests(LiveViewFixture):
                           ("limit", "OrderFilled"), ("o4", "OrderCanceled"),
                           ("o5", "OrderInitialized"), ("o5", "OrderCanceled")])
         self.assertEqual(result["orders"][0]["order_type"], "STOP_MARKET")
+        self.assertEqual([row["event_ref"]["cursor"] for row in result["orders"][:4]], ["4", "5", "6", "7"])
         self.assertEqual([(row["position_id"], row["event_type"]) for row in result["positions"]],
                          [("eth", "PositionOpened"), ("p4", "PositionClosed"), ("p5", "PositionOpened"),
                           ("p5", "PositionClosed")])
@@ -217,6 +218,30 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(order("OrderFilled", last_qty="0.001"), [(True, "0.002")] * 3)
         self.assertEqual(order("OrderUpdated", quantity="0.0010001"), [(True, "0.0000001")] * 4)
         self.assertEqual(order("OrderFilled", last_qty="0.0000001"), [(False, None)] * 5)
+        self.native("order", native={"type": "OrderInitialized", "client_order_id": "unsized", "quantity": "1"})
+        self.native("order", native={"type": "OrderFilled", "client_order_id": "unsized"})
+        self.assertFalse(views.run_view(self.root, self.run_id)["orders"][-1]["open"], "without a fill's size it ends it")
+
+    def test_a_read_that_stops_at_a_cut_line_leaves_the_kept_read_as_it_was(self):
+        path = self.directory / "out" / "events.jsonl"
+        self.native("order", native={"type": "OrderInitialized", "client_order_id": "stop", "quantity": "0.003"})
+        for _ in range(3):
+            self.native("minute_result", minute_ns=1, result="1")
+        self.native("entries_closed", reason="unverified")
+        with patch.object(views, "MAX_MINUTES", 2), patch.object(views, "MAX_ROWS", 1):
+            views._sample(path, "native", journal=True)
+            self.native("order", native={"type": "OrderFilled", "client_order_id": "stop", "last_qty": "0.001"})
+            self.native("minute_result", minute_ns=2, result="2")
+            self.native("entries_opened", reasons=["unverified"])
+            whole = path.read_bytes()
+            path.write_bytes(whole[:-1])
+            self.assertEqual(views._sample(path, "native", journal=True).status, "cut")
+            path.write_bytes(whole)
+            again = views._sample(path, "native", journal=True)
+            views._READS.clear()
+            fresh = views._sample(path, "native", journal=True)
+        self.assertEqual((again.lines, again.standing, again.data), (fresh.lines, fresh.standing, fresh.data))
+        self.assertIn("0.002", again.standing.values())
 
     def gate(self):
         with patch.object(views, "MAX_ROWS", 3), patch.object(views, "MAX_MINUTES", 3):
@@ -238,6 +263,7 @@ class LiveViewTests(LiveViewFixture):
     def test_a_reopening_keeps_the_closing_it_answers_and_the_closings_after_it(self):
         # #4363, #5001: a reopening is told only after a closing that was, however many reconnects are between them.
         self.native("entries_closed", reason="unverified")
+        self.native("connection_lost")
         self.native("entries_held", reasons=["unverified"])
         for _ in range(5):
             self.native("entries_closed", reason="disconnected")
@@ -246,7 +272,7 @@ class LiveViewTests(LiveViewFixture):
         self.assertIn("entries are open", notify._gate_messages(self.gate(), "run")[-1][1])
         self.native("entries_closed", reason="bars_missing")
         self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
-                         [("entries_closed", ["unverified"]), ("entries_held", ["unverified"]),
+                         [("entries_closed", ["unverified"]), ("connection_lost", []), ("entries_held", ["unverified"]),
                           ("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]),
                           ("entries_closed", ["bars_missing"])])
         self.native("entries_opened", reasons=["bars_missing"])
@@ -323,8 +349,9 @@ class LiveViewTests(LiveViewFixture):
         self.native("stopping", reason="drawdown")
         self.native("preflight", mode="run")
         self.native("resuming", held=True)
-        self.assertEqual([row["event"] for row in views.run_view(self.root, self.run_id)["restarts"]],
-                         ["resuming", "finishing"])
+        rows = views.run_view(self.root, self.run_id)["restarts"]
+        self.assertEqual([row["event"] for row in rows], ["resuming", "finishing"])
+        self.assertFalse(any("text" in row for row in rows), "neither holds what it found")
 
     def test_a_held_starts_verdicts_show_only_checked_values(self):
         self.native("resuming", held=True)
@@ -343,6 +370,12 @@ class LiveViewTests(LiveViewFixture):
                              {"symbol": "币安人生USDT", "side": "SHORT", "position": "-3", "stops": "3"},
                              {"symbol": None, "side": None, "position": None, "stops": None}]})
         self.assertEqual((rows[2]["holding"], rows[2]["uncovered"], rows[2]["entries"]), (1, [], 0))
+        # The words Telegram and the page both say it in.
+        self.assertEqual([row["text"] for row in rows], [views.HELD_TEXT, (
+            "has a position with NO STOP at Binance: BTCUSDT LONG 0.002 (stops 0); 币安人生USDT SHORT -3 (stops 3); "
+            "? ? ? (stops ?). Nothing will close it: the run only observes while it holds. Close it or place a stop at "
+            "Binance now. It also could NOT cancel 1 inherited entry order(s): they are still working at Binance. A "
+            "fill has no stop: cancel them at Binance now."), views.HELD_COVERED])
 
     def test_missing_native_and_account_are_unknown_not_zero_or_flat(self):
         (self.directory / "out" / "events.jsonl").unlink()
@@ -447,6 +480,21 @@ class LiveViewTests(LiveViewFixture):
                 change()
                 views._recheck(sample)
                 self.assertEqual((sample.status, sample.data), ("changed", None))
+        opened = os.open
+
+        def replaced_once_open(*args):
+            descriptor = opened(*args)
+            with patch.object(views.os, "open", opened):
+                other = path.with_name("other")
+                other.write_bytes(b"{}")
+                other.replace(path)
+            return descriptor
+        path.unlink()
+        path.write_bytes(b"{}")
+        with patch.object(views.os, "open", side_effect=replaced_once_open):
+            sample = views._sample(path, "native")
+        views._recheck(sample)
+        self.assertEqual(sample.status, "changed", "what was read is no longer what the path names")
         journal, read = self.directory / "out" / "events.jsonl", views._journal
 
         def appended(*args):
@@ -610,6 +658,14 @@ class LiveViewTests(LiveViewFixture):
     def test_a_stop_that_cannot_be_looked_up_is_unknown_never_absent(self):
         with patch.object(views.Path, "lstat", autospec=True, side_effect=PermissionError):
             self.assertEqual(views._stop_marker(self.directory / "out" / "STOP").status, "invalid")
+
+    def test_a_stop_asked_for_while_the_run_is_read_is_not_told_as_absent(self):
+        def observe(*_):
+            state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
+            return {}
+        with patch.object(runs, "observe", side_effect=observe):
+            self.assertIsNone(views.run_view(self.root, self.run_id)["stop_requested"])
+        self.assertTrue(views.run_view(self.root, self.run_id)["stop_requested"])
 
     def test_stop_symlink_is_unknown_and_never_read(self):
         (self.directory / "out" / "STOP").symlink_to(self.credentials)

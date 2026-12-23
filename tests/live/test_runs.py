@@ -431,6 +431,9 @@ class LiveCustodyTests(LiveFixture):
                                      error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
             # #4213: a runner killed in a begun stop, of any reason, starts again under STOP only to finish it
             state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
+            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="interrupted")
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
             state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
