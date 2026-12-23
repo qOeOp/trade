@@ -1,0 +1,1 @@
+- Changed — Live: `python3 -m deploy.live_demo probe SYMBOL QUANTITY` is the Hedge closing-stop probe alone, and `--kind` is gone. The market-cap probe is removed: Binance Demo answered it on 2026-11-29 (#3869).

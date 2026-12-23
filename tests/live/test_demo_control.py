@@ -288,32 +288,31 @@ class RequestTests(unittest.TestCase):
             live_demo.ready(None, "c", Path("/x"))
 
 class FakeVenue:
-    """Binance Demo Trading for the probe: MEMEUSDT-like terms, fills every limit at once, refuses a MARKET order and a
-    STOP_MARKET above the market cap (-4005) and triggers any other stop at its first read."""
+    """Binance Demo Trading in Hedge mode for the probe: MEMEUSDT-like terms, fills every order at once, takes every stop
+    and triggers none; one row per leg, the SHORT one's as `short`."""
 
     TERMS = {"symbols": [{"symbol": "MEMEUSDT", "filters": [
         {"filterType": "LOT_SIZE", "maxQty": "10000000", "stepSize": "1"},
         {"filterType": "MARKET_LOT_SIZE", "maxQty": "100000", "stepSize": "1"},
         {"filterType": "PRICE_FILTER", "tickSize": "0.0000001"}]}]}
 
-    def __init__(self, mark="0.00028"):
-        self.mark, self.position, self.sent = mark, Decimal(0), []
+    def __init__(self, mark="0.00028", short="0", hedge=True):
+        self.mark, self.short, self.hedge, self.position, self.sent = mark, short, hedge, Decimal(0), []
 
     def get(self, path, **params):
         return {"/fapi/v1/exchangeInfo": self.TERMS, "/fapi/v1/premiumIndex": {"markPrice": self.mark},
-                "/fapi/v1/ticker/price": {"price": self.mark}, "/fapi/v1/accountConfig": {"dualSidePosition": False},
-                "/fapi/v3/positionRisk": [{"positionAmt": str(self.position)}], "/fapi/v1/openOrders": [],
+                "/fapi/v1/ticker/price": {"price": self.mark}, "/fapi/v1/accountConfig": {"dualSidePosition": self.hedge},
+                "/fapi/v3/positionRisk": [{"positionSide": "LONG", "positionAmt": str(self.position)},
+                                          {"positionSide": "SHORT", "positionAmt": self.short}], "/fapi/v1/openOrders": [],
                 "/fapi/v1/openAlgoOrders": [], "/fapi/v1/order": {"status": "FILLED"},
-                "/fapi/v1/algoOrder": {"algoStatus": "FINISHED", "actualOrderId": ""}}[path]
+                "/fapi/v1/algoOrder": {"algoStatus": "NEW"}}[path]
 
     def send(self, method, path, params):
         self.sent.append((method, path, params))
-        if params.get("type") in ("MARKET", "STOP_MARKET") and Decimal(params["quantity"]) > 100000:
-            return {"sent": {}, "status": 400, "answer": {"code": -4005, "msg": "Quantity greater than max quantity."}}
         if path == "/fapi/v1/order":
             self.position += Decimal(params["quantity"]) * (1 if params["side"] == "BUY" else -1)
             return {"sent": {}, "status": 200, "answer": {"orderId": len(self.sent), "status": "FILLED"}}
-        return {"sent": {}, "status": 200, "answer": {"algoId": 7}}
+        return {"sent": {}, "status": 200, "answer": {"algoId": len(self.sent)}}
 
 
 class DemoProbeTests(unittest.TestCase):
@@ -323,33 +322,6 @@ class DemoProbeTests(unittest.TestCase):
             for environment in ("live", "testnet", ""):
                 self.assertEqual(refused(lambda: demo_probe.probe(Path("/nonexistent"), environment, "MEMEUSDT",
                                                                   "150000"), error=LiveRefusal).code, "LIVE_DEMO_ONLY")
-
-    def test_a_quantity_over_the_ceiling_or_within_the_market_cap_sends_nothing(self):
-        for mark, quantity in (("0.001", "150000"), ("0.00028", "100000"), ("0.00028", "150000.5")):
-            venue = FakeVenue(mark)
-            self.assertEqual(refused(lambda: demo_probe.run(venue, "MEMEUSDT", Decimal(quantity)),
-                                     error=LiveRefusal).code, "LIVE_DEMO_PROBE")
-            self.assertEqual(venue.sent, [])
-
-    def test_every_exit_is_reduce_only_and_the_account_ends_flat(self):
-        venue = FakeVenue()
-        result = demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None)
-        orders = [(params.get("type"), params.get("reduceOnly")) for method, path, params in venue.sent
-                  if method == "POST"]
-        self.assertEqual(orders, [("LIMIT", None), ("MARKET", "true"), ("STOP_MARKET", "true"),
-                                  ("TRAILING_STOP_MARKET", "true"), ("LIMIT", "true")])
-        self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
-
-    def test_a_stop_left_working_is_cancelled_before_the_trailing_stop(self):
-        venue, answers, ticks = FakeVenue(), FakeVenue.get, iter(range(0, 10**6, 100))
-        venue.get = lambda path, **params: ({"algoStatus": "NEW"} if path == "/fapi/v1/algoOrder"
-                                            else answers(venue, path, **params))
-        sent = venue.send
-        venue.send = lambda method, path, params: ({"sent": {}, "status": 200, "answer": {"algoId": 7}}
-                                                   if params.get("type") == "STOP_MARKET" else sent(method, path, params))
-        demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None, clock=lambda: next(ticks))
-        calls = [(method, params.get("type")) for method, path, params in venue.sent]
-        self.assertEqual(calls[calls.index(("DELETE", None)) + 1], ("POST", "TRAILING_STOP_MARKET"))
 
     def test_a_failure_after_an_order_keeps_every_step_sent(self):
         venue = FakeVenue()
@@ -362,47 +334,23 @@ class DemoProbeTests(unittest.TestCase):
         venue.get = get
         venue.send = lambda method, path, params: (venue.sent.append((method, path, params)) or
                                                    {"sent": {"path": path}, "status": 200, "answer": {"orderId": 1}})
-        steps = demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None)["steps"]
+        steps = demo_probe.run(venue, "MEMEUSDT", Decimal(30000), sleep=lambda seconds: None)["steps"]
         self.assertEqual(steps[0]["sent"], {"path": "/fapi/v1/order"})
         self.assertEqual(steps[1], {"step": "failure", "failure": {
             "code": "LIVE_ACCOUNT_UNAVAILABLE", "message": "Binance GET /fapi/v1/order returned HTTP 400"}})
         self.assertEqual([path for _, path, _ in venue.sent][-2:], ["/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders"])
 
-
-class HedgeVenue(FakeVenue):
-    """FakeVenue in Hedge mode: one row per leg (`legs`), takes every stop and triggers none."""
-
-    legs = ("LONG", "SHORT")
-
-    def get(self, path, **params):
-        if path == "/fapi/v1/accountConfig":
-            return {"dualSidePosition": True}
-        if path == "/fapi/v3/positionRisk":
-            return [{"positionSide": "LONG", "positionAmt": str(self.position)},
-                    {"positionSide": "SHORT", "positionAmt": "-10" if self.legs == ("LONG", "SHORT", "held") else "0"}]
-        if path == "/fapi/v1/algoOrder":
-            return {"algoStatus": "NEW"}
-        return super().get(path, **params)
-
-    def send(self, method, path, params):
-        answer = super().send(method, path, params)
-        return {**answer, "answer": {**answer["answer"], "algoId": len(self.sent)}} if "algoId" in answer["answer"] else answer
-
-
-class HedgeLegProbeTests(unittest.TestCase):
     def test_a_one_way_account_a_held_leg_or_an_order_over_the_cap_or_ceiling_sends_nothing(self):
-        held = HedgeVenue()
-        held.legs = ("LONG", "SHORT", "held")  # LONG 0 and SHORT -10: flat in net, not on the contract
-        for venue, quantity in ((FakeVenue(), "1000"), (held, "1000"), (HedgeVenue(), "40000"),
-                                (HedgeVenue("0.002"), "30000")):
-            self.assertEqual(refused(lambda: demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(quantity)),
+        for venue, quantity in ((FakeVenue(hedge=False), "1000"), (FakeVenue(short="-10"), "1000"), (FakeVenue(), "40000"),
+                                (FakeVenue("0.002"), "30000")):
+            self.assertEqual(refused(lambda: demo_probe.run(venue, "MEMEUSDT", Decimal(quantity)),
                                      error=LiveRefusal).code, "LIVE_DEMO_PROBE")
             self.assertEqual(venue.sent, [])
 
     def test_every_close_names_the_long_leg_and_the_account_ends_flat(self):
-        venue, ticks = HedgeVenue(), iter(range(10**6))
-        result = demo_probe.run_hedge(venue, "MEMEUSDT", Decimal(30000), sleep=lambda seconds: None,
-                                      clock=lambda: next(ticks))
+        venue, ticks = FakeVenue(), iter(range(10**6))
+        result = demo_probe.run(venue, "MEMEUSDT", Decimal(30000), sleep=lambda seconds: None,
+                                clock=lambda: next(ticks))
         calls = [(method, params.get("type"), params.get("side"), params.get("positionSide"), params.get("quantity"),
                   params.get("reduceOnly")) for method, path, params in venue.sent if method == "POST" or "algoId" in params]
         self.assertEqual(calls, [("POST", "LIMIT", "BUY", "LONG", "60000", None),
@@ -412,6 +360,24 @@ class HedgeLegProbeTests(unittest.TestCase):
                                  ("DELETE", None, None, None, None, None),
                                  ("POST", "LIMIT", "SELL", "LONG", "30000", None)])
         self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
+
+    def test_a_stop_that_triggers_is_told_with_the_order_it_became(self):
+        venue, waited, ticks = FakeVenue(), [], iter(range(10**6))
+        answers = venue.get
+
+        def get(path, **params):
+            if path == "/fapi/v1/algoOrder" and waited:
+                return {"algoStatus": "FINISHED", "actualOrderId": "77"}
+            if path == "/fapi/v1/order" and params["orderId"] == "77":
+                return {"orderId": 77, "status": "FILLED"}
+            return answers(path, **params)
+        venue.get = get
+        steps = demo_probe.run(venue, "MEMEUSDT", Decimal(30000), sleep=waited.append,
+                               clock=lambda: next(ticks))["steps"]
+        self.assertEqual([step for step in steps if step["step"] == "stop_whole_leg_trigger"][0], {
+            "step": "stop_whole_leg_trigger", "algo": {"algoStatus": "FINISHED", "actualOrderId": "77"},
+            "order": {"orderId": 77, "status": "FILLED"}})
+        self.assertLess(len(waited), 5, "it does not wait out TRIGGER_SECONDS")
 
 if __name__ == "__main__":
     unittest.main()
