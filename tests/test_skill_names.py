@@ -174,9 +174,10 @@ class RepositoryTests(unittest.TestCase):
 
     def test_an_existing_grader_never_changes_with_skill_text_alone(self):
         skill, grader = ".agents/skills/x/SKILL.md", ".agents/evals/x/a/graders/criteria.md"
-        before = {skill: "Old rule.\n", grader: "Q1. Old?\n" * 20, "report/a.py": "A = 1\n"}
+        before = {".agents/evals/x/skill-fired.md": "old\n", skill: "Old rule.\n", grader: "Q1. Old?\n" * 20, "report/a.py": "A = 1\n"}
         new = {skill: "New rule.\n"}
         for change, refused in (({**new, grader: "Q1. New?\n"}, True), ({**new, grader: None}, True),
+                                ({**new, ".agents/evals/x/skill-fired.md": "new\n"}, True),
                                 ({**new, grader: "Q1. New?\n", "report/a.py": "A = 2\n"}, False),
                                 ({**new, ".agents/evals/x/b/graders/criteria.md": "Q1. New?\n"}, False),
                                 ({**new, grader: None, ".agents/evals/x/c/graders/criteria.md": before[grader]}, False),
@@ -191,7 +192,7 @@ class RepositoryTests(unittest.TestCase):
     def test_a_skill_change_whose_description_reports_no_eval_is_only_warned_of(self):
         base = self.commit({".agents/skills/x/SKILL.md": "Old rule.\n"})
         self.commit({".agents/skills/x/SKILL.md": "New rule.\n"})
-        for body, warned in (("Reworded.", True), ("", True), ("Evals: 3/3.", False)):
+        for body, warned in (("Reworded.", True), ("", True), ("<!-- For eval\nresults -->", True), ("Evals: 3/3.", False)):
             with self.subTest(body=body):
                 result = self.run_check("--base", base, PR_BODY=body)
                 self.assertEqual((result.returncode, "::warning::" in result.stdout), (0, warned), result.stderr)

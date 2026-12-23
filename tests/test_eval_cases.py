@@ -99,6 +99,17 @@ class EvalCasesTests(unittest.TestCase):
             "left out, cited by 3 cases: common_name", f"{skill}:7: no case selected",
             f"{skill}:9: no case selected (too common: common_name)", f"{skill}:13 before: no case selected"])
 
+    def test_a_paragraph_that_lost_a_line_is_named_where_it_now_stands(self):
+        skill = ".agents/skills/s/SKILL.md"
+        lines = ["One", "two", "three."]
+        for gone in range(3):
+            with self.subTest(gone=gone):
+                base = self.commit({skill: "Before.\n\n" + "\n".join(lines) + "\n\nAfter.\n", "n": str(gone)})
+                self.commit({skill: "Before.\n\n" + "\n".join(lines[:gone] + lines[gone + 1:]) + "\n\nAfter.\n"})
+                run = subprocess.run([sys.executable, str(SCRIPT), "--base", base], cwd=self.repo, capture_output=True,
+                                     text=True, check=True)
+                self.assertEqual((run.stdout, run.stderr), ("", f"{skill}:3: no case selected\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

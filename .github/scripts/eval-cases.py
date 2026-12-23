@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 import re
 import subprocess
@@ -23,70 +24,48 @@ SKILLS = ".agents/skills/"
 EVALS = Path(".agents/evals")
 SPAN = re.compile(r"`([^`\n]+)`")
 NAME = re.compile(r"--[a-z0-9][a-z0-9-]*|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+|[A-Za-z_]*_[A-Za-z0-9_]*")
-HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
-def paragraphs(text: str, lines: set[int]) -> dict[int, str]:
-    """The blank-line-separated paragraphs of `text` holding any of the 1-based `lines`, by their first line."""
-    picked: dict[int, str] = {}
-    block: list[str] = []
-    touched = False
-    for number, line in enumerate([*text.split("\n"), ""], 1):
-        if line.strip():
-            block.append(line)
-            touched |= number in lines
-        else:
-            if touched:
-                picked[number - len(block)] = "\n".join(block)
-            block, touched = [], False
-    return picked
+def paragraphs(text: str) -> list[tuple[int, str]]:
+    """The blank-line-separated paragraphs of `text`, each with its 1-based first line."""
+    return [(text.count("\n", 0, match.start()) + 1, match[0]) for match in re.finditer(r"\S.*(?:\n.*\S.*)*", text)]
 
 
-def frontmatter(text: str) -> set[int]:
-    """The 1-based lines of `text`'s leading `---` block, both fences included; none without one."""
-    lines = text.split("\n")
-    if lines[0] != "---" or "---" not in lines[1:]:
-        return set()
-    return set(range(1, lines.index("---", 1) + 2))
+def frontmatter(text: str) -> str:
+    """`text`'s leading `---` block, both fences included; empty without one."""
+    found = re.match(r"---\n(?:.*\n)*?---(?=\n|$)", text)
+    return found[0] if found else ""
 
 
-def changed(base: str) -> tuple[dict[str, set[str]], set[str], set[str]]:
-    """The backticked names (flags, dotted or snake_case identifiers) of each changed paragraph (`path:line`; one
-    HEAD no longer holds as `path:line before`), the paragraphs to name when they select no case (a heading alone,
-    frontmatter and the earlier text of a rewritten paragraph are not), and the skills whose SKILL.md frontmatter
-    changed."""
-    found: dict[str, set[str]] = {}
-    named: set[str] = set()
+def changed(base: str) -> tuple[dict[str, set[str]], set[str]]:
+    """The backticked names (flags, dotted or snake_case identifiers) of each changed paragraph by its place
+    (`path:line`, or `path:line before` for its earlier text), and the skills whose SKILL.md frontmatter changed. The
+    earlier text of a rewritten paragraph has the later one's place; a heading alone and frontmatter have none (``)."""
+    found: dict[str, set[str]] = defaultdict(set)
     triggers: set[str] = set()
     merge_base = git("merge-base", base, "HEAD").strip()
     for path in git("diff", "--name-only", merge_base, "HEAD", "--", SKILLS).split():
-        texts = {}
+        texts = []
         for rev in (merge_base, "HEAD"):
             try:
-                texts[rev] = git("show", f"{rev}:{path}")
+                texts.append(git("show", f"{rev}:{path}"))
             except subprocess.CalledProcessError:  # added or deleted on this side
-                texts[rev] = ""
-        for old, old_n, new, new_n in HUNK.findall(git("diff", "-U0", merge_base, "HEAD", "--", path)):
-            sides = {}
-            for rev, start, count in ((merge_base, old, old_n), ("HEAD", new, new_n)):
-                # a side with no lines (count 0) names the line before the change, kept with its paragraph
-                lines = set(range(int(start), int(start) + max(int(count or 1), 1)))
-                front = frontmatter(texts[rev]) if Path(path).name == "SKILL.md" else set()
-                if lines & front:
-                    triggers.add(Path(path).parent.name)
-                mark = "" if rev == "HEAD" else " before"
-                blocks = paragraphs(texts[rev], lines)
-                found.update({f"{path}:{first}{mark}": {span for span in SPAN.findall(text) if NAME.fullmatch(span)}
-                              for first, text in blocks.items()})
-                sides[rev] = [f"{path}:{first}{mark}" for first, text in blocks.items() if first not in front
-                              and count != "0" and path.endswith(".md") and ("\n" in text or not text.startswith("#"))]
-            # the earlier text only where the hunk leaves fewer paragraphs: one of them is gone
-            named.update(sides["HEAD"], sides[merge_base] if len(sides[merge_base]) > len(sides["HEAD"]) else [])
-    return found, named, triggers
+                texts.append("")
+        if Path(path).name == "SKILL.md" and frontmatter(texts[0]) != frontmatter(texts[1]):
+            triggers.add(Path(path).parent.name)
+        old, new = (paragraphs(text) for text in texts)
+        diff = SequenceMatcher(None, [text for _, text in old], [text for _, text in new], autojunk=False)
+        for kind, i, j, k, m in diff.get_opcodes():
+            if kind != "equal":
+                places = [f"{path}:{line}" for line, _ in new[k:m]]
+                places += [f"{path}:{line} before" for line, _ in old[i + len(places):j]]
+                for place, (_, text) in [*zip(places, new[k:m], strict=False), *zip(places, old[i:j], strict=False)]:
+                    found["" if re.fullmatch(r"#.*|---\n(?s:.*)", text) else place] |= {span for span in SPAN.findall(text) if NAME.fullmatch(span)}
+    return found, triggers
 
 
 def cases(names: set[str], triggers: set[str], most: int) -> tuple[dict[str, list[str]], set[str]]:
@@ -125,13 +104,13 @@ def main() -> None:
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--max", type=int, default=5, dest="most")
     args = parser.parse_args()
-    found, named, triggers = changed(args.base)
+    found, triggers = changed(args.base)
     selected, common = cases(set().union(*found.values()), triggers, args.most)
     for case, cited in selected.items():
         print(f"{case}: {', '.join(sorted(cited))}")
     selecting = {name for cited in selected.values() for name in cited}
     for place, names in found.items():
-        if place in named and not names & selecting:
+        if place and not names & selecting:
             left_out = ", ".join(sorted(names & common))
             print(f"{place}: no case selected" + (f" (too common: {left_out})" if left_out else ""), file=sys.stderr)
 

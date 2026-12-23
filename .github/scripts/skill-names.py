@@ -503,7 +503,7 @@ def rule_five(base: str) -> tuple[list[str], bool]:
     if not skill_text or any(product_code(path) for path in changes):
         return [], skill_text
     return [f"{path}: a grader changes in its own PR, not with skill text" for path, status in sorted(changes.items())
-            if path.startswith(EVALS) and "/graders/" in path and status not in ("A", "R100")], skill_text
+            if path.startswith(EVALS) and ("/graders/" in path or path.endswith("/skill-fired.md")) and status not in ("A", "R100")], skill_text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -518,7 +518,8 @@ def main(argv: list[str] | None = None) -> int:
         base = git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip()
         mixed, skill_text = rule_five(base)
         findings += rule_two(base, git("rev-parse", "HEAD").strip()) + mixed
-        if skill_text and not re.search(r"\bevals?\b", os.environ.get("PR_BODY", "eval"), re.I):
+        if skill_text and not re.search(
+                r"\bevals?\b", re.sub(r"<!--.*?-->", "", os.environ.get("PR_BODY", "eval"), flags=re.S), re.I):
             print("::warning::this PR changes skill text and its description reports no eval run (.agents/README.md)")
     print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package and governance docs "
           f"checked" + ("" if args.base else " (rules 2 and 5 need --base)"))
