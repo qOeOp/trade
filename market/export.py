@@ -350,7 +350,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"], job["work"] = months[job["symbol"]], str(work)
-            with pools.worker_pool(workers or usable_workers()) as pool:
+            with pools.worker_pool(workers or usable_workers(), computes=True) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

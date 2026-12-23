@@ -1,5 +1,5 @@
-"""A pool of worker processes that keep to one thread per native library and never outlive or hang their caller
-(`pools.worker_pool`, `pools.stop`)."""
+"""A pool of worker processes that keep to one thread per native library and that an error or a stop ends at once
+(`pools.worker_pool`, `pools.stop`), and the refusal of what met the container's limits (`pools.coded`)."""
 
 from __future__ import annotations
 
@@ -63,7 +63,8 @@ def _spent(pool: ProcessPoolExecutor) -> list[tuple[str, ...]]:
 def _watch(pool: ProcessPoolExecutor, ended: threading.Event, before: tuple[int, int]) -> None:
     """Kill the workers of a pool that waits for good, which breaks it. tokio (in Nautilus's Catalog writer) takes a
     refused thread for a passing shortage and leaves the task to a busy thread; when those are its runtime's own, which
-    never end, the write never returns, and no error says so (#6151). A worker that works, however slowly, uses CPU."""
+    never end, the write never returns, and no error says so (#6151). Only for workers that compute: one that waits for
+    another process uses no CPU either."""
     quiet, spent = 0, None
     while not ended.wait(LOOK):
         now = _spent(pool)
@@ -101,39 +102,54 @@ def _lost(exc: Exception, before: tuple[int, int]) -> Refusal | None:
 
 
 @contextmanager
-def worker_pool(workers: int, initializer=None, initargs: tuple = ()) -> Iterator[ProcessPoolExecutor]:
+def coded() -> Iterator[None]:
+    """Refuses with WORKERS_LOST what the block could not start or lost at this container's limits (_lost)."""
+    before = _met()
+    try:
+        yield
+    except Exception as exc:
+        if (lost := _lost(exc, before)) is not None:
+            raise lost from exc
+        raise
+
+
+@contextmanager
+def worker_pool(workers: int, initializer=None, initargs: tuple = (), *,
+                computes: bool = False) -> Iterator[ProcessPoolExecutor]:
     """`workers` spawn processes, each started with WORKER_THREADS: a spawned process takes this one's environment
     when it starts, at any submit, so the names are set while any pool of this process lives (a line history exports
     on threads) and put back when the last one ends. This process's own libraries, loaded before, are not changed.
     An error or a stop in the block kills the workers instead of waiting for their work; a pool that broke is refused
-    WORKERS_LOST."""
+    WORKERS_LOST. `computes`: the workers wait for no other process, so a pool that waits for good is ended (_watch)."""
     with _POOLS_LOCK:
         _POOLS.append(_POOLS[0] if _POOLS else {name: os.environ.get(name) for name in WORKER_THREADS})
         os.environ.update(WORKER_THREADS)
-    before, ended = _met(), threading.Event()
-    # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind mount,
-    # refuses (EINVAL, measured).
-    pool = ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"), initializer=initializer,
-                               initargs=initargs)
+    ended, pool = threading.Event(), None
     try:
-        with _POOLS_LOCK:
-            _OPEN.append(pool)
-        if (CGROUP / "pids.events").exists():
-            threading.Thread(target=_watch, args=(pool, ended, before), daemon=True).start()
-        yield pool
-        pool.shutdown()
-    except BaseException as exc:
-        started = _workers(pool)
-        pool.kill_workers()
-        for worker in started:
-            worker.join()
-        if isinstance(exc, Exception) and (lost := _lost(exc, before)) is not None:
-            raise lost from exc
-        raise
+        with coded():
+            before = _met()
+            # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind mount,
+            # refuses (EINVAL, measured).
+            pool = ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"),
+                                       initializer=initializer, initargs=initargs)
+            with _POOLS_LOCK:
+                _OPEN.append(pool)
+            try:
+                if computes and (CGROUP / "pids.events").exists():
+                    threading.Thread(target=_watch, args=(pool, ended, before), daemon=True).start()
+                yield pool
+                pool.shutdown()
+            except BaseException:
+                started = _workers(pool)
+                pool.kill_workers()
+                for worker in started:
+                    worker.join()
+                raise
     finally:
         ended.set()
         with _POOLS_LOCK:
-            _OPEN.remove(pool)
+            if pool is not None:
+                _OPEN.remove(pool)
             kept = _POOLS.pop()
             if not _POOLS:
                 os.environ.update({name: value for name, value in kept.items() if value is not None})

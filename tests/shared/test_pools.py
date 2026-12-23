@@ -2,6 +2,7 @@
 native library, sized by the host's CPUs, and concurrent calls meet the MCP service's process limit (#6054); or an
 export that met it hangs, cannot be cancelled, or tells its Agent a traceback instead of the cause (#6151)."""
 
+import errno
 import os
 from pathlib import Path
 import sys
@@ -76,8 +77,8 @@ class LimitTests(unittest.TestCase):
         (self.cgroup / "pids.events").write_text(f"max {refused}\n")
         (self.cgroup / "memory.events").write_text(f"oom {killed}\noom_kill {killed}\n")
 
-    def run_one(self, job, *args, refused: int = 0, killed: int = 0):
-        with pools.worker_pool(1) as pool:
+    def run_one(self, job, *args, refused: int = 0, killed: int = 0, computes: bool = True):
+        with pools.worker_pool(1, computes=computes) as pool:
             pool.submit(os.getpid).result()  # the worker runs
             self.met(refused, killed)
             return pool.submit(job, *args).result()
@@ -95,6 +96,23 @@ class LimitTests(unittest.TestCase):
     def test_a_working_pool_outlives_a_refused_thread(self):
         """Another command's refused thread, or one a library did without, ends no export that works."""
         self.assertEqual(self.run_one(works, 2.0, refused=1), "done")
+
+    def test_a_pool_whose_workers_wait_for_another_process_is_not_watched(self):
+        """A research graph's worker waits for the ledger's answer without using CPU."""
+        self.assertIsNone(self.run_one(time.sleep, 2.0, refused=1, computes=False))
+
+    def test_a_full_container_is_refused_too_and_leaves_the_callers_setting(self):
+        full = BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        before = {name: os.environ.get(name) for name in pools.WORKER_THREADS}
+        with patch.object(pools, "ProcessPoolExecutor", side_effect=full):
+            assert_refused(self, "WORKERS_LOST", self.run_one, os.getpid)
+        self.assertEqual({name: os.environ.get(name) for name in pools.WORKER_THREADS}, before)
+        self.assertEqual((pools._POOLS, pools._OPEN), ([], []))
+
+        @pools.coded()
+        def guards():  # an export's directory guards start before its pool (registration.inputs.market_inputs)
+            raise full
+        assert_refused(self, "WORKERS_LOST", guards)
 
     def test_a_waiting_pool_without_a_refused_thread_is_left_alone(self):
         self.assertIsNone(self.run_one(time.sleep, 2.0))
