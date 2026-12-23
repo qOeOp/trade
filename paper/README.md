@@ -202,7 +202,7 @@ node already runs the source, still refuses.
 A held position with no working stop stays held. The held recovery forgets which gaps the checkpoint had already
 reported, so the recorder journals a `protection_gap` again after `resumed` for every position its stops still do not
 cover. The Paper listing derives `held_since` and `unprotected` from the journal: each position with such a line after
-the held start and no later close (`paper/serve.py`). The page marks the run "Unprotected position" in the fail tone,
+the held start and no later close (`paper/journal.py`). The page marks the run "Unprotected position" in the fail tone,
 and the release tick sends one Telegram notice per position (`paper:{id}:unprotected:{position}`, `deploy/notices.py`
 Notices). The holder places no order, so coverage cannot come back while the run is held. A position whose quantity
 later falls within its remaining stops stays named until it closes.

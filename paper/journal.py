@@ -10,9 +10,8 @@ import json
 from pathlib import Path
 import re
 
-from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, sent_times
+from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS
 from crosscheck import run_journal
-from paper.compare import Fell
 
 # How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
 # chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
@@ -205,41 +204,19 @@ def sent_lines(data: bytes, instrument: str | None) -> tuple[list[dict], int]:
     return lines, count
 
 
-UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
-# How far behind the newest close a bar or kline event still waits for the other: Binance sends a close's kline once,
-# as it closes, and the runner journals bars as they arrive, so a pair this far apart never completes.
-UNMATCHED_NS = 3600 * 10**9
-
-
 @dataclass
 class Journal:
-    """A run's journal read so far: its lines except bars (kept as a count, and a contract's last bar before each of
-    its position events: what places a funding settlement among them, run_journal.Positions), kline events (matched to
-    their bar: the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines
-    (derived())."""
+    """A run's journal read so far: what a seal would read of it (crosscheck.run_journal.Reading), never its lines, and
+    where a stream finds them."""
+    reading: run_journal.Reading = field(default_factory=run_journal.Reading)
     offset: int = 0
-    lines: list[dict] = field(default_factory=list)
-    bars: int = 0
-    last_bar_ns: int | None = None
     unreadable: int = 0
-    metrics: bool = False  # whether it journalled a metrics row or unsubscription: it streams metrics (paper.parity)
-    late_bars: int = 0
-    closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
-    last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
     # bars the Recorder took (a bar line's wall_ns; the strategy decides on it then or later) more than LATE_NS after
     # the client received them (ts_init): decided on late though they came on time. Derived, not in the seal (#4214).
     handled_late_bars: int = 0
-    # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
-    receipts: dict[tuple[str, int], int] = field(default_factory=dict)
-    sent: dict[tuple[str, int], int] = field(default_factory=dict)
-    newest_close: int = 0
-    # contract -> its last bar since its last position event, kept in `lines` only once another one follows
-    last_bars: dict[str, dict] = field(default_factory=dict)
-    # the held resumes (paper.compare.Fell), read from every line, bars included
-    fell: Fell = field(default_factory=Fell)
-    # name -> what derived() computed from `lines` when it held `derived_from` of them
-    known: dict[str, object] = field(default_factory=dict)
-    derived_from: int = 0
+    # each open position's latest `protection_gap` since the held start, or since the latest `resumed` of a run not held
+    gaps: dict[str, dict] = field(default_factory=dict)
+    known: tuple[int, dict] | None = None  # readings() and the count of lines it derived them from
     count: int = 0  # the lines read
     listed: int = 0  # of them, the lines but NOT_LISTED
     # About every CHUNK_BYTES: (offset, count, listed, the newest bar's ts_event) there: where a resumed stream starts
@@ -264,7 +241,7 @@ class Journal:
             self.listed += sum(line["kind"] not in NOT_LISTED for line in lines)
             self.add(lines)
             if offset - (self.marks[-1][0] if self.marks else 0) >= CHUNK_BYTES:
-                self.marks.append((offset, self.count, self.listed, self.last_bar_ns or 0))
+                self.marks.append((offset, self.count, self.listed, self.reading.latest_close or 0))
 
     def points(self, instrument: str | None) -> tuple[list[tuple[int, int, int, int]], tuple[int, ...] | None]:
         """Copies of the marks and, for a stream of one contract, its bars' offsets: where its resume reads (resume_point)."""
@@ -274,87 +251,45 @@ class Journal:
         """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
         are read."""
         for line in lines:
-            self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
-            held = len(self.fell.held)
-            self.fell.see(line)
-            if len(self.fell.held) != held:  # a bar adds no line: what was derived is computed again
-                self.derived_from = -1
-            if line["kind"] == "bar":
-                self.bars += 1
-                self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
-                count, latest = self.closes.get(str(line.get("instrument_id")), (0, 0))
-                if (line.get("ts_event") or 0) > latest:  # a contract's bars arrive in order: a repeat is no new close
-                    self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
-                if isinstance(line.get("ts_init"), int):
-                    self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
-                    self.handled_late_bars += isinstance(wall := line.get("wall_ns"), int) and wall - line["ts_init"] > LATE_NS
-                self.last_bars[str(line.get("instrument_id"))] = line
-            elif line["kind"] == "position":
-                if (bar := self.last_bars.pop(str(line.get("instrument_id")), None)) is not None:
-                    self.lines.append(bar)
-                self.lines.append(line)
-            elif line["kind"] == KLINE_EVENTS:
-                for iid, close, sent in sent_times(line):
-                    self._sent((iid, close), sent)
-            elif line["kind"] == UNREAD:
-                self.metrics = True
-            else:
-                self.metrics |= line["kind"] == "metrics_unsubscribed"  # as crosscheck's run record counts it
-                self.lines.append(line)
-        self._forget(self.receipts)
-        self._forget(self.sent)
+            kind, key = line["kind"], line.get("position_id")
+            if kind == "resumed" and self.reading.held_since is None:
+                self.gaps.clear()  # a recovery this line holds the run over journals each gap still open again
+            self.reading.see(line)
+            if kind == "bar":
+                self.handled_late_bars += (isinstance(wall := line.get("wall_ns"), int) and isinstance(line.get("ts_init"), int)
+                                           and wall - line["ts_init"] > LATE_NS)
+            elif kind == "protection_gap" and key:
+                self.gaps[key] = line
+            elif kind == "position" and key and (line.get("type") == "PositionClosed" or not run_journal.signed_quantity(line)):
+                self.gaps.pop(key, None)
 
-    def derived(self, name: str, compute):
-        """compute(lines), computed again only once lines were added since."""
-        if self.derived_from != len(self.lines):
-            self.known, self.derived_from = {}, len(self.lines)
-        if name not in self.known:
-            self.known[name] = compute(self.lines)
-        return self.known[name]
-
-    def _bar(self, key: tuple[str, int], receipt: int) -> None:
-        self.newest_close = max(self.newest_close, key[1])
-        if key in self.sent:
-            self.late_bars += receipt - self.sent.pop(key) > LATE_NS
-        else:
-            self.receipts[key] = receipt
-
-    def _sent(self, key: tuple[str, int], sent: int) -> None:
-        self.newest_close = max(self.newest_close, key[1])
-        if key in self.receipts:
-            self.late_bars += self.receipts.pop(key) - sent > LATE_NS
-        else:
-            self.sent.setdefault(key, sent)  # the first event of a close stands
-
-    def _forget(self, waiting: dict[tuple[str, int], int]) -> None:
-        """Drop the entries UNMATCHED_NS behind the newest close, oldest inserted first."""
-        while waiting and (key := next(iter(waiting)))[1] < self.newest_close - UNMATCHED_NS:
-            del waiting[key]
+    def unprotected(self) -> list[dict]:
+        """The positions of a held run (Reading.held_since) that have no working protective stop: a `protection_gap`
+        journalled after the held start (engine.paper_session journals one still open again then), with no later event
+        closing that position. Derived from the journal, never stored. The holder places no order, so a position's stops
+        only shrink while it is held; one whose quantity later fell within its remaining stops is still named here until
+        it closes."""
+        return [] if self.reading.held_since is None else [
+            {"position_id": key, "instrument_id": line.get("instrument_id"), "since_ns": line.get("since_ns")}
+            for key, line in self.gaps.items()]
 
 
-def readings(row: dict, journal: Journal) -> dict:
-    """The readings a seal would compute from the journal so far, with the equity path behind them."""
-    return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
-        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars, "metrics": journal.metrics,
-        "handled_late_bars": journal.handled_late_bars, "missing_bars": missing_bars(journal)}
-
-
-def missing_bars(journal: Journal) -> int:
-    """run_journal.missing_bars from the bars kept as counts (the lines hold few of them), to the journal's last line:
-    a bar is journalled after its close, so at most a contract's latest close is not yet due."""
-    contracts, due, last = run_journal.due_bars(journal.lines, journal.last_wall_ns)
-    taken = {iid: min(due, count - (latest > last)) for iid, (count, latest) in journal.closes.items()}
-    return sum(due - taken.get(iid, 0) for iid in contracts)
-
-
-def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
-    read = run_journal.Reading.of(lines)  # one pass over the lines, for both (#4786)
-    path, funding = run_journal.equity_path(read)
-    found = run_journal.readings(row, read, unreadable, None, None, None, path_and_funding=(path, funding),
-                                 bars_counted=True)
-    return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
-                                        "fills", "orders_submitted", "positions_closed",
-                                        "protection_gaps", "started_ns")} | {
-        "input_start_ns": next((line.get("until_ns") for line in lines if line["kind"] == "waiting"), None),
-        "starting_balance_usdt": found["starting_balance_usdt"],
-        "equity": [[minute, float(equity)] for minute, equity in path]}
+def readings(row: dict, journal: Journal, stopped_ns: int | None = None) -> dict:
+    """The readings a seal would compute from the journal so far, with the equity path behind them, computed again only
+    once it has a line they read: bars, kline events and metrics change the counts alone. The missing bars are those due
+    by `stopped_ns` (a sealed run's), or by the last line."""
+    read = journal.reading
+    lines = read.kinds.total() - sum(read.kinds[kind] for kind in (*NOT_LISTED, "metrics"))
+    if journal.known is None or journal.known[0] != lines:
+        path, funding = run_journal.equity_path(read)
+        found = run_journal.readings(row, read, journal.unreadable, None, None, None, path_and_funding=(path, funding))
+        journal.known = lines, {key: found[key] for key in (
+            "total_return", "max_drawdown", "final_equity_usdt", "funding_usdt", "fills", "orders_submitted",
+            "positions_closed", "protection_gaps", "started_ns", "starting_balance_usdt")} | {
+            "input_start_ns": read.input_start, "equity": [[minute, float(equity)] for minute, equity in path]}
+    return journal.known[1] | {
+        "bars": read.kinds["bar"], "last_bar_ns": read.latest_close, "late_bars": read.closes.late,
+        # whether it streams metrics (paper.parity), as crosscheck's run record counts it
+        "metrics": bool(read.kinds["metrics"] or read.kinds["metrics_unsubscribed"]),
+        "handled_late_bars": journal.handled_late_bars,
+        "missing_bars": run_journal.missing_bars(read, stopped_ns or (read.last["wall_ns"] if read.last else None))}

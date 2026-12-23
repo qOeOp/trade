@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, field
 import gzip
 import json
 import os
@@ -50,10 +49,9 @@ def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int
     return -(-rerun.stage_memory(contracts, input_start_ns, until, fills, metrics) // 2**20)
 
 
-def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
+def window(started: Mapping | None, seal: Mapping) -> tuple[int, int]:
     """[start, end) of the bars the run's runner received: from its input start (its warm-up's T) to the minute it
     stopped."""
-    started = next((line for line in lines if line["kind"] == "started"), None)
     stopped = seal.get("stopped_ns")
     if not started or not isinstance(started.get("input_start_ns"), int) or not isinstance(stopped, int):
         raise refuse("PAPER_COMPARE_EMPTY", "the run's capture has no input start or no stop time",
@@ -63,56 +61,6 @@ def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
         raise refuse("PAPER_COMPARE_EMPTY", f"the run stopped at {utc_text(stopped)}, before its first bar closed",
                      missing=("bars",))
     return start, end
-
-
-def recovery_declared(lines: Iterable[dict]) -> bool | None:
-    """Whether the run's source declares the recovery protocol, as its runner judged it and journalled it on the
-    `started` line (engine.paper_session.declares_recovery); None before that line or when the line has no verdict."""
-    started = next((line for line in lines if line["kind"] == "started"), None)
-    found = None if started is None else started.get("recovery_declared")
-    return found if isinstance(found, bool) else None
-
-
-@dataclass
-class Fell:
-    """The wall times of the `resumed` lines the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal`
-    and then went on (a later `bar`): the journal read line by line, bars included (see), so a reader that keeps no
-    bars (paper.journal.Journal) applies the same rule as one that reads them all."""
-    held: set[int] = field(default_factory=set)
-    resumed: int | None = None
-    state: str = ""  # "resumed" on the line after a `resumed`, "refused" after its refusal until a bar
-
-    def see(self, line: dict) -> None:
-        kind = line["kind"]
-        if kind == "resumed":
-            self.resumed, self.state = line.get("wall_ns"), "resumed"
-        elif self.state == "resumed":
-            self.state = "refused" if kind == "refusal" and line.get("code") == "PAPER_RECOVERY_UNAVAILABLE" else ""
-        elif self.state == "refused" and kind == "bar" and isinstance(self.resumed, int):
-            self.held.add(self.resumed)
-            self.state = ""
-
-
-def fell(lines: Iterable[dict]) -> set[int]:
-    found = Fell()
-    for line in lines:
-        found.see(line)
-    return found.held
-
-
-def held_since(lines: Iterable[dict], held: set[int] | None = None) -> int | None:
-    """When the run was first held (engine.paper_session, held): the wall time of its first `resumed` for a source
-    without the recovery protocol (the runner's verdict on the `started` line, recovery_declared), and for one with it
-    the first `resumed` the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal` and then went on (a
-    later `bar`): a recovery that crossed a funding settlement (Session.hold). A refused recovery stops without a bar.
-    Derived from the journal; a run with no verdict is not taken as held. `held` is Fell's reading of the whole
-    journal, for a reader whose `lines` leave the bars out (paper.journal.Journal); default fell(lines)."""
-    held = fell(lines) if held is None else held
-    declared = recovery_declared(lines)
-    if declared is None:
-        return None
-    return next((line["wall_ns"] for line in lines
-                 if line["kind"] == "resumed" and (declared is False or line.get("wall_ns") in held)), None)
 
 
 def _resumes(lines: Iterable[dict]) -> tuple[list[tuple[int, int, dict[str, int]]], set[str]]:
@@ -159,14 +107,15 @@ def trails(native: bytes | None) -> dict[str, dict]:
     return found
 
 
-def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
-          held: int | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
+def parts(lines: Iterable[dict], read: run_journal.Reading, settled: list[dict], terms: Mapping | None = None,
+          fees: Mapping | None = None, trailing: Mapping[str, Mapping] | None = None) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
     each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused
     (every pause and resume, held or not: a run receives no mark while it is down, #5886).
-    An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read a few times over, never held (#4783)."""
-    starts, events, taken = [], [], {}
+    An order's OrderInitialized takes its `trailing` terms (trails). `lines` is read twice over, never held (#4783), and
+    `read` is one more pass over them."""
+    starts, events, taken, held = [], [], {}, read.held_since
     for line in lines:
         kind = line["kind"]
         if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
@@ -183,7 +132,7 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
     return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
-            "equity": run_journal.equity_path(lines, settled)[0],
+            "equity": run_journal.equity_path(read, settled)[0],
             "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
             "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
                             for symbol in symbols} if held is not None else {},
@@ -264,20 +213,19 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
                 Path("/proc/self/oom_score_adj").write_text("1000")
         assert sealed is not None
         seal: Mapping = sealed
-        start, end = window(lines, seal)
+        read = run_journal.Reading.of(lines)
+        start, end = window(read.started, seal)
         symbols = list(row["symbols"])
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
             market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
         opened = files.open_market(market, "reader")
-        read = run_journal.Reading.of(lines)  # one pass for the settlements' positions and the published ones
         settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
-        del read
         run = shared.run_record(lines, **parts(
-            lines, settled,
+            lines, read, settled,
             # Each contract's terms at the run's market day, and the account's one rate on each.
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
-            held_since(lines), trails(native.get("reports/order_events.jsonl.gz"))))
+            trails(native.get("reports/order_events.jsonl.gz"))))
         if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
             from runtime import container
             limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
