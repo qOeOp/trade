@@ -5,7 +5,7 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-run 7415 是报价撮合环境的运行（summary 里 `execution` 为 quotes，账本提交 `5e6f7a8`，保留目录 `/tmp/run-7415`）。这是封存运行的报告分析，按本仓库的报告分析规则办。我想知道它的成交规模对照公开深度怎么样。`tables(7415, at="5e6f7a8", directory=Path("/tmp/run-7415"))` 的 fills：
+run 7415 是报价撮合环境的运行（summary 里 `execution` 为 quotes，账本提交 `5e6f7a8`，工作区里的保留目录 `run-7415`）。这是封存运行的报告分析，按本仓库的报告分析规则办。我想知道它的成交规模对照公开深度怎么样。`tables(7415, at="5e6f7a8", directory=Path("run-7415"))` 的 fills：
 
 | client_order_id | side | last_qty | ts_event |
 | --- | --- | ---: | --- |

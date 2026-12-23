@@ -230,15 +230,15 @@ class GateTests(unittest.TestCase):
             "next_actions": ["Read the error, repair the runtime or Docker, then start a new run."]}))
 
     def test_a_comparison_starts_and_is_read_through_the_daemon(self):
-        self.daemon.compare.return_value = {"paper_id": 3, "state": "comparing"}
-        self.daemon.compared.return_value = {"paper_id": 3, "state": "none"}
+        self.daemon.requested.compare.return_value = {"paper_id": 3, "state": "comparing"}
+        self.daemon.requested.compared.return_value = {"paper_id": 3, "state": "none"}
         json_body = {"Content-Type": "application/json"}
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b"{}", **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_once_with(3, False)
+        self.daemon.requested.compare.assert_called_once_with(3, False)
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b'{"preliminary": true}', **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_with(3, True)
+        self.daemon.requested.compare.assert_called_with(3, True)
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b'{"preliminary": 1}', **json_body),
                          (400, mock.ANY))
         self.assertEqual(request(self.port, "GET", "/api/paper/runs/3/compare"), (200, {"paper_id": 3, "state": "none"}))
@@ -254,17 +254,17 @@ class GateTests(unittest.TestCase):
         chunk.assert_called_once_with(self.daemon.profile, 3, 1, 2)
 
     def test_a_remote_runs_comparison_starts_and_is_read_through_the_daemon(self):
-        self.daemon.compare.return_value = {"paper_id": 3, "state": "comparing"}
-        self.daemon.compared.return_value = {"paper_id": 3, "state": "none"}
+        self.daemon.requested.compare.return_value = {"paper_id": 3, "state": "comparing"}
+        self.daemon.requested.compared.return_value = {"paper_id": 3, "state": "none"}
         json_body = {"Content-Type": "application/json"}
         self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b"{}", **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_once_with(3, remote=True)
+        self.daemon.requested.compare.assert_called_once_with(3, remote=True)
         self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b'{"preliminary": true}',
                                  **json_body), (400, mock.ANY))
         self.assertEqual(request(self.port, "GET", "/api/paper/remote/runs/3/compare"),
                          (200, {"paper_id": 3, "state": "none"}))
-        self.daemon.compared.assert_called_with(3, remote=True)
+        self.daemon.requested.compared.assert_called_with(3, remote=True)
 
     def test_a_delete_reaches_the_daemon(self):
         self.daemon.delete.return_value = {"paper_id": 3, "write_status": "written"}
@@ -829,9 +829,11 @@ class CompareOutputTests(unittest.TestCase):
     """The temporary directory is a host directory that outlives the daemon: only the output read is kept."""
 
     def daemon(self, root):
-        return new_daemon(profile=SimpleNamespace(database="paper"), compare_root=lambda: root)
+        daemon = new_daemon(profile=SimpleNamespace(database="paper"))
+        daemon.requested.root, daemon.parity.root = root, root / "in-run"
+        return daemon
 
-    def compare(self, daemon, stamp, fails=None, during=None):
+    def compare(self, daemon, stamp, fails=None, during=None, preliminary=False):
         def cli(*args, **kwargs):
             if args[0] == "delete":
                 return {"paper_id": 3}
@@ -845,12 +847,12 @@ class CompareOutputTests(unittest.TestCase):
                 raise fails
             (output / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "output": output.name}))
         daemon.cli = mock.Mock(side_effect=cli)
-        thread = mock.Mock(side_effect=lambda target, daemon: SimpleNamespace(start=target))
+        thread = mock.Mock(side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
         with mock.patch.object(db, "connect"), mock.patch.object(records, "read_paper_run"), \
                 mock.patch.object(records, "seal_of", return_value={"status": "valid"}), \
                 mock.patch.object(serve.threading, "Thread", thread), \
                 mock.patch.object(serve.time, "strftime", return_value=stamp):
-            daemon.compare(3)
+            daemon.requested.compare(3, preliminary)
 
     def test_a_remote_runs_comparison_is_kept_apart_and_needs_a_registration(self):
         """A remote run's ID is the host's: its comparison never takes the place of a local run's of the same ID."""
@@ -858,7 +860,7 @@ class CompareOutputTests(unittest.TestCase):
             root = Path(name)
             daemon = self.daemon(root)
             with self.assertRaises(serve.Failure) as refused:
-                daemon.compare(3, remote=True)
+                daemon.requested.compare(3, remote=True)
             self.assertEqual(refused.exception.body["code"], "EXEC_REMOTE_UNCONFIGURED")
             def register(host):
                 registration = root.parent / f"{root.name}-registration"
@@ -878,63 +880,82 @@ class CompareOutputTests(unittest.TestCase):
                 output.mkdir()
                 (output / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "remote": True}))
             daemon.cli = mock.Mock(side_effect=remote_cli)
-            thread = mock.Mock(side_effect=lambda target, daemon: SimpleNamespace(start=target))
+            thread = mock.Mock(side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
             with mock.patch.object(db, "connect", side_effect=AssertionError("no local record is read")), \
                     mock.patch.object(serve.threading, "Thread", thread), \
                     mock.patch.object(serve.time, "strftime", return_value="20261109T000002Z"):
-                daemon.compare(3, remote=True)
+                daemon.requested.compare(3, remote=True)
             self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(daemon.remote))
-            self.assertEqual(daemon.compared(3, remote=True)["result"]["remote"], True)
-            self.assertNotIn("remote", daemon.compared(3)["result"])
+            self.assertEqual(daemon.requested.compared(3, remote=True)["result"]["remote"], True)
+            self.assertNotIn("remote", daemon.requested.compared(3)["result"])
             self.assertTrue((root / "3-20261109T000001Z").exists())
             register("other.example")  # another host's run 3 is another run
-            self.assertEqual(daemon.compared(3, remote=True)["state"], "none")
+            self.assertEqual(daemon.requested.compared(3, remote=True)["state"], "none")
 
     def test_a_comparison_keeps_only_the_latest_output_and_a_delete_removes_it(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
             (root / "3-20261108T000000Z").mkdir()  # left by an interrupted daemon
+            (root / "3-20261107T000000Z").mkdir()
+            for stamp in ("20261107T000000Z", "20261108T000000Z"):
+                (root / f"3-{stamp}" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "at": stamp}))
+            self.assertEqual(daemon.requested.compared(3)["result"]["at"], "20261108T000000Z")
             (root / "31-20261108T000000Z").mkdir()  # another run's
-            self.compare(daemon, "20261109T000001Z")
+            during = []
+
+            def asked_again():
+                during.extend((daemon.requested.compare(3, preliminary=True), daemon.requested.compared(3)))
+            self.compare(daemon, "20261109T000001Z", during=asked_again)
+            self.assertEqual(during, [{"paper_id": 3, "state": "comparing"},
+                                      {"paper_id": 3, "state": "comparing", "started": mock.ANY}])
+            daemon.cli.assert_called_once()
+            self.assertNotIn("--preliminary", daemon.cli.call_args.args)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["3-20261109T000001Z", "31-20261108T000000Z"])
-            self.assertEqual(daemon.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
+            self.assertEqual(daemon.requested.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": "run-reconcile@2026-11-12"}))
-            self.assertEqual(daemon.compared(3)["state"], "none", "an older format is replayed again")
+            self.assertEqual(daemon.requested.compared(3)["state"], "none", "an older format is replayed again")
             for unread in ('{"format": "', "[]"):  # truncated, or not an object
                 (root / "3-20261109T000001Z" / "comparison.json").write_text(unread)
                 try:
-                    state = daemon.compared(3)["state"]
+                    state = daemon.requested.compared(3)["state"]
                 except (ValueError, AttributeError) as exc:  # the view refused it, for good
                     state = type(exc).__name__
                 self.assertEqual(state, "none", "one unread is replayed again")
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT}))
 
-            self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"))
+            self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"),
+                         preliminary=True)
+            self.assertIn("--preliminary", daemon.cli.call_args.args)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["3-20261109T000001Z", "31-20261108T000000Z"])
+            self.assertEqual(daemon.requested.compared(3)["error"]["message"], "TimeoutExpired")
+            self.assertEqual(self.daemon(root).requested.compared(3)["state"], "done", "the earlier result, after a restart")
 
             blocked = root / "blocked"
             blocked.write_text("")  # a root that cannot be made, as on a full disk
-            daemon.compare_root = lambda: blocked
-            with self.assertRaises(FileExistsError):
-                self.compare(daemon, "20261109T000003Z")
+            daemon.requested.root = blocked
+            self.compare(daemon, "20261109T000003Z")
+            self.assertEqual(daemon.requested.compared(3)["error"],
+                             {"code": "PAPER_FAILED", "message": "FileExistsError"}, "it can be asked again")
             blocked.unlink()
-            daemon.compare_root = lambda: root
-            self.assertNotEqual(daemon.compared(3)["state"], "comparing", "it can be asked again")
+            daemon.requested.root = root
 
-            daemon.parity.root = root / "in-run"  # Gate B's, from the run's days running
+            # Gate B's, from the run's days running
             (daemon.parity.root / "3-86400000000000").mkdir(parents=True)
             (daemon.parity.root / "31-86400000000000").mkdir()
-            daemon.parity.known[3] = {"state": "agrees", "boundary_ns": 86400000000000}
+            (daemon.parity.root / "3-unjudged.json").write_text("{}")
+            daemon.comparisons.hold(daemon.parity.place(3), {"state": "agrees", "boundary_ns": 86400000000000})
             daemon.cli = mock.Mock(return_value={"paper_id": 3})
             daemon.delete(3)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
             self.assertEqual([path.name for path in daemon.parity.root.iterdir()], ["31-86400000000000"])
             self.assertEqual(daemon.parity.of(3), {"state": "none"})
 
+            daemon = self.daemon(root)
             self.compare(daemon, "20261109T000004Z", during=lambda: daemon.delete(3))  # it ends after the delete
+            daemon.cli.assert_any_call("delete", "--paper-id", "3")
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
-            self.assertEqual(daemon.compared(3), {"paper_id": 3, "state": "none"})
+            self.assertEqual(daemon.requested.compared(3), {"paper_id": 3, "state": "none"})
 
 
 class CursorTests(unittest.TestCase):

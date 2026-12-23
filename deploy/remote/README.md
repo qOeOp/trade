@@ -76,7 +76,10 @@ and the newest failed one stay, older stopped ones are removed, and so are image
 pulled again by digest. A failed version older than the routed one can no longer be chosen: its stopped containers go,
 and its `failed/` marker goes once none of them remains. The images of a version that waits to be released stay too,
 whether or not a container uses them. Running containers, the active routes, runs, ledger records and market inputs
-are never pruned. A whole-project `compose up` starts only the ledger, the Docker API proxy, OAuth2 Proxy and `edge`
+are never pruned. An image this host already holds is checked again but not pulled again. A pull that fails is
+tried again after 10, 30 and 60 seconds, all within 800 seconds; when every try failed, the tick fails and its notice
+names the image and the kind of reason, and Docker's own words are in `journalctl -u trade-release.service`. A
+whole-project `compose up` starts only the ledger, the Docker API proxy, OAuth2 Proxy and `edge`
 (its `ide` and `paper` services are workstation-only); it never updates the Web or Paper. The release control code
 changes only with an admitted version ([Release control code](#release-control-code)).
 

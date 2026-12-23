@@ -4,6 +4,7 @@ export the engine streams whole."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
 import json
@@ -25,6 +26,7 @@ import pyarrow.parquet as pq
 from market import (coverage, export, files, follow, history, importers, instrument, klines, lifecycle, quotes, read, schema,
                     series, sources, store, universe, writers)
 from shared.errors import Refusal
+from shared.refusals import refuse
 from registration import inputs
 from shared import clock
 from tests.market.directory import directory, forged, read as rows, seed
@@ -377,6 +379,21 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(export.export_episode(job), first)
         self.assertEqual(sorted(path.name for path in (root / "market_day").iterdir()), ["key"], "no work directory is left")
         self.assertEqual([path.name for path in (root / "market_day" / "key").iterdir()], ["BTCUSDT"])
+
+    def test_an_export_whose_workers_were_killed_leaves_nothing_of_theirs(self):
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        class Killed(ThreadPoolExecutor):  # a killed worker runs no finally: it leaves its work directory
+            def map(self, job, jobs):
+                if job is not export.export_episode:
+                    return super().map(job, jobs)
+                for item in jobs:
+                    (Path(item["work"]) / "left" / "data").mkdir(parents=True)
+                raise refuse("WORKERS_LOST", "killed")
+        with patch.object(export.pools, "worker_pool", lambda workers, computes: Killed(workers)):
+            assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
+                           ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
+        self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
 
     def test_a_cached_export_reads_no_bar_file_and_one_missed_reads_each_once(self):
         start, end, day, scope = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR], ["CCCUSDT", "BTCUSDT"]

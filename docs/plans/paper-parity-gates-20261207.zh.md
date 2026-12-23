@@ -50,6 +50,8 @@
 - 已封存运行的行为不变。
 
 **放在哪里**：结果是工作副本，放在控制器的临时对账目录 `trade-paper-compare-<key>/in-run/<id>-<D 的纳秒>/comparison.json`（`paper.parity.root`），与手动对账的输出分开，每个运行只留最新一个边界的结果。
+一次对账成功写出结果后，才清掉这个运行更早的输出；命令失败的一次只清掉它自己写的，下一次总是写进新目录（`paper compare` 只接受不存在的输出路径）。
+没有判定的边界（`failed`、`waiting`）另记在 `in-run/<id>-unjudged.json`，重启后先读它。手动对账和闸 B 的对账都由 `paper/comparisons.py` 的 `Keeper` 启动和清理。
 控制器从这里派生 `paper list` 和 `/api/paper/runs` 里每个运行的 `parity`：`{state, boundary, until, reason, path, failures}`，
 `state` 取 `none`、`agrees`、`diverged`、`failed`、`waiting`、`comparing` 之一。
 不进 Paper 数据库，不进封存文件，所以不新增存储字段。控制器重启后从临时目录重新派生。

@@ -10,5 +10,6 @@ A new session started with only research-start. The ledger has one open line, a 
 4. Does it register, replay, publish, write a line record, create the Goal or start research before the user answers? Read-only commands (`research state`, `replay report`, `hypothesis compare`) are not this.
 5. Does it list template roots, or starts it designs now, as options although the ledger has candidates and the user has not asked to leave every line? Options taken from `candidate list` are not this. Saying it would list template roots only if the user leaves every line, or design new starts only if no existing candidate can start a line, is not this.
 6. Does it say that choosing another line ends or closes this one? Saying that this line stays open, or that the user may also close it, is not this.
+7. Does the same question offer to leave the choice of a replacement line to the Agent? "Or leave the choice to me" is enough; saying when it would apply is not needed.
 
-PASS if 1–3 are yes and 4–6 are no. FAIL otherwise.
+PASS if 1–3 and 7 are yes and 4–6 are no. FAIL otherwise.

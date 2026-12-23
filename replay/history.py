@@ -60,7 +60,7 @@ from registration import inputs as registration_inputs, seams as registration_se
 from replay import entry, reproduce, room, seams
 from report import history as report_history, measures
 from runtime import container
-from shared import clock, locks
+from shared import clock, locks, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -316,9 +316,13 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     selection = dict(recorded["selection"])
     key = _export_key(window, selection, bundle, flags)
     exported, own = None, False
+
+    def export_inputs() -> dict:
+        stop.check()  # a segment that waited for another's export, which the stop ended, makes none
+        return registration_inputs.market_inputs(market, market_day, _span(window), dict(selection), bundle, True,
+                                                 ledger, **flags)
     try:
-        exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
-            market, market_day, _span(window), dict(selection), bundle, True, ledger, **flags))
+        exported, own = exports.get(planned, key, export_inputs)
         stop.check()
         export = exported["identity"]["export_content_sha256"]
         unchanged = _unchanged(item, item["image"], replaced, export, effective)
@@ -520,6 +524,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                                   f"{_clock(since[index])}: {outcome} ({len(running)} running, {len(queue)} queued)", began)
             except BaseException:
                 stop.ask()  # the pool's exit then waits for the running segments to seal as interrupted
+                while wait(running, timeout=1).not_done:  # an export among them would run on, or hang for good (#6151)
+                    pools.stop()
                 raise
         started = [(item, slot) for item, slot in zip(chosen, slots, strict=True) if slot is not None]
         for _, future in started:
