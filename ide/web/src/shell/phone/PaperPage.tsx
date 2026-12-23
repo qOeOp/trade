@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { Skeleton } from "../../ui/Missing";
-import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
+import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Unknown } from "../../ui/PhoneParts";
 import { Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
 import { useNow } from "../../ui/hooks/useNow";
@@ -89,7 +89,7 @@ export function PaperPage({ id }: { id: number }) {
         <div className="px-3 pt-3 text-dense">
           <Board f={facts(run, now)} />
         </div>
-        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, paperUnknown(run), places(held[0]?.symbol ?? ""))} />
+        <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, paperUnknown(run) && <Unknown />, places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [
           <Contract symbol={p.symbol} />, <Side long={p.long} />, fixed(p.qty), <EntryMark held={p} several={held.length > 1} places={places(p.symbol)} />,
           <span className={pnlClass(p.pnl, 2)}>{signed(p.pnl)}</span>])} />}

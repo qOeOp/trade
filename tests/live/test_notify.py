@@ -424,11 +424,12 @@ class Sending(Base):
                               (run(state_="prepared", **unread), False), (run(state_="clean_stopped", **unread), False),
                               (run(host={"state": None, "mode": None, "account_owned": False}, **unread), False)):
             with self.subTest(host=damaged["host"]):
-                summary = notify._summary([damaged, flat], "2026-11-09").splitlines()
+                summary = notify.summary([damaged, flat], "2026-11-09").splitlines()
                 self.assertEqual(summary[-2:], [
                     "Open positions (no recorded close): run-a unknown, its events cannot be read: check Binance",
                     "Fills: 2, without those of run-a, which cannot be read"] if held else [
                     "Open positions (no recorded close): none", "Fills: 2"])
+                self.assertEqual(bool(notify.summary([damaged], "2026-11-09")), held, "alone, it still gets a summary")
 
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
         demo = {"config": {"environment": "demo"}}

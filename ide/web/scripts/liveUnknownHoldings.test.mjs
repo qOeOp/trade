@@ -47,6 +47,15 @@ test("a run that ended, was never started or gave its account slot up holds noth
   assert.match(await holdings(run({ accountOwned: null })), /Unknown/, "whether it has the slot is not known either");
 });
 
+test("a runner that has not written its first event is not known yet, neither none nor damaged", async () => {
+  const starting = run({ hostState: "running", running: true, evidence: [{ source: "native", state: "missing" }] });
+  assert.match(await holdings(starting), /^Positions Not known yet: the run has written no event.*Open orders Not known yet$/);
+  assert.match(await page(starting), /Positions Not known yet Open orders Not known yet The run has written no event yet\./);
+  assert.match(await card(starting), /Positions not known yet/);
+  const gone = { evidence: [{ source: "native", state: "missing" }], hostState: "unresolved" };
+  assert.match(await holdings(run(gone)), /Unknown: the run's events cannot be read/, "a run that is over with no journal is unknown");
+});
+
 test("the phone's page and card: unknown, empty and held", async () => {
   const unknown = await page(run());
   assert.match(unknown, /Positions Unknown Open orders Unknown The run's events cannot be read\. Check Binance for what it holds\./);
@@ -95,7 +104,9 @@ test("the chart's coins are not grouped as not traded, nor the chart said to hav
   const stubs = { "state/shown": { useTargets: () => ({}), useShown: () => ({}) }, "widgets/charts/EquityChart": { EquityChart: () => null }, "widgets/charts/CandleChart": { CandleChart: () => null },
     "ui/CoinMenu": { CoinChip: () => null, CoinMenu: ({ groups }) => { seen.push(groups.map((g) => g.title)); return null; },
       coinGroups: () => [{ title: "Not traded", coins: [] }] } };
-  const { LiveSwitches } = await load(run(), stubs)("widgets/live/LiveSwitches.tsx");
+  const { LiveSwitches, LiveEquity } = await load(run(), stubs)("widgets/live/LiveSwitches.tsx");
+  assert.match(draw(createElement(LiveEquity, { run: run() })), /events cannot be read/);
+  assert.match(draw(createElement(LiveEquity, { run: run(EMPTY) })), /its runtime predates them/);
   for (const r of [run(), run(EMPTY)]) draw(createElement(LiveSwitches, { run: r, view: "coins", symbol: "BTCUSDT", onView() {}, onSymbol() {} }));
   assert.deepEqual(seen, [["Contracts"], ["Not traded"]]);
   const { LiveChart } = await load(run(), stubs)("widgets/live/LiveChart.tsx");

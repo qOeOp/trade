@@ -25,8 +25,8 @@ const fill = (symbol, side, qty, px) => ({ kind: "order", wall_ns: (NOW - 3_600_
   commission: "1.0 USDT", ts_event: (NOW - 3_600_000) * NS });
 const LINES = [fill("BTCUSDT", "SELL", "0.125", "97123.5"), fill("1000PEPEUSDT", "SELL", "125000", "0.0123456")];
 
-async function page(positions, lines) {
-  const listing = { runs: [run(positions)], running: 1, memory: null, starting: [] };
+async function page(positions, lines, listed = run(positions)) {
+  const listing = { runs: [listed], running: 1, memory: null, starting: [] };
   const stream = { paperId: 41, symbol: "BTCUSDT", lines, bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "open", loaded: true };
   const { namespace } = loader({ stubs: {
     "state/paper": { usePaperRuns: () => listing, usePaperService: () => "present" },
@@ -77,6 +77,9 @@ test("the Runs card's held line keeps a long contract's whole entry, wrapping it
 
 test("no position is None open only when the run's state was read (#6172)", async () => {
   assert.match(await page([], LINES), /None open/);
+  const unsent = run(null);
+  unsent.readings = { ...unsent.readings, fills: 0, orders_submitted: 0 };
+  assert.match(await page(null, [], unsent), /None open/, "before its first snapshot, with no order sent");
   const unread = await page(null, LINES);
   assert.match(unread, /Positions<\/h2><span[^>]*><span[^>]*>Unknown</);
   assert.doesNotMatch(unread, /None open/);
