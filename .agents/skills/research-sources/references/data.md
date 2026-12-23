@@ -43,7 +43,7 @@ reference date.
   12-23 (https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalSpecialAnnouncements/index.htm).
   `report_date_as_yyyy_mm_dd` is the position date; the data carry no release time, and the API
   may serve revised rather than first-published rows.
-- Net position is `*_long - *_short`; spreading positions are reported separately. Check
+- Spreading positions are reported separately. Check
   `contract_units` (e.g. 5 BTC per CME contract) and `futonly_or_combined`.
 
 ## Third-party crypto derivatives data
