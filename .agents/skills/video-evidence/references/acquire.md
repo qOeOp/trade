@@ -30,7 +30,7 @@ If the ledger cannot be read, report `skipped: <its error line>` and go on.
       else "refused: \(._type), \(.live_status), \(.duration) s" end' "$S/identity.json" 2>&1 || true)
     hosts=$(python3 -I "$A/check_bundle.py" --hosts probe.raw.json 2>&1 || true)
     if [ "$gate" != true ] || [ -n "$hosts" ]; then err=$(grep -m1 ERROR probe.err || true); rm -rf "$W"   # raw JSON goes
-      fail probe "$err gate: ${gate:-no metadata} $hosts" "yt-dlp -J $URL"; fi
+      fail probe "gate: ${gate:-no metadata} $hosts $err" "yt-dlp -J $URL"; fi
     mv "$S" "$B/probe"
 
 More than 96 minutes fails the gate, as it would the checker. So does a playlist, channel or multi-part video:

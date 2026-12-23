@@ -27,7 +27,7 @@ bundle() {
 fail() {
   case ${S:-} in "$W"/*) ;; *) S="$B/.stage-$1" ;; esac
   mkdir -p "$S"
-  local kept; kept=$(printf '%s\n%s\n' "$2" "$3" | tr -d '\r' | sed -E "s|$W/||g; s|$HOME|~|g; s|(://[^?#]*)[?#].*|\1|; s/[?][^ ]*//g")
+  local kept; kept=$(printf '%s\n%s\n' "$2" "$3" | tr -d '\r' | sed -E "s|$W/||g; s|$HOME|~|g; s|(://[^?#]*)#.*|\1|; s/[?][^ ].*//")
   printf '%s\n' "$kept" > "$S/FAILED"
   case $S in "$W"/*) ;; *) mv "$S" "$B/$1" ;; esac
   echo "$1 failed: $kept" >&2; exit 1
