@@ -254,10 +254,17 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
 MOST_WORKERS = 4  # an export's processes at most (paper.compare: one for an in-run comparison)
-# What one worker process holds at its peak, in its container's own unit (cgroup anon, #6178): an export's, which
-# keeps what it read, on a 3-year window of a 298-contract pool, and a halts scan's, which keeps one bar file's.
-WORKER_MEMORY = 3 * 2**29
-SCAN_MEMORY = 2**29
+SCAN_MEMORY = 2**29  # a halts scan's worker holds one bar file's rows of every contract: 0.31 GiB at its peak (#6178)
+
+
+def worker_memory(contracts: int, start_ns: int, end_ns: int, ticks: bool) -> int:
+    """The bytes one worker of an export of `contracts` over [start_ns, end_ns) holds at its peak, with quotes or
+    trades (`ticks`) or bars alone: it keeps what it read of the window and, of the whole history, one bar file's rows
+    of every contract. Fitted over its peaks in a container (VmHWM, GiB, #6178): bars of one contract 0.67 over one
+    month, 0.75 over six, 0.83 over twelve and 0.95 over three years, of 64 contracts over six months 0.89, of 298
+    over three years 1.25; with quotes 0.80 over one month and 0.96 over twelve, with trades too 1.19 over three."""
+    years = (end_ns - start_ns) / (365 * DAY * 1_000_000)
+    return int((0.8 + 0.1 * years + 0.001 * contracts + 0.4 * ticks) * 2**30)
 
 
 def usable_workers() -> int:
@@ -345,7 +352,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"], job["work"] = months[job["symbol"]], str(work)
-            with pools.room(WORKER_MEMORY, workers or usable_workers(), "the export") as count, \
+            each = worker_memory(len(jobs), start_ns, end_ns, include_quotes or include_trades)
+            with pools.room(each, workers or usable_workers(), "the export") as count, \
                     pools.worker_pool(count, computes=True) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
