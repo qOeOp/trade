@@ -1,5 +1,6 @@
 """The eval-case selector lists the cases citing a name from a changed skill paragraph, and leaves out common names;
-a snake_case name matches its spaced command form, and a frontmatter change selects the suite's trigger cases."""
+a snake_case name matches its spaced command form, a frontmatter change selects the suite's trigger cases, and a
+changed paragraph that selects no case is named."""
 
 from pathlib import Path
 import subprocess
@@ -82,6 +83,21 @@ class EvalCasesTests(unittest.TestCase):
         self.assertEqual(self.run_script(base), "s/trigger-negative: description\ns/trigger-positive: description\n")
         self.commit({skill: "---\nname: s\ndescription: New.\n---\n\n# S\n\nBody changed.\n"})
         self.assertEqual(self.run_script(changed), "")
+
+    def test_a_changed_paragraph_that_selects_no_case_is_named(self):
+        skill = ".agents/skills/s/SKILL.md"
+        cases = {f".agents/evals/s/{name}/prompt.md": "Uses common_name.\n" for name in "abc"}
+        base = self.commit({**cases, ".agents/evals/s/d/prompt.md": "Uses dev_years.\n",
+                            skill: "---\nname: s\n---\n\n# S\n\nPlain rule.\n\nRead `common_name`.\n\n"
+                                   "Read `dev_years`.\n\nGone rule.\n\nKept.\n"})
+        self.commit({skill: "---\nname: s2\n---\n\n# S two\n\nPlain rule, new.\n\nRead `common_name` first.\n\n"
+                            "Read `dev_years` first.\n\nKept.\n"})
+        run = subprocess.run([sys.executable, str(SCRIPT), "--base", base, "--max", "2"], cwd=self.repo,
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(run.stdout, "s/d: dev_years\n")
+        self.assertEqual(run.stderr.splitlines(), [
+            "left out, cited by 3 cases: common_name", f"{skill}:7: no case selected",
+            f"{skill}:9: no case selected (too common: common_name)", f"{skill}:13 before: no case selected"])
 
 
 if __name__ == "__main__":
