@@ -22,6 +22,7 @@ import stat
 import time
 import urllib.parse
 
+from engine.live_errors import LiveRefusal
 from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import native_reports
@@ -194,6 +195,21 @@ def _source_name(run: dict) -> str:
     return f"{candidate.get('strategy_id') or 'unknown'}@{candidate.get('revision') or '?'}"
 
 
+def _inputs_damaged(root: Path, run: dict) -> bool:
+    """Whether a whole manifest's declared inputs are missing, unreadable or changed, while the run may hold the
+    account: the control then neither starts, reconciles nor checks the run (runs.read_manifest)."""
+    if (run.get("host") or {}).get("account_owned") is False or any(
+            item["source"] == "inputs" and item["state"] != "complete" for item in run.get("evidence") or []):
+        return False
+    try:
+        runs.read_manifest(root, run["run_id"])
+    except LiveRefusal as exc:
+        return exc.code == "LIVE_IDENTITY_CHANGED"
+    except Exception:  # a manifest without its digests: told as a run the control cannot see
+        return False
+    return False
+
+
 def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     """The browser-safe view of each retained run not yet closed (views.run_view), with its source name and safe stop
     reason."""
@@ -208,6 +224,7 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
         run["source_name"] = _source_name(run)
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
+        run["inputs_damaged"] = _inputs_damaged(config.root, run)
         result.append(run)
     return result
 
@@ -235,8 +252,14 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             f"cannot be read and needs attention now: {', '.join(damaged)} is damaged. Exposure may remain at Binance, "
             "and the control can neither finish the run nor free the account for another. Check the account at Binance; "
             "keep the records as they are and follow 'Unresolved Live runs' in live/README.md."), DAMAGED_NS
+    if run.get("inputs_damaged"):
+        return f"{run_id}:inputs", (
+            "needs attention: one of its declared inputs (inputs/strategy.py or universe.json) is missing, unreadable "
+            "or changed, so the control can neither start it again after an interruption nor reconcile it. A runner "
+            "that is up goes on, and Request stop… still ends it. Put the original file back, and check the run's "
+            "position at Binance."), DAMAGED_NS
     unread = any(item["source"] == "host" and item["state"] == "unknown" for item in run.get("evidence") or [])
-    if unread and (run.get("custody") or {}).get("released") is not True:
+    if unread and host.get("account_owned") is not False:
         return f"{run_id}:unseen", (
             "could not be looked up in Docker for over ten minutes, so the control can neither see whether it runs nor "
             "start it again. Check Docker on the host, and the run's position at Binance."), PERSISTS_NS

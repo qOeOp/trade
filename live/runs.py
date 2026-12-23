@@ -8,7 +8,7 @@ up its containers and network; its directory remains the execution record.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -57,8 +57,8 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
 
 
 def identified(root: Path, run_id: str) -> tuple[Path, dict]:
-    """A run of this version in this root, by its manifest alone: all a STOP needs, whatever became of the declared
-    inputs. The runner that is up polls only out/STOP, and an interrupted run with one is started again only to
+    """A run of this version in this root, by its manifest alone: all a STOP needs, and all that observing it and
+    releasing its slot read, whatever became of the declared inputs. A STOP: the runner that is up polls only out/STOP, and an interrupted run with one is started again only to
     finish a stop it had begun."""
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
@@ -152,7 +152,11 @@ def restarts_due(directory: Path, now_ns: int) -> bool:
 
 
 def active_run(root: Path) -> str | None:
-    rows = state.events(root / "account.jsonl")
+    return holder(state.events(root / "account.jsonl"))
+
+
+def holder(rows: Iterable[dict]) -> str | None:
+    """The run holding the account slot by the rows of account.jsonl."""
     active = None
     for row in rows:
         if row["event"] == "reserved":
@@ -179,7 +183,9 @@ def _never_armed(root: Path, run_id: str, directory: Path, manifest: dict) -> bo
 
 def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
     launch = latest_launch(directory)
-    _, manifest = read_manifest(root, run_id)
+    # The proof is the verified container, its exit and the journal, never the declared inputs: the owner allowed a run
+    # with damaged ones to be released on it (2026-12-23, #6176).
+    _, manifest = identified(root, run_id)
     actual = inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     if active_run(root) != run_id:
         return
@@ -218,6 +224,13 @@ def settled_state(root: Path, run_id: str, launch: dict | None) -> str | None:
     if reason == "native_and_venue_flat":
         return "reconciled_flat" if launch["mode"] == "reconcile" else "clean_stopped"
     return "venue_flat" if reason == "venue_flat" else None
+
+
+def over(root: Path, run_id: str, directory: Path, manifest: dict) -> bool:
+    """Whether the proof a release rests on (_release_if_resolved) shows the run over: a release after its latest
+    launch was written on it, or the run holds no slot and never armed. None of it reads the declared inputs."""
+    return (settled_state(root, run_id, latest_launch(directory)) is not None
+            or active_run(root) != run_id and _never_armed(root, run_id, directory, manifest))
 
 
 def _log_file(directory: Path, container: str) -> Path:
@@ -624,7 +637,7 @@ def status(root: Path, run_id: str) -> dict:
 
 
 def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
-    directory, manifest = read_manifest(root, run_id)
+    directory, manifest = identified(root, run_id)
     launch = latest_launch(directory)
     # A slot taken after the record belongs to a start that never launched, and needs its release check.
     recorded = recycled(directory) if active_run(root) != run_id else None

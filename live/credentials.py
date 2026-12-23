@@ -114,7 +114,12 @@ def _runs(root: Path, environment: str | None = None) -> list[tuple[str, Path, d
     result = []
     try:
         for item in state.retained(root):
-            run_dir, manifest = runs.read_manifest(root, item.name)
+            run_dir, manifest = runs.identified(root, item.name)
+            try:
+                runs.read_manifest(root, item.name)
+            except LiveRefusal:
+                if not runs.over(root, item.name, run_dir, manifest):  # damaged inputs of a run proven over hide no owner
+                    raise
             events = runs.host_events(run_dir)
             prepared = [row for row in events if row.get("event") == "prepared"]
             if len(prepared) != 1:
@@ -293,6 +298,7 @@ def run_path_locked(root: Path, run_id: str, mode: str) -> Path:
     matches = [item for item in _runs(root) if item[0] == run_id]
     if len(matches) != 1:
         raise state.fail("LIVE_CREDENTIAL_UNMANAGED", "this run has no managed credential version")
+    runs.read_manifest(root, run_id)  # the run itself needs its declared inputs whole
     credential_ref, environment = matches[0][4], matches[0][2]["config"]["environment"]
     rows = events_locked(root, environment)
     if mode != "reconcile":

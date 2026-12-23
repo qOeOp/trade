@@ -562,6 +562,8 @@ class Sending(Base):
                  ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
                  ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
                   "could not be looked up in Docker"),
+                 ("inputs", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held,
+                                inputs_damaged=True), "one of its declared inputs"),
                  ("quiet", run(minute_results=quiet), "no minute result"), ("quiet", run(), "no minute result"))
         for kind, fact, said in cases:
             with self.subTest(kind=kind, fact=fact["host"]):
@@ -575,7 +577,7 @@ class Sending(Base):
                     call = Telegram()
                     notify.tick(self.config, call=call, now=start + at * minute, refusal=lambda _: "LIVE_KEY_UNVERIFIED")
                     sent += [(at, text) for text in call.texts() if "started." not in text]
-                self.assertEqual([at for at, _ in sent], [1 if kind == "unreadable" else 10])
+                self.assertEqual([at for at, _ in sent], [1 if kind in ("unreadable", "inputs") else 10])
                 self.assertIn(said, sent[0][1])
 
     def test_a_passing_trouble_and_a_run_the_control_or_user_already_ended_are_not_told(self):
@@ -699,6 +701,35 @@ class Sending(Base):
 
 
 class Collecting(LiveViewFixture):
+    def test_damaged_declared_inputs_are_told_as_such_until_the_account_is_free(self):
+        config, path = SimpleNamespace(root=self.root), self.directory / "inputs" / "strategy.py"
+        whole = path.read_bytes()
+
+        def damaged():
+            return notify.collect(config, set())[0]["inputs_damaged"]
+
+        path.write_bytes(b"changed")
+        self.assertFalse(damaged())  # prepared only: it holds no account
+        self.assertIsNone(notify._trouble(notify.collect(config, set())[0], 0, None))
+        notify.state.append(self.root / "account.jsonl", "reserved", self.run_id)
+        self.assertTrue(damaged())
+        path.unlink()
+        self.assertTrue(damaged())
+        path.write_bytes(whole)
+        self.assertFalse(damaged())
+        path.unlink()
+        manifest = self.directory / "inputs" / "manifest.json"
+        kept = manifest.read_bytes()
+        manifest.write_bytes(b"{")
+        self.assertFalse(damaged())  # told as the damaged manifest
+        partial = json.loads(kept)
+        del partial["source"]
+        manifest.write_text(json.dumps(partial))
+        self.assertFalse(damaged())  # and never an error that keeps the other runs from being told
+        manifest.write_bytes(kept)
+        notify.state.append(self.root / "account.jsonl", "released", self.run_id, reason="never_armed")
+        self.assertFalse(damaged())
+
     def test_collect_reads_the_browser_safe_view_with_a_safe_stop_reason_and_the_manifest_candidate(self):
         self.native("order", native={"type": "OrderFilled", "client_order_id": "cid-1", "trade_id": "t1",
                                      "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": 1794000000000000001,

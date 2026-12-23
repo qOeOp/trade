@@ -55,6 +55,9 @@ class Daily(unittest.TestCase):
         observe = mock.patch.object(daily.runs, "observe", side_effect=lambda root, run_id: dict(self.status))
         observe.start()
         self.addCleanup(observe.stop)
+        whole = mock.patch.object(daily.runs, "read_manifest")
+        self.manifest = whole.start()
+        self.addCleanup(whole.stop)
         compared = mock.patch.object(compare, "compare", side_effect=self.compare)
         compared.start()
         self.addCleanup(compared.stop)
@@ -68,6 +71,12 @@ class Daily(unittest.TestCase):
         return {"segment": {"number": number, "of": 2}, "window": {"start": "s", "end": "e"}, "market_day": "2026-11-11",
                 "summary": {"look_ahead_suspects": found.get("suspects", 0)}, "replay": {"status": "passed"},
                 "measures": found.get("measures", measures()), "unexplained": found.get("unexplained", [])}
+
+    def test_a_run_with_damaged_inputs_is_not_compared(self):
+        self.manifest.side_effect = state.fail("LIVE_IDENTITY_CHANGED", "changed")
+        self.assertIsNone(daily.compare_run(self.root, {}, self.pack.run_id, clock.day_ns(date.fromisoformat(TODAY)),
+                                            self.root / "out"))
+        self.assertEqual(self.calls, [])
 
     def day(self, today: str = TODAY) -> dict | None:
         record = daily.compare_run(self.root, {}, self.pack.run_id, clock.day_ns(date.fromisoformat(today)), self.root / "out")
@@ -289,6 +298,7 @@ class Needed(unittest.TestCase):
         for patch in (mock.patch.object(daily, "CONTAINER_MARK", self.root),
                       mock.patch.dict(os.environ, {"HOSTNAME": "control"}),
                       mock.patch.object(daily.subprocess, "run", side_effect=self.docker),
+                      mock.patch.object(daily.runs, "read_manifest"),
                       mock.patch.object(daily.runs, "observe", side_effect=lambda root, run_id: dict(self.status))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -320,6 +330,11 @@ class Needed(unittest.TestCase):
         self.assertEqual(self.hours(), 0)
         os.remove(self.root / "account.lock")  # no initialized root
         self.assertEqual(self.hours(), 0)
+
+    def test_a_run_with_damaged_inputs_starts_no_comparison(self):
+        self.launched()
+        with mock.patch.object(daily.runs, "read_manifest", side_effect=state.fail("LIVE_IDENTITY_CHANGED", "changed")):
+            self.assertEqual(self.hours(), 0)
 
     def test_a_started_run_gets_one_comparison_an_hour_as_before(self):
         self.launched()

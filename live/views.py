@@ -648,7 +648,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                      "started": any(row.get("mode") == "run" for row in runs.host_events(directory)) if host else None}
         released, reason = None, None
         if custody is not None:
-            host_view["account_owned"] = _boolean(host.get("account_owned")) if host else None
+            host_view["account_owned"] = runs.holder(custody) == run_id  # known whatever the host says (#6176)
             last = next((row for row in reversed(custody) if row.get("run_id") == run_id
                          and row.get("event") in {"reserved", "released"}), None)
             released = last["event"] == "released" if last else False
