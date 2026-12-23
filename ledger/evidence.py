@@ -13,6 +13,7 @@ its identity: it is never replaced.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -30,6 +31,7 @@ MAX_FILE_BYTES = 64 * 1024 * 1024  # uncalibrated example value
 FILES_FROM = "evidence e JOIN evidence_content c ON c.sha256 = e.sha256"  # e.bundle, e.path, e.sha256, c.content
 MEDIA_SUFFIXES = {".mp4", ".m4a", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".mp3", ".wav", ".aac", ".opus",
                   ".flac", ".ogg"}
+SUBTITLE_SUFFIXES = {".srt", ".vtt", ".ass"}
 
 
 def check_name(bundle) -> None:
@@ -64,6 +66,33 @@ def _check_content(name: str, data: bytes) -> None:
                      expected=f"at most {MAX_FILE_BYTES} bytes per file")
 
 
+def _is_transcript(data: bytes) -> bool:
+    """Whether `data` is speech recognition's JSON as Whisper writes it: timed text segments, under any file name."""
+    if b'"segments"' not in data:
+        return False
+    try:
+        document = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    segments = document.get("segments") if isinstance(document, dict) else None
+    return (isinstance(segments, list) and bool(segments)
+            and all(isinstance(item, dict) and {"start", "end", "text"} <= item.keys() for item in segments))
+
+
+def read_kept(name: str, path: Path) -> bytes:
+    """The bytes of a file an Agent hands over, MEDIA_NOT_KEPT for media (before reading it), subtitles or a transcript:
+    the ledger is append-only and may be published, so of a third-party video it keeps only the identity, hashes and
+    quoted excerpts."""
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in MEDIA_SUFFIXES:
+        raise refuse("MEDIA_NOT_KEPT", f"{name}: media files are not kept", missing=(name,))
+    data = path.read_bytes()
+    _check_content(name, data)
+    if suffix in SUBTITLE_SUFFIXES or _is_transcript(data):
+        raise refuse("MEDIA_NOT_KEPT", f"{name}: a complete transcript is not kept", missing=(name,))
+    return data
+
+
 def _read_sources(sources: list[Path]) -> dict[str, bytes]:
     found: list[tuple[str, Path]] = []
     for given in sources:
@@ -90,12 +119,7 @@ def _read_sources(sources: list[Path]) -> dict[str, bytes]:
         if problem:
             _path_refused(name, problem)
         paths[name] = path
-        if PurePosixPath(name).suffix.lower() in MEDIA_SUFFIXES:
-            raise refuse("MEDIA_NOT_KEPT", f"{name}: media files are not kept; store derived evidence only",
-                         missing=(name,))
-        data = path.read_bytes()
-        _check_content(name, data)
-        files[name] = data
+        files[name] = read_kept(name, path)
     if not files:
         raise refuse("EMPTY_EVIDENCE", "the sources hold no evidence file")
     return files

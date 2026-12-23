@@ -58,6 +58,20 @@ class EvidenceShapeTests(unittest.TestCase):
                 self.assertEqual(refused.code, "INVALID_EVIDENCE_PATH")
                 self.assertIn(cause, str(refused))
 
+    def test_a_complete_transcript_is_refused_under_any_name_and_excerpts_pass(self):
+        segment = b'{"start": 0.0, "end": 2.5, "text": "buy the break"}'
+        whisper = b'{"language": "en", "text": "buy the break", "segments": [' + segment + b']}'
+        for name, data in (("notes.txt", whisper), ("asr/transcript.json", whisper), ("talk.srt", b"1\n"),
+                           ("talk.VTT", b"WEBVTT\n"), ("talk.ass", b"[Script Info]\n")):
+            with self.subTest(name=name):
+                caught = self.refused("b", [self.files(name.replace("/", "-"), **{name: data})])
+                self.assertEqual((caught.code, caught.missing), ("MEDIA_NOT_KEPT", (name,)))
+        kept = {"claims.json": b'{"transcript_sha256": "ab", "claims": [{"quote": "buy the break", "value": null, '
+                               b'"evidence": {"segments": ["E001"]}}]}',
+                "history.json": b'{"segments": [{"kind": "veto", "start": "2023-01-01", "end": "2024-01-01"}]}',
+                "empty.json": b'{"segments": []}', "broken.json": b'{"segments": [', "list.json": b'["segments"]'}
+        self.assertEqual(evidence._read_sources([self.files("kept", **kept)]), kept)
+
     def test_empty_media_and_oversized_files_are_refused(self):
         self.assertEqual(self.code("b", [self.files("empty", **{"a.txt": b"a", "b.txt": b""})]), "EMPTY_EVIDENCE")
         (self.root / "none").mkdir()
