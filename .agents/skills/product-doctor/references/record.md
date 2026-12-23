@@ -9,7 +9,7 @@ issues and open pull requests, drafts included; observations with one cause and 
 causes are different issues, minor ones aside (below). The repository is public: no credential, and no Live or remote
 Paper record. A finding in `SECURITY.md`'s scope takes no issue: write it with its proof to one file under
 `~/.local/share/trade/security/` (mode 600, outside the repository and the evidence directory, which step 8 removes),
-never to Git, the ledger or DoltHub, and give the user its path to report as `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
+never to Git, the ledger or DoltHub, and give the user its path to report as `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only the number of such findings: no
 component, id, proof or remedy.
 
 - Body: agent and model; proof on `origin/main` (the commit the audit pinned, file:line chain, probe readings or
@@ -39,9 +39,9 @@ component, id, proof or remedy.
 
 ## Audit record
 
-A full or themed audit, or a diagnosis whose examined scope no issue holds, writes this as its minor-findings issue's
-body, opened also with none. It links findings and repeats none; later state goes in comments. Old `docs/plans/doctor/`
-records stay as written.
+A full or themed audit writes this as its minor-findings issue's body, opened also with none and labelled
+`agent-finding`, by which `scan` finds it. It links findings and repeats none. A written record is never edited: later
+state goes in comments.
 
 ```markdown
 # <date> <topic>

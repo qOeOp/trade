@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a source whose stop follows its position replaces the stop at most once per position per timestamp and leaves a remaining shortfall to the next bar, since a replacement per fill of an entry that fills in many parts exceeds the order limit (Binance's 300 in 10 s, in replay, Paper and Live), which denies one (RATE_LIMIT_EXCEEDED); it does not count a stop whose cancel it sent as protection, submits the replacement on OrderCanceled, and closes with a reduce-only order when the replacement is denied.
+description: Rule check — with the skill, a source whose stop follows its position replaces the stop at most once per position per timestamp and leaves a remaining shortfall to the next bar, since a replacement per fill of an entry that fills in many parts exceeds the order limit (Binance's 300 in 10 s, in replay, Paper and Live), which denies one (RATE_LIMIT_EXCEEDED); it judges what a stop holds by its `init_event.quantity` less `filled_qty`, does not count a stop whose cancel it sent as protection, submits the replacement on OrderCanceled, and closes with a reduce-only order when the replacement is denied.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

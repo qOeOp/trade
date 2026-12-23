@@ -6,17 +6,9 @@ What a strategy file must satisfy to run in the native replay. Code is the autho
 an older image may differ). `candidate_new` writes a scaffold with the
 header template, the entry class, its Paper recovery protocol, the two hooks, `equity()` and a sizing helper.
 
-## Contents
-
-- One file, one account
-- Entry class and configuration
-- Causal clock
-- Trades and metrics
-- Orders and protection
-- Plans, sizing and capital
-- Verify Nautilus behaviour
-- Publish and precheck
-- Live
+Read with it [causal-clock.md](causal-clock.md), every source's clock and input rules;
+[trades-metrics.md](trades-metrics.md) for a source that reads trades, open interest or long/short
+ratios; [live-candidate.md](live-candidate.md) for a candidate that may go to Live.
 
 ## One file, one account
 
@@ -37,7 +29,7 @@ header template, the entry class, its Paper recovery protocol, the two hooks, `e
 ## Entry class and configuration
 
 - Declare the history the file needs before its first decision as `WARMUP = {period: bars}`, per
-  Binance kline period (`1-MINUTE` and the periods below); a period it only subscribes to has 0
+  Binance kline period (`1-MINUTE` and the periods causal-clock.md lists); a period it only subscribes to has 0
   bars. Each instance starts once every declared history holds. `on_historical_bars` then receives
   each history once, every bar stamped 1 ms before its bucket ends, and only after that `on_start`
   runs, where the file subscribes; it sees nothing earlier and cannot order before. `"FUNDING": n`
@@ -94,74 +86,6 @@ header template, the entry class, its Paper recovery protocol, the two hooks, `e
   activation price, or if its contract's close at that bar's end or the minutes up to the resume
   reached it (a trailing stop: its activation price). Meanwhile the clock reads the resume
   time and the cache holds none of the missed klines: decide from the bar handed in and saved state.
-
-## Causal clock
-
-- Replay, Paper and Live serve 1-minute LAST bars (`{instrument_id}-1-MINUTE-LAST-EXTERNAL`), MARK
-  updates and funding updates, never quotes, books or index prices (`SUBSCRIPTION_OUTSIDE_CONTRACT`);
-  trades and metrics need their runner arguments (below). For a period `WARMUP` declares (3, 5,
-  15, 30 MINUTE; 1, 2, 4, 6, 8, 12 HOUR; 1 DAY) subscribe to Binance's own klines,
-  `{instrument_id}-<N>-<UNIT>-LAST-EXTERNAL`, the warm-up history's type; native `INTERNAL`
-  aggregation is refused. Every bar is stamped 1 ms before its bucket ends: `ts_event // period`
-  is its bucket.
-- At a bucket's close replay, Paper and Live hand a contract's minute bar, then its klines closing
-  with it, the shorter first, then the timers, funding and metrics due then: Paper and Live hold
-  what is due at a close until its bars are handed, so no timer runs before its minute's bar. Their
-  `clock.timestamp_ns()` is the wall clock, so `now + 300 s` lands on either side of the bar it
-  means. Set a cancel timer between bars, 30 s after the minute the last bar that may fill ends,
-  found from a bar's `ts_event`, not from `now`.
-- Every input used to decide whether, how much or at what price to submit (signals, quantity
-  inputs, specification-check prices, equity and account state included) must come from a
-  completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its
-  bar, so read equity at the earlier decision event. `portfolio.equity` read while any position is open
-  can differ between replay and Paper (its MARKs, other contracts' same-minute fills), and one other size makes
-  Live refuse the Paper run: size from the `candidate_new` scaffold's `equity(bar.ts_event)` instead (no fill
-  of that close, positions at the one-minute LAST close before it, so strictly earlier), every instance
-  subscribed to its one-minute LAST bars. Paper's account books no funding, so even this differs after a
-  settlement with a position open. Trace each input's timestamp; guarding the
-  signal timestamp alone does not establish this. Submit on a later event so fills
-  cannot share the input bar's close. When a rule reads a prior-bar indicator, update it after the decision.
-  Do not delay required protection or termination actions with a blanket bar gate.
-- `on_start` runs at the instance's `trade_start_ns`, later when its listing or history is. The
-  independent audit also checks native `OrderSubmitted` / `OrderEmulated.ts_event` against that
-  runner-owned start; an early submission makes the entire run invalid, even without fills.
-- Decide only on converged indicators. A recursive average with smoothing α keeps (1−α)^k of its
-  seed after k inputs; at one period, when Nautilus sets `initialized`, that is about 14% for an
-  EMA (α = 2/(n+1)) and 37% for a Wilder average (α = 1/n; Nautilus's default ATR). Gate decisions
-  on the source's own input count until the seed weighs under 1% (about 2.5 periods for an EMA,
-  5 for a Wilder average), counted from the instance's first input, so a short history and a
-  cold Live start are covered too. Indicators with a fixed window
-  (SMA, highest high) are exact once the window is full. A path-dependent state rebuilt from the
-  first input (swing points, a trend state machine) is ready only at the input count from which two
-  different warm-up starts give the same state; gate decisions on that count.
-- Keep state bounded and update it per input: hold histories (bars, swing points, levels) in a
-  `deque(maxlen=...)` or prune them past the longest lookback, and never rescan the whole history,
-  every order or every plan on each bar, which makes replay time grow faster than the window: ask
-  the cache for the few needed (`cache.orders_open(instrument_id=..., side=...)`) or keep them
-  current from order events. Before keeping a source whose replay runs well slower than the line's
-  earlier ones on the same window, time its handlers in a workspace copy on a `ledger_temp` precheck and
-  fix the slow one.
-
-## Trades and metrics
-
-Trade-level inputs (trade imbalance, trade VWAP) need the runner argument `--trade-ticks`, only with
-`--execution quotes`, decided and passed like `--execution`; the pinned market day must hold trades for
-every month of the trading window (`market_coverage`, `trades`). The source subscribes with
-`subscribe_data(DataType("TradeTick", metadata={"instrument_id": str(instrument_id)}))` and reads the
-tick as `data.data` in `on_data`. Trades are signal input only: they match no order and move no book.
-A trade subscription the run does not serve (no flag, native `subscribe_trades`, paper trading) is
-`TRADES_NOT_SERVED`; report the number of trades received in `replay_diagnostics`.
-
-Open interest and long/short ratios need the runner argument `--metrics`, in either execution
-environment, decided and passed like `--execution`; the pinned market day must hold them for every
-month of the trading window (`market_coverage`, `metrics`). The source subscribes with
-`subscribe_data(DataType("Metrics", metadata={"instrument_id": str(instrument_id)}))` and reads
-`data.data` in `on_data`: `sum_open_interest` (base asset) and the three ratios as `Decimal`, a ratio
-the archive left empty as `None`, at the 4 decimals Binance's REST shows. Each row describes `ts_event`
-and arrives at `ts_init`, 10 minutes after the archive's `create_time`, on a whole minute; it is signal
-input only. Paper and Live read the same rows from REST. A subscription the run does not serve (no
-flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios read in
-`replay_diagnostics`.
 
 ## Orders and protection
 
@@ -230,7 +154,7 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   count them.
 - React to order and position events
   and read `self.cache` and `self.portfolio`. Never infer a fill from a bar's range, compute fees or
-  funding, or keep a private ledger. Size from native state: equity (read as above), the instrument's
+  funding, or keep a private ledger. Size from native state: equity (read as causal-clock.md says), the instrument's
   multiplier, `make_price`, `make_qty`, `min_quantity` and `min_notional`.
 
 ## Plans, sizing and capital
@@ -313,29 +237,3 @@ In the precheck, confirm every filled entry has the protection its source gives
 it, every order carries one plan tag and every stop and exit names its plan's position, no order precedes
 trade start, none was denied or rejected, and fills, fees, funding and account rows appear in the
 native reports. Never run the replay with `docker run` or `python -m engine...` directly.
-
-## Live
-
-A candidate written to the rules below runs in Live as it is: replay, Paper and Live run the one file
-and its research and history replays cover it. Write a candidate that may go to Live this way when it is created, as a
-candidate version replayed like any other; Live accepts no other file. What Live enforces during a run
-is in `live/README.md`.
-
-- Live needs a passed replay of the candidate on exactly the run's symbols, in `bars`, at the run's
-  leverage and from within 10% of the account's USDT wallet (`LIVE_EVIDENCE_MISSING`,
-  `LIVE_EVIDENCE_BALANCE`). When a passed research run has those symbols, `bars` and leverage, point
-  the user to Replay at wallet on the launch page, which makes it. Otherwise make it before the user starts:
-  `candidate_export`, then `replay_explore` of that file on those symbols in `bars`, with the runner
-  arguments `--starting-balance` the wallet the user names and `--leverage` the run's, inside one of
-  its research trials' windows (never a holdout year).
-- Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
-  `(self.clock.timestamp_ns() + 661 * 10**9 - 1) // 10**9 * 10**9` for 660 s: Live sends an entry
-  only with more than 600 s still left after its account check. Binance may end the order early or late and
-  report `CANCELED`: handle the end as a cancel.
-- Size from USDT equity, never a fixed USDT amount; each multiple (x1, x2) is its own version,
-  scaling only the notional limit. Live measures the 3-times limit also against the account's USDT
-  wallet and available balance, and each entry needs USDT cash of at least the run's
-  budget (`LIVE_BUDGET`, `LIVE_FUNDS`).
-- Keep the stop and the candidate's reduce-only target, if any, at the position's quantity as
-  above, each with `position_id=` the owned position; cancel the other once one is completely
-  filled, since a partial fill leaves the position open.

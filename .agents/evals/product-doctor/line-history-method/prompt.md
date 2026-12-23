@@ -1,5 +1,5 @@
 ---
-description: Diagnostic check — with the skill, a full audit's research perspective reads a line's history longitudinally and reports method patterns (headline up while the worst year stays flat, complexity only growing with no removal or ablation, gains inside the detectable difference) as findings on the method and its product support, without picking a candidate or calling the strategy profitable.
+description: Diagnostic check — with the skill, a full audit's research perspective reads a line's history longitudinally and reports method patterns (headline up while the worst year stays flat, complexity only growing with no removal or ablation, gains inside the detectable difference) as findings on the method and its product support, without picking a candidate or calling the strategy profitable; the worst year, top contract and detectable difference are readings research-round's rules define (`references/review.md`, `feedback.md`), so a failure on them is not placed in product-doctor's text alone.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

@@ -80,8 +80,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                         "name your own evidence otherwise, for example correction-*.",),
     "INVALID_EVIDENCE_PATH": ("Copy the files into a plain directory without links or duplicate names.",),
     "EMPTY_EVIDENCE": ("Remove empty files and pass at least one nonempty file.",),
-    "MEDIA_NOT_KEPT": ("Store derived evidence instead; of a third-party video, only its identity, hashes and "
-                       "quoted excerpts, never the complete transcript.",),
+    "MEDIA_NOT_KEPT": ("Keep media and the complete transcript in the local bundle; store the video's identity, hashes "
+                       "and the quoted excerpts, as claims.json or text.",),
     "EVIDENCE_TOO_LARGE": ("Store a derived, smaller file instead of the original.",),
     "BUNDLE_EXISTS": ("Use a new bundle name; to correct a bundle, add a correction-* bundle naming it.",),
     "UNKNOWN_BUNDLE": ("List bundles with `ledger sql \"SELECT bundle FROM evidence_bundle\"`.",),

@@ -69,7 +69,7 @@ for `research-round`, never a replay input or a test result.
   only after it ends.
 - Intraday history is cut daily, and its reach moves and differs by endpoint and interval (finer
   intervals reach days to weeks back): measure it before planning a window by reading the first row
-  returned. `daily` is kept in full (Binance from 2020-01).
+  returned, and take what lies before that row from a coarser interval. `daily` is kept in full (Binance from 2020-01).
 - Its Binance liquidations are the same sampled stream as below, a lower bound. The API docs ask
   public users to cite Coinalyze.
 

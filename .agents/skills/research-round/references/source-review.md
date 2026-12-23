@@ -40,13 +40,13 @@ Api, causal and readiness are source properties, activity this precheck's; each 
      the paths run and whose review passes, lift the failure.
 - **Readiness:** no decision before each indicator has converged on its warm-up history, not
   research-start's input-coverage check. Native `initialized` is not convergence for a recursive
-  indicator (strategy-authoring.md).
+  indicator ([causal-clock.md](causal-clock.md)).
 
 ## Causal check
 
 1. Trace every price, indicator, equity or account-state input reaching order submission,
    including quantity inputs and minimum-notional prices, to its observation timestamp, and confirm
-   each precedes submission as strategy-authoring.md's Causal clock states; a passed run audit does
+   each precedes submission as [causal-clock.md](causal-clock.md) states; a passed run audit does
    not cover them.
 2. Read the prices with `market_bars` at the precheck's market day: the stored bars and funding
    the Catalog holds, each with the time it reaches the strategy (`ts_event_ms`, a bar's close).

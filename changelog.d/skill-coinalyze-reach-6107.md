@@ -1,0 +1,1 @@
+- Fixed — skills: `research-sources` says where to take Coinalyze history that a fine interval no longer reaches: a coarser interval (#6107).

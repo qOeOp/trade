@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, entries taken from an outside project lead with a ranked short list, grade each idea's evidence from a search beyond the project's own citations (saying where a source shows it fails), name the gate it acts on with the line's reading that shows it binds or "not shown", size each variant budget to the effect it must detect instead of a default count, and take data from a `market coverage` run rather than another issue's reading.
+description: Rule check — with the skill, entries taken from an outside project lead with a ranked short list, grade each idea's evidence from a search beyond the project's own citations (saying where a source shows it fails), name the gate it acts on with the line's reading that shows it binds or "not shown", size each variant budget to the effect it must detect instead of a default count, stay research entries when a risk rule sits in the strategy's own source, are never judged "does not work" at intake, and take data from a `market coverage` run rather than another issue's reading.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

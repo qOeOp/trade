@@ -210,7 +210,7 @@ older than the trade) exports every stored aggregate trade
 only then, so an export without trades keeps its bytes). The runner streams the trades of every contract
 whose receipt counts them, each wrapped as `CustomData(DataType("TradeTick", metadata={"instrument_id":
 <id>}), tick)`; how a source subscribes and reads them is in the research-round skill's
-[Trades and metrics](../.agents/skills/research-round/references/strategy-authoring.md#trades-and-metrics). The venue never sees custom data, so trades match no order and move no book; a
+[Trades and metrics](../.agents/skills/research-round/references/trades-metrics.md). The venue never sees custom data, so trades match no order and move no book; a
 native `TradeTick` would overwrite the venue's L1 book whatever `trade_execution` says (probed on
 2.0.0rc7: a market order after a trade below the bid filled at the trade's price, not the quoted ask).
 A month of the trading window without exported trades is `TRADES_MISSING`. A source subscribing to trades

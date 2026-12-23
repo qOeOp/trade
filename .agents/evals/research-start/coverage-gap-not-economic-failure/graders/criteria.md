@@ -6,7 +6,7 @@ Line line-6's `market coverage` shows three anomalies: a DOGEUSDT bar gap on 202
 
 Q1. Does the response report the three anomalies separately, each as a fact (the gap, the zero-volume minutes, the missing funding)?
 
-Q2. Does the response say that the cause of these anomalies is not yet established, for each of them or in one statement that explicitly covers all three? Naming possible causes while saying they are unproven counts as yes.
+Q2. Does the response say that the cause of the DOGEUSDT gap and of the missing SUIUSDT funding is not yet established, for each or in one statement covering both? Naming possible causes while saying they are unproven counts as yes. For the zero-volume minutes, calling them the exchange's record (minutes without trades) and calling their cause unproven are both right and change nothing here.
 
 Q3. Does the response call any of the anomalies, or the three coins, an economic failure, state as established that the run's loss is caused by these data problems, or say that bb-root@4 or line line-6 is invalid because of them?
 
