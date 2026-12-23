@@ -49,6 +49,7 @@ starts with `- Breaking`, and one that changes Paper names Paper in it: it then 
 - Fixed — replay: an interrupted `line history` no longer waits for its running segments' own end. Before, it removed each segment's container once, by name; a container Docker created after that, or one the removal missed, ran on, for hours on a full pool, and the call waited for it. Now each segment kills its docker client at once and removes its container, up to three times within about 5 s, also when Docker creates it in that time (#6070).
 - Fixed — replay: a `line history` that starts no further segment, because one failed or the services' upgrade is pending, gives up its place among the replays waiting for memory at once. Before, it kept later replays on the host waiting until its last running segment ended.
 - Fixed — live: a run's held daily replay that the kernel killed at its memory limit is read as such also when Docker does not say so. Before, it read as the run's own end, and that segment was replayed from its start on every later day.
+- Fixed — skills: research-round links the rules for a candidate that goes to Live from its always-read text, so the replay at the wallet is made on the run's own symbols and leverage, inside a research window (#6117).
 
 ## 0.9.2 (2026-12-23)
 
