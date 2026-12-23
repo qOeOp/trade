@@ -18,6 +18,7 @@ market day (`market.read_funding`, `market bars`), and the receipt is sealed wit
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from decimal import Decimal
 import errno
 import hashlib
@@ -27,6 +28,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 from typing import Any
 import uuid
 
@@ -277,6 +279,39 @@ def usable_workers() -> int:
         return count
 
 
+# A worker is the parallelism: its numeric libraries' own thread pools, sized by the host's CPUs, only count against
+# the service's process limit. One export held 184 tasks on 16 CPUs and three at once met the MCP service's 512, where
+# a worker's thread failed to start and the pool broke; with these it holds 66 and writes the same bytes (#6054).
+WORKER_THREADS = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "ARROW_IO_THREADS": "1"}
+
+
+_POOLS: list[dict[str, str | None]] = []  # this process's open worker pools; the first holds what the names were
+_POOLS_LOCK = threading.Lock()
+
+
+@contextmanager
+def worker_pool(workers: int | None = None):
+    """The spawn processes of a pass over the market's month files, `usable_workers()` unless given, each started with
+    WORKER_THREADS: a spawned process takes this one's environment when it starts, at any submit, so the names are set
+    while any pool of this process lives (a line history exports on threads) and put back when the last one ends.
+    This process's own libraries, loaded before, are not changed."""
+    with _POOLS_LOCK:
+        _POOLS.append(_POOLS[0] if _POOLS else {name: os.environ.get(name) for name in WORKER_THREADS})
+        os.environ.update(WORKER_THREADS)
+    try:
+        # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind mount,
+        # refuses (EINVAL, measured).
+        with ProcessPoolExecutor(workers or usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
+            yield pool
+    finally:
+        with _POOLS_LOCK:
+            kept = _POOLS.pop()
+            if not _POOLS:
+                os.environ.update({name: value for name, value in kept.items() if value is not None})
+                for name in (name for name, value in kept.items() if value is None):
+                    os.environ.pop(name, None)
+
+
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
@@ -346,9 +381,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"] = months[job["symbol"]]
-            # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
-            # mount, refuses (EINVAL, measured).
-            with ProcessPoolExecutor(workers or usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
+            with worker_pool(workers) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE
