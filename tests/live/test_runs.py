@@ -439,12 +439,12 @@ class LiveCustodyTests(LiveFixture):
                 with self.subTest(filename=filename):
                     damage()
                     self.assertTrue(runs._interrupted(self.directory, launched, actual))
-                    self.assertEqual(refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code,
-                                     "LIVE_IDENTITY_CHANGED")
                     with suppress(LiveRefusal, OSError):
                         runs.stop(self.root, self.run_id)
                     self.assertTrue((self.directory / "out" / "STOP").exists())
                     self.assertFalse(runs._interrupted(self.directory, launched, actual), "it is not started again")
+                    self.assertEqual(refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code,
+                                     "LIVE_IDENTITY_CHANGED")
                     (self.directory / "out" / "STOP").unlink()
                     path.unlink(missing_ok=True)
                     path.write_bytes(whole)
