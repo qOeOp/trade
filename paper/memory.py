@@ -29,10 +29,8 @@ BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose 
 # which the runner's trade.live.since label carries until COMPARE_CARRY_DAYS after its trade.live.created (later only
 # the runner's own starts count; live/host.py); a runner without readable labels counts LIVE_UNKNOWN_DAYS
 # (docs/plans/derived-host-limits-20261208.zh.md). The stage as runtime.container.stage_peak measured, times SAFETY,
-# for as many contracts as the Live runner's limit holds by runner_memory's model and a month of them for each month
-# of that age, at least LIVE_COMPARE_MONTHS.
+# for as many contracts as the Live runner's limit holds by runner_memory's model.
 LIVE_UNKNOWN_DAYS = 365
-LIVE_COMPARE_MONTHS = 3
 SAFETY = 1.5
 DAY_NS = 86_400 * 10**9
 
@@ -75,9 +73,8 @@ def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int
     ages = [live_age(labels.get("trade.live.since"), labels.get("trade.live.created"), now_ns)
             for _, labels in live_runners]
     days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
-    months = max(LIVE_COMPARE_MONTHS, -(-days // 30) + 1)
     # A runner's labels do not say whether its source streams metrics: the stage is counted without them.
-    stage = container.stage_peak(contracts, months * contracts, 0, False) // 2**20
+    stage = container.stage_peak(contracts, 0, 0, False) // 2**20
     need = container.compare_child_mib(days) + int(SAFETY * stage)
     return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
 

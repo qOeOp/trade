@@ -274,8 +274,8 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
 
 
 def stage_peak(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
-    """The bytes a bars replay's stages peak at with `contracts` contracts, `contract_months` months of them in its
-    window and `fills` fills, streaming metrics or not, as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
+    """The bytes a bars replay's stages peak at with `contracts` contracts and `fills` fills, streaming metrics or not
+    (then for its `contract_months` contract months in its window), as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
     return (BASE_BYTES + CONTRACT_BYTES * contracts + FILL_BYTES * fills
             + (METRICS_MONTH_BYTES * contract_months if metrics else 0))
 
