@@ -755,7 +755,7 @@ Its services are compose project `trade-ide`, and a control of 0.10 or later nam
 ([`names.py`](../names.py)), so it would find neither the ledger nor its volume. Every tick of such a control is refused
 before it changes anything, with one Telegram notice; the routed version goes on serving, and no release reaches the
 host. A release that was interrupted right before is not recovered either. To end the runs below then, `docker start`
-the ledger (`trade-ide-ledger-1`) if it is stopped, then the Web and the Paper controller that
+the ledger (`trade-ide-ledger-1`) and Paper's way to Docker (`trade-ide-docker-api-1`) if stopped, then the Web and the Paper controller that
 `/var/lib/trade-release/router/active.json` and `/var/lib/trade-release/paper-router/active.json` name, then `docker
 restart trade-ide-ide-router-1 trade-ide-paper-router-1`, which loads those routes again. Where a data generation cutover
 had already removed the ledger's container, make none again: its Paper runs were sealed, and what it held is in

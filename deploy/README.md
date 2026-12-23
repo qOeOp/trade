@@ -353,9 +353,9 @@ A deployment from before 0.10 is compose project `trade-ide`, whose names were o
 `trade-ide_trade-dolt-data`; today's are in [`names.py`](names.py)). Only this move takes it to `atelier`: once the new
 ledger is healthy it removes the old project's containers, networks and volumes by their fixed names, the old
 ledger's volume having gone when it was archived. A volume or network another container still uses, a
-[Demo](../live/README.md) say, stays and is named; the Demo reaches the new ledger once you run
-`python3 -m deploy.live_demo up` again from a 0.10 checkout. Nothing removes what stayed later: `docker network rm` and
-`docker volume rm` do, by the names given. A version that starts no new data generation there is refused, since it would start
+[Demo](../live/README.md) say, stays and is named in the setup container's log (`docker logs trade-setup`); the Demo reaches the new ledger once you run
+`python3 -m deploy.live_demo up` again from a 0.10 checkout. What stayed goes with the next new line's move, once
+nothing uses it, or by `docker network rm` and `docker volume rm` with the names given. A version that starts no new data generation there is refused, since it would start
 an empty ledger beside the one in use.
 A ledger kept on this computer (`TRADE_RESEARCH_ORIGIN=local`, First start) has no repository: the update publishes
 and reads nothing, the new ledger is made here, and every older archive stays, since it is the only copy of that
