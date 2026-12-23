@@ -13,16 +13,18 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from nautilus_trader.model import InstrumentId
+from nautilus_trader.execution import MakerTakerFeeModel
+from nautilus_trader.model import CryptoPerpetual, InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
 from engine import source_check
-from engine.warmup import declared as declared_warmup, declared_funding
+from engine.warmup import declared as declared_warmup, declared_funding, flow_missing
 from engine.config import (EXECUTION_BAR_MINUTES, MINUTE_NS, RUNTIME_CONTRACT, Refusal, parse_window,
                            read_regular_file, utc_text)
 
@@ -512,3 +514,34 @@ def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
             missing.append(f"{year:04d}-{month:02d}")
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return missing
+
+
+def require_flow(planned: list[tuple[dict, int]], declared, end_ns: int) -> None:
+    """KLINE_FLOW_MISSING unless every kline of a declared period that a planned instance (its row and trading start)
+    reads, its history's too, holds its trades and taker buys."""
+    missing = [text for row, trade_start in planned for text in flow_missing(
+        row, declared, trade_start, trading_end(row["episode"], end_ns))]
+    if missing:
+        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the export holds no trades and taker buys of these "
+                      f"klines: {'; '.join(missing[:20])}" + (f"; and {len(missing) - 20} more" if len(missing) > 20 else ""))
+
+
+def fee_model(rows: list[dict]) -> MakerTakerFeeModel:
+    """engine.fee_model: the venue's maker and taker rates, each contract's from its export receipt's assumption."""
+    rates = {row["instrument_id"]: (Decimal(row["receipt"]["assumed"]["maker_fee"]),
+                                    Decimal(row["receipt"]["assumed"]["taker_fee"])) for row in rows}
+    return MakerTakerFeeModel(*next(iter(rates.values())), overrides=rates)
+
+
+def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetual:
+    """engine.with_margins: the exported instrument with the environment's (initial, maintenance) margin rates;
+    every other term stays the Catalog's."""
+    return CryptoPerpetual(
+        instrument_id=made.id, raw_symbol=made.raw_symbol, base_currency=made.base_currency,
+        quote_currency=made.quote_currency, settlement_currency=made.settlement_currency, is_inverse=made.is_inverse,
+        price_precision=made.price_precision, size_precision=made.size_precision, price_increment=made.price_increment,
+        size_increment=made.size_increment, ts_event=made.ts_event, ts_init=made.ts_init, multiplier=made.multiplier,
+        lot_size=made.lot_size, max_quantity=made.max_quantity, min_quantity=made.min_quantity,
+        max_notional=made.max_notional, min_notional=made.min_notional, max_price=made.max_price,
+        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]),
+        tick_scheme=made.tick_scheme, info=made.info)

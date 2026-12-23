@@ -27,7 +27,7 @@ from nautilus_trader.common import DataActor, LoggerConfig, LogLevel
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
-    StandardMarginModel, CryptoPerpetual,
+    StandardMarginModel,
     AccountType,
     BarType,
     BookType,
@@ -78,12 +78,15 @@ from engine.load import (
     file_bounds,
     months_missing,
     episode_membership,
+    fee_model,
     load_strategy,
     read_market,
+    require_flow,
     strategy_metadata,
     termination,
     terms_approximations,
     trading_end,
+    with_margins,
 )
 from engine import flow, held as held_replay, history, recovery, warmup
 from engine.strategy import Metrics, metrics_data_type
@@ -125,7 +128,6 @@ def execution_metadata(config) -> dict:
 
 OBSERVERS: list = []
 SHUTDOWN: list = []  # reasons of ShutdownSystem requests the sources made
-ROWS: dict[str, dict] = {}  # instrument ID -> the export row its instance's warm-up reads klines' taker buys from
 
 
 @dataclass
@@ -172,12 +174,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
         self._runner_inputs = config  # what engine.recovery builds the instance again from
 
     def _warming_flow(self, period: str, bar_type, first: int, last: int) -> list | None:
-        iid = str(bar_type.instrument_id)
-        if iid not in strategy_runtime.SERVED[flow.KIND]:
-            self._warming_stop("KLINE_FLOW_NOT_SERVED", f"{iid}: the source reads its warm-up klines' trades and taker buys "
-                                                        "(on_historical_data), which this run does not stream")
-            return None
-        return flow.history(ROWS[iid], bar_type, first, last)
+        return flow.replayed(self, strategy_runtime.SERVED[flow.KIND], bar_type, first, last)
 
     def shutdown_system(self, reason=None):
         SHUTDOWN.append(reason)  # the streamed run stops feeding, as BacktestNode does
@@ -484,12 +481,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
                         and kind == "Bar" else None
                     rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
                     sources.append((order, native, path, *bounds, step, carried, rate * (1 if step is None else 2)))
-        if "kline_flow" in row["counts"]:
-            for kind_of, order in bars.items():
-                for path in map(str, flow.files(row, kind_of) if order % SLOTS else ()):
-                    if (bounds := file_bounds(path)) is not None:
-                        rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
-                        sources.append((order + 1, kind_of, path, *bounds, None, carried, rate))
+        sources.extend((order, kind_of, path, first, last, None, carried, rate) for order, kind_of, path, first, last, rate in
+                       flow.sources(row, {kind_of: at + 1 for kind_of, at in bars.items() if at % SLOTS}, file_bounds))
         if "metrics" in row["counts"]:
             small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
         small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
@@ -642,13 +635,6 @@ def declared_text(strategy: LoadedStrategy) -> dict:
     return dict(strategy.warmup) | ({warmup.FUNDING: strategy.funding} if strategy.funding else {})
 
 
-def fee_model(rows: list[dict]) -> MakerTakerFeeModel:
-    """engine.fee_model: the venue's maker and taker rates, each contract's from its export receipt's assumption."""
-    rates = {row["instrument_id"]: (Decimal(row["receipt"]["assumed"]["maker_fee"]),
-                                    Decimal(row["receipt"]["assumed"]["taker_fee"])) for row in rows}
-    return MakerTakerFeeModel(*next(iter(rates.values())), overrides=rates)
-
-
 def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_CONTRACT) -> None:
     """engine.add_venue: the one simulated venue, charging `fees`, with the account and matching terms of the chosen execution
     environment (engine.execution_account): in the quote environment the exported quotes drive matching and the
@@ -665,20 +651,6 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
         bar_adaptive_high_low_ordering=account["bar_adaptive_high_low_ordering"], fill_model=replay_model(engine, account),
         fee_model=fees, liquidity_consumption=account["liquidity_consumption"], queue_position=account["queue_position"],
         liquidation_enabled=account["liquidation_enabled"])
-
-
-def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetual:
-    """engine.with_margins: the exported instrument with the environment's (initial, maintenance) margin rates;
-    every other term stays the Catalog's."""
-    return CryptoPerpetual(
-        instrument_id=made.id, raw_symbol=made.raw_symbol, base_currency=made.base_currency,
-        quote_currency=made.quote_currency, settlement_currency=made.settlement_currency, is_inverse=made.is_inverse,
-        price_precision=made.price_precision, size_precision=made.size_precision, price_increment=made.price_increment,
-        size_increment=made.size_increment, ts_event=made.ts_event, ts_init=made.ts_init, multiplier=made.multiplier,
-        lot_size=made.lot_size, max_quantity=made.max_quantity, min_quantity=made.min_quantity,
-        max_notional=made.max_notional, min_notional=made.min_notional, max_price=made.max_price,
-        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]),
-        tick_scheme=made.tick_scheme, info=made.info)
 
 
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
@@ -705,11 +677,8 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         if missing:
             raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
                                 f"{'; '.join(missing)}")
-    missing = [text for row, trade_start in planned for text in warmup.flow_missing(
-        row, strategy.warmup, trade_start, trading_end(row["episode"], window.end_ns))] if kline_flow else []
-    if missing:
-        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the export holds no trades and taker buys of these "
-                      f"klines: {'; '.join(missing[:20])}" + (f"; and {len(missing) - 20} more" if len(missing) > 20 else ""))
+    if kline_flow:
+        require_flow(planned, strategy.warmup, window.end_ns)
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
@@ -759,8 +728,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
                                             for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"),
                                                                 (flow.KIND, "kline_flow"))})
-    ROWS.clear()
-    ROWS.update({str(row["instrument_id"]): row for row in rows})
+    flow.ROWS.clear()
+    flow.ROWS.update({str(row["instrument_id"]): row for row in rows})
     if any(period != "1-MINUTE" for period, _ in strategy.warmup):
         engine.add_actor(history.WarmupActor())
     for _, given in inputs:
@@ -794,9 +763,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     result = engine.get_result()
     skipped = ("kline_flow",) if quotes else ("quote", "kline_flow")  # the export's, of periods not declared too
     expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped)
-                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns) + sum(
-                                  len(flow.stamps(row, warmup.bar_type(row["instrument_id"], period), window.start_ns, window.end_ns - 1))
-                                  for row in rows if "kline_flow" in row["counts"] for period in periods)
+                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
                                              f"and its declared klines hold {expected_iterations}")

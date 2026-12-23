@@ -5,6 +5,7 @@ Live from the client, their warm-ups from the kline rows they read anyway (engin
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import unquote
@@ -13,8 +14,11 @@ from nautilus_trader.adapters.binance import (  # type: ignore[attr-defined]  # 
     BinanceBar, binance_bar_from_arrow_record_batch_bytes)
 from nautilus_trader.model import CustomData, DataType
 
+from engine.config import MINUTE_NS
+
 KIND = "BinanceBar"
 DIRECTORY = "binance_bars"  # under the export's data/, one directory a bar type, as its bars
+ROWS: dict[str, dict] = {}  # a replay's: instrument ID -> the export row its warm-up reads from (engine.run.replay)
 
 
 def data_type(bar_type) -> DataType:
@@ -54,6 +58,26 @@ def read(path, bar_type, first: int, last: int) -> list[CustomData]:
 
 def history(row: dict, bar_type, first: int, last: int) -> list[CustomData]:
     return [data for path in files(row, bar_type) for data in read(path, bar_type, first, last)]
+
+
+def replayed(source, served: set[str], bar_type, first: int, last: int) -> list[CustomData] | None:
+    """The rows of a declared history's klines in a replay, from its export; the run stops when it streams none."""
+    iid = str(bar_type.instrument_id)
+    if iid not in served:
+        source._warming_stop("KLINE_FLOW_NOT_SERVED", f"{iid}: the source reads its warm-up klines' trades and taker buys "
+                                                      "(on_historical_data), which this run does not stream")
+        return None
+    return history(ROWS[iid], bar_type, first, last)
+
+
+def sources(row: dict, orders: dict, bounds) -> Iterator[tuple]:
+    """(order, bar type, path, first and last ts_init, rows a nanosecond) of every file a replay streams for the bar types
+    of `orders` {bar type: its place in the stream}, where the export's receipt counts them (--kline-flow)."""
+    import pyarrow.parquet as parquet
+    for bar_type, order in orders.items() if "kline_flow" in row["counts"] else ():
+        for path in map(str, files(row, bar_type)):
+            if (held := bounds(path)) is not None:
+                yield order, bar_type, path, *held, parquet.ParquetFile(path).metadata.num_rows / max(held[1] - held[0], MINUTE_NS)
 
 
 def stamps(row: dict, bar_type, first: int, last: int) -> list[int]:

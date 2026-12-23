@@ -140,7 +140,7 @@ class Subscriptions:
     def subscribe_data(self, data_type, *args, **kwargs):
         kind = data_type.type_name
         if kind == flow.KIND:
-            return self._subscribe_flow(str((data_type.metadata or {}).get("bar_type")))
+            return self._runner_flow(str((data_type.metadata or {}).get("bar_type")))
         # The Binance client's own types (tickers, liquidations): Paper and Live only, never a replay.
         if kind == MINUTE_LEVEL or hasattr(binance, kind):
             return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
@@ -153,9 +153,9 @@ class Subscriptions:
                 return self._metrics_follow(served)
         return super().subscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
-    def _subscribe_flow(self, bar_type: str):
+    def _runner_flow(self, bar_type: str):
         """A kline's trades, quote volume and taker buys (engine.flow), of a longer kline this source has subscribed."""
-        identity, found = str(Strategy.strategy_id.__get__(self, type(self))), KLINE_BARS.fullmatch(bar_type)
+        identity, found = str(self.strategy_id), KLINE_BARS.fullmatch(bar_type)
         if found is None or found["period"] == "1-MINUTE" or bar_type not in klines_of(self)["bars"]:
             return self._runner_breach(OUTSIDE, f"{identity}: subscribe_data BinanceBar of {bar_type}; metadata bar_type "
                                                 "names a kline longer than a minute the source has subscribed with "

@@ -90,10 +90,13 @@ def bar_type(instrument_id, period: str) -> BarType:
 
 
 def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
-    """How many klines of the declared `periods` the exports hold with ts_init in [start, end): the replay streams them
+    """How many klines of the declared `periods` the exports hold with ts_init in [start, end), and how many of their
+    trades and taker buys where the receipt counts these (--kline-flow): the replay streams them
     beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
     are warm-up histories only."""
-    return sum(len(bar_stamps(row, period, start, end - 1)) for row in rows for period in periods)
+    return sum(len(bar_stamps(row, period, start, end - 1)) + (
+        len(flow.stamps(row, bar_type(row["instrument_id"], period), start, end - 1)) if "kline_flow" in row["counts"] else 0)
+        for row in rows for period in periods)
 
 
 def flow_missing(row: dict, declared, trade_start: int, end: int) -> list[str]:
