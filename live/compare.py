@@ -105,6 +105,8 @@ def read_pack(directory: Path) -> dict:
         source = (inputs / "strategy.py").read_bytes()
     except (OSError, ValueError) as exc:
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the run's inputs cannot be read") from exc
+    state.declared(manifest, "source.source_sha256", "source.entry_class", "runtime.image_ref", "symbols", "candidate",
+                   "config.environment", "config.leverage", "market.market_day")
     if hashlib.sha256(source).hexdigest() != manifest["source"]["source_sha256"]:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the captured source does not match the manifest")
     events = state.journal(out / "events.jsonl")[0]  # a damaged line refuses: its decisions would read as never made

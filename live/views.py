@@ -621,8 +621,11 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
         if manifest.get("run_id") != run_id:
             manifest = {}
             inputs.status = "invalid"
-        elif not runs.observable(manifest):  # what it does say is still shown, as unverified
-            inputs.status = "invalid"
+        elif host is None:  # the host's view may be missing for want of what the manifest lacks (#6234)
+            try:
+                state.declared(manifest, *runs.DECLARED)
+            except LiveRefusal:
+                inputs.status = "invalid"  # what it does say is still shown, as unverified
         if observation is not None and observation.status == "complete":
             data = observation.data
             expected = ({f"{prefix}-{data.get('observed_ns')}.json"

@@ -21,7 +21,7 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, configuration, dossier, inventory, release, runs, state
+from live import authority, compare, configuration, dossier, inventory, release, runs, state
 from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
@@ -962,20 +962,23 @@ class LiveCustodyTests(LiveFixture):
         kept = {key: value for key, value in (self.manifest | changed).items() if value is not None}
         (self.directory / "inputs" / "manifest.json").write_bytes(state.encode(kept))
 
-    def test_a_manifest_without_what_it_must_say_is_refused_as_a_malformed_one_and_the_run_still_stops(self):
+    def test_a_manifest_without_what_a_command_reads_is_refused_as_a_malformed_one_and_the_run_still_stops(self):
         """#6234: `live logs` and `live status` ended in a KeyError."""
         self.launch_record()
         state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
         ended = self.inspected(running=False)
         ended[("container", "runner")]["State"]["Status"] = "exited"
         reads = {"logs": lambda: runs.logs(self.root, self.run_id), "status": lambda: runs.status(self.root, self.run_id),
-                 "maintain": lambda: maintain(self.root, self.run_id), "read": lambda: runs.read_manifest(self.root, self.run_id),
-                 "ownership": lambda: runs.ownership_manifest(self.root, self.run_id)}
+                 "maintain": lambda: maintain(self.root, self.run_id), "read": lambda: runs.read_manifest(self.root, self.run_id)}
         for name, changed in self.INCOMPLETE.items():
             self.without(changed)
             for resources in (self.inspected(), ended):
                 with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])):
                     for command, read in reads.items():
+                        if (name, command) in {("no candidate", "logs"), ("unreadable memory", "read")}:
+                            continue  # it does not read that part
+                        if (name, resources, command) == ("no candidate", ended, "maintain"):
+                            continue  # the proof is whole, so the slot is released: below
                         with self.subTest(manifest=name, command=command):
                             self.assertEqual(refused(read, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
                     self.assertEqual(release.idle_locked(self.root), "unavailable")
@@ -983,16 +986,28 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(runs.stop(self.root, self.run_id)["state"], "stop_requested")
             (self.directory / "out" / "STOP").unlink()
 
-    def test_a_manifest_without_its_digests_is_malformed_and_never_counts_as_over(self):
+    def test_an_incomplete_manifest_of_a_run_over_hides_no_owner_unless_its_digests_are_missing(self):
+        digests = ({"universe_sha256": None}, {"source": {"entry_class": "Example"}})
+        def check(why):
+            for name, changed in self.INCOMPLETE.items():
+                self.without(changed)
+                with self.subTest(why, manifest=name):
+                    self.assertTrue(runs.ownership_manifest(self.root, self.run_id))
+            for changed in digests:
+                self.without(changed)
+                for read in (runs.read_manifest, runs.ownership_manifest):
+                    self.assertEqual(refused(read, self.root, self.run_id, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+        check("never started")
         self.launch_record()
         state.append(self.root / "account.jsonl", "released", self.run_id, reason="native_and_venue_flat")
-        self.damage("missing")
-        self.assertTrue(runs.ownership_manifest(self.root, self.run_id))  # damaged inputs of a run proven over
-        for changed in ({"universe_sha256": None}, {"source": {"entry_class": "Example"}}):
-            self.without(changed)
-            for read in (runs.read_manifest, runs.ownership_manifest):
-                self.assertEqual(refused(read, self.root, self.run_id, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
-            self.assertEqual(runs.status(self.root, self.run_id)["state"], "clean_stopped")
+        check("released")
+        self.assertEqual(runs.status(self.root, self.run_id)["state"], "clean_stopped")
+
+    def test_a_manifest_without_its_market_day_is_refused_where_it_is_read(self):
+        self.without({"market": None})
+        self.assertEqual(refused(runs.write_months_locked, self.root, self.run_id, self.root / "market", 0,
+                                 error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+        self.assertEqual(refused(compare.read_pack, self.directory, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
 
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()
