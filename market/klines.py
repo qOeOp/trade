@@ -91,10 +91,11 @@ def bar_contracts(market: files.Market, month: date) -> dict[str, int]:
 
 
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
-                 log=print) -> dict:
+                 log=print, flow: bool = True) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its
     month file (default: every contract holding LAST minutes that month; importers.import_contracts). A refused contract
-    leaves the earlier contracts' files in place; its refusal names them."""
+    leaves the earlier contracts' files in place; its refusal names them. `flow`: then what Binance gives with them
+    (market.kline_flow); market.follow fills it after everything else."""
     wanted = check_intervals(intervals)
 
     def run(market: files.Market, scope: list[str] | None, start: int, end: int) -> dict:
@@ -108,11 +109,12 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                 per_symbol[symbol] = import_contract(market, month, cache, symbol, wanted, log)
             except Refusal as exc:
                 importers.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
-            try:
-                flow = kline_flow.fill(market, month, cache, symbol, wanted, log)
-            except Refusal as exc:  # the klines stand without it; market.follow asks again
-                flow = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted}}
-            per_symbol[symbol]["flow"] = flow
+            if flow:
+                try:
+                    found = kline_flow.fill(market, month, cache, symbol, wanted, log)
+                except Refusal as exc:  # the klines stand without it; market.follow asks again
+                    found = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted}}
+                per_symbol[symbol]["flow"] = found
         return {"intervals": wanted, "per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run, "the market holds no bars yet")
 

@@ -102,7 +102,7 @@ class KlineDueTests(unittest.TestCase):
         """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log):
+        def import_month(profile, month, cache, intervals, symbols, log, flow):
             calls.append(list(intervals))
             if "4h" in intervals:
                 raise refusal("SOURCE_CONFLICT")
@@ -122,7 +122,7 @@ class KlineDueTests(unittest.TestCase):
         """BARS_NOT_HELD refuses before any interval: it is not met again interval by interval, nor in a later round."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log):
+        def import_month(profile, month, cache, intervals, symbols, log, flow):
             calls.append(list(intervals))
             raise refusal("BARS_NOT_HELD")
         memory = follow.Memory()
@@ -560,18 +560,19 @@ class KlineFlowTests(unittest.TestCase):
 
     def test_the_newest_month_comes_first_and_an_interval_without_a_source_is_not_asked_again(self):
         memory = follow.Memory()
-        answer = lambda symbol: {"rows": 5, "refused": {"1h": "SOURCE_CONFLICT"} if symbol == "BTCUSDT" else {}}  # noqa: E731
+        answer = lambda symbol: {"rows": 5, "quote_outside": 1, "refused": {"1h": "SOURCE_CONFLICT"} if symbol == "BTCUSDT" else {}}  # noqa: E731
         calls, entry = self.filled(memory, answer)
         self.assertEqual(calls, [(month, *rest) for month in (FEB, JAN)
                                  for rest in (("BTCUSDT", ["1h", "1d"]), ("ETHUSDT", ["1h"]))])
-        self.assertEqual((entry, memory.skipped), ({"rows": 20, "left": 0}, {("kline_flow", "BTCUSDT 1h"): [FEB, JAN]}))
+        self.assertEqual((entry, memory.skipped), ({"rows": 20, "left": 0, "quote_outside": 4}, {("kline_flow", "BTCUSDT 1h"): [JAN]}))
         calls, _ = self.filled(memory, answer)
-        self.assertEqual([rest for _, *rest in calls][:2], [["BTCUSDT", ["1d"]], ["ETHUSDT", ["1h"]]])
+        self.assertEqual([rest for _, *rest in calls][::2], [["BTCUSDT", ["1h", "1d"]], ["BTCUSDT", ["1d"]]],
+                         "the newest month's later klines still come")
 
     def test_a_round_stops_starting_contracts_after_its_time_and_a_later_one_goes_on(self):
         ticks = iter([0.0, 1.0, follow.FLOW_SECONDS, follow.FLOW_SECONDS, follow.FLOW_SECONDS])
-        calls, entry = self.filled(follow.Memory(), lambda symbol: {"rows": 1, "refused": {}}, lambda: next(ticks))
-        self.assertEqual((len(calls), entry), (1, {"rows": 1, "left": 3}))
+        calls, entry = self.filled(follow.Memory(), lambda symbol: {"rows": 1, "quote_outside": 0, "refused": {}}, lambda: next(ticks))
+        self.assertEqual((len(calls), entry), (1, {"rows": 1, "left": 3, "quote_outside": 0}))
 
     def test_an_unreachable_source_waits_and_another_failure_stops_the_kind(self):
         def down(symbol):

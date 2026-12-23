@@ -22,9 +22,10 @@ export type Reply = { read_at: string; stale: boolean; status: Status };
 type Tone = "fail" | "misses" | null;
 export type Row = { kind: string; contract: string; entry: Entry };
 
-const KINDS = ["bars", "klines", "metrics", "trades"];
-// The order a waiting or lagging entry is named in: a month of trades before a day.
-const NAMED = ["trades", "metrics", "klines", "bars"];
+const KINDS = ["bars", "klines", "metrics", "trades", "kline_flow"];
+// The order a waiting or lagging entry is named in: a month of trades before a day; what klines lack
+// besides (kline_flow) is filled last and holds nothing back.
+const NAMED = ["trades", "metrics", "klines", "bars", "kline_flow"];
 
 export function rows(status?: Status | null): Row[] {
   const kinds = status?.kinds ?? {};
@@ -68,7 +69,10 @@ export function summary(reply: Reply): { text: string; tone: Tone; running: bool
   if (has("stopped")) return { text: `Market: stopped — ${codes(all.filter((r) => r.entry.state === "stopped").map((r) => r.entry.refusal))}`, tone: "fail", running };
   if (has("unknown")) return { text: `Market: unknown — ${status.round_refusal?.code ?? "NO_LISTING"}`, tone: "fail", running };
   if (has("lagging")) return { text: `Market: lagging ${first(all, "lagging")}`, tone: "misses", running };
-  if (has("waiting")) return { text: `Market: waiting ${first(all, "waiting")} (archive not out)`, tone: null, running };
+  if (has("waiting")) {
+    const next = first(all, "waiting");
+    return { text: next === "kline_flow" ? "Market: filling kline_flow" : `Market: waiting ${next} (archive not out)`, tone: null, running };
+  }
   if (status.waiting_for === "scope") return { text: "Market: waiting for a range", tone: null, running };
   return { text: all.length ? "Market: caught up" : running ? "Market: first round" : "Market: no contracts", tone: null, running };
 }

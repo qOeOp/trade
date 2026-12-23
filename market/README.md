@@ -99,8 +99,8 @@ that costs.
 - **Trades and taker buys of each kline** (`kline_flow.py`, docs/plans/kline-taker-flow-20261224.zh.md): the trade
   count, quote volume, and base and quote volume of the taker buys Binance gives with a stored kline, taken only from a
   source row that is that kline and holds no more taker buys than volume: the archives', then public REST's. A minute's
-  are not stored. `market import-klines` writes them after the klines; an interval of a contract's month with a kline no
-  source gives so stays without (`flow.refused`), its klines untouched. `market follow` fills what stored klines lack at
+  are not stored. `market import-klines` writes them after the klines; a kline no source gives so stays without
+  (`flow.refused`), itself untouched. `market follow` fills what stored klines lack at
   the end of each round, newest month first, for at most an hour. It moves no market day.
 - **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
   A minute two sources both hold must agree on every field, except a minute the monthly and daily archives

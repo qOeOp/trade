@@ -99,7 +99,7 @@ class ImportTests(unittest.TestCase):
                                         for month in (JAN, FEB, MAR)})
         root = Path(self.profile["root"])
         self.assertEqual(sorted(path.relative_to(root).as_posix() for path in root.rglob("*.parquet")
-                                if not path.relative_to(root).as_posix().startswith("kline/")),
+                                if not path.relative_to(root).as_posix().startswith(("kline/", "kline_flow/"))),
                          ["bar/2025-01.parquet", "bar/2025-02.parquet", "bar/2025-03.parquet",
                           "funding/2025-01.parquet", "funding/2025-02.parquet", "funding/2025-03.parquet",
                           "instrument.parquet", "universe_month/2025-02.parquet", "universe_month/2025-03.parquet"])
@@ -1375,14 +1375,16 @@ class KlineTests(unittest.TestCase):
         self.imported(["1d"])
         self.assertEqual(self.flows(), self.given(DAY, "1d"))
 
-    def test_a_broken_source_row_costs_its_interval_only_the_flow(self):
+    def test_a_kline_without_a_sound_source_row_costs_only_its_own_flow(self):
         """UNFIUSDT 1h 2023-11-30T12:00Z: the archive gives more taker buys than volume; REST's row is another kline."""
         whole, true = native(self.minutes, DAY), flow
         broken = [*whole[:3], (*whole[3][:5], "10.0", *whole[3][6:]), *whole[4:]]
         self.found.rest[("LAST", "BTCUSDT")] = self.minutes
         for case, given in {"more taker buys than volume": lambda row: true(whole[3]),
                             "taker quote above quote volume": lambda row: (*true(row)[:3], "999999999"),
-                            "nine decimals": lambda row: ("1.123456789", *true(row)[1:])}.items():
+                            "nine decimals": lambda row: ("1.123456789", *true(row)[1:]),
+                            "nineteen decimals": lambda row: ("1.1234567890123456789", *true(row)[1:]),
+                            "no quote volume": lambda row: ("", *true(row)[1:])}.items():
             with self.subTest(case):
                 for table in ("kline", "kline_flow"):
                     (Path(self.profile["root"]) / table / "2025-01" / "BTCUSDT.parquet").unlink(missing_ok=True)
@@ -1391,8 +1393,18 @@ class KlineTests(unittest.TestCase):
                     self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", broken, "1d")
                 found = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
                 self.assertEqual((found["intervals"]["1d"]["rows"], found["flow"]["rows"], list(found["flow"]["refused"])),
-                                 (31, 744, ["1d"]))
-                self.assertEqual(self.flows(), self.given(self.HOUR, "1h"))
+                                 (31, 744 + 30, ["1d"]))
+                self.assertEqual(self.flows(), [row for row in self.given(DAY, "1d") if row[1] != whole[3][0]]
+                                 + self.given(self.HOUR, "1h"))
+                self.assertEqual(kline_flow.due(files.open_market(self.profile, "reader"), JAN), {"BTCUSDT": ["1d"]})
+
+    def test_a_kline_whose_archive_gives_an_unsound_value_takes_rests(self):
+        whole, true = native(self.minutes, DAY), flow
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        with patch("tests.market.exchange.flow", lambda row: ("1.123456789", *true(row)[1:]) if row[0] == whole[3][0] else true(row)):
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", whole, "1d")
+        self.assertEqual(self.imported(["1d"])["per_symbol"]["BTCUSDT"]["flow"]["refused"], {})
+        self.assertEqual(self.flows(), self.given(DAY, "1d"))
 
     def test_a_restated_klines_row_goes_until_its_source_is_read_again(self):
         self.imported(["1h", "1d"])

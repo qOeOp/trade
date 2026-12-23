@@ -4,8 +4,8 @@ buys.
 
 A row is taken only from a source row that is the stored kline: equal open, high, low, close and volume, and no more
 taker buys than volume. The monthly archive is read first, then the daily archives and public REST for the klines it
-does not give so. An interval of a contract's month with a kline no source gives so stays without rows, named in
-`refused`; its klines and every replay that does not ask for these rows are untouched.
+does not give so. A kline no source gives so stays without its row, its interval named in `refused`; the klines and every
+replay that does not ask for these rows are untouched.
 """
 
 from __future__ import annotations
@@ -24,9 +24,10 @@ import pyarrow.parquet as pq
 from market import files, schema, series, sources, store
 from shared import clock
 from shared.errors import Refusal
-from shared.refusals import refuse
 
 VALUES = schema.KLINE_FLOW.schema.names[3:]
+# What a source gives in another shape or scale is not that kline's: the next source is asked.
+UNSOUND = ("SOURCE_SHAPE", "SCALE_LOSS", "SCALE_RANGE")
 # The columns of a source row, in its order.
 SOURCE_SCHEMA = pa.schema([*series.KLINE_SCHEMA, *((name, pa.string()) for name in sources.KLINE_COLUMNS[7:11])])
 
@@ -79,7 +80,7 @@ def _stored(market: files.Market, table: str, month: date, symbol: str) -> pa.Ta
 def fill(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> dict:
     """The rows of the klines of `intervals` the contract's month holds and kline_flow lacks, added to its file: {rows,
     quote_outside (quote volumes outside their kline's volume at its low and high, stored as given), refused
-    {interval: why}}."""
+    {interval: why some of its klines have no source}}."""
     stored, flow = (_stored(market, name, month, symbol) for name in ("kline", "kline_flow"))
     lacking = {}
     for interval in intervals:
@@ -94,18 +95,14 @@ def fill(market: files.Market, month: date, cache: Path, symbol: str, intervals:
             list(pool.map(lambda name: sources.monthly_archives(cache, "klines", symbol, name, [f"{month:%Y-%m}"]), lacking))
     found = []
     for interval, left in lacking.items():
-        try:
-            rows, outside = _given(cache, symbol, interval, month, left)
-        except Refusal as exc:
-            if exc.code not in ("SOURCE_CONFLICT", "SOURCE_SHAPE", "SCALE_LOSS", "SCALE_RANGE"):
-                raise
-            report["refused"][interval] = f"{exc.code}: {exc.message}"
-            log(f"{symbol} {month:%Y-%m} {interval}: no trades and taker buys: {report['refused'][interval]}")
-            continue
+        rows, outside, why = _given(cache, symbol, interval, month, left)
+        if why is not None:
+            report["refused"][interval] = why
+            log(f"{symbol} {month:%Y-%m} {interval}: {why}")
         found.append(rows)
         report["rows"] += rows.num_rows
         report["quote_outside"] += outside
-    if found:
+    if report["rows"]:
         merged = pa.concat_tables([flow, *found]).sort_by([(name, "ascending") for name in schema.KLINE_FLOW.key])
         files.place(market, [files.write_file(market, "kline_flow", month, symbol, merged.combine_chunks().to_batches())])
     return report
@@ -123,15 +120,24 @@ def rows_of(table: pa.Table, symbol: str, interval: str) -> pa.Table:
     return pa.table(columns, schema=schema.KLINE_FLOW.schema)
 
 
-def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table) -> tuple[pa.Table, int]:
+def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table) -> tuple[pa.Table, int, str | None]:
     """(the kline_flow rows of the stored klines `left`, how many quote volumes lie outside their kline's volume at its
-    low and high); SOURCE_CONFLICT when no source gives one of them so."""
+    low and high, why some have no row)."""
     step, name = schema.KLINE_INTERVALS[interval], f"{month:%Y-%m}"
     opens = left.column("ts_open").to_numpy()
     want = {column: left.column(column).to_numpy() for column in series.COLUMNS[1:]}
-    waits, found, outside = np.ones(len(opens), bool), [], 0
+    waits, found, outside, unsound = np.ones(len(opens), bool), [schema.KLINE_FLOW.schema.empty_table()], 0, []
 
-    def take(table: pa.Table) -> None:
+    def take(read) -> None:
+        """Take the rows `read()` gives of the klines still without one, unless it gives them in no sound form."""
+        try:
+            add(read())
+        except (Refusal, pa.ArrowInvalid) as exc:  # Arrow's: a value that is no number, or has more decimals than it holds
+            if isinstance(exc, Refusal) and exc.code not in UNSOUND:
+                raise
+            unsound.append(str(exc))
+
+    def add(table: pa.Table) -> None:
         nonlocal outside
         table = table.filter(pc.is_in(table["open_time"], pa.array(opens[waits])))
         if not table.num_rows:
@@ -151,11 +157,11 @@ def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table)
         waits[at[same]] = False
 
     for path in sources.monthly_archives(cache, "klines", symbol, interval, [name]).values():
-        take(series.archive_table(path, name, *series._bounds(name), step, SOURCE_SCHEMA))
+        take(lambda path=path: series.archive_table(path, name, *series._bounds(name), step, SOURCE_SCHEMA))
     if waits.any():
         days = sorted({clock.ms_day(int(at)).isoformat() for at in opens[waits]})
         for day, path in sources.daily_archives(cache, "klines", symbol, days, interval).items():
-            take(series.archive_table(path, day, *series._bounds(day), step, SOURCE_SCHEMA))
+            take(lambda path=path, day=day: series.archive_table(path, day, *series._bounds(day), step, SOURCE_SCHEMA))
     if waits.any():
         at = opens[waits]
         for run in np.split(at, np.nonzero(np.diff(at) != step)[0] + 1):
@@ -165,9 +171,9 @@ def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table)
                 if exc.code != "SOURCE_UNKNOWN_SYMBOL":
                     raise
                 break  # a contract Binance dropped
-            take(series.rows_table(rows, SOURCE_SCHEMA))
-    if waits.any():
-        at = opens[waits].tolist()
-        raise refuse("SOURCE_CONFLICT", f"no source gives the stored kline with sound taker buys at {len(at)} opens: {at[:5]}",
-                     missing=(symbol, *map(str, at[:5])))
-    return pa.concat_tables(found), outside
+            take(lambda rows=rows: series.rows_table(rows, SOURCE_SCHEMA))
+    why, at = None, opens[waits].tolist()
+    if at:
+        why = f"no source gives the stored kline with sound taker buys at {len(at)} opens: {at[:5]}" + (
+            f" ({unsound[-1][:200]})" if unsound else "")
+    return pa.concat_tables(found), outside, why

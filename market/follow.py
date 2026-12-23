@@ -275,7 +275,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
             parts, left = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]], False
             while parts and (part := parts.pop(0)):  # a single interval is never empty
                 try:
-                    found = klines.import_month(profile, month, cache, part, [symbol], log=log)
+                    found = klines.import_month(profile, month, cache, part, [symbol], log=log, flow=False)
                 except Exception as exc:
                     if (code := getattr(exc, "code", None)) in KLINE_SKIP:
                         if len(part) > 1 and code != "BARS_NOT_HELD":  # which interval it refuses: each alone
@@ -307,10 +307,11 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
 
 def _kline_flow(profile: dict, listing: dict, cache: Path, memory: Memory, log, entry: dict, spend=lambda: None) -> None:
     """The kline_flow rows the stored klines lack (kline_flow.due), newest month first, for FLOW_SECONDS a round: nothing
-    else waits longer for a whole market's. An interval no source gives them for is skipped until the service restarts."""
+    else waits longer for a whole market's. An interval with a kline no source gives them for is not asked for again in
+    that month until the service restarts, but in the newest month, whose later klines still come."""
     until = time.monotonic() + FLOW_SECONDS
     market = files.open_market(profile, "reader")
-    entry["left"] = 0
+    entry["left"], newest = 0, max(listing["bars"], default=None)
     for month in sorted(listing["bars"], reverse=True):
         read = False
         for symbol, intervals in kline_flow.due(market, month).items():
@@ -330,7 +331,8 @@ def _kline_flow(profile: dict, listing: dict, cache: Path, memory: Memory, log, 
                 return
             read = True
             entry["rows"] += found["rows"]
-            for name in found["refused"]:
+            entry["quote_outside"] = entry.get("quote_outside", 0) + found["quote_outside"]
+            for name in found["refused"] if month != newest else ():
                 memory.skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
         if read:
             spend()
