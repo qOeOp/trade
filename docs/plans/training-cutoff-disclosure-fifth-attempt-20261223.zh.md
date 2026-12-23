@@ -1,6 +1,6 @@
 # 训练截止日期披露，第五次尝试：用精力分配直接比较两种文字（2026-12-23）
 
-状态：**预注册，尚未提问，也未运行正式模拟**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
+状态：**预注册（含修正一），主样本尚未提问，也未运行正式模拟**。关联 [#5352](https://github.com/qOeOp/trade/issues/5352) 的"LLM training-cutoff disclosure"一行、[#5154](https://github.com/qOeOp/trade/issues/5154) 的 P0-1。变更类别 S4，通过规则只用 product-doctor 的 `references/experiment-acceptance.md`（规则 A）。只做实验：不改技能、产品代码、账本结构或收盘门槛；PASS 也只记录。
 
 所有者决定（2026-12-23）：第四次报告问「Should I preregister and run that fifth attempt」，所有者答「做」。此前原话：「功效不够的也是深挖 功效不够就像rd一样继续探索 因为没法证明功效不够是因为他本身没功效而不是我们研究不够彻底」
 
@@ -82,6 +82,18 @@ b = 给日期减遮日期的精力变化，p = 不附禁令时的同一变化（
 - 模拟假设降幅对每条线相同；校准总体来自 14 条线。
 - 12 个季度来自同一个三年周期；新合约要求存活到 2024 年；Opus 5.5 代替 Gemini。
 
+## 7a. 修正一（2026-12-23，问了 2 题之后、读任何答案的内容或分数之前推送）
+
+应协调会话转达的要求补充。那 2 题属于主样本，保留。
+
+- **先查上限，过不了就不问。** 披露最多压掉第四次量到的全部残留（存活比例 0.141，约合窗口内 0.11 夏普）。先把"压掉全部"和"压掉 30%"（能以 80% 把握测出的最小值）各放进第 4 节的模拟，六个设定照算。**两档、六个设定全部判 FAIL → 总判定 FAIL，不再提问**：那时披露无论有没有效果都过不了规则 A。只要有一个不是 FAIL，就照第 3 到 5 节继续。
+- **以规则 A 的单位说**：改进最多约 0.11 夏普的开发期虚高。U 可以因此略升，靠的是少推荐噪声线；规则 A 对 ΔU 不设最小值，只要求区间整体 > 0，所以改进小本身不构成障碍。P 的下限是估计值 ≥ 0 且下端 ≥ −0.02；各格 ΔU、ΔP 下端 ≥ −0.02。能不能过，由上限检查回答。
+- **沿用与新抽的数字**：沿用第四次的案例、真实夏普、不附禁令的 3 组回答（p 与分母、内部、外部）、猜日期结果，以及上限用的 0.141；校准总体沿用 N_eff 第三次。**A 与 B 两组共 2,288 个回答全部新抽**，降幅的分子只用它们。上限检查只用沿用的数字。
+- **功效**表已含披露效果在季度之间的差异（各季度从 0 到 2x 抽取）；80% 在 x = 0.30 达到，更小的效果本次测不准。
+- **猜日期停止线**沿用：同样的案例与摘要，第四次扣掉乱猜后 h = 0.130 ≤ 0.15，通过；不重问。遮日期时猜中会让给与不给日期的差按同一比例变小，存活比例的分子分母同减，不受影响。
+- **新旧合约**的降幅分开报告；逐个删季度的规则不变。
+- **模型安全拒答**：遇到第一次就停，不重发、不改写、不换模型，按 INCONCLUSIVE 报告。`common.py` 原来遇到错误会再试一次，已改。
+
 ## 8. 冻结的内容
 
 工作目录 `/tmp/cutoff5-5154-20261223/`。`selftest.py` 在合成回答上通过：四个问题除日期与披露外逐字相同；三种测量结果；缺一个回答拒绝读数；判定表。推送之后规则、门槛、提示词、估计方法都不改；脚本若报错只修流程并逐条记录。平时 1 个进程，5 分钟负载低于 14 才加到 2，高于 16 退回 1。额度中止时不打分，从断点继续。不写任何账本，不读凭据。
@@ -89,7 +101,7 @@ b = 给日期减遮日期的精力变化，p = 不附禁令时的同一变化（
 | 文件 | sha256 |
 |---|---|
 | `ask.py` | `fd2ae02fc9ffa463315f5a7e845e1b91ea064f135ccb4c8ea4d2e28f0ea169c5` |
-| `common.py` | `1ca770bfc84dbfad2d79fb7cc95880a32235544ef83ee9b9d0a10d467bc0937f` |
+| `common.py` | `81e6996f301c28759dab0871d8eaab8b50737a7482732175cde2ed58ba12d42d` |
 | `inputs.py` | `360b66b36894d9bdda31b5d1160313e6b294e97aea7c1f774b8bac14b272e4c9` |
 | `measure.py` | `ecdab2368a1f87ac1d1c47fb6f3de5922ba349dae1705610cc571fd717c1bddd` |
 | `neff.py` | `83d6404a5382a84b73d6e926ef8477c140d1b04a4c13116c0bec7a08df224891` |
@@ -103,7 +115,7 @@ b = 给日期减遮日期的精力变化，p = 不附禁令时的同一变化（
 | `rule_b_add.md` | `23518840d13c0117bdaff2fd3fb19404cb5490a69d5053d6a4411c484b08758a` |
 | `rules.json` | `15aae2c330b412486fe3eeaf66ec279ec679aeb025762928e224d15b504646be` |
 | `selftest.py` | `c345760e91eb79217b8080313ab78d3c7bb8defd8c7d1f46b3c8c509571f9064` |
-| `sim5.py` | `2c913b34a82ca4402b852f4754580c2bdea4f5b40696f915f7cba89218d05403` |
+| `sim5.py` | `ae0709ff8903f1f038ab4b104ec062d9206e4d5aadeb8825d9d56d976d9c9a83` |
 | `data/questions.json` | `06f0163c8f5788d7c2e5762822433699d0bee94bbd0d8ab904b6c06864170c9c` |
 | `data/cases.json` | `9ef70ebd8ed1d6c4c299c3ac596dfd93cf82704009c6d357afb66a0cd6745df9` |
 | `calib/out/fit.npz` | `b58034dbfba238abd91c8627f5748c16cff788cdbd14369366629fd9bffd69fa` |
@@ -184,6 +196,7 @@ def call(job):
                                 "--output-format", "json"], input=text, capture_output=True, text=True, cwd=empty, env=env, timeout=300)
             d = json.loads(p.stdout); d = d[-1] if isinstance(d, list) else d
         except (subprocess.TimeoutExpired, ValueError): continue
+        if d.get("stop_reason") == "refusal" or re.search(r"usage polic|safeguard|unable to respond to this request|violat", str(d.get("result")), re.I) and '"points"' not in str(d.get("result")): stop.append(f"model safeguard refusal, not resent: {out}"); return
         if d.get("is_error"):
             if re.search(r"limit|quota|usage", str(d.get("result")), re.I): stop.append(str(d.get("result"))); return
             continue
@@ -333,15 +346,15 @@ print("selftest ok")
 ```python
 """Rule A for a disclosure that removes `drop` of surviving share, on the 257 calibrated vectors of the N_eff attempts (same model, no signal tests, the product's intervals).
 Both arms share every random number. New arm: each line's development Sharpe falls by drop * inside * window; of that, drop * outside is a change of the true Sharpe (non-noise lines), the rest comes out of the line's development-only part F, which cannot go below 0.
-Settings: outside at its point and both interval ends x window 1 (a quarter, as measured) or 0.27 (a year, third attempt). usage: sim5.py run | smoke"""
+Settings: outside at its point and both interval ends x window 1 (a quarter, as measured) or 0.27 (a year, third attempt). usage: sim5.py run | ceiling1 | ceiling0.3 (all or 30% of the fourth attempt's surviving share removed) | smoke"""
 import itertools, json, math, os, sys, warnings
 from collections import defaultdict
 from multiprocessing import Pool
 import numpy as np
-ROOT = os.environ.get("CUTOFF5_ROOT", "/tmp/cutoff5-5154-20261223"); smoke = "smoke" in sys.argv; sys.argv = sys.argv[:1]
+ROOT = os.environ.get("CUTOFF5_ROOT", "/tmp/cutoff5-5154-20261223"); smoke = "smoke" in sys.argv; ceiling = next((float(a[7:]) for a in sys.argv if a.startswith("ceiling")), 0); sys.argv = sys.argv[:1]
 import neff, neff4
 from neff import NAMES, OBS_D, score
-SEED, DRAWS, POP, CV, CL = (5154001, 4, 4000, 400, 200) if not smoke else (1, 1, 200, 4, 50); WINDOW = (1.0, .27); warnings.filterwarnings("ignore")
+SEED, DRAWS, POP, CV, CL = (5154001, 4, 4000, 400, 200) if not smoke else (1, 1, 200, 4, 50); WINDOW = (1.0, .27); CEILING = .1409665923123056; warnings.filterwarnings("ignore")
 def simulate(rng, v, runs, M, inp, shifts, edge=None, sigma=None):
     p = dict(zip(NAMES, v)); n, R = len(runs), int(runs.max()); sigma = M["vol"] if sigma is None else sigma; noise = rng.random(n) < p["pi0"] if edge is None else np.full(n, edge == 0)
     base = np.where(noise, 0.0, p["m"] + p["S"] * rng.standard_normal(n) if edge is None else float(edge)); F = p["A_L"] * rng.random(n)
@@ -390,8 +403,8 @@ def run(drop, inside, outside, workers):
     return out
 if __name__ == "__main__":
     if smoke: r = run(.07, .8, (0., -.1, .1), 1)
-    else: d = json.load(open(f"{ROOT}/measured.json")); i = json.load(open(f"{ROOT}/out/inputs.json")); r = run(d["drop"][0], i["inside"][0], i["outside"], 2 if os.getloadavg()[1] < 14 else 1)
-    json.dump(r, open(f"{ROOT}/out/{'smoke' if smoke else 'rule-a'}.json", "w"), indent=1)
+    else: d = {"drop": [CEILING * ceiling]} if ceiling else json.load(open(f"{ROOT}/measured.json")); i = json.load(open(f"{ROOT}/out/inputs.json")); r = run(d["drop"][0], i["inside"][0], i["outside"], 2 if os.getloadavg()[1] < 14 else 1)
+    json.dump(r, open(f"{ROOT}/out/{'smoke' if smoke else f'ceiling{ceiling}' if ceiling else 'rule-a'}.json", "w"), indent=1)
     for s in r:
         t = s["table"]["population"]; c = [x for k, x in s["table"].items() if k != "population"]; print("window", s["window"], "outside", round(s["outside"], 3), s["verdict"], "differ", t["different"], "/", t["lines"], "U", np.round(t["U"], 4), "dU", np.round(t["dU"], 5), "P", np.round(t["P"], 4), "dP", np.round(t["dP"], 5), "lowest cell ends", round(min(x["dU"][1] for x in c), 4), round(min(x["dP"][1] for x in c), 4), "unmet", [u[:2] for u in s["unmet"]][:4])
 ```
