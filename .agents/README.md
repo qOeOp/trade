@@ -7,7 +7,7 @@ The skills serve every supported Agent (Claude Code, Codex, Antigravity), but ev
 A case's `graders/skill-fired.md` is a link to its suite's `skill-fired.md` (the runner follows links);
 a case whose check differs keeps its own file.
 Each suite has a `trigger-positive` and a `trigger-negative`: `tags: [trigger]`, `runs: 5`, `max_turns: 12`, a prompt that
-never names the skill, and one `tool_used` grader per skill (`min: 1` for one that should fire, `max: 0` for one that
+never names the skill, and one Skill-call grader per skill (`min: 1` for one that should fire, `max: 0` for one that
 should not; a case with only the latter also has `plugin-loaded.md`). A boundary between two skills is a further `trigger-<name>` case with a grader for each.
 
 Skill text is product code. Only a skill's frontmatter description loads into every session; its
