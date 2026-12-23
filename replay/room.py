@@ -1,14 +1,16 @@
 """Room for replays in the Docker engine's memory (`replay.room`): the memory limits of the replays every process on
-this engine runs (#5662, #5920). A replay's stages run one after another, each limited to its replay's limit, so a replay
-holds a reservation of that limit while it runs: line history's segments (replay.history) and every other sealed
-replay (replay.entry.admitted: explorations, prechecks, research runs, reproductions, analyses) take theirs from the
-same files, so several research sessions and line histories in one place never hold more than the engine's memory.
+this engine runs (#5662, #5920). A replay's stages run one after another, so a replay holds one reservation while it
+runs: line history's segments (replay.history), of the limit their stages get, and every other sealed replay
+(replay.entry.admitted: explorations, prechecks, research runs and reproductions, of what a replay of their size is
+measured to take, replay.entry.reserved; analyses, of the whole stage limit) take theirs from the same files, so several research sessions and line histories in one place never hold more than the engine's memory.
 
 A place is one lock directory (`folder`): the MCP service's, or a ledger service's for a checkout. An flock holds
 between the processes of one kernel only, and the service's replays start in the Docker VM while a checkout's start on
 the host, so places cannot share a directory. The engine is what all of them see: a reserved replay's containers carry
 their place's `label`, and a look counts the limits of running containers labelled elsewhere as held there (#6188,
-docs/plans/replay-room-one-engine-20261223.zh.md). A replay elsewhere that has no container running yet (exporting, or
+docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less than its containers' limit
+(replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
+looked at, here too, at what it holds once that is more (#6179). A replay elsewhere that has no container running yet (exporting, or
 between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
@@ -36,6 +38,17 @@ from shared import locks
 # Docker's own memory beside its containers' (the engine, the VM kernel on Docker Desktop), kept free of replays.
 MARGIN = 2**30
 POLL = 10.0  # seconds between looks at the host's reservations while a replay waits for room in them
+
+
+# A bars replay is reserved HEADROOM times its stages' measured peak (runtime.container.stage_peak).
+HEADROOM = 2
+
+
+def reservation(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
+    """What a bars replay with `contracts` contracts, `contract_months` months of them in its window and `fills`
+    fills, streaming metrics or not, reserves, and a history segment's stages are limited to: HEADROOM times the
+    measured bound, at most runtime.container.STAGE_MEMORY_BYTES."""
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills, metrics))
 
 
 def folder(ledger: db.LedgerProfile) -> Path:
@@ -102,25 +115,44 @@ def _limit(stats) -> int:
     return int(((stats or {}).get("memory_stats") or {}).get("limit", 0)) or _holds(stats)
 
 
+def _reserved(labels: dict) -> int | None:
+    """The bytes a container's RESERVED label says its replay reserved; None without one or with one unreadable (it
+    then counts at its limit)."""
+    text = labels.get(container.RESERVED)
+    return int(text) if isinstance(text, str) and text.isascii() and text.isdigit() and int(text) else None
+
+
 def engine_memory(mine: str) -> tuple[int, int, int]:
     """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux), what its running
-    containers that are no reserved replay's hold now, and the limits of those of replays reserved elsewhere (a ROOM
-    label other than `mine`); (0, 0, 0) when Docker does not answer. Containers labelled `mine` are left out: this
-    place's reservations count them by their limits. Read from the engine's API in one-shot form, each container's at
-    once (#6189): `docker stats` waits two seconds for a CPU sample nobody reads and asks for /events, which
-    docker-api refuses."""
+    containers that are no reserved replay's hold now, and what those of replays reserved elsewhere (a ROOM label
+    other than `mine`) are counted at: their limits, or with a RESERVED label what it says or what they hold, the more
+    of the two; (0, 0, 0) when Docker does not answer. Containers labelled `mine` are left out, this place's
+    reservations count them, but for what one with a RESERVED label holds over it, which counts with the containers
+    that are no replay's. Read from the engine's API in one-shot form, each container's at once (#6189): `docker
+    stats` waits two seconds for a CPU sample nobody reads and asks for /events, which docker-api refuses."""
     try:
         host = os.environ.get("DOCKER_HOST") or subprocess.run(
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True,
             check=True, timeout=READ).stdout.strip()
         total = int(_get(host, "/info")["MemTotal"])
-        rooms = {row["Id"]: (row.get("Labels") or {}).get(container.ROOM) for row in _get(host, "/containers/json")}
-        others = [found for found, room in rooms.items() if room != mine]
+        labels = {row["Id"]: row.get("Labels") or {} for row in _get(host, "/containers/json")}
+        rooms = {found: given.get(container.ROOM) for found, given in labels.items()}
+        reserved = {found: _reserved(given) for found, given in labels.items()}
+        looked = [found for found, room in rooms.items() if room != mine or reserved[found] is not None]
         with ThreadPoolExecutor(max_workers=READERS) as readers:
-            read = dict(zip(others, readers.map(
-                lambda found: _get(host, f"/containers/{found}/stats?stream=false&one-shot=true"), others), strict=True))
-        return (total, sum(_holds(stats) for found, stats in read.items() if rooms[found] is None),
-                sum(_limit(stats) for found, stats in read.items() if rooms[found] is not None))
+            read = dict(zip(looked, readers.map(
+                lambda found: _get(host, f"/containers/{found}/stats?stream=false&one-shot=true"), looked), strict=True))
+        other, elsewhere = 0, 0
+        for found, stats in read.items():
+            if rooms[found] is None:
+                other += _holds(stats)
+            elif rooms[found] == mine:
+                other += max(0, _holds(stats) - (reserved[found] or 0))
+            elif reserved[found] is None:
+                elsewhere += _limit(stats)
+            else:
+                elsewhere += max(reserved[found] or 0, _holds(stats))
+        return total, other, elsewhere
     except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, LookupError, TypeError,
             AttributeError):
         return 0, 0, 0

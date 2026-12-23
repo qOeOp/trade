@@ -23,7 +23,7 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
 from crosscheck import comparison as shared, equity, rerun
-from replay import history
+from replay import room
 from tests.helpers import refused
 from tests.live import durable
 
@@ -212,7 +212,7 @@ class Compare(unittest.TestCase):
                                  # its three warm-up minutes before T, which the replay builds its history from
                                  "history": START - 3 * MINUTE,
                                  # a research replay's stage limit for one contract and its two fills, not 16 GiB (#4929)
-                                 "memory": history.reservation(1, 1, 2, False),
+                                 "memory": room.reservation(1, 1, 2, False),
                                  # on the terms of the run's manifest, which it traded on, not the market day's newest
                                  "terms_day": "2026-11-10"})
         self.assertEqual((result["kind"], result["starting_balance_usdt"]), ("live", "57.5"))

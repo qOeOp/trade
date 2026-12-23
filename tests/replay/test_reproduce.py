@@ -17,6 +17,7 @@ from registration import comparability, inputs as registration_inputs, register,
 from registration import seams as registration_seams
 from replay import entry, reproduce
 from report import runs, status
+from runtime import container
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld, registered_grid
@@ -103,6 +104,21 @@ class ReproduceTests(unittest.TestCase):
         self.assertEqual((capture["status"], capture["purpose"]), ("captured", "explore"))
         self.assertEqual(self.world.service.sql(self.world.profile, "SELECT COUNT(*) FROM run")[0][0], 4,
                          "a reproduction stores no run")
+
+    def test_a_run_whose_fingerprint_counts_no_fills_reproduces_at_the_whole_reservation(self):
+        """#6179: a reproduction reserves for the fills its run sealed. If this fails, one whose run counted none is
+        admitted as a small first replay, whatever it made."""
+        load = sealed_runs.load_run
+
+        def uncounted(conn, trial_id):
+            stored = load(conn, trial_id)
+            stored["run"]["fingerprints"] = {"positions": {"rows": 1, "sha256": "2" * 64}}
+            return stored
+        self.world.fingerprint = FINGERPRINT
+        with (patch.object(sealed_runs, "load_run", uncounted),
+              patch.object(entry, "admitted", wraps=entry.admitted) as admitted):
+            refused(self.reproduce, self.fingerprinted, "uncounted")  # its fingerprint is not the changed one
+        self.assertEqual(admitted.call_args.args[2], container.STAGE_MEMORY_BYTES)
 
     def test_a_different_or_absent_fingerprint_refuses_and_keeps_the_directory(self):
         cases = [(self.fingerprinted, {"fills": {"rows": 3}}, "changed"),
@@ -334,7 +350,8 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 original = execution.read_capture(self.world.conn, trial_id)
                 self.assertEqual([row["module"] for row in self.world.commands[first:]],
                                  ["runner", "audit", "fingerprint"], "sealing runs the engine only once")
-                done = self.reproduce(trial_id, name + "-rebuilt")
+                with patch.object(entry, "admitted", wraps=entry.admitted) as admitted:
+                    done = self.reproduce(trial_id, name + "-rebuilt")
                 rebuilt = execution.read_capture(self.world.conn, done["reproduction_trial_id"])
                 expected = original["input_coverage"]["effective_config"]
                 found = rebuilt["input_coverage"]["effective_config"]
@@ -348,6 +365,17 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 self.assertEqual(self.world.conn.rows("SELECT COUNT(*) FROM run"), [(0,)])
                 self.assertEqual([row["module"] for row in self.world.commands[first:]],
                                  ["runner", "audit", "fingerprint"] * 2)
+                # #6179: a bars replay reserves by its size, the reproduction for the fills its run sealed (fewer
+                # than a first replay is reserved for); a quote replay, which nothing measured, the whole limit
+                (first_run,), (again,) = ({row["reserved"] for row in rows} for rows in (
+                    self.world.commands[first:first + 3], self.world.commands[first + 3:]))
+                if initial:
+                    self.assertEqual((first_run, again), (None, None))
+                else:
+                    self.assertLess(again, first_run)
+                    self.assertLess(first_run, container.STAGE_MEMORY_BYTES)
+                self.assertEqual(admitted.call_args.args[2], again or container.STAGE_MEMORY_BYTES,
+                                 "what it holds among the host's replays")
 
     def test_changed_environment_or_either_margin_rate_refuses_before_starting_a_trial(self):
         trial_id = self.checked("quotes", "0.05", "0.025")

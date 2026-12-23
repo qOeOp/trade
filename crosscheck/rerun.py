@@ -183,11 +183,11 @@ def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[st
 
 def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int, metrics: bool) -> int:
     """The memory limit of the stages of a replay of `contracts` contracts over [first_ns, end_ns) with about `fills`
-    fills, streaming metrics or not: a research replay's of that size (replay.history.reservation), not the
+    fills, streaming metrics or not: a research replay's of that size (replay.room.reservation), not the
     workstation's whole stage limit (#4929)."""
-    from replay import history
+    from replay import room
     months = len(clock.month_names(first_ns // MILLISECOND_NS, end_ns // MILLISECOND_NS))
-    return history.reservation(contracts, contracts * months, fills, metrics)
+    return room.reservation(contracts, contracts * months, fills, metrics)
 
 
 # What Paper and Live serve every source, and a replay streams only when asked: the refusal of a source that reads it in a

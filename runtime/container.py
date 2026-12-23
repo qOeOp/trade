@@ -37,7 +37,7 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # audit and streaming fingerprint: the native stage peaks highest, at about 0.7 GiB for 3 years of the pool plus
 # 45 KB per fill (8.5 GiB at 186k fills), so 16 GiB admits about 350k fills over 3 years and three stages at once
 # leave about 14 GiB of the 62.7 GiB Docker VM (docs/plans/line-close-history-test-20261110.zh.md, 7). A history test
-# gives each segment's stages a lower limit, its reservation from measured peaks (replay.history.reservation), and
+# gives each segment's stages a lower limit, its reservation from measured peaks (replay.room.reservation), and
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
@@ -180,17 +180,24 @@ OWNER = "trade.temporary"
 # The label of a container whose replay holds a reservation (replay.room): the place that holds it, so every other
 # place on the engine counts the container's limit as held there (#6188).
 ROOM = "trade.replay.room"
+# The bytes such a replay reserved when that is less than its containers' memory limit (replay.entry.reserved): a look
+# counts the container at this, or at what it holds once that is more (#6179).
+RESERVED = "trade.replay.reserved"
 
 
-def _named(name: object, room: str | None = None) -> list[str]:
+def _named(name: object, room: str | None = None, reserved: int | None = None) -> list[str]:
     """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
-    the OWNER label and, for a replay that holds a reservation, the ROOM label `room`."""
+    the OWNER label and, for a replay that holds a reservation, the ROOM label `room` and, when it reserved less
+    than its limit, the RESERVED label of `reserved` bytes."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
     if room is not None and not re.fullmatch(r"[0-9a-f]{16}", room):
         raise _invalid(f"room {room!r} is not a replay room's label")
+    if reserved is not None and (room is None or type(reserved) is not int or reserved <= 0):
+        raise _invalid(f"reserved {reserved!r} is not a byte count of a replay that holds a reservation")
     return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}",
-            *([] if room is None else ["--label", f"{ROOM}={room}"])]
+            *([] if room is None else ["--label", f"{ROOM}={room}"]),
+            *([] if reserved is None else ["--label", f"{RESERVED}={reserved}"])]
 
 
 def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], require_reports: bool,
@@ -346,16 +353,18 @@ def _cpus(cpus: str | None) -> list[str]:
 
 
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
-                      name: str, memory: int | None = None, room: str | None = None) -> list[str]:
+                      name: str, memory: int | None = None, room: str | None = None,
+                      reserved: int | None = None) -> list[str]:
     """One replay stage's command: a module the contract's layout declares, existing absolute host
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
     read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
-    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation."""
+    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation, with the RESERVED
+    label when that is `reserved` bytes, less than the limit."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                [*_named(name, room), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
+                [*_named(name, room, reserved), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
 
 
 CODE_ROOT = PROTECTED_TARGETS[1]  # where the runtime image holds its code (engine/runtime/replay.Dockerfile WORKDIR)
