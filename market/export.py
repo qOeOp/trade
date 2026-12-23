@@ -349,8 +349,9 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
             return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
         # A contract's export depends on its own files and episodes only, so it is kept by them, and a set of contracts
         # is their union: the set's folder holds hard links to each one's files.
-        own = {symbol: cache / (made + read[symbol][:16] + (f"-e{marked(episodes[symbol])}" if symbol in (episodes or {})
-                                                            else "")) / symbol for symbol in symbols}
+        listed = episodes or {}
+        own = {symbol: cache / (made + read[symbol][:16] + (f"-e{marked(listed[symbol])}" if symbol in listed else "")
+                                ) / symbol for symbol in symbols}
         key = made + marked(sorted(path.parent.name for path in own.values()))
         if lifecycle_files:
             key += "-l" + marked({name: hashlib.sha256(data).hexdigest() for name, data in lifecycle_files.items()})

@@ -132,10 +132,10 @@ def _file_history(job: tuple[files.Market, str, files.DataFile, list[str], int |
         return found
     for symbol in symbols:
         if symbol not in reads and (piece := held[symbol]) is not None:
-            first, latest, inside = piece["traded"] or (None, None, [])
-            found[symbol] = {**piece, "gcd_start": piece["gcd"] if entry.start_ms >= start_ms else 0,
+            first, latest, spans = piece["traded"] or (None, None, [])
+            found[symbol] = {**piece, "gcd_start": piece["gcd"] if start_ms is not None and entry.start_ms >= start_ms else 0,
                              "edges": {kind: tuple(edge) for kind, edge in piece["edges"].items()},
-                             "traded": piece["traded"] and (first, latest, [tuple(span) for span in inside])}
+                             "traded": piece["traded"] and (first, latest, [tuple(span) for span in spans])}
     if reads:
         held.update({symbol: found[symbol] | {"gcd_start": None} if symbol in found else None for symbol in reads})
         facts.parent.mkdir(parents=True, exist_ok=True)
