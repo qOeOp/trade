@@ -6,6 +6,7 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -45,10 +46,16 @@ def minutes(start_ms: int, end_ms: int, *, mark: bool = False, base: float = 100
     return rows
 
 
+def flow(row: tuple) -> tuple[str, int, str, str]:
+    """A kline's quote volume, trades, and the base and quote volume of its taker buys: a quarter of it."""
+    volume, close = Decimal(row[5]), Decimal(row[4])
+    return f"{volume * close}", int(volume > 0), f"{volume / 4}", f"{volume * close / 4}"
+
+
 def kline_csv(rows: list[tuple]) -> str:
     head = "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume," \
            "taker_buy_quote_volume,ignore\n"
-    return head + "".join(f"{r[0]},{r[1]},{r[2]},{r[3]},{r[4]},{r[5]},{r[6]},{r[7]},1,0,0,0\n" for r in rows)
+    return head + "".join(",".join(map(str, (*r[:7], *flow(r), 0))) + "\n" for r in rows)
 
 
 def aggtrades_csv(rows: list[tuple]) -> str:
@@ -182,7 +189,7 @@ class Exchange:
         minute_rows = self.rest.get((price_type, symbol), [])
         if query["interval"] != "1m":  # a longer interval of the same minutes
             minute_rows = native(minute_rows, sources.STEP_MS[query["interval"]])
-        rows = [list(row) + [1, "0", "0", "0"] for row in minute_rows]
+        rows = [[*row[:7], *flow(row), "0"] for row in minute_rows]
         return json.dumps([row for row in rows if low <= row[0] <= high][:1500]).encode()
 
 

@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline, kline_flow
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock, unless TRADE_LOCKS names its place (`lock`)
 

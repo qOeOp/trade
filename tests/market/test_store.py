@@ -23,14 +23,14 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import (coverage, export, files, follow, history, importers, instrument, klines, lifecycle, quotes, read, schema,
+from market import (coverage, export, files, follow, history, importers, instrument, kline_flow, klines, lifecycle, quotes, read, schema,
                     series, sources, store, universe, writers)
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs
 from shared import clock
 from tests.market.directory import directory, forged, read as rows, seed
-from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, native, serving, worker_pool
+from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, flow, minutes, native, serving, worker_pool
 from tests.helpers import assert_refused, refused, tempdir
 
 
@@ -99,7 +99,7 @@ class ImportTests(unittest.TestCase):
                                         for month in (JAN, FEB, MAR)})
         root = Path(self.profile["root"])
         self.assertEqual(sorted(path.relative_to(root).as_posix() for path in root.rglob("*.parquet")
-                                if not path.relative_to(root).as_posix().startswith("kline/")),
+                                if not path.relative_to(root).as_posix().startswith(("kline/", "kline_flow/"))),
                          ["bar/2025-01.parquet", "bar/2025-02.parquet", "bar/2025-03.parquet",
                           "funding/2025-01.parquet", "funding/2025-02.parquet", "funding/2025-03.parquet",
                           "instrument.parquet", "universe_month/2025-02.parquet", "universe_month/2025-03.parquet"])
@@ -1338,6 +1338,113 @@ class KlineTests(unittest.TestCase):
                                            "2025-02-01T00:00:00Z", None, with_klines=True)["coverage"][0]["klines"]
         self.assertEqual(found, {"intervals": {"1d": {"rows": 29}},  # 2025-01-02 through the market day 2025-01-30
                                  "unlike_minutes": [{"day": "2025-01-04", "intervals": {"1d": 1}}]})
+
+    def flows(self) -> list[tuple]:
+        """(interval, open, trades, quote volume, taker buys, their quote volume) as stored."""
+        table = rows(self.profile, "kline_flow", ["BTCUSDT"])
+        return list(zip(*(table[name].to_pylist() for name in ("interval", "ts_open", "count", "quote_volume",
+                                                              "taker_buy_volume", "taker_buy_quote_volume")), strict=True))
+
+    def given(self, step: int, interval: str, minute_rows=None) -> list[tuple]:
+        return [(interval, row[0], 1, Decimal(row[5]) * Decimal(row[4]), int(Decimal(row[5]) * 2500),
+                 Decimal(row[5]) * Decimal(row[4]) / 4) for row in native(minute_rows or self.minutes, step)]
+
+    def test_each_kline_keeps_the_trades_and_taker_buys_of_the_row_it_is(self):
+        self.imported(["1d"])
+        self.assertEqual(self.flows(), self.given(DAY, "1d"))
+        self.imported(["1h"])
+        self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
+        # A market that holds the klines only (imported before the table was) is due and fills it, its klines untouched.
+        root = Path(self.profile["root"])
+        kline = root / "kline" / "2025-01" / "BTCUSDT.parquet"
+        before = kline.read_bytes()
+        (root / "kline_flow" / "2025-01" / "BTCUSDT.parquet").unlink()
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d", "1h"]})
+        self.assertEqual(kline_flow.import_contract(self.profile, JAN, self.cache, "BTCUSDT", ["1h"], lambda line: None)["rows"], 744)
+        self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d"]})
+        self.assertEqual(self.imported(["1h", "1d"])["rows"], 0)
+        self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
+        self.assertEqual((kline.read_bytes(), kline_flow.due(market, JAN)), (before, {}))
+
+    def test_a_kline_that_is_rests_keeps_rests_trades_and_taker_buys(self):
+        wrong = native(self.minutes, DAY)
+        wrong[3] = (*wrong[3][:2], "200.00", *wrong[3][3:5], "7.0", *wrong[3][6:])
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        self.imported(["1d"])
+        self.assertEqual(self.flows(), self.given(DAY, "1d"))
+
+    def test_a_kline_without_a_sound_source_row_costs_only_its_own_flow(self):
+        """UNFIUSDT 1h 2023-11-30T12:00Z: the archive gives more taker buys than volume; REST's row is another kline."""
+        whole, true = native(self.minutes, DAY), flow
+        broken = [*whole[:3], (*whole[3][:5], "10.0", *whole[3][6:]), *whole[4:]]
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        for case, given in {"more taker buys than volume": lambda row: true(whole[3]),
+                            "taker quote above quote volume": lambda row: (*true(row)[:3], "999999999"),
+                            "nine decimals": lambda row: ("1.123456789", *true(row)[1:]),
+                            "nineteen decimals": lambda row: ("1.1234567890123456789", *true(row)[1:]),
+                            "no quote volume": lambda row: ("", *true(row)[1:])}.items():
+            with self.subTest(case):
+                for table in ("kline", "kline_flow"):
+                    (Path(self.profile["root"]) / table / "2025-01" / "BTCUSDT.parquet").unlink(missing_ok=True)
+                shutil.rmtree(self.cache, ignore_errors=True)
+                with patch("tests.market.exchange.flow", lambda row, given=given: given(row) if row[0] == whole[3][0] else true(row)):
+                    self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", broken, "1d")
+                found = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
+                self.assertEqual((found["intervals"]["1d"]["rows"], found["flow"]["rows"], list(found["flow"]["refused"])),
+                                 (31, 744 + 30, ["1d"]))
+                self.assertEqual(self.flows(), [row for row in self.given(DAY, "1d") if row[1] != whole[3][0]]
+                                 + self.given(self.HOUR, "1h"))
+                self.assertEqual(kline_flow.due(files.open_market(self.profile, "reader"), JAN), {"BTCUSDT": ["1d"]})
+
+    def test_a_kline_whose_archive_gives_an_unsound_value_takes_rests(self):
+        whole, true = native(self.minutes, DAY), flow
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        with patch("tests.market.exchange.flow", lambda row: ("1.123456789", *true(row)[1:]) if row[0] == whole[3][0] else true(row)):
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", whole, "1d")
+        self.assertEqual(self.imported(["1d"])["per_symbol"]["BTCUSDT"]["flow"]["refused"], {})
+        self.assertEqual(self.flows(), self.given(DAY, "1d"))
+
+    def test_one_unsound_value_costs_only_its_own_kline_and_a_row_given_twice_counts_once(self):
+        hours, true = native(self.minutes, self.HOUR), flow
+        with patch("tests.market.exchange.flow", lambda row: ("1.123456789", *true(row)[1:]) if row[0] == hours[30][0] else true(row)):
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", [*hours[:5], hours[4], *hours[5:]], "1h")
+            found = self.imported(["1h"])["per_symbol"]["BTCUSDT"]["flow"]
+        self.assertEqual((found["rows"], list(found["refused"])), (743, ["1h"]))
+        self.assertEqual(self.flows(), [row for row in self.given(self.HOUR, "1h") if row[1] != hours[30][0]])
+
+    def test_the_backfill_reads_its_sources_without_the_import_lock_and_again_when_the_klines_changed(self):
+        self.imported(["1d"])
+        file = Path(self.profile["root"]) / "kline_flow" / "2025-01" / "BTCUSDT.parquet"
+        file.unlink()
+        given, reads = kline_flow._given, []
+
+        def slow(*args):
+            reads.append(args[2])
+            if len(reads) == 1:
+                self.imported(["1h"])  # another import takes the lock meanwhile
+            return given(*args)
+        with patch.object(kline_flow, "_given", slow):
+            found = kline_flow.import_contract(self.profile, JAN, self.cache, "BTCUSDT", ["1d"], lambda line: None)
+        self.assertEqual((found["rows"], reads.count("1d")), (31, 2))
+        self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
+
+    def test_a_restated_klines_row_goes_until_its_source_is_read_again(self):
+        self.imported(["1h", "1d"])
+        market, day = files.open_market(self.profile, "import"), day_ms(JAN) + 3 * DAY
+        with files.lock(market):
+            files.place(market, kline_flow.without(market, JAN, "BTCUSDT", {"1d": [day]}))
+        self.assertEqual(kline_flow.due(market, JAN), {"BTCUSDT": ["1d"]})
+        self.assertEqual(self.flows(), [row for row in self.given(DAY, "1d") if row[1] != day] + self.given(self.HOUR, "1h"))
+        self.imported(["1d"])
+        self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
+
+    def test_an_unreachable_source_leaves_the_klines_and_the_flow_due(self):
+        with patch.object(kline_flow, "_given", side_effect=refuse("SOURCE_UNREACHABLE", "down")):
+            found = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
+        self.assertEqual((found["rows"], found["flow"]["rows"]), (31, 0))
+        self.assertEqual(kline_flow.due(files.open_market(self.profile, "reader"), JAN), {"BTCUSDT": ["1d"]})
 
     def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
         other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]

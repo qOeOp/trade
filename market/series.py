@@ -407,9 +407,10 @@ def derive_bars(minute_bars: dict[str, np.ndarray], step: int = DAY) -> dict[str
 
 # Klines as Arrow tables
 
-def archive_table(path: Path, period: str, low: int, high: int, step: int = MINUTE) -> pa.Table:
-    """An archive's klines as (open_time, open, high, low, close, volume, close_time), prices and volumes as the
-    exchange's decimal strings; refused SOURCE_SHAPE unless every row is a closed kline of `step` inside the
+def archive_table(path: Path, period: str, low: int, high: int, step: int = MINUTE,
+                  given: pa.Schema = KLINE_SCHEMA) -> pa.Table:
+    """An archive's klines as `given` (open_time, open, high, low, close, volume, close_time, and what kline_flow adds),
+    prices and volumes as the exchange's decimal strings; refused SOURCE_SHAPE unless every row is a closed kline of `step` inside the
     archive's own month or day `period`, [low, high) (checked before any trimming to a window, so a file in other
     units or of another period is never silently dropped)."""
     raw = sources.csv_bytes(path)
@@ -417,11 +418,11 @@ def archive_table(path: Path, period: str, low: int, high: int, step: int = MINU
     try:
         table = pcsv.read_csv(io.BytesIO(raw), read_options=pcsv.ReadOptions(
             column_names=None if header else list(sources.KLINE_COLUMNS)),
-            convert_options=pcsv.ConvertOptions(include_columns=list(sources.COLUMNS),
-                                                column_types={field.name: field.type for field in KLINE_SCHEMA}))
+            convert_options=pcsv.ConvertOptions(include_columns=given.names,
+                                                column_types={field.name: field.type for field in given}))
     except pa.ArrowInvalid as exc:
         raise refuse("SOURCE_SHAPE", f"{path}: rows do not parse as klines ({exc})", missing=(str(path),)) from exc
-    table = table.select(list(sources.COLUMNS)).cast(KLINE_SCHEMA)
+    table = table.select(given.names).cast(given)
     opens, closes = table["open_time"].to_numpy(), table["close_time"].to_numpy()
     bad = (opens < low) | (opens >= high) | (opens % step != 0) | (closes != opens + step - 1)
     if bad.any():
@@ -431,7 +432,7 @@ def archive_table(path: Path, period: str, low: int, high: int, step: int = MINU
     return table
 
 
-def rows_table(rows: list[tuple]) -> pa.Table:
-    """REST kline rows (same tuple shape as archive rows) as a kline table."""
-    return pa.table([pa.array([row[index] for row in rows], field.type) for index, field in enumerate(KLINE_SCHEMA)],
-                    schema=KLINE_SCHEMA)
+def rows_table(rows: list[tuple], given: pa.Schema = KLINE_SCHEMA) -> pa.Table:
+    """REST kline rows (same tuple shape as archive rows) as a table of `given`, the leading columns of an archive's."""
+    return pa.table([pa.array([row[index] for row in rows], field.type) for index, field in enumerate(given)],
+                    schema=given)
