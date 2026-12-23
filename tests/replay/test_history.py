@@ -601,11 +601,20 @@ class ReservationTests(unittest.TestCase):
                 "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
         symbols = [f"C{n}USDT" for n in range(50)]
         need = entry.reserved(symbols, week, bars)
-        self.assertEqual(need, room.reservation(50, 2 * 50, entry.ASSUMED_FILLS, False),
-                         "as a history segment of its contracts in each month its window touches, 20,000 fills assumed")
-        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 100, 1260, False),
+        self.assertEqual(need, room.reservation(50, 50, 20_000, False),
+                         "as a history segment of its contracts in the month its window touches, 20,000 fills assumed")
+        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 50, 1260, False),
                          "a reproduction: the fills its run sealed")
-        self.assertGreater(entry.reserved(symbols, week, {**bars, "include_metrics": True}), need)
+        self.assertEqual(entry.reserved(symbols, week, {**bars, "include_metrics": True}),
+                         room.reservation(50, 50, 20_000, True), "its metrics for each contract month")
+        year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
+        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 600, 150 * 600, False),
+                         "a longer first replay: 150 fills a contract month, more than any measured")
+        # (change check) 116 contracts over three years made 201,725 fills and held 9.15 GiB: three such first runs
+        # must not be admitted at once on a 16 GiB engine
+        three_years = {"start": clock.moment_ns(clock.utc("2023-11-01T00:00:00Z")), "end": week["end"]}
+        self.assertEqual(entry.reserved(symbols + [f"D{n}USDT" for n in range(66)], three_years, bars),
+                         STAGE_MEMORY_BYTES)
         for track in ("include_quotes", "include_trades"):
             self.assertEqual(entry.reserved(symbols, week, {**bars, track: True}), STAGE_MEMORY_BYTES, track)
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

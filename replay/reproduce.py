@@ -22,6 +22,7 @@ from shared import clock, paths
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, reproduction, seams as registration_seams
 from replay import entry
+from runtime import container
 
 
 def _iso(moment: datetime) -> str:
@@ -101,9 +102,10 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                          missing=("effective_config",))
         if not same_image:
             registration_seams.current.require_main_build(dict(identity), dict(inspection))
-        # Reserved for the fills the run sealed; one whose fingerprint counts none, as any replay before its first run.
+        # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
         fills = (expected.get("fills") or {}).get("rows")
-        need = entry.reserved(exported["symbols"], window, flags, fills if type(fills) is int else None)
+        need = (entry.reserved(exported["symbols"], window, flags, fills) if type(fills) is int
+                else container.STAGE_MEMORY_BYTES)
         with entry.admitted(ledger, "the reproduction", need):
             reproduction_id, argv, mounts = entry.stage_trial(ledger, output, "explore", revision, identity,
                                                               inspection, exported, runner_argv, window)

@@ -302,23 +302,25 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
             ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/audit.json"])
 
 
-# The fills a replay is reserved for before its first run tells how many it makes: of the sixteen replays measured for
-# #6179, one made more than its reservation at this many covers (a probe built to trade every four hours).
+# The fills a replay is reserved for before a run counted them: MONTH_FILLS for each contract in each month of its
+# window, never fewer than ASSUMED_FILLS. The most measured is 136 a contract month (a probe built to trade every four
+# hours, #6179); the research lines' runs made up to 48 (116 contracts over three years, 201,725 fills).
+MONTH_FILLS = 150
 ASSUMED_FILLS = 20_000
 
 
 def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
     """The bytes a replay of `symbols` over `window` ({start, end} in UTC ns) reserves among the host's replays
-    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts, each
-    in every month of the window, `fills` fills or ASSUMED_FILLS before any run counted them, its metrics), or the
-    whole stage limit for a quote or trade-tick replay, which no measurement covers. Its stages keep the whole limit
-    (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this (owner
-    decision 2026-12-24, #6179)."""
+    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts, each in
+    every month of the window, its metrics, and `fills` fills, a reproduction's sealed count; before any run counted
+    them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), or the whole stage limit for a quote or trade-tick
+    replay, which no measurement covers. Its stages keep the whole limit (runtime.container.STAGE_MEMORY_BYTES)
+    whatever it reserves, so none is killed for outgrowing this (owner decision 2026-12-24, #6179)."""
     if tracks["include_quotes"] or tracks["include_trades"]:
         return container.STAGE_MEMORY_BYTES
-    months = len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
-    return room.reservation(len(symbols), len(symbols) * months, ASSUMED_FILLS if fills is None else fills,
-                               tracks["include_metrics"])
+    held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
+    return room.reservation(len(symbols), held, max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills,
+                            tracks["include_metrics"])
 
 
 @contextlib.contextmanager
