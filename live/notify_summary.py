@@ -77,8 +77,10 @@ def _evidence(run: dict, source: str) -> dict:
 def _ended_unread(run: dict, day: str) -> bool:
     """Whether the run traded, ended flat and may have filled on `day`, while its journal could not be read: it was
     archived, the last thing its lifecycle records, no earlier than that day, or is not archived yet."""
+    host = (run.get("host") or {}).get("state")  # None beside a damaged journal: views.observed then asks no host
     last = timestamp(_evidence(run, "lifecycle").get("observed_ns"))
-    return (run.get("daily_fills") is None and (run.get("host") or {}).get("state") in runs.FLAT.values()
+    return (run.get("daily_fills") is None
+            and (host in runs.FLAT.values() or host is None and _evidence(run, "native").get("state") not in {None, "missing"})
             and ((run.get("custody") or {}).get("archived") is not True
                  or last is None or native_reports.utc_day(last) >= day))
 

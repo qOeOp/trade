@@ -437,12 +437,13 @@ class Sending(Base):
             return {"evidence": [{"source": "native", "state": state}, {"source": "lifecycle", "state": "complete", "observed_ns": str(archived)}],
                     "custody": {"archived": True}}
         flat = run("run-b", daily_fills={"2026-11-09": 2})
+        over = {"state": None, "mode": None, "account_owned": False}  # what the control sends beside a damaged journal
         writing, fills = "run-a not known yet, its events were being written: check Binance", "Fills: 2, without those of run-a, which could not be read"
         for found, held, count in ((run(state_="running", **unread, **journal("missing")), writing, fills),
                                    (run(state_=None, **unread, **journal("changed")), writing, fills),
-                                   (run(state_="clean_stopped", **unread, **journal("invalid")), "none", fills),
+                                   (run(host=over, **unread, **journal("invalid")), "none", fills),
                                    (run(state_="clean_stopped", **unread, **journal("missing")), "none", fills),
-                                   (run(state_="clean_stopped", **unread, **journal("invalid", DAY - 48 * HOUR)), "none", "Fills: 2"),
+                                   (run(host=over, **unread, **journal("invalid", DAY - 48 * HOUR)), "none", "Fills: 2"),
                                    (run(state_="preflight_failed", **unread, **journal("missing")), "none", "Fills: 2")):
             with self.subTest(found["host"], evidence=found["evidence"]):
                 self.assertEqual(notify.summary([found, flat], "2026-11-09").splitlines()[-2:],
