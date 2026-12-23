@@ -97,7 +97,8 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
     found = inspect("container", name)
     if found is None:
         return None
-    state.declared(manifest, "runtime.image_ref", "runtime.platform", "config.environment", "config.memory")
+    state.declared(manifest, "runtime.image_ref", "runtime.platform",
+                   "config.environment" if role == "egress" else "config.memory")
     runtime = manifest["runtime"]
     names = resource_names(root, run_id)
     pinned = inspect("image", runtime["image_ref"])
@@ -132,10 +133,7 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
     expected_env["PYTHONDONTWRITEBYTECODE"] = "1"
     actual_env = dict(item.partition("=")[::2] for item in config.get("Env", []))
     memory = EGRESS_MEMORY if role == "egress" else manifest["config"]["memory"]
-    try:
-        memory_bytes = int(memory[:-1]) * (1024 ** (2 if memory[-1:] == "m" else 3))
-    except ValueError as exc:
-        raise state.malformed() from exc
+    memory_bytes = int(memory[:-1]) * (1024 ** (2 if memory[-1] == "m" else 3))
     if (found.get("Name") != "/" + name or not found.get("Id")
             or container_id is not None and found.get("Id") != container_id
             or pinned is None or not pinned.get("Id") or found.get("Image") != pinned["Id"]

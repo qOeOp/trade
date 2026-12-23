@@ -138,14 +138,19 @@ def read(path: Path) -> dict:
         raise malformed() from exc
 
 
+SHAPES = {"source": dict, "candidate": dict, "symbols": list, "evidence": list}  # every other part is text
+
+
 def declared(manifest: dict, *names: str) -> None:
     """Refuse a manifest without one of these parts ("runtime.image_ref" is runtime's image_ref) as one that cannot be
-    read: valid JSON is not yet a whole manifest (#6234)."""
+    read: valid JSON is not yet a whole manifest (#6234). Asked where a part is read, so a run is refused only what it
+    lacks: its stop, and the release of a run proven over, need less than its start."""
     for name in names:
         value: object = manifest
         for part in name.split("."):
             value = value.get(part) if isinstance(value, dict) else None
-        if not isinstance(value, str | list | dict):
+        if (not isinstance(value, SHAPES.get(name, str))
+                or name == "config.memory" and not re.fullmatch(r"[0-9]+[mg]", str(value))):
             raise malformed()
 
 

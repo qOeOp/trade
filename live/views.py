@@ -623,7 +623,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
             inputs.status = "invalid"
         elif host is None:  # the host's view may be missing for want of what the manifest lacks (#6234)
             try:
-                state.declared(manifest, *runs.DECLARED)
+                state.declared(manifest, *runs.RUNTIME, *runs.SHOWN)
             except LiveRefusal:
                 inputs.status = "invalid"  # what it does say is still shown, as unverified
         if observation is not None and observation.status == "complete":
