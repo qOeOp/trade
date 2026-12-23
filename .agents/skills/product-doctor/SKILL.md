@@ -6,13 +6,13 @@ description: Diagnoses what is wrong or unreasonable in the product and its proj
 # Product doctor
 
 Find what is wrong (it does not do what it should) and what is unreasonable (it does, but simpler,
-faster, steadier or cheaper was possible). Diagnose only: the result is issues, never a repair.
+faster, steadier or cheaper was possible). Diagnose only: the result is issues, never a repair (attach alone may fix one, by PR).
 Research conclusions and experiment choice belong to `research-round`.
 
 ## Boundaries
 
 - Read the checkout, transcripts, CI and service logs, and commands whose `--help` `writes` line names nothing in
-  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own; Paper runs, `doctor.py sandbox-up`'s (its containers only; `sandbox-down` removes them), never faked Docker.
+  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own; Paper runs, `doctor.py sandbox-up`'s, never faked Docker.
   AGENTS.md owns authority and credentials; a diagnosis grants none, picks no candidate and changes
   no target. Outside literature goes through `research-sources`, its keys included. The skill and `doctor.py` run
   as `origin/main` holds them: `scan` and `report` say whether they do (`doctor`).
@@ -57,7 +57,7 @@ audit. A full one runs when the user names it or before a new version line.
    source, is *not examined*: a `doctor.py unexamined` row with what stopped it; a mention in the pass's summary is
    not enough. A stand-in, a passing unit test or reading the code does not examine it, unless the lens asks for a
    fake. Any such row makes the audit partial: never `pass`, `clean` or `full`. Exchange behaviour is reachable
-   on Binance Demo (`python3 -m deploy.live_demo`).
+   on Binance Demo (`python3 -m deploy.live_demo up`).
 5. **Challenge quiet choices**: [audit.md](references/audit.md).
 6. **Refute.** After the passes, fresh sub-agents get the recorded claims, step 5's included, at most eight each and those
    of one object together, as object, trigger, expected and observed, without their proof (your own guesses are not
