@@ -141,11 +141,6 @@ def same_days(previous: Path, current: Path, end_ns: int) -> str | None:
     return None
 
 
-def _running(name: str) -> bool:
-    found = docker(["inspect", "--format", "{{.State.Running}}", name])
-    return found.returncode == 0 and found.stdout.strip() == "true"
-
-
 def _wait(directory: Path, base: Path, cut: int, name: str, deadline: float | None, timeout: float | None) -> dict:
     """The status engine.held writes for `cut` in `base`, or {"ended": why} when the container ended before it
     (the run ended in the engine's parent: a breach, a shutdown, a refusal such as METRICS_NOT_SERVED); a memory
@@ -156,8 +151,8 @@ def _wait(directory: Path, base: Path, cut: int, name: str, deadline: float | No
             stop(directory)
             raise refuse("REPLAY_TIMEOUT", f"the held replay exceeded its timeout of {timeout} s at cut {cut}",
                          write_status="not_written")
-        if not _running(name) and not path.is_file():
-            killed = docker(["inspect", "--format", "{{.State.OOMKilled}}", name]).stdout.strip() == "true"
+        status, killed = seams.state(name)
+        if status != "running" and not path.is_file():
             stop(directory)
             if killed:  # replay.entry.replay_unrecorded replays it again from the start at the whole limit
                 raise refuse("STAGE_MEMORY_LIMIT", f"the held replay {name} exceeded its memory limit at cut {cut}",
@@ -282,7 +277,7 @@ def _replay(market, at: str | None, source: bytes, entry_class: str, runtime: st
                        if state.get("key") != wanted else "it ended later" if state["end"] > end
                        else "its last instruction was never written"
                        if cut > 1 and not (base / INSTRUCTIONS / f"next-{cut}.json").is_file()
-                       else "its container is gone" if not _running(held_name) else None)
+                       else "its container is gone" if seams.state(held_name)[0] != "running" else None)
                 placed = False
                 if why is None and state["end"] < end:
                     why = same_days(_export_of(base, cut), Path(exported["root"]), state["end"])
