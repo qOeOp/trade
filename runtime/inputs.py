@@ -13,8 +13,8 @@ filled, and a root that changed in any way (a cached root gains contracts) is an
 volume is whole exactly when its keeper exists (runtime.container.fill_commands); a process reading it holds a
 shared lock on the volume's lock file, one filling or removing it the exclusive lock, so no volume goes while a
 replay is between two stages. What removes it: the release of a fresh export, whose root goes with its replay; the
-next fill under this temporary root, once its export root is gone or has changed (a killed filler's partial volume
-too); and the start of the service that owns the temporary root (mcp_service.sweep), which removes them all.
+next fill under this temporary root, once its export root is gone or has changed, or the volumes no process holds
+exceed KEPT_BYTES (a killed filler's partial volume too); and the start of the service that owns the temporary root (mcp_service.sweep), which removes them all.
 """
 
 from __future__ import annotations
@@ -33,12 +33,16 @@ import threading
 
 from runtime import container
 from shared import locks
+from shared.errors import Refusal
 
 REFUSED = "DOCKER_API_REFUSED"  # deploy/docker-api's answer: one older than the inputs volumes refuses the fill
 # A file up to this size is named by its bytes, a larger one by its modification time: an export writes its lifecycle
 # evidence (notices of some KiB) again each time, the same bytes. Opening them costs about 3 ms a file through
 # VirtioFS: 5 s for a 525-contract root's 1 600 such files, against the 2 min its copy takes.
 SMALL = 1 << 16
+# The volumes no process holds stay up to this many bytes, the newest first: the Docker VM's disk also holds the
+# images and the volumes in use, and a kept volume only saves a copy.
+KEPT_BYTES = 16 << 30
 _held: dict[str, tuple[Path | container.Volume, int | None]] = {}  # each export root's mount source and held lock
 _filling: dict[str, threading.Lock] = {}
 _lock = threading.Lock()
@@ -49,10 +53,10 @@ def wanted() -> bool:
     return sys.platform == "darwin" or locks.mount_type(Path(tempfile.gettempdir())) == container.DESKTOP_SHARE
 
 
-def _content(root: Path) -> str:
-    """What a copy of `root` would hold: the root, each directory, and each file with its size and its bytes' hash
-    (up to SMALL) or its modification time."""
-    lines = [os.path.realpath(root)]
+def _content(root: Path) -> tuple[str, int]:
+    """What a copy of `root` would hold, and its bytes: the root, each directory, and each file with its size and its
+    bytes' hash (up to SMALL) or its modification time."""
+    lines, total = [os.path.realpath(root)], 0
     for directory, names, files in os.walk(root):
         names.sort()
         lines += [(Path(directory) / name).relative_to(root).as_posix() + "/" for name in names]
@@ -62,7 +66,8 @@ def _content(root: Path) -> str:
             small = stat.S_ISREG(found.st_mode) and found.st_size <= SMALL
             what = hashlib.sha256(path.read_bytes()).hexdigest() if small else found.st_mtime_ns
             lines.append(f"{path.relative_to(root).as_posix()}\0{found.st_size}\0{what}")
-    return "\n".join(lines)
+            total += found.st_size
+    return "\n".join(lines), total
 
 
 def _docker(run: Callable, *argv: str, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -86,9 +91,14 @@ def mounted(identity: Mapping, root: Path, stage: str, run: Callable = subproces
     with filling:
         if key in _held:
             return _held[key][0]
-        volume = container.Volume(container.inputs_volume_name(_content(Path(root))))
+        volume = container.Volume(container.inputs_volume_name(_content(Path(root))[0]))
         kept = ["container", "inspect", container.keeper(volume)]
-        lock = _lock_of(volume.name)
+        try:
+            lock = _lock_of(volume.name)
+        except Refusal as exc:  # LOCK_UNSAFE: a service without TRADE_LOCKS (live, whose docker-api admits no volume)
+            print(f"the stages read {root} through its bind mount: {exc}", file=sys.stderr)
+            _held[key] = (Path(root), None)
+            return Path(root)
         try:
             while True:
                 fcntl.flock(lock, fcntl.LOCK_SH)
@@ -139,34 +149,41 @@ def _remove(run: Callable, volume: str, *containers: str) -> None:
             _docker(run, "volume", "rm", volume)
 
 
-def _stands(root: str, volume: str) -> bool:
-    """Whether the export at `root` is still what `volume` is the copy of."""
+def _stands(root: str, volume: str) -> int | None:
+    """The bytes of the export at `root` while it is still what `volume` is the copy of; else None."""
     try:
-        return Path(root).is_dir() and container.inputs_volume_name(_content(Path(root))) == volume
+        content, size = _content(Path(root)) if Path(root).is_dir() else ("", 0)
     except OSError:  # it changes as it is read: the next fill decides
-        return True
+        return 0
+    return size if container.inputs_volume_name(content) == volume else None
 
 
 def _sweep(filled: container.Volume, run: Callable) -> None:
-    """Remove the inputs volumes of this temporary root that no process holds and no export stands for: one whose
-    keeper names an export root that is gone or has changed since, and one a killed process left half filled (only
-    its fill container names it). A volume another process reads or fills is locked, and stays."""
+    """Remove the inputs volumes of this temporary root that no process holds and that are not to be kept: one whose
+    keeper names an export root that is gone or has changed since, one a killed process left half filled (only its
+    fill container names it), and the older ones beyond KEPT_BYTES. A volume another process reads or fills is
+    locked, and stays."""
     listed = _docker(run, "ps", "--all", "--no-trunc", "--filter", f"label={container.KEPT}", "--filter",
                      f"label={container.OWNER}={os.path.realpath(tempfile.gettempdir())}",
                      "--format", "{{.Names}}\t{{.Label \"" + container.KEPT + "\"}}\t{{.Mounts}}", timeout=60).stdout
     found: dict[str, tuple[list[str], list[str]]] = {}  # each volume's inputs containers, and its keeper's export root
-    for name, made, mounts in (([*line.split("\t"), "", ""])[:3] for line in listed.splitlines()):
+    for name, made, mounts in (([*line.split("\t"), "", ""])[:3] for line in listed.splitlines()):  # the newest first
         for volume in (mount for mount in mounts.split(",") if container.INPUTS_VOLUME.fullmatch(mount)):
             names, roots = found.setdefault(volume, ([], []))
             names.append(name)
             roots += [] if name.endswith(container.FILL_SUFFIX) else [made]
+    kept = 0
     for volume, (names, roots) in found.items():
-        if volume == filled.name or any(_stands(root, volume) for root in roots):
+        if volume == filled.name:
             continue
         lock = _lock_of(volume)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            _remove(run, volume, *names)
+            size = _stands(roots[0], volume) if roots else None
+            if size is None or kept + size > KEPT_BYTES:
+                _remove(run, volume, *names)
+            else:
+                kept += size
         except BlockingIOError:
             pass
         finally:

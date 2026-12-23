@@ -22,14 +22,13 @@ _held: dict[str, int] = {}  # each guarded path's pipe write end
 _lock = threading.Lock()
 
 
-def guard(key: Path | str, module: str = __name__, *args: str) -> None:
-    """Remove the directory `key` once this process releases it or ends; or, with `module`, run `python -m module
-    *args` then instead, whose main calls `detach` first and then waits for the end of its input. The guard runs on
-    as a grandchild: this process keeps no child of it, only the pipe's write end (a raw descriptor, not inherited),
-    so ending without a release leaves nothing of it to wait for."""
+def guard(key: Path | str) -> None:
+    """Remove the directory `key` once this process releases it or ends. The guard runs on as a grandchild: this
+    process keeps no child of it, only the pipe's write end (a raw descriptor, not inherited), so ending without a
+    release leaves nothing of it to wait for."""
     read, write = os.pipe()
     try:
-        starter = subprocess.Popen([sys.executable, "-m", module, *(args or (str(key),))], stdin=read,
+        starter = subprocess.Popen([sys.executable, "-m", __name__, str(key)], stdin=read,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
                                    cwd=Path(__file__).resolve().parents[1])
     except BaseException:
@@ -56,14 +55,9 @@ def release(path: Path) -> None:
     end(path)
 
 
-def detach() -> None:
-    """In a guard's main, first: the starter ends, and the guard goes on as its child."""
-    if os.fork():
-        os._exit(0)
-
-
 def main(argv: list[str]) -> int:
-    detach()
+    if os.fork():  # the starter ends, and the guard goes on as its child
+        os._exit(0)
     sys.stdin.buffer.read()
     for path in argv:
         shutil.rmtree(path, ignore_errors=True)

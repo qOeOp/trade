@@ -382,7 +382,8 @@ class Engine:
             wanted = next(value for value in command if value.startswith("volume=")).split("=")[1]
             out = "".join(f"{name}\n" for name, (_, volume) in self.containers.items() if volume == wanted)
         elif verb == "ps":  # only the inputs containers carry the export root they copy
-            out = "".join(f"{name}\t{root}\t{volume}\n" for name, (root, volume) in self.containers.items() if root)
+            out = "".join(f"{name}\t{root}\t{volume}\n"  # the newest first, as `docker ps` lists them
+                          for name, (root, volume) in reversed(self.containers.items()) if root)
         return subprocess.CompletedProcess(command, code, out, "no space" if code else "")
 
 
@@ -494,6 +495,26 @@ class InputsVolumeTests(unittest.TestCase):
         shutil.rmtree(fresh)
         self.replay(self.root)
         self.assertNotIn(volume.name, self.engine.volumes)
+
+    def test_the_volumes_no_process_holds_stay_up_to_a_size_the_newest_first(self):
+        roots = [self.tmp / f"cache-{n}" for n in range(3)]
+        for root in roots:
+            root.mkdir()
+            (root / "bars.parquet").write_bytes(b"x" * 100)
+        with patch.object(runtime_inputs, "KEPT_BYTES", 150):
+            first, second, third = (self.replay(root) for root in roots)
+        self.assertEqual(self.engine.volumes, {second.name, third.name})  # the one just filled, and 100 bytes more
+        self.assertEqual(self.replay(roots[2]), third)
+
+    def test_where_no_lock_excludes_another_process_the_stages_read_the_export(self):
+        """The live service: its temporary root is a Docker Desktop bind mount and it has no TRADE_LOCKS; its
+        docker-api admits no volume either. A refusal here would end its daily comparison."""
+        from shared import locks
+        with patch.object(locks, "mount_type", lambda folder: container.DESKTOP_SHARE), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(runtime_inputs.mounted(IDENTITY, self.root, "replay-x-native", run=self.fail), self.root)
+        self.assertIn("LOCK_UNSAFE", said.getvalue())
+        runtime_inputs.release(self.root, kept=True, run=self.fail)
 
     def test_a_docker_api_that_refuses_the_fill_leaves_the_stages_on_the_export(self):
         """The docker-api image pinned before the inputs volumes refuses the fill: the stages read the export."""
