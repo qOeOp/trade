@@ -1,1 +1,0 @@
-- skills: video-evidence says itself that cookies, the network path and installing or upgrading a tool need the user's agreement, where it sent an MCP Agent to AGENTS.md, which it cannot read (#6021).

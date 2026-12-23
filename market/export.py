@@ -17,12 +17,10 @@ market day (`market.read_funding`, `market bars`), and the receipt is sealed wit
 
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 import errno
 import hashlib
 import json
-import multiprocessing
 import os
 from pathlib import Path
 import shutil
@@ -35,7 +33,7 @@ import numpy as np
 from engine.config import EXECUTION_BAR_MINUTES
 from market import coverage, files, history, instrument, klines, lifecycle, quotes, schema, series, universe, writers
 from market.sources import DAY, MINUTE
-from shared import clock, leftovers
+from shared import clock, leftovers, pools
 from shared.refusals import refuse
 
 
@@ -346,9 +344,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"] = months[job["symbol"]]
-            # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
-            # mount, refuses (EINVAL, measured).
-            with ProcessPoolExecutor(workers or usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
+            with pools.worker_pool(workers or usable_workers()) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

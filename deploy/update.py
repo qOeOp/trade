@@ -6,6 +6,8 @@ a later line than this ledger, the new data generation it starts (`Cutover`, dep
 controller has stopped and sealed every run of the old one.
 """
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, UTC
 import json
 from pathlib import Path
@@ -24,9 +26,17 @@ from .release_host import LEDGER, answered
 
 PROJECT = "trade-ide"
 PAPER = f"{PROJECT}-paper-1"  # the Paper controller
+DOCKER_API = f"{PROJECT}-docker-api-1"  # its way to Docker
 SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api", "mcp")
 PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml)
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
+DOWN = ("", "created", "exited")  # a container's states in which nothing in it runs or is about to ("": there is none)
+# Run in the ledger's image with Paper's profiles: the runs its Paper database holds without a seal, and how the names of
+# its runs' containers begin (paper/runs.py names).
+UNSEALED = ("import json\nfrom ledger import db, paper\nfrom paper import runs\nprofile = db.load_profile('paper')\n"
+            "with db.connect(profile, 'reader') as conn:\n found = [{'id': run['paper_id'], "
+            "'candidate': run['config'].get('candidate')} for run in paper.paper_runs(conn) if run['seal'] is None]\n"
+            "print(json.dumps({'runs': found, 'prefix': 'trade-paper-' + runs.ledger_key(profile) + '-'}))")
 REPLAY_AGE = timedelta(hours=1)  # a replay removes its own container right after it exits (replay/seams.py)
 # Run in the ledger's container: what its first start's port answers (ledger/first_run.py; compose.yaml --setup).
 FIRST_START = ("import http.client, json\nc = http.client.HTTPConnection('ledger', 8770, timeout=10)\n"
@@ -37,6 +47,14 @@ PORT_SECONDS = 60  # how long a ledger container just started may take to open i
 # lines, and a repository connected later publishes only the ledger then in use (plan §4.5), so from then on every
 # cutover keeps every archive's ledgers, whatever the origin.
 ARCHIVES_KEPT = "archives-kept"
+
+
+class Refused(RuntimeError):
+    """A step that must not run here now; `code` says which (the entry container passes it on)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 class Docker:
@@ -168,29 +186,45 @@ def kept_running(docker: Docker, runtime: str) -> str | None:
     return in_progress(docker)
 
 
-def settle(docker: Docker, reader: list[str]) -> None:
-    """Take and release the Paper lifecycle lock (`reader` is `profiles`), so an operation admitted before has
-    finished and what is listed afterwards shows it."""
+@contextmanager
+def settled(docker: Docker, reader: list[str]) -> Iterator[Callable[[], None]]:
+    """Hold the Paper lifecycle lock (`reader` is `profiles`): an operation admitted before has finished and none
+    begins; what it yields checks the lock is still held. Without a Paper controller there is nothing to hold."""
     image = docker("inspect", "--format", "{{.Config.Image}}", PAPER, check=False).strip()
-    if not image:  # no Paper controller
+    if not image:
+        yield lambda: None
         return
-    with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as drained:
-        drained()
+    with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as held:
+        held()
+        yield held
+
+
+def settle(docker: Docker, reader: list[str]) -> None:
+    """Take and release the Paper lifecycle lock, so what is listed afterwards shows every operation admitted before."""
+    with settled(docker, reader):
+        pass
     time.sleep(PAPER_LISTING_SECONDS)
 
 
-def in_progress(docker: Docker) -> str | None:
+def replays(docker: Docker) -> list[str]:
+    """One "a replay" for each that runs."""
+    return ["a replay"] * len(docker("ps", "-q", "--filter", "label=trade.runtime.contract",
+                                     "--filter", "name=replay-").split())
+
+
+def in_progress(docker: Docker, ends: bool = False) -> str | None:
     """Which Paper operation the Paper controller has in progress (paper_host.quiet), or None; ask after
     `settle`. A controller that is not there, created or exited has none, and the move's `up` starts it again: one an
     interrupted move left so must not hold the next (#6015). One that restarts may be amid one: it is asked, and refuses
-    by not answering."""
-    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in ("", "created", "exited"):
+    by not answering. A run whose runner stopped is one, about to be resumed or sealed, unless the move `ends` runs:
+    one that cannot resume stays so until its stop."""
+    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in DOWN:
         return None
     listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
                                check=False) or "{}")
     if listed.get("status") != 200 or listed.get("runs") is not True:
         return f"the Paper controller did not list its runs ({answered(listed)})"
-    if not quiet(listed["starting"], listed["states"]):
+    if not quiet(listed["starting"], [state for state in listed["states"] if not (ends and state == "ended")]):
         return "a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed)"
     return None
 
@@ -205,10 +239,11 @@ class Cutover:
     $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
     def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=None,
-                 sleep=time.sleep, clock=time.monotonic):
+                 sleep=time.sleep, clock=time.monotonic, agreed: Callable[[], bool] = lambda: False):
         self.docker, self.env, self.data, self.sha, self.service = docker, env, data, sha, service
         self.opener = opener or urllib.request.urlopen  # looked up now, so a patched urlopen reaches it
         self.sleep, self.clock = sleep, clock
+        self.agreed = agreed  # whether the user's confirmation of this version in the IDE stands
         self.journal = data / "deploy" / generation.JOURNAL
         self.wanted: dict = {}
         self.user = ""
@@ -317,8 +352,9 @@ class Cutover:
         deadline = self.clock() + MOVE_SECONDS
         while self.docker("inspect", "--format", "{{.State.Health.Status}}", LEDGER).strip() != "healthy":
             if self.clock() > deadline:
-                raise RuntimeError(f"the old ledger did not answer healthy within {MOVE_SECONDS} s of its start, so it "
-                                   "cannot publish before the cutover; look at its log and update again")
+                raise RuntimeError(f"the old ledger did not answer healthy within {MOVE_SECONDS} s of its start, so "
+                                   "its Paper runs cannot be checked nor its last publish made before the cutover; look "
+                                   "at its log and update again")
             self.sleep(MOVE_POLL)
 
     def settle_first_start(self) -> None:
@@ -388,39 +424,101 @@ class Cutover:
                      f"made here; the ledger of line {main} on main goes to the branch {main} first" if state == "data"
                      else "made and published here"), flush=True)
         self.seal_paper()
-        market = self.data / "ledgers" / "market.json"
-        # Kept here: the archive is root's, which this user may not read.
-        if local:  # before the journal: from its archive on, nothing removes an earlier line's ledger
-            (self.data / "deploy").mkdir(parents=True, exist_ok=True)
-            write_file(self.data / "deploy" / ARCHIVES_KEPT, f"{generation.LOCAL}\n")
-        journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
-                   "phase": "archiving", "market": market.read_text() if market.exists() else None,
-                   "origin": origin}
-        self.journal.parent.mkdir(parents=True, exist_ok=True)
-        write_file(self.journal, json.dumps(journal) + "\n")
+        try:
+            if not self.agreed():
+                raise Refused("CONFIRM_IN_IDE", "the user took the confirmation of this version back in the IDE; "
+                                                "nothing was archived, and Paper runs already ended stay sealed")
+            market = self.data / "ledgers" / "market.json"
+            # Kept here: the archive is root's, which this user may not read.
+            if local:  # before the journal: from its archive on, nothing removes an earlier line's ledger
+                (self.data / "deploy").mkdir(parents=True, exist_ok=True)
+                write_file(self.data / "deploy" / ARCHIVES_KEPT, f"{generation.LOCAL}\n")
+            journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
+                       "phase": "archiving", "market": market.read_text() if market.exists() else None,
+                       "origin": origin}
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            write_file(self.journal, json.dumps(journal) + "\n")
+        except (OSError, RuntimeError):
+            self.docker("start", PAPER, check=False)  # without a journal the earlier line goes on
+            raise
         return journal
 
+    def unsealed(self, reader: list[str]) -> list[dict]:
+        """The Paper runs the ledger holds without a seal, whatever their containers and the controller say, read by the
+        running ledger's own code (its Paper database may be of an earlier schema than this version's). Refused while
+        another ledger's runner runs, which this controller cannot stop."""
+        image = self.docker("inspect", "--format", "{{.Config.Image}}", LEDGER).strip()
+        found = json.loads(self.docker(*read_only(reader), "--entrypoint", "python", image, "-c", UNSEALED))
+        if other := [name for name in runner_names(self.docker) if not name.startswith(found["prefix"])]:
+            raise Refused("BUSY", f"not idle (another ledger's Paper runner {', '.join(other)}); prepare again once "
+                                  "they end; nothing was archived")
+        return found["runs"]
+
+    def paper_stopped(self, reader: list[str]) -> bool:
+        """Stop the Paper controller under its lifecycle lock, which a start declares its run in, unless a run began
+        before the lock (False). Refused for a replay or a comparison, or a lock not taken or lost: it runs on."""
+        stopped = False
+        try:
+            with settled(self.docker, reader) as held:
+                if self.unsealed(reader) or runners(self.docker):
+                    return False
+                if busy := paper_busy(self.docker) + replays(self.docker):
+                    raise RuntimeError(", ".join(busy))
+                stopped = True
+                self.docker("stop", PAPER)
+                held()
+        except Refused:
+            raise
+        except RuntimeError as error:
+            if stopped:
+                self.docker("start", PAPER)
+            raise Refused("BUSY", f"not idle ({error}); prepare again once they end; nothing was archived") from error
+        return True
+
     def seal_paper(self) -> None:
-        """End the old generation's Paper runs before its archive (the owner, 2026-12-01, 「要改的」): ask the Paper
-        controller to stop each run it has not sealed (paper_host.open_runs: its working orders cancelled, then sealed
-        with its journal and runner log into the Paper database the archive keeps), and wait until none is open and no
-        runner runs."""
-        runs = open_runs(self.docker, PAPER)
-        ended = bool(runs)
-        for run in runs:
-            print(f"Ending Paper run {run['id']} ({run.get('candidate')}) of the old data generation"
-                  + (f"; its stop answered HTTP {run['stop']}" if run.get("stop") not in (None, 202) else ""),
-                  flush=True)
-        deadline = self.clock() + MOVE_SECONDS
-        while runs or runners(self.docker):
+        """End the old generation's Paper runs before its archive (the owner, 2026-12-01, 「要改的」), while the user's
+        confirmation stands (`agreed`): ask the Paper controller, started if it is down, to stop each run it has not
+        sealed (paper_host.open_runs: its working orders cancelled, then sealed with its journal and runner log into
+        the Paper database the archive keeps), until the ledger holds none unsealed and no runner runs. Then the
+        controller stops (paper_stopped): no run begins after the last look. Refused with nothing archived, the
+        services going on, when a run does not seal in time."""
+        user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
+        reader = profiles(user, self.data)
+        asked: dict[int, str] = {}
+        deadline, why = self.clock() + MOVE_SECONDS, ""
+        while True:
+            down = self.docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in DOWN
+            runs, left = self.unsealed(reader), runners(self.docker)
+            if not runs and not left:
+                if down or self.paper_stopped(reader):  # nothing can start a run
+                    break
+                continue  # one began before the lock: it ends too
+            named = ", ".join(f"run {run['id']} ({run.get('candidate')}{asked.get(run['id'], '')})"
+                              for run in runs) or ", ".join(left)
+            if not self.agreed():
+                raise Refused("BUSY", f"not idle (Paper {named}): the user's confirmation of this version in the IDE, "
+                                      "which lets the move end them, is not there; prepare again once they end, or "
+                                      "once it is confirmed; nothing was archived")
             if self.clock() > deadline:
-                named = ", ".join(str(run["id"]) for run in runs) or ", ".join(runners(self.docker))
-                raise RuntimeError(f"Paper did not seal the old generation's runs within {MOVE_SECONDS} s ({named}); "
-                                   "see the Paper page and the paper service's log, then update again; nothing was "
-                                   "archived")
+                raise Refused("PAPER_NOT_SEALED", f"Paper did not stop and seal {named} within {MOVE_SECONDS} s"
+                                                  f"{f': {why}' if why else ''}. Nothing was archived and the services "
+                                                  "still run the earlier version. The Paper page and the paper "
+                                                  f"service's log (docker logs {PAPER}) say why; prepare again once "
+                                                  "the page shows it sealed")
+            if down:  # with its way to Docker, which a stopped project has down too
+                self.docker("start", DOCKER_API, PAPER)
+            try:
+                for run in open_runs(self.docker, PAPER):  # a stop being made answers as one; a refused one is asked again
+                    if run["id"] not in asked:
+                        print(f"Ending Paper run {run['id']} ({run.get('candidate')}) of the old data generation",
+                              flush=True)
+                    asked[run["id"]] = ("" if run.get("stop") in (None, 202) else
+                                        f"; its stop answered HTTP {run['stop']}")
+                why = ""
+            except RuntimeError as error:  # one just started does not answer yet
+                why = str(error)
             self.sleep(MOVE_POLL)
-            runs = open_runs(self.docker, PAPER)  # a stop being made answers as one; a refused one is asked again
-        if ended:
+        if asked:
             print("The old generation's Paper runs are sealed", flush=True)
 
     def run(self, journal: dict, base: list[str]) -> None:
@@ -430,13 +528,15 @@ class Cutover:
         # names its origin (pending() refused an env file that changed since); an older journal's is the env file's.
         local = journal.get("origin", read_env(self.env).get("TRADE_RESEARCH_ORIGIN")) == generation.LOCAL
         if journal["phase"] == "archiving":
+            state = services(self.docker).get("ledger", {}).get("state")
+            if state is not None:  # asked again: an interrupted cutover's services may have started since its journal
+                if state != "running":
+                    self.healthy()
+                self.seal_paper()
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
-            # after that; one that stopped (here, or since an interruption) starts again to publish first.
+            # after that; one that stopped (here, or since an interruption) started again above.
             self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
-            state = services(self.docker).get("ledger", {}).get("state")
-            if state is not None and state != "running" and not local:
-                self.healthy()
             if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and update again (the cutover resumes here)")

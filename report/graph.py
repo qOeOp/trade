@@ -8,12 +8,11 @@ research-graph tool (ide) checks, lays out, renders and compares the document.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from concurrent.futures import ProcessPoolExecutor
 import dataclasses
-import multiprocessing
 
 from ledger import db, lines, sealed_runs
 from ledger.trials import RUN_PURPOSES
+from shared import pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import availability, precheck, register
@@ -259,8 +258,7 @@ def _comparisons(profile, jobs: list[tuple[int, int]], at: str, checker: Mapping
     if workers <= 1 or len(jobs) <= 1:
         return [_comparison(profile, registration_id, trial_id, at, checker, reviews, bootstrap)
                 for registration_id, trial_id in jobs]
-    with ProcessPoolExecutor(min(workers, len(jobs)), mp_context=multiprocessing.get_context("spawn"),
-                             initializer=_start_worker, initargs=(base,)) as pool:
+    with pools.worker_pool(min(workers, len(jobs)), _start_worker, (base,)) as pool:
         found = []
         for value, noted in pool.map(_worker_comparison, [(profile, registration_id, trial_id, at, checker, reviews,
                                                             bootstrap) for registration_id, trial_id in jobs]):

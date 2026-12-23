@@ -96,6 +96,7 @@
 - [归因里的反后见之明条款（#5155，2026-12-23，规则 A，FAIL）](anti-hindsight-attribution-experiment-20261223.zh.md)
 - [反后见之明条款，改写版（#5155，2026-12-23，规则 A，PASS，只记录）](anti-hindsight-reworded-experiment-20261223.zh.md)
 - [反后见之明条款，第三次（#5155，2026-12-23，上一次的 PASS 经复核降为不定；剩余案例不足，不定）](anti-hindsight-third-attempt-20261223.zh.md)
+- [反后见之明条款，第四次：合成实验（#5155，2026-12-23，A 组不像账本，未比较，不定）](anti-hindsight-synthetic-causes-experiment-20261223.zh.md)
 - [单份写作为什么不像账本：逐项加回会话内容的测量（#5155，2026-12-23，会话的任务重现了占比，没有重现写法）](anti-hindsight-baseline-measurement-20261223.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗，重跑（#5142，2026-12-23，规则 A，FAIL）](failure-funnel-review-due-rerun-20261223.zh.md)
