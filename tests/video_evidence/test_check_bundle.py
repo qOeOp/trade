@@ -375,10 +375,10 @@ class StageFailureTests(unittest.TestCase):
                 with self.subTest(stage=stage):
                     run = subprocess.run(["bash", "-c", f"""set -euo pipefail; T=$1; HOME=$T/home; W=$T/w; B=$T/b; mkdir -p "$W" "$B"
 {body}
-{scratch}fail {stage} "ERROR: [in#0] https://x.y/z?sig=K#t $HOME/a" "run $W/a.wav"; echo reached""", "_", temp],
+{scratch}fail {stage} "ERROR: [in#0] $HOME/a https://x.y/z?sig=K my talk&t=K" "run $W/a.wav"; echo reached""", "_", temp],
                                          capture_output=True, text=True)
                     self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
                     self.assertEqual((Path(temp) / kept / "FAILED").read_text(),
-                                     "ERROR: [in#0] https://x.y/z ~/a\nrun a.wav\n")
+                                     "ERROR: [in#0] ~/a https://x.y/z\nrun a.wav\n")
+                    self.assertNotIn("K", run.stderr.replace("ERROR", ""))
             self.assertFalse(list(Path(temp).glob("b/.stage*")))
-

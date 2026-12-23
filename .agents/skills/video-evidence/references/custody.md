@@ -4,7 +4,7 @@ Run after a completed download, with the same `bundle "<KEY>"` as the download. 
 are the raw server bytes: `source.f<format_id>.*` per part when `format_id` holds `+`, else `source.<ext>`.
 
     cd "$W"; S="$B/.stage-media"; mkdir "$S"; I="$W/source.info.json"; fids=$(jq -r .format_id "$I")
-    if [[ $fids == *+* ]]; then files=$(for f in ${fids//+/ }; do ls source.f"$f".*; done); else files="source.$(jq -r .ext "$I")"; fi
+    if [[ $fids == *+* ]]; then files=$(for f in ${fids//+/ }; do ls source.f"$f".* || exit 1; done) || fail media "a part of $fids is missing" "custody"; else files="source.$(jq -r .ext "$I")"; fi
     for F in $files; do err=$(ffmpeg -nostdin -v error "${FMT[@]}" -i "$F" -f null - 2>&1 | head -2 || true)
       if [ -n "$err" ]; then rm -f source.*; fail media "decode: $err" "ffmpeg -i $F -f null -"; fi; done
     jq -f "$A/receipt.jq" "$I" > "$S/receipt.json"
