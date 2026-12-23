@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, importers, instrument, schema, series, sources, universe
+from market import files, history, importers, instrument, schema, series, sources, universe
 from market.sources import DAY, MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -229,10 +229,7 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
     market = files.open_market({"root": job["root"]}, "reader")
-    found = [batch.filter(pc.equal(batch.column("price_type"), price_type)) for batch in files.read_table(
-        market, None, "bar", [job["symbol"]], job["start"], job["held"])]
-    stored = {name: np.concatenate([batch.column(name).to_numpy() for batch in found] or [np.empty(0, np.int64)])
-              for name in series.COLUMNS}
+    stored = history.read_bars(market, None, job["symbol"], price_type, job["start"], job["held"])
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
     if not times:
         at = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
@@ -398,7 +395,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     detected: list[dict] = []  # reference contracts this import does not take: read only for the placeholders
     stored_bars: dict[tuple[str, str], tuple[int, str]] = {}
     if start_ms < end_ms:  # a month on its first day: members only
-        stored_bars = _stored_bars(market, start_ms, held_ms) if held_ms is not None else {}
+        stored_bars = _stored_bars(market, month) if held_ms is not None else {}
         resumed = _present(market, start_ms - MINUTE, start_ms)
         empty = (0, hashlib.sha256().hexdigest())
         for symbol in sorted({*eligible, *reference}):
@@ -574,23 +571,10 @@ def _members_file(market: files.Market, month: date, members: list[str]) -> file
     return files.write_file(market, "universe_month", month, None, [batch])
 
 
-def _stored_bars(market: files.Market, low: int, high: int) -> dict[tuple[str, str], tuple[int, str]]:
-    """{(symbol, price_type): (rows, SHA-256 of _bar_bytes)} of the stored bars in [low, high): the month's file is
-    in key order, so each series is hashed in time order with one row group in memory."""
-    found: dict[tuple[str, str], list] = {}
-    for batch in files.scan(market, None, "bar", None, low, high):
-        if not batch.num_rows:
-            continue
-        keys = pc.binary_join_element_wise(batch.column("symbol"), batch.column("price_type"), "\0")
-        names = keys.to_numpy(zero_copy_only=False)
-        cuts = [0, *(np.flatnonzero(names[1:] != names[:-1]) + 1).tolist(), len(names)]
-        columns = {name: batch.column(name).to_numpy() for name in series.COLUMNS}
-        for a, b in zip(cuts, cuts[1:], strict=False):
-            symbol, price_type = names[a].split("\0")
-            entry = found.setdefault((symbol, price_type), [0, hashlib.sha256()])
-            entry[0] += b - a
-            entry[1].update(_bar_bytes({name: values[a:b] for name, values in columns.items()}))
-    return {key: (rows, digest.hexdigest()) for key, (rows, digest) in found.items()}
+def _stored_bars(market: files.Market, month: date) -> dict[tuple[str, str], tuple[int, str]]:
+    """{(symbol, price_type): (rows, SHA-256 of _bar_bytes)} of the stored bars of `month`, one series in memory."""
+    return {(symbol, price_type): (len(bars["ts_open"]), hashlib.sha256(_bar_bytes(bars)).hexdigest())
+            for symbol, price_type, bars in history.bar_runs(market, None, files.data_file("bar", month), None)}
 
 
 def month_contracts(market: files.Market, month: date) -> set[str]:
