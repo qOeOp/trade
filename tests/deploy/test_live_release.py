@@ -1,8 +1,10 @@
 """Paired releases use fake Docker and isolated custody; no venue or active ledger is touched."""
 
+import contextlib
 import copy
 import dataclasses
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -16,10 +18,10 @@ from unittest.mock import Mock, patch
 from deploy.live_configuration import CONTROL, EXECUTION, PASSPHRASE_MOUNT
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release, failure_summary
-from deploy.release_host import PULL_TIMEOUT_SECONDS, RELEASE_MEMORY_MIB
+from deploy.release_host import PULL_TIMEOUT_SECONDS, PULL_WAIT_SECONDS, RELEASE_MEMORY_MIB
 from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config
 from deploy.web_host import WebHost
-from deploy.refusals import ReleaseRefusal
+from deploy.refusals import DockerFailure, ReleaseRefusal
 from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
 
@@ -443,6 +445,81 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertIn(SERVICE, control)
         self.assertIn("--release-web", control)
 
+    # What Docker said on the release host on 2026-12-23, when the lookup of ghcr.io failed: containerd reports the
+    # 404 of its second path. And a registry that answers a download with a signed URL.
+    NO_LOOKUP = (f'Error response from daemon: failed to resolve reference "{SERVICE}": {SERVICE}: not found')
+    SIGNED = ('failed to copy: Get "https://pkg-containers.githubusercontent.com/ghcr1/blobs/x?se=2026&sig=SECRET": '
+              "dial tcp: i/o timeout")
+
+    def engine(self, host, held, *pulls):
+        """`host.docker` with (`held` True) or without the image, whose pulls answer `pulls` in turn: an error, or None
+        for one that succeeds."""
+        image = json.dumps({"Architecture": "amd64", "RepoDigests": [SERVICE], "Config": {"Labels": {
+            "org.opencontainers.image.revision": B, "org.opencontainers.image.source": SOURCE}}})
+        answers, state = iter(pulls), {"held": held}
+
+        def docker(*args, check=True, timeout=120):
+            if args[0] == "image":
+                return image if state["held"] else ""
+            answer = next(answers)
+            if answer is not None:
+                raise answer
+            state["held"] = True
+            return ""
+
+        host.docker = Mock(side_effect=docker)
+
+    def pulled(self, host):
+        return sum(call.args[0] == "pull" for call in host.docker.call_args_list)
+
+    def test_a_held_digest_is_checked_without_asking_the_registry(self):
+        host = WebHost(self.web.config)
+        self.engine(host, True)
+        self.assertEqual(host.pull(SERVICE, SERVICE_REF, B), B)
+        with self.assertRaisesRegex(RuntimeError, "differs from admission"):  # held or not, it is held to admission
+            host.pull(SERVICE, SERVICE_REF, A)
+        self.assertEqual(self.pulled(host), 0)
+
+    def test_a_pull_that_fails_is_tried_again_and_fails_the_tick_only_when_every_try_fails(self):
+        host, out = WebHost(self.web.config), io.StringIO()
+        failed = DockerFailure("pull", 1, self.NO_LOOKUP)
+        with patch("deploy.release_host.time.sleep") as sleep, contextlib.redirect_stdout(out):
+            self.engine(host, False, failed, failed, None)
+            self.assertEqual(host.pull(SERVICE, SERVICE_REF, B), B)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], list(PULL_WAIT_SECONDS[:2]))
+            for said, reason in ((self.NO_LOOKUP, "the registry was not reached or did not serve the image"),
+                                 (self.SIGNED, "the registry was not reached or did not serve the image"),
+                                 ("write /var/lib/x: no space left on device", "the disk is full"),
+                                 ("toomanyrequests: rate exceeded", "the registry limits this host's requests"),
+                                 ("snapshot extract-1 does not exist: not found", "Docker's reason is in the log")):
+                with self.subTest(said=said):
+                    self.engine(host, False, *[DockerFailure("pull", 1, said)] * (len(PULL_WAIT_SECONDS) + 1))
+                    with self.assertRaises(ReleaseRefusal) as raised:
+                        host.pull(SERVICE, SERVICE_REF, B)
+                    self.assertEqual(failure_summary(raised.exception),
+                                     f"docker pull {SERVICE} failed on every try: {reason}")
+        self.assertIn("snapshot extract-1 does not exist", out.getvalue())
+        self.assertIn("i/o timeout", out.getvalue())
+        self.assertNotIn("SECRET", out.getvalue())
+
+    def test_the_tries_of_one_pull_share_its_time(self):
+        host, clock = WebHost(self.web.config), [0.0]
+        self.engine(host, False, *[DockerFailure("pull", 1, "EOF")] * 4)
+        docker = host.docker.side_effect
+
+        def slow(*args, **kwargs):
+            clock[0] += 390 if args[0] == "pull" else 0
+            return docker(*args, **kwargs)
+
+        host.docker.side_effect = slow
+        with patch("deploy.release_host.time") as time, contextlib.redirect_stdout(io.StringIO()):
+            time.monotonic.side_effect = lambda: clock[0]
+            time.sleep.side_effect = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+            with self.assertRaises(ReleaseRefusal):
+                host.pull(SERVICE, SERVICE_REF, B)
+        self.assertEqual([call.kwargs["timeout"] for call in host.docker.call_args_list if call.args[0] == "pull"],
+                         [PULL_TIMEOUT_SECONDS, PULL_TIMEOUT_SECONDS - 400])
+
     def test_execution_image_admission_checks_actual_platform_source_revision_and_digest(self):
         image = {"Architecture": "amd64", "RepoDigests": [SERVICE], "Config": {"Labels": {
             "org.opencontainers.image.revision": B, "org.opencontainers.image.source": SOURCE}}}
@@ -464,7 +541,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
                 host.docker.side_effect = lambda *args, **kwargs: json.dumps(changed) if args[0] == "image" else ""
                 with self.assertRaisesRegex(RuntimeError, "differs from admission"):
                     host.pull(SERVICE, SERVICE_REF, B)
-        host.docker.side_effect = subprocess.TimeoutExpired(["docker", "pull", SERVICE], PULL_TIMEOUT_SECONDS)
+        self.engine(host, None, subprocess.TimeoutExpired(["docker", "pull", SERVICE], PULL_TIMEOUT_SECONDS))
         with self.assertRaises(ReleaseRefusal) as raised:  # a timed-out pull names the image, nothing else
             host.pull(SERVICE, SERVICE_REF, B)
         self.assertEqual(failure_summary(raised.exception),

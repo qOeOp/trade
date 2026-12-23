@@ -174,7 +174,18 @@ FOLLOW_WAIT_SECONDS, FOLLOW_SETTLE_SECONDS = 600, 30
 # One image pull. A tick pulls up to three (service, IDE, runtime) and then may wait WARM_SECONDS for the
 # candidate: all of it must stay within trade-release.service's TimeoutStartSec (75 min),
 # or systemd ends a tick whose journal the next one rolls back and marks failed.
-PULL_TIMEOUT_SECONDS = 800
+PULL_TIMEOUT_SECONDS = 800  # all tries of one image together
+# The waits between tries of a pull that failed: a name lookup or a connection that fails for seconds fails no tick.
+PULL_WAIT_SECONDS = (10, 30, 60)
+# Docker's reason for a failed pull, as the fixed words a notice may carry; the first that matches. A name lookup that
+# fails can end as "not found": containerd tries a digest at a second path and reports that path's 404 instead.
+PULL_REASONS = (
+    (re.compile(r"no space left on device"), "the disk is full"),
+    (re.compile(r"toomanyrequests|429 Too Many Requests", re.I), "the registry limits this host's requests"),
+    (re.compile(r"failed to resolve reference|dial tcp|lookup |timeout|deadline exceeded|connection re|EOF"),
+     "the registry was not reached or did not serve the image"),
+)
+URL_QUERY = re.compile(r"[?&][^\s\"']*")  # a blob's download URL carries a signature there
 
 
 def moment(created: str) -> tuple[str, str]:
@@ -474,17 +485,44 @@ class DockerHost:
     def persist_route(self, name: str, *freeze: str | None) -> None:
         self.write_route("active.json", self.route_config(name, *freeze))
 
+    def held(self, reference: str) -> dict | None:
+        """The local image that carries this digest: the digest names its content, so the registry is not asked."""
+        found = self.docker("image", "inspect", "--format", "{{json .}}", reference, check=False)
+        value = json.loads(found) if found else None
+        return value if value and reference in (value["RepoDigests"] or ()) else None
+
+    def fetch(self, reference: str) -> None:
+        """`docker pull`, tried again after PULL_WAIT_SECONDS. Each failure's own words go to the tick's log (a pull
+        runs no container, whose output they could quote); the notice names the image and one of PULL_REASONS."""
+        end = time.monotonic() + PULL_TIMEOUT_SECONDS
+        for tried, wait in enumerate((*PULL_WAIT_SECONDS, None), 1):
+            try:
+                self.docker("pull", reference, timeout=max(1, int(end - time.monotonic())))
+                return
+            except subprocess.TimeoutExpired:
+                raise ReleaseRefusal(f"docker pull {reference} timed out",  # an admitted digest, not a payload
+                                     f"docker pull {reference} did not finish in {PULL_TIMEOUT_SECONDS} s") from None
+            except DockerFailure as error:
+                said = " ".join(URL_QUERY.sub("", error.stderr).split())[-600:]
+                again = wait is not None and time.monotonic() + wait < end
+                print(f"docker pull {reference} failed (try {tried}): {json.dumps(said)}"
+                      + (f"; trying again in {wait} s" if again else ""), flush=True)
+                if not again:
+                    reason = next((words for pattern, words in PULL_REASONS if pattern.search(error.stderr)),
+                                  "Docker's reason is in the log")
+                    raise ReleaseRefusal(f"docker pull {reference} failed",
+                                         f"docker pull {reference} failed on every try: {reason}") from error
+                time.sleep(wait)
+
     def pull(self, reference: str, pattern, sha: str | None = None) -> str:
-        """Pull an admitted digest and check what CI built: amd64, this repository and, given `sha`, that revision.
-        The revision it was built from."""
+        """Pull an admitted digest this host does not hold yet and check what CI built: amd64, this repository and,
+        given `sha`, that revision. The revision it was built from."""
         if not isinstance(reference, str) or not pattern.fullmatch(reference):
             raise RuntimeError("release has no immutable admitted digest")
-        try:
-            self.docker("pull", reference, timeout=PULL_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            raise ReleaseRefusal(f"docker pull {reference} timed out",  # an admitted digest, not a payload
-                                 f"docker pull {reference} did not finish in {PULL_TIMEOUT_SECONDS} s") from None
-        value = json.loads(self.docker("image", "inspect", "--format", "{{json .}}", reference))
+        value = self.held(reference)
+        if value is None:
+            self.fetch(reference)
+            value = json.loads(self.docker("image", "inspect", "--format", "{{json .}}", reference))
         labels = value["Config"]["Labels"]
         source = labels.get("org.opencontainers.image.revision")
         if (
