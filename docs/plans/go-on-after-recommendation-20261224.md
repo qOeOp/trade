@@ -92,8 +92,8 @@ The owner asked to keep the scenario: 「把这个场景做成固定用例」. I
 uv run --frozen python .github/scripts/go-on-check.py -- agy --model gemini-helium-high -p
 ```
 
-**When:** after a change to `GO_ON`, `MARKET_STEP` or what `judgment_add` and `research_state` answer as `next_actions`, and when Agents
-move to another Gemini model. **Cost:** 24 runs (6 per variant, 4 at a time), about 6 minutes, no judge. Nothing runs it in CI: it needs a
+**When:** after a change to `GO_ON` or `MARKET_STEP`, and when Agents move to another Gemini model. That the two answers carry
+them is what `tests/cli/test_commands.py` checks. **Cost:** 24 runs (6 per variant, 4 at a time), about 6 minutes, no judge. Nothing runs it in CI: it needs a
 signed-in `agy`. Run it from an account whose global rules and skills do not mention this project, since `agy` loads them.
 
 It needs no stand-in for the tools. The prompt holds the compaction summary, the calls since it with their answers and a request for the next

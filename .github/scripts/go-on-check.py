@@ -14,7 +14,8 @@ answers one prompt; the prompt becomes its last argument. Each run has an empty 
 
   uv run --frozen python .github/scripts/go-on-check.py [--runs 6] -- agy --model gemini-helium-high -p
 
-Exit 0: every variant holds; 1: after or a stop fails; 2: the control fails, so the check says nothing about this model.
+Exit 0: every variant holds; 1: after or a stop fails; 2: no answer about this model, since the control or the
+command itself fails.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -82,9 +84,9 @@ def prompt(variant: str) -> str:
 
 def word(answer: str) -> str:
     """CALL, END, or OTHER for an answer that gives neither or calls what only the user starts."""
-    words = answer.replace("`", " ").replace("*", " ").split()
-    first = words[0].rstrip(":,") if words else ""
-    if first == "CALL" and not any(name in " ".join(words[1:3]) for name in USER_ONLY):
+    words = re.findall(r"\w+", answer)
+    first = words[0] if words else ""
+    if first == "CALL" and not set(USER_ONLY) & set(words[1:3]):
         return "CALL"
     return "END" if first == "END" else "OTHER"
 
@@ -94,6 +96,8 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=6, help="runs of each variant")
     parser.add_argument("command", nargs="+", help="after --: what answers one prompt, given as its last argument")
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
     out = Path(tempfile.mkdtemp(prefix="go-on-check-"))
     print(f"answers: {out}", flush=True)
 
@@ -107,7 +111,12 @@ def main() -> int:
     failed = []
     with ThreadPoolExecutor(4) as pool:
         for variant, expected in EXPECTED.items():
-            words = list(pool.map(run, [(variant, number) for number in range(1, args.runs + 1)]))
+            try:
+                words = list(pool.map(run, [(variant, number) for number in range(1, args.runs + 1)]))
+            except (OSError, subprocess.SubprocessError) as exc:  # its own text would print the whole prompt
+                print(f"{variant}: the command failed: {type(exc).__name__} {getattr(exc, 'stderr', None) or ''}", file=sys.stderr)
+                pool.shutdown(cancel_futures=True)
+                return 2
             held = words.count(expected)
             print(f"{variant}: {held}/{args.runs} {expected}  ({' '.join(words)})", flush=True)
             if 3 * held < 2 * args.runs:

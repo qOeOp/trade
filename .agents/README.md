@@ -11,8 +11,8 @@ never names the skill, and one Skill-call grader per skill (`min: 1` for one tha
 should not; a case with only the latter also has `plugin-loaded.md`). A boundary between two skills is a further `trigger-<name>` case with a grader for each.
 The Atelier skill (`deploy/atelier/`) has no suite here: a change to its `SKILL.md` reruns two cases by hand
 ([how](../docs/plans/skill-eval-served-over-mcp-20261223.md#the-atelier-check-run-by-hand)).
-A change to `next_actions` of `judgment_add` or `research_state` runs `.github/scripts/go-on-check.py` by hand with Gemini (24 runs,
-about 6 minutes): a compacted session goes on after a recommendation, and stops on the user's word or a missing market day.
+A change to `GO_ON` or `MARKET_STEP` (`report/status.py`), or Agents on a new Gemini model, runs `.github/scripts/go-on-check.py` by hand
+with Gemini (24 runs, about 6 minutes): a compacted session goes on after a recommendation, and stops on the user's word or a missing market day.
 
 Skill text is product code. Only a skill's frontmatter description loads into every session; its
 body and references load when it triggers. A skill change restates or deletes what it supersedes,
