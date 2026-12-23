@@ -103,6 +103,7 @@
 - [重放真实会话：账本的解读为什么有更多没有依据的原因（#5155，2026-12-23，重放提示被安全防护拒绝，未做完，不定）](anti-hindsight-session-replay-20261223.zh.md)
 - [归因规则在不在眼前：有无 `attribution.md` 的单份写作（#5155，2026-12-23，没有差距三分之一那么大的作用）](attribution-file-in-view-measurement-20261223.zh.md)
 - [换作者模型能不能解释差距：同一提示由别的 Claude 模型来写（#5155，2026-12-24，Haiku 5.5 解释一部分，没有一个接近存储）](author-model-gap-measurement-20261223.zh.md)
+- [分轮积累的上下文能不能解释差距：同一材料分五轮给，还是一次给（#5155，2026-12-24，解释不了三分之一）](multi-turn-context-measurement-20261224.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗，重跑（#5142，2026-12-23，规则 A，FAIL）](failure-funnel-review-due-rerun-20261223.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
