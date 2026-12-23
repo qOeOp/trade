@@ -1,6 +1,6 @@
 # 关线历史测试回放哪些候选：规则 A 预注册（2026-12-24）
 
-状态：**FAIL，八个设置都不采用**（第 11 节）。第 1–10 节与脚本在拟合推荐模型和任何比较之前提交，之后不改。关联 [#6236](https://github.com/qOeOp/trade/issues/6236)。属 S2/S3 类（[change-classes](../../.agents/skills/product-doctor/references/change-classes.md)），按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改产品、技能、账本或门槛。
+状态：**第一次比较按条款 FAIL，但对 K 各组降为不定**（第 13 节：校准没有复现最好的运行何时出现）；第二次尝试已预注册（第 14 节），尚未运行。第 1–10 节与脚本在拟合推荐模型和任何比较之前提交，之后不改。关联 [#6236](https://github.com/qOeOp/trade/issues/6236)。属 S2/S3 类（[change-classes](../../.agents/skills/product-doctor/references/change-classes.md)），按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改产品、技能、账本或门槛。
 
 所有者原话（2026-12-24）：「你说说什么算到位 给个标准 不至于错过好的策略 也不至于局部大量调参浪费算力 造成close line的压力」；对"最多回放 5 个推荐版本"的提议：「开会话做实验，两个分开测」。"什么时候建议关线"是另一个实验，不在本文内。
 
@@ -385,3 +385,198 @@ print("ok", round(time.time() - t, 1), "s for", 8 * 3000, "lines")
 - **K5/own 看似守住 P，靠的是门槛塌了。** 四五个相似版本的留出期方差小，门槛随之降低，推荐了样本外 ≤ 0 的线从 0.56% 升到 1.52%（2.7 倍），U 下降。其中方差的作用大于计数：只把 N 改回全数（count），ΔP 仍有 −0.0080；只把 V 改回（spread），ΔP 为 −0.0232。
 - **G 在总体上几乎没有损失**（matched 与现行分不开），省约三分之一的回放。但网格多的格子（6 条规则、42 点）里 ΔU 平均 −0.03 到 −0.13，不能采用。"全是规则、没有网格"的格子里 G/own 与现行逐条相同，符合构造。
 - 只报告的总体（此前搜索 0、250，以及不要求平台）里，K5/matched、K3/matched、K1 的 ΔU、ΔP 都明显为负。G 的符号随此前搜索数变化，幅度都在 0.01 以内。
+
+## 12. 重读已关闭的线（描述，第 11 节判决提交之后才做）
+
+8 条已关闭的线（v0.4 三条、v0.5 三条、v0.8 两条），每格是"过否决年与留出期 / 再加开发期门槛与平台"的候选数，括号内为留出期门槛（年化夏普）：
+
+| 线 | 现行 | G/own | K5/own | K3/own | matched 各组 | K1/own |
+|---|---|---|---|---|---|---|
+| v05 15m-vol-breakout | 0/0（1.42） | 0/0（1.41） | 0/0（0.95） | **1/1（0.37）** | 0/0（2.54） | 无定义 |
+| v05 pa-sweep-reclaim | **1/1（1.02）** | 0/0（1.30） | 0/0（0.47） | 0/0（0.52） | 0/0（1.96） | 无定义 |
+| 其余 6 条 | 0/0（0.87–2.56） | 0/0 | 0/0（0.37–1.22；1 条无定义） | 0/0（0.12–1.09；1 条无定义） | 0/0（1.78–4.05） | 无定义 |
+
+- **own 的门槛在真实账本上也塌**：K3/own 低到 0.12–0.52，唯一多出来的"通过"靠的是 0.37 的门槛。
+- **matched 比现行严得多**：这些线的开发期夏普方差大于留出期方差。模拟里两者接近，所以模拟低估了它的严格程度。
+- 不能说明哪个设置更会找好策略；不用它选 K。
+
+## 13. 事后发现：校准没有复现"最好的运行何时出现"，第 11 节对 K 各组降为不定
+
+比较之后做的核对（`order.py`，只读开发期）。起因是另一实验的会话指出校准从没检查过这一点。
+
+- 含最好运行的那条规则在线内的平均位置：账本 **0.773**；552 个向量的模拟中位，10% / 50% / 90% 为 0.361 / 0.525 / 0.615。只有 **13 个**向量的 95% 区间包含账本值，远少于要求的 50 个。
+- K 各组保留的正是**最近**的推荐版本。若真实路线越往后越好，K 丢掉的好策略就比模拟说的少。这个偏差的方向对 K 不利。
+- 因此：按登记的条款八个设置是 FAIL，但**对 K5、K3、K1，这次比较不算在校准过的模拟器上做的，结论降为 INCONCLUSIVE**。G 不用推荐顺序，受影响较小，但用的是同一批向量，一并重跑。
+
+## 14. 第二次尝试：预注册（拟合之前提交）
+
+**已经看到的**：第 11–13 节全部数字，包括每个设置的 ΔU、ΔP。这不是盲的检验。两项新读数里，`late_best` 的账本值已看过；`late_hold` 没有算过。
+
+**只改校准**，各组、U、P、δ、8 个设置、Bonferroni、判决写法、格子、样本量都不变。
+
+- 目标由 13 项加到 15 项，容差规则相同（账本值落在模拟的 2.5%–97.5% 区间）：
+  - `late_best`：含最好开发期运行的规则在线内的位置，各线平均；
+  - `late_hold`：线内留出期夏普对规则先后位置的斜率。K 各组靠的就是"后来的版本样本外是否更好"。
+- 模型结构与先验范围不变，粒子从第一次的 800 个出发（新的接受区包含在旧的里面）。算法、每向量模拟份数与"两次独立重读都全中"的要求不变。
+- **关卡**：至少 50 个不同向量通过 15 项；推荐模型重新拟合后仍至少 50 个。任何一条不过 → **INCONCLUSIVE，不报告比较**，并写出下一次要改的模型结构。
+- 种子：拟合 202612242，比较 202612243。
+- **预测**：关卡能过的把握约五成。若过，K5/same 的 ΔP 会从 −0.047 缩小，但仍明显为负；K5/matched 仍不过规则 A。
+
+脚本：`closing_sim.py` 只改种子一行；`euler_sim.py` 不变；新增 `refit.py`。
+
+### reread.py
+
+SHA-256 `ec42b64332589c83aac1ad577ae10b131e0f093ce54d14f57fab25455275aa7e`
+
+```python
+"""Section 7: closed lines' stored holdouts re-read under every setting. Descriptive; run after the verdict is written.
+Usage (repository root): PYTHONPATH=.:SCRIPTS python reread.py EULER_DATA RECS_DATA OUT.json"""
+import base64, csv, json, math, sys
+from collections import defaultdict
+from datetime import datetime, timezone
+import numpy as np
+import closing_sim as C
+from ledger import lines
+from report import iteration, measures
+csv.field_size_limit(10**9)
+E, D, OUT = sys.argv[1:4]; rd = lambda p: list(csv.DictReader(open(p)))
+T = lambda s: datetime.fromisoformat(s.strip()).replace(tzinfo=timezone.utc) if s and s.strip() else None
+sr = lambda x: float(np.mean(x) / np.std(x, ddof=1) * math.sqrt(365)) if len(x) > 2 and np.std(x) > 0 else None
+hist = {(l["gen"], l["name"]): l for l in json.load(open(f"{E}/history.json"))}; out = []
+for g in ("v04", "v05", "v08"):
+    cands = {c["c"]: c for c in rd(f"{E}/{g}.cands.csv")}; rules = {}
+    def rule(c):
+        if c not in rules:
+            try: rules[c] = iteration.rules_of(base64.b64decode(cands[c]["b64"]))
+            except SyntaxError: rules[c] = c
+        return rules[c]
+    def core(c):
+        while c in cands and cands[c]["parent"] in cands and rule(cands[c]["parent"]) == rule(c): c = cands[c]["parent"]
+        return c
+    recs, al, tr = rd(f"{D}/{g}.recs.csv"), rd(f"{D}/{g}.alltrials.csv"), rd(f"{E}/{g}.trials.csv"); ret = defaultdict(list)
+    for r in rd(f"{E}/{g}.ret.csv"): ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
+    for l in rd(f"{E}/{g}.lines.csv"):
+        h = hist.get((g, l["name"]))
+        if not l["closed_at"].strip() or h is None: continue
+        ds, de = T(l["dev_start"]), T(l["dev_end"]); mine = [t for t in tr if t["line_id"] == l["line_id"]]; info = {}
+        for t in mine:
+            a, b = T(t["s"]), T(t["e"]); v = [q for ts, q in sorted(ret[t["trial_id"]]) if a.timestamp() * 1e9 <= ts < b.timestamp() * 1e9]; o = info.setdefault(t["c"], dict(veto={}, hold=None, dev=None))
+            if t["purpose"] == "research" and len(v) >= 180: o["dev"] = sr(v)
+            elif t["purpose"] == "history" and abs((a - de).days) < 5 and (b - a).days >= 700: o["hold"] = sr(v)
+            elif t["purpose"] == "history" and b <= ds and 360 <= (b - a).days <= 370 and len(v) >= 300: o["veto"][t["s"]] = measures.annual_return(float(np.prod([1 + q for q in v])), len(v))
+        info = {c: o for c, o in info.items() if o["dev"] is not None}; held = {c: o["hold"] for c, o in info.items() if o["hold"] is not None}
+        years = max((len(o["veto"]) for o in info.values()), default=0); veto = {c: len(o["veto"]) == years and all(x >= 0 for x in o["veto"].values()) for c, o in info.items()}
+        prior = next(f["prior"] for f in json.load(open(f"{D}/../x/data/facts.json")) if f["gen"] == g and f["name"] == l["name"])
+        # the development gate with its plateau, on the grouping and coordinates of history.json (runs in the same order)
+        first = {}
+        for t in mine:
+            if t["purpose"] == "research" and t["c"] in info: first.setdefault(t["c"], len(first))
+        eps = defaultdict(list)
+        for c in sorted(info, key=first.get): eps[core(c)].append(c)
+        dev = np.array([info[c]["dev"] for c in info]); n = len(dev); ms = min(max(h["msc"], 0), 1); fl = C.S.floor(np.array([dev.var(ddof=1)]), np.array([n / (1 + (n - 1) * ms)]))[0]; plat = {}
+        assert [len(v) for v in eps.values()] == [len(e["x"]) for e in h["episodes"]]
+        for ep, e in zip(eps.values(), h["episodes"]):
+            dp = np.array([info[c]["dev"] >= fl for c in ep]); nb = C.S.near(np.array(e["x"])[None])
+            ok = dp if nb is None else dp & dp[nb[0]].all(1); plat.update(zip(ep, ok.tolist()))
+        seq = [r["c"] for r in recs if r["line_id"] == l["line_id"] and r["role"] == "recommended" and r["c"] in info]; vers = {}
+        for c in reversed(seq): vers.setdefault(core(c), c)
+        G = [max(ep, key=lambda c: (plat[c], info[c]["dev"])) for ep in eps.values()]; sets = dict(all=list(info), G=G, **{f"K{k}": list(vers.values())[:k] for k in (5, 3, 1)})
+        Vd = float(dev.var(ddof=1)); row = dict(gen=g, line=l["name"], candidates=n, rules=len(eps), prior=prior, holdouts=len(held), veto_years=years, sets={})
+        for s, cs in sets.items():
+            hs = [held[c] for c in cs if c in held]; V = float(np.var(hs, ddof=1)) if len(hs) > 1 else float("inf")
+            for b, SR0 in dict(own=C.bar(V, len(cs) + prior), matched=C.bar(Vd, n + prior)).items():
+                if s == "all" and b == "matched": continue
+                falls = [c for c in cs if c in held and veto[c] and held[c] >= SR0]
+                row["sets"][f"{s}/{b}"] = dict(replayed=len(cs), bar=round(float(SR0), 2), pass_history=len(falls), pass_all_gates=sum(plat[c] for c in falls), best_holdout=round(max(hs), 2) if hs else None)
+        out.append(row); print(g, l["name"], n, "runs", {k: (v["replayed"], v["bar"], v["pass_history"], v["pass_all_gates"]) for k, v in row["sets"].items()})
+json.dump(out, open(OUT, "w"), indent=1)
+```
+
+### posthoc.py
+
+SHA-256 `b09a49bc4626510704342b42a83ce14a24acc1e744e5420e815346c755658fa9`
+
+```python
+"""POST HOC, reported only: where the best development run and the really good candidates sit in a line; the K5 loss by
+tolerance; how many participants would still need their other segments if every holdout were replayed first."""
+import json, sys, numpy as np
+from concurrent.futures import ProcessPoolExecutor
+import closing_sim as C
+S = C.S
+def one(job):
+    l, p, R, key, prior = job; read, oos, sk, xs = S.sim(l, p, R, np.random.default_rng(key), "hist"); T = read.shape[1]; dev, hold = read[..., 0], read[..., 1]
+    b = C.bar(hold.var(1, ddof=1), np.full(R, T + prior)); return [((dev.argmax(1) + 0.5) / T).mean(), (hold >= b[:, None]).sum(1).mean(), T, (oos >= 1).any(1).mean()]
+if __name__ == "__main__":
+    W = sys.argv[1]; H, ps, _ = C.vectors(W); F = json.load(open(f"{W}/data/facts.json")); pairs = np.load(f"{W}/out/recfit.npz")["pairs"]
+    with ProcessPoolExecutor(3) as ex: y = np.array(list(ex.map(one, [(l, p, 40, [C.SEED, 5, i, j], F[j]["prior"]) for i, p in enumerate(ps) for j, l in enumerate(H)], chunksize=32))).reshape(len(ps), len(H), 4)
+    obs = [(int(np.argmax([v for e in l["episodes"] for v in e["dev"]])) + 0.5) / sum(len(e["dev"]) for e in l["episodes"]) for l in H]
+    acc = np.unique(pairs[:, 0]); pos = y[acc, :, 0].mean(1)
+    print("best run position: ledger", round(float(np.mean(obs)), 3), np.round(obs, 2).tolist(), "simulated mean over lines, vectors 2.5/50/97.5%", np.quantile(pos, [.025, .5, .975]).round(3).tolist())
+    print("lines holding any candidate with true Sharpe >= 1:", round(float(y[acc, :, 3].mean()), 3))
+    hp = y[acc, :, 1].mean(0); n = y[0, :, 2]; seg = np.array([l["n_veto"] + 3 for l in H]); print("participants passing the holdout bar per line", round(float(hp.mean()), 2), "of", round(float(n.mean()), 1))
+    print("segments per line: all", round(float((n * seg).mean()), 1), "holdout first", round(float((n + hp * (seg - 1)).mean()), 1))
+    m = np.array([f["segment_minutes"] or 0 for f in F]); print("segment hours per line, by line: all", (n * seg * m / 60).round(1).tolist(), "holdout first", ((n + hp * (seg - 1)) * m / 60).round(1).tolist())
+    z = np.load(f"{W}/out/pop_measured.npz")["x"]; c = lambda s, b: 5 * (1 + C.SETS.index(s) * 5 + C.BARS.index(b))
+    for t in range(len(C.TOL)):
+        q = z[pairs[:, 1] == t]
+        if len(q) > 5: print("tolerance", C.TOL[t], len(q), {k: round(float((q[..., c(*k.split("/")) + 1] - q[..., 1]).mean()), 4) for k in ("K5/own", "K5/matched", "K5/same", "K3/matched")}, "K5 replayed", round(float(q[..., c("K5", "own") + 4].mean()), 2))
+```
+
+### order.py
+
+SHA-256 `2c9624db25c8613318cbfe0576433fd21b44f9949d2b2dd0512f43d563bf811e`
+
+```python
+"""POST HOC: does the calibration reproduce WHEN a line's best run appears? One simulated ledger of 14 lines gives one mean
+position, so the ledger's value is compared with each vector's own 95% interval of that mean."""
+import sys, numpy as np
+from concurrent.futures import ProcessPoolExecutor
+import closing_sim as C
+S = C.S
+def one(job):
+    i, p = job; H = S.G["hist"]; g = np.random.default_rng([C.SEED, 6, i]); com = np.stack([g.standard_normal((200, len(H))) @ S.between(Q, p["h"]).T for Q in S.G["cross"]], 2); out = np.zeros(200)
+    for li, l in enumerate(H):
+        dev = S.sim(l, p, 200, g, "hist", com[:, li])[0][..., 0]; ep = np.concatenate([[k] * len(e["x"]) for k, e in enumerate(l["episodes"])]); out += (ep[dev.argmax(1)] + .5) / len(l["episodes"]) / len(H)
+    return np.quantile(out, [.025, .5, .975])
+if __name__ == "__main__":
+    W = sys.argv[1]; H, ps, _ = C.vectors(W); obs = np.mean([(int(np.argmax([max(e["dev"]) for e in l["episodes"]])) + .5) / len(l["episodes"]) for l in H])
+    with ProcessPoolExecutor(4, initializer=S.init, initargs=(W,)) as ex: q = np.array(list(ex.map(one, list(enumerate(ps)), chunksize=4)))
+    print("rule holding the best run, mean position: ledger", round(float(obs), 3), "| simulated medians 10/50/90/max", np.quantile(q[:, 1], [.1, .5, .9, 1]).round(3).tolist(), "| vectors whose 95% interval holds the ledger's value:", int(((q[:, 0] <= obs) & (obs <= q[:, 2])).sum()), "of", len(ps))
+```
+
+### refit.py
+
+SHA-256 `1d7d451af22405b699826472a6e7e46ad958fc843540e3a7a42badbce38e505f`
+
+```python
+"""Second attempt: the calibration with two readings of ORDER added. Same model, prior box and tolerance rule; the particles
+start from the first calibration's (its region contains the new one). Usage: python refit.py fit|smoke W [PROCS]"""
+import inspect, sys
+import numpy as np
+import euler_sim as S
+
+S.SEED = 202612242; S.GATED = [*S.GATED, "late_best", "late_hold"]; _stats = S.stats
+
+
+def stats(dev, hold, ix):
+    """late_best: position (0 to 1) of the rule holding a line's best development run among the line's rules in order of
+    first run, averaged over lines. late_hold: pooled within-line slope of the holdout Sharpe on that position."""
+    o = _stats(dev, hold, ix); pos = np.zeros(len(ix["line"])); late = []
+    for l in np.unique(ix["line"]):
+        q = np.flatnonzero(ix["line"] == l); e = ix["ep"][q]; n = e.max() - e.min() + 1; pos[q] = (e - e.min() + 0.5) / n; late.append(pos[q][dev[:, q].argmax(1)])
+    hl = np.isin(ix["line"], ix["holdlines"]) & ix["hold"]; x = np.broadcast_to(pos[hl], (len(dev), int(hl.sum()))); g = ix["line"][hl]
+    o["late_best"] = np.mean(late, 0); o["late_hold"] = S.within(x, hold[:, hl], g)[0] / S.within(x, x, g)[0]; return o
+
+
+S.stats = stats
+src = inspect.getsource(S.fit); old = "X = LO + (HI - LO) * g.random((INIT * N_PART, dim)); D, Q = run(X, R_FIT);"; assert old in src
+exec(src.replace(old, "X = np.load(f\"{W}/data/start.npz\")[\"X\"]; D, Q = run(X, R_FIT);"), S.__dict__)
+
+if __name__ == "__main__":
+    cmd, W, *a = sys.argv[1:]
+    if cmd == "fit": S.fit(W, int(a[0]))
+    else:                                   # smoke: invented vector, no ledger value printed
+        S.init(W); v = (S.LO + S.HI) / 2; p = S.params(v, S.G["hist"], S.G["obs"]["rho_grid"]); p["n"] = min(p["n"], 1.0); o = S.ledgers(S.G["hist"], S.G["ix"], p, 50, np.random.default_rng(1))
+        assert all(k in o and np.isfinite(o[k]).all() and len(o[k]) == 50 for k in S.GATED) and (0 < o["late_best"]).all() and (o["late_best"] < 1).all() and all(k in S.G["obs"] for k in S.GATED); print("ok")
+```
+
