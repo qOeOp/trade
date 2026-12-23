@@ -48,12 +48,13 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
              f"Wallet: {wallet[1]} USDT, observed {when} by run {wallet[2]}" if wallet else "Wallet: no account observation"]
     open_rows, unread = [], []
     for run in facts:
-        if _unread(run) or run.get("daily_fills") is None and _journal(run) not in {None, "missing"}:
-            unread.append(run["run_id"])  # an ended run's fills too: only what it holds is proven
+        if _unread(run) or _ended_unread(run, day):
+            unread.append(run["run_id"])
         if (run.get("host") or {}).get("state") in runs.ENDED:
             continue  # an ended run's flat end is proven; its events are not positions now
         if _unread(run):
-            writing = _journal(run) == "changed" or _journal(run) == "missing" and (run.get("host") or {}).get("state") == "running"
+            journal = _evidence(run, "native").get("state")
+            writing = journal == "changed" or journal == "missing" and (run.get("host") or {}).get("state") == "running"
             open_rows.append(f"{run['run_id']} " + ("not known yet, its events were being written" if writing else
                                                     "unknown, its events cannot be read") + ": check Binance")
         latest: dict[str, dict] = {}
@@ -68,9 +69,18 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
     return "\n".join(lines)
 
 
-def _journal(run: dict) -> str | None:
-    """The state of the run's journal as views.observed read it."""
-    return next((row["state"] for row in run.get("evidence") or [] if row["source"] == "native"), None)
+def _evidence(run: dict, source: str) -> dict:
+    """How views.observed read one of the run's records: its state and its latest row's time."""
+    return next((row for row in run.get("evidence") or [] if row["source"] == source), {})
+
+
+def _ended_unread(run: dict, day: str) -> bool:
+    """Whether the run traded, ended flat and may have filled on `day`, while its journal could not be read: it was
+    archived, the last thing its lifecycle records, no earlier than that day, or is not archived yet."""
+    last = timestamp(_evidence(run, "lifecycle").get("observed_ns"))
+    return (run.get("daily_fills") is None and (run.get("host") or {}).get("state") in runs.FLAT.values()
+            and ((run.get("custody") or {}).get("archived") is not True
+                 or last is None or native_reports.utc_day(last) >= day))
 
 
 def _unread(run: dict) -> bool:
@@ -84,7 +94,7 @@ def active(run: dict, day: str) -> bool:
     """Whether the run was running, filled or ended on `day` (UTC): a minute's result, a fill, a start or its end
     that day. One whose journal or minutes are unread counts, so a summary is never left out for want of a read."""
     minutes = run.get("minute_results")
-    if _unread(run) or (run.get("host") or {}).get("state") == "running" and not minutes:
+    if _unread(run) or _ended_unread(run, day) or (run.get("host") or {}).get("state") == "running" and not minutes:
         return True
     times = [timestamp(minute) for minute, _ in minutes or []]
     times += [timestamp(row.get("observed_ns")) for row in run.get("restarts") or []]

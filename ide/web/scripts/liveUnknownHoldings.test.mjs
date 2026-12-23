@@ -111,6 +111,8 @@ test("the chart's coins are not grouped as not traded, nor the chart said to hav
   const over = run({ ended: true, hostState: "clean_stopped", accountOwned: false, evidence: [{ source: "native", state: "invalid" }] });
   assert.match(draw(createElement(LiveEquity, { run: over })), /events cannot be read/, "an ended run's fills and equity are not known either");
   assert.match(await page(over), /Positions None open Open orders None.*Fills Unknown/);
+  assert.match(await page({ ...over, evidence: [{ source: "native", state: "missing" }] }), /Fills Unknown/);
+  assert.match(await page({ ...over, hostState: "not_armed" }), /Fills 0/);
   assert.match(draw(createElement(LiveEquity, { run: run(EMPTY) })), /its runtime predates them/);
   for (const r of [run(), run(EMPTY)]) draw(createElement(LiveSwitches, { run: r, view: "coins", symbol: "BTCUSDT", onView() {}, onSymbol() {} }));
   assert.deepEqual(seen, [["Contracts"], ["Not traded"]]);

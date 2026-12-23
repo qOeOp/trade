@@ -421,7 +421,7 @@ class Sending(Base):
         unread = {"positions": None, "orders": None, "daily_fills": None, "minute_results": None}
         flat = run("run-b", daily_fills={"2026-11-09": 2})
         for damaged, held in ((run(state_=None, **unread), True), (run(state_="unresolved", **unread), True),
-                              (run(state_="prepared", **unread), False), (run(state_="clean_stopped", **unread), False),
+                              (run(state_="prepared", **unread), False), (run(state_="not_armed", **unread), False),
                               (run(host={"state": None, "mode": None, "account_owned": False}, **unread), False)):
             with self.subTest(host=damaged["host"]):
                 summary = notify.summary([damaged, flat], "2026-11-09").splitlines()
@@ -433,12 +433,16 @@ class Sending(Base):
 
     def test_the_summary_tells_a_journal_being_written_and_an_ended_runs_damaged_one_apart(self):
         unread = {"positions": None, "orders": None, "daily_fills": None, "minute_results": None}
-        journal = lambda state: {"evidence": [{"source": "native", "state": state}]}
+        def journal(state, archived=DAY):
+            return {"evidence": [{"source": "native", "state": state}, {"source": "lifecycle", "state": "complete", "observed_ns": str(archived)}],
+                    "custody": {"archived": True}}
         flat = run("run-b", daily_fills={"2026-11-09": 2})
         writing, fills = "run-a not known yet, its events were being written: check Binance", "Fills: 2, without those of run-a, which could not be read"
         for found, held, count in ((run(state_="running", **unread, **journal("missing")), writing, fills),
                                    (run(state_=None, **unread, **journal("changed")), writing, fills),
                                    (run(state_="clean_stopped", **unread, **journal("invalid")), "none", fills),
+                                   (run(state_="clean_stopped", **unread, **journal("missing")), "none", fills),
+                                   (run(state_="clean_stopped", **unread, **journal("invalid", DAY - 48 * HOUR)), "none", "Fills: 2"),
                                    (run(state_="preflight_failed", **unread, **journal("missing")), "none", "Fills: 2")):
             with self.subTest(found["host"], evidence=found["evidence"]):
                 self.assertEqual(notify.summary([found, flat], "2026-11-09").splitlines()[-2:],

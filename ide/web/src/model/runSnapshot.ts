@@ -48,8 +48,9 @@ export const ordersUnknown = (run: LiveRun) => run.orders == null && mayHold(run
 /** A journal being written: it grew while it was read, or the runner is up and has not written its first event (it reads
  *  the account first). Not known yet, not damaged. */
 export const unwritten = (run: LiveRun) => native(run) === "changed" || run.running && native(run) === "missing";
-/** The run's events could not be read, an ended run's included: its fills and equity are not known either. */
-export const eventsUnread = (run: LiveRun) => ordersUnknown(run) || run.orders == null && ![undefined, "missing"].includes(native(run));
+/** The run's events could not be read, an ended run's included, so its fills and equity are not known either; a run that
+ *  never armed has none. */
+export const eventsUnread = (run: LiveRun) => run.orders == null && !["prepared", "not_armed", "preflight_complete", "preflight_failed"].includes(run.hostState ?? "");
 const native = (run: LiveRun) => run.evidence?.find((e) => e.source === "native")?.state;
 
 /** The positions whose latest native event leaves them open: none once the run ended, since every ended state is flat
