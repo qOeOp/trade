@@ -1,6 +1,6 @@
 ---
 name: nautilus-report-analysis
-description: Gives statistics of a sealed run beyond its single-run report (ratios, deflated Sharpe, per-month tables, holding times, exit-reason splits, MAE/MFE). Use before computing any number from a run's drill-down tables, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run.
+description: Gives statistics of a sealed run beyond its single-run report (ratios, deflated Sharpe, per-month tables, holding times, exit-reason splits, MAE/MFE). Use before computing any number from a run's drill-down tables, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run; judging the hypothesis and choosing the next experiment also need research-round.
 ---
 
 # Native report analysis
