@@ -74,7 +74,9 @@ line and give the count in its priority judgment.
 
 Use the [root](../templates/registration-root.json) or [derived](../templates/registration-derived.json) JSON template (`registration_add`'s description for what the
 lock binds). A root has no parent or control and changes no header line; a derivation names its
-parent, control and at least one prediction. Comparison design is declared before
+parent, control and at least one prediction. Only when the parent has research runs and each is
+invalid or without fills may its control and comparison be null; `rationale.local` then cites that fault or
+zero activity. Comparison design is declared before
 results and applies only to the registered control; a root has no paired comparison.
 `minimum_effect` is an annual return difference (0.02 is 2 percentage points a year), the smallest
 effect this comparison is meant to matter at; reports echo it beside the detectable difference and

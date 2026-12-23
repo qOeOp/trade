@@ -13,7 +13,7 @@ with Paper or Live), the market data, the runtime contract or the line's executi
   the run has the same fills, positions, exposures and daily returns (`replay_reproduce`'s description): it
   stays a control, its p values and the recommendation stand, and the replay is no new test. Report `tables_differing` (account and order tables) to
   the user as what changed; they decide nothing.
-- A `REPRODUCTION_MISMATCH` saying no semantic fingerprint was recorded or computed compared
+- A `REPRODUCTION_MISMATCH` saying the image computed no semantic fingerprint compared
   nothing: report its reproduction trial and native and audit exits and diagnose that trial, not a
   changed result or the run as history. Any other means the result changed: list each run and its
   tables for the user. That run is history under the new identity, and so are its p values; never
