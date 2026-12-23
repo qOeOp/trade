@@ -21,11 +21,14 @@ from collections.abc import Callable
 from nautilus_trader.common import DataActor
 from nautilus_trader.execution import DefaultFillModel, FillModel
 from nautilus_trader.model import (
-    BookOrder, BookType, CustomData, DataType, OrderBook, OrderSide, OrderType, Price, Quantity, QuoteTick,
-    TimeInForce,
+    BookOrder, BookType, CustomData, DataType, InstrumentId, OrderBook, OrderSide, OrderType, Price, Quantity,
+    QuoteTick, TimeInForce,
 )
 
 from engine.strategy import MINUTE_LEVEL, execution_failure
+
+
+LEVEL = DataType(MINUTE_LEVEL)
 
 
 def minute_levels(bars: list, step: Quantity, carried: list, count: list) -> list:
@@ -33,18 +36,25 @@ def minute_levels(bars: list, step: Quantity, carried: list, count: list) -> lis
     book, what it offers a limit on either side (its close and its close leg's size, 0 under four size steps),
     otherwise one without a price. `carried[0]` is the contract's last close before these bars (None at its first),
     updated; `count[0]` grows by the levels given."""
-    out, last, unit = [], carried[0], step.raw
+    if not bars:
+        return []
+    out, last, unit, contract = [], carried[0], step.raw, bars[0].bar_type.instrument_id
+    # its empty price and size, made again only when a bar's precision differs
+    none, empty = Price.from_raw(0, bars[0].close.precision), Quantity.from_raw(0, bars[0].volume.precision)
     for event in bars:
-        close = event.close
-        size, price, offered = event.volume.raw // unit, close, 0
-        if size >= 4:
-            if last == close and event.open == event.high == event.low == close:
-                offered = (size - 3 * (size // 4)) * unit
-            else:
-                price = Price.from_raw(0, close.precision)
-        last, quantity = close, Quantity.from_raw(offered, event.volume.precision)
-        out.append(CustomData(DataType(MINUTE_LEVEL), QuoteTick(
-            event.bar_type.instrument_id, price, price, quantity, quantity, event.ts_event, event.ts_init)))
+        close, volume = event.close, event.volume
+        size = volume.raw // unit
+        if none.precision != close.precision or empty.precision != volume.precision:
+            none, empty = Price.from_raw(0, close.precision), Quantity.from_raw(0, volume.precision)
+        if size < 4:
+            level = QuoteTick(contract, close, close, empty, empty, event.ts_event, event.ts_init)
+        elif last == close and event.open == event.high == event.low == close:
+            leg = Quantity.from_raw((size - 3 * (size // 4)) * unit, volume.precision)
+            level = QuoteTick(contract, close, close, leg, leg, event.ts_event, event.ts_init)
+        else:
+            level = QuoteTick(contract, none, none, empty, empty, event.ts_event, event.ts_init)
+        last = close
+        out.append(CustomData(LEVEL, level))
         out.append(event)
     carried[0] = last
     count[0] += len(bars)
@@ -59,8 +69,8 @@ class MinuteFillModel(FillModel):
 
     def __init__(self):
         # contract -> the bar's stamp, its close, what each side can still take, whether its minute traded (flat)
-        self.levels: dict[str, tuple[int, Price, dict[OrderSide, Quantity], bool]] = {}
-        self.bars: dict[str, int] = {}  # contract -> the stamp of its last bar the venue has begun (#5964)
+        self.levels: dict[InstrumentId, tuple[int, Price, dict[OrderSide, Quantity], bool]] = {}
+        self.bars: dict[InstrumentId, int] = {}  # contract -> the stamp of its last bar the venue has begun (#5964)
         self.now: Callable[[], int] = lambda: 0  # the replay's time, from MinuteLevels
 
     def is_limit_filled(self) -> bool:
@@ -74,7 +84,7 @@ class MinuteFillModel(FillModel):
 
     def get_orderbook_for_fill_simulation(self, _instrument, _order, _best_bid=None, _best_ask=None) -> OrderBook | None:
         try:
-            key = str(_instrument.id)
+            key = _instrument.id
             if (level := self.levels.get(key)) is not None:
                 return self.take(_instrument, _order, *level)
             if (getattr(_order, "price", None) is not None and key in self.bars
@@ -128,15 +138,16 @@ class MinuteLevels(DataActor):
 
     def on_start(self):
         self.model.now = self.clock.timestamp_ns
-        self.subscribe_data(DataType(MINUTE_LEVEL))
+        self.subscribe_data(LEVEL)
 
     def on_data(self, data):
         level = data.data
-        self.model.bars[str(level.instrument_id)] = level.ts_init
+        contract = level.instrument_id
+        self.model.bars[contract] = level.ts_init
         if level.bid_price.is_zero():
-            self.model.levels.pop(str(level.instrument_id), None)
+            self.model.levels.pop(contract, None)
         else:
-            self.model.levels[str(level.instrument_id)] = (
+            self.model.levels[contract] = (
                 level.ts_init, level.bid_price, {OrderSide.BUY: level.ask_size, OrderSide.SELL: level.bid_size},
                 not level.bid_size.is_zero())
 
