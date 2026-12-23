@@ -19,7 +19,6 @@ from pathlib import Path, PurePosixPath
 import re
 
 from ledger import db
-from shared import pools
 from shared.refusals import refuse
 
 
@@ -181,9 +180,6 @@ def write_files(conn: db.LedgerConnection, bundle: str, files: dict[str, bytes],
     return {"bundle": bundle, "files": hashes}
 
 
-WRITE_MEMORY, WRITE_MEMORY_PER_BYTE = 2**27, 14
-
-
 def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path], op_id: str | None = None) -> dict:
     """Append an Agent bundle from files or directories; the same content again is a replay."""
     check_name(bundle)
@@ -205,12 +201,8 @@ def add_bundle(conn: db.LedgerConnection, bundle: str, sources: list[Path], op_i
                          missing=(row["op_id"],))
         return {"bundle": bundle, "files": stored}
 
-    # Beside the files read, the command and a ledger server in its container (a temporary ledger's) hold about 14
-    # times their bytes while they are written: 1.0 GiB for one 64 MiB file, and four at once met the MCP service's
-    # limit (#6182).
-    with pools.room(WRITE_MEMORY + WRITE_MEMORY_PER_BYTE * sum(map(len, files.values())), 1, "the evidence write"):
-        written = db.write(conn, "add_bundle", {"bundle": bundle, "files": hashes}, "evidence_bundle", insert, replay,
-                           op_id=op)
+    written = db.write(conn, "add_bundle", {"bundle": bundle, "files": hashes}, "evidence_bundle", insert, replay,
+                       op_id=op)
     return {"bundle": written["record"]["bundle"], "files": written["record"]["files"],
             "write_status": written["write_status"], "ledger_commit": written["commit"]}
 
