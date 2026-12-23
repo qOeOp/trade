@@ -56,7 +56,10 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
                       container_id=started.get("container_id") if started else None)
 
 
-def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
+def identified(root: Path, run_id: str) -> tuple[Path, dict]:
+    """A run of this version in this root, by its manifest alone: all a STOP needs, whatever became of the declared
+    inputs. The runner that is up polls only out/STOP, and an interrupted run with one is started again only to
+    finish a stop it had begun."""
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
     if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
@@ -65,11 +68,21 @@ def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the private manifest does not identify this run")
     if not isinstance(manifest.get("research_at"), str) or not db.COMMIT_HASH.fullmatch(manifest["research_at"]):
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+    return directory, manifest
+
+
+def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
+    """identified, with the declared inputs whole and unchanged."""
+    directory, manifest = identified(root, run_id)
     for filename, digest in (("strategy.py", manifest["source"]["source_sha256"]),
                              ("universe.json", manifest["universe_sha256"])):
         path = directory / "inputs" / filename
-        if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            raise state.fail("LIVE_IDENTITY_CHANGED", "the declared Live inputs have changed")
+        try:
+            whole = not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+        except OSError:
+            whole = False
+        if not whole:
+            raise state.fail("LIVE_IDENTITY_CHANGED", "the declared Live inputs have changed or cannot be read")
     return directory, manifest
 
 
@@ -638,13 +651,13 @@ def stop(root: Path, run_id: str) -> dict:
     # Taking the lock creates it, and a missing root: without one the run is looked for first, so a wrong root is
     # refused with nothing written and a run whose lock file is gone still stops.
     if not os.path.lexists(root.expanduser() / "account.lock"):
-        read_manifest(root.expanduser().absolute(), run_id)
+        identified(root.expanduser().absolute(), run_id)
     with state.serialized(root) as root:
         return stop_locked(root, run_id)
 
 
 def stop_locked(root: Path, run_id: str) -> dict:
-    directory, _ = read_manifest(root, run_id)
+    directory, _ = identified(root, run_id)
     target = directory / "out" / "STOP"
     if not target.exists():
         state.write_new(target, b"operator stop\n")

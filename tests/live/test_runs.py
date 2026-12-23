@@ -1,7 +1,7 @@
 """Private Live custody survives unknown launches and never mistakes process exit for flatness."""
 
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import datetime
 import hashlib
 import io
@@ -427,6 +427,33 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(runs.stop(self.root, self.run_id)["state"], "stop_requested")
         self.assertTrue((self.directory / "out" / "STOP").exists())
         self.assertTrue((self.root / "account.lock").exists())
+
+    def test_a_run_with_a_missing_or_changed_input_still_stops_and_nothing_else_reads_it(self):
+        self.launch_record()
+        state.write_new(self.directory / "out" / "armed.json", b"{}")
+        launched, actual = runs.latest_launch(self.directory), {"State": {"Running": False, "ExitCode": 137}}
+        for filename in ("strategy.py", "universe.json"):
+            path = self.directory / "inputs" / filename
+            whole = path.read_bytes()
+            for damage in (path.unlink, lambda path=path: path.write_bytes(b"changed"), lambda path=path: path.chmod(0)):
+                with self.subTest(filename=filename):
+                    damage()
+                    self.assertTrue(runs._interrupted(self.directory, launched, actual))
+                    with suppress(LiveRefusal, OSError):
+                        runs.stop(self.root, self.run_id)
+                    self.assertTrue((self.directory / "out" / "STOP").exists())
+                    self.assertFalse(runs._interrupted(self.directory, launched, actual), "it is not started again")
+                    self.assertEqual(refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code,
+                                     "LIVE_IDENTITY_CHANGED")
+                    (self.directory / "out" / "STOP").unlink()
+                    path.unlink(missing_ok=True)
+                    path.write_bytes(whole)
+
+    def test_a_stop_needs_a_run_of_this_version(self):
+        for changed in ({"format": "live-older"}, {"run_id": "another"}):
+            (self.directory / "inputs" / "manifest.json").write_bytes(state.encode(self.manifest | changed))
+            refused(runs.stop, self.root, self.run_id, error=LiveRefusal)
+            self.assertFalse((self.directory / "out" / "STOP").exists())
 
     def test_key_change_and_source_change_are_refused_before_docker(self):
         self.credentials.write_text('{"api_key":"another-key","api_secret":"another-secret"}')
