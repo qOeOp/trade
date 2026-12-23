@@ -1,7 +1,8 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { Popover } from "radix-ui";
 import { Icon } from "../icons/Icon";
 import { CoinName } from "./CoinLogo";
+import { stepping } from "./roving";
 
 /** `warn`: a short word in the failure hue after the side (a position without its stop). */
 export type Coin = { symbol: string; side: "LONG" | "SHORT" | null; warn?: string };
@@ -35,19 +36,13 @@ export function CoinMenu({ groups, coin, onPick, onClose }: { groups: readonly C
   const pick = (symbol: string) => { set(false); onPick(symbol); };
   const total = groups.reduce((n, g) => n + g.coins.length, 0), wanted = query.trim().toUpperCase();
   const shown = groups.map((g) => ({ ...g, coins: g.coins.filter((c) => c.symbol.includes(wanted)) })).filter((g) => g.coins.length);
-  const move = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-coin]")], at = rows.indexOf(document.activeElement as HTMLElement);
-    e.preventDefault();
-    rows[e.key === "ArrowDown" ? Math.min(at + 1, rows.length - 1) : at === -1 ? 0 : Math.max(at - 1, 0)]?.focus();
-  };
   return (
     <Popover.Root open={open} onOpenChange={set}>
       <Popover.Trigger aria-label="Pick a coin" data-chip={coin ? "" : undefined} className={coin ? `${CHIP} pr-1 hover:ring-1 hover:ring-inset hover:ring-line-strong data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-line-strong` : "-ml-1 grid h-7 place-items-center pr-1.5"}>
         {coin && <Content coin={coin} />}<span className="shrink-0 text-icon"><Icon name="chevron-down" size={12} /></span>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={coin ? 9 : 6} alignOffset={coin ? 0 : -LABEL} collisionPadding={8} onKeyDown={move}
+        <Popover.Content align="start" sideOffset={coin ? 9 : 6} alignOffset={coin ? 0 : -LABEL} collisionPadding={8} onKeyDown={stepping("[data-coin]")}
           className="z-50 flex max-h-[357px] w-60 flex-col rounded-popup border border-popup-border bg-popup p-1 text-dense shadow-popup outline-none">
           {total > FIND && (
             <input autoFocus aria-label="Find a coin" placeholder={`Search ${total} coins`} value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
