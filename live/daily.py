@@ -183,7 +183,13 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
     if status.get("mode") != "run":
         return None
     directory = state.directory(root, run_id)
-    pack = compare.read_pack(directory)
+    try:
+        pack = compare.read_pack(directory)
+    except LiveRefusal as exc:
+        if exc.code != "LIVE_JOURNAL_UNAVAILABLE":
+            raise
+        # A damaged line refuses the comparison, not the day: the rows around it say which day failed.
+        pack, blocked = {"events": compare._lines(directory / "out" / "events.jsonl")}, exc.code
     found = _pending(directory, pack, status, today)
     if found is None:
         return None
@@ -284,11 +290,11 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
                 continue  # prepared, never started
             try:
                 status = runs.observe(root, run_id)
-                events = state.journal(directory / "out" / "events.jsonl")[0]
             except LiveRefusal:
                 continue  # compare_run leaves it alone
             if status.get("mode") != "run":
                 continue
+            events = compare._lines(directory / "out" / "events.jsonl")
             pending = _pending(directory, {"events": events}, status, today)
             if pending is not None:
                 found[run_id] = compare.replayed_from(events, pending[0] - (WEEK - 1) * DAY_NS, pending[0] + DAY_NS)

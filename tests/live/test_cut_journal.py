@@ -124,7 +124,7 @@ class CutJournalTests(LiveFixture):
                 stream.write(CUT)
             self.assertEqual(refused(state.events, path, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
 
-    def test_a_running_run_s_damaged_journal_has_no_day_to_compare(self):
+    def test_a_running_run_s_damaged_journal_fails_its_day_by_name(self):
         day, now = 86400 * 10**9, 20000 * 86400 * 10**9
         self.launch_record()
         state.append(self.journal, "preflight", self.run_id, mode="run")
@@ -134,7 +134,13 @@ class CutJournalTests(LiveFixture):
             self.assertEqual(list(daily.needed(self.root, now)), [self.run_id])
             with self.journal.open("ab") as stream:
                 stream.write(CUT + b"\n")
-            self.assertEqual(daily.needed(self.root, now), {})
+            self.assertEqual(list(daily.needed(self.root, now)), [self.run_id])
+            for at, on, failures in ((now, "2024-10-03", 1), (now + day, "2024-10-04", 2)):
+                record = daily.compare_run(self.root, {}, self.run_id, at, self.root / "none")
+                self.assertEqual((record["state"], record["code"], record["day"], record["failures"]),
+                                 ("failed", "LIVE_JOURNAL_UNAVAILABLE", on, failures))
+                daily._write(self.root, self.run_id, record)
+                self.assertEqual(daily.needed(self.root, at), {}, "once a day")
 
     def test_a_control_s_append_that_fails_partway_leaves_whole_lines(self):
         self.launch_record()
