@@ -23,8 +23,8 @@ function Metric({ label, children, unit, tip, miss = false }: { label: string; c
 /** What "picked from" counts. Mounted while the tip is open: the independent trials need the line's multiple-testing
  *  reading (state/testing.ts), which the graph leaves out. */
 function PickedFrom({ counts, own }: { counts: NonNullable<SummaryWidget["trial_counts"]>; own: number }) {
-  const read = useTesting(), found = read.kind === "ready" && !read.newer ? read.testing.multiple_testing?.effective_trials : null;
-  const independent = read.kind === "reading" || (read.kind === "ready" && read.newer) ? "How many independent trials the research runs amount to is being read."
+  const { read, newer } = useTesting(), found = read.kind === "ready" && !newer ? read.body.multiple_testing?.effective_trials : null;
+  const independent = read.kind === "reading" || (read.kind === "ready" && newer) ? "How many independent trials the research runs amount to is being read."
     : found == null ? "How many independent trials the research runs amount to is not available."
     : `Correlated as they are, the research runs amount to ${found.toFixed(1)} independent trials.`;
   return <>{`Research runs of every line on this line's contracts over an overlapping window, ${own} of them this line's (${counts.all_purpose_trials} trials with precheck, explore and history, ${counts.trials_with_sweeps} with ${counts.sweep_variants} variants assessed offline); the more picked from, the more the best one is likely to overstate. ${independent}`}</>;
