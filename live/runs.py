@@ -57,9 +57,9 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
 
 
 def identified(root: Path, run_id: str) -> tuple[Path, dict]:
-    """A run of this version in this root, by its manifest alone: all a STOP needs, and all that observing it and
-    releasing its slot read, whatever became of the declared inputs. A STOP: the runner that is up polls only out/STOP, and an interrupted run with one is started again only to
-    finish a stop it had begun."""
+    """A run of this version in this root, by its manifest alone: all a STOP needs, and all that observing it, reading
+    its log and releasing its slot read, whatever became of the declared inputs. A STOP: the runner that is up polls
+    only out/STOP, and an interrupted run with one is started again only to finish a stop it had begun."""
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
     if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
@@ -695,7 +695,7 @@ def logs(root: Path, run_id: str, tail: int = 200) -> dict:
     if not 1 <= tail <= 2000:
         raise state.fail("LIVE_LOG_LIMIT", "tail must be between 1 and 2000 lines")
     with state.existing(root) as root:
-        directory, manifest = read_manifest(root, run_id)
+        directory, manifest = identified(root, run_id)
         launch = latest_launch(directory)
         if not launch:
             return {"run_id": run_id, "lines": []}

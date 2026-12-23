@@ -1,0 +1,1 @@
+- Fixed — live: `live logs` reads a run whose strategy or universe file is missing or changed, which it never needed; it was refused `LIVE_IDENTITY_CHANGED` (#6226).

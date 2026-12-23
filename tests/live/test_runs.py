@@ -932,6 +932,27 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(runs.logs(self.root, self.run_id)["lines"], ["retained log"])
         self.assertIn(("logs", "--tail", "200", "c" * 64), calls)
 
+    def test_logs_of_a_run_with_damaged_inputs_are_read_from_its_verified_container_alone(self):
+        self.launch_record()
+
+        def lines(resources):
+            with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])):
+                return runs.logs(self.root, self.run_id)["lines"]
+
+        other = self.inspected()
+        other[("container", "runner")]["Mounts"][2]["Source"] = "/another-account.json"
+        for kind in ("missing", "changed", "universe"):
+            self.damage(kind)
+            self.assertEqual(refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code,
+                             "LIVE_IDENTITY_CHANGED")
+            self.assertEqual(lines(self.inspected()), ["retained log"], kind)
+            self.assertEqual(refused(lines, other, error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
+        manifest = self.directory / "inputs" / "manifest.json"
+        manifest.write_bytes(b"{")
+        self.assertEqual(refused(lines, self.inspected(), error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+        manifest.unlink()
+        self.assertEqual(refused(lines, self.inspected(), error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()
         state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
@@ -1212,6 +1233,8 @@ class LiveRecycleTests(LiveFixture):
         self.assertFalse([call for call in host.calls[len(calls):] if call[0] == "logs"])
         with patch.object(host_runtime, "docker", side_effect=AssertionError("logs must not read Docker")):
             self.assertEqual(runs.logs(self.root, self.run_id)["lines"], [f"log of {'c' * 64}"])
+            (self.directory / "inputs" / "strategy.py").unlink()
+            self.assertEqual(runs.logs(self.root, self.run_id)["lines"], [f"log of {'c' * 64}"])  # #6226
 
     def release_check(self, host):
         """What a release asks (deploy.live_host.LiveHost.barrier), which writes nothing."""
