@@ -70,8 +70,8 @@ class LiveFixture(unittest.TestCase):
             "candidate": {"strategy_id": "example", "revision": 1},
             "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(b"source").hexdigest()},
             "universe_sha256": hashlib.sha256(b"{}").hexdigest(),
-            "config": {"environment": "live", "memory": "2g", "duration_seconds": 60}, "credential_binding": hashlib.sha256(b"example-key").hexdigest(),
-            "evidence": EVIDENCE,
+            "config": {"environment": "live", "memory": "2g", "leverage": "3", "duration_seconds": 60}, "credential_binding": hashlib.sha256(b"example-key").hexdigest(),
+            "evidence": EVIDENCE, "market": {"market_day": "2026-11-08"},
         }
         state.write_new(self.directory / "inputs" / "strategy.py", b"source")
         state.write_new(self.directory / "inputs" / "universe.json", b"{}")
