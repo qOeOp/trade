@@ -80,3 +80,35 @@ Present text only, haiku and sonnet, 10 answers per model and list: 40 answers, 
 Two of 40 answers count as wrong, both haiku's. One put nautilus_trader's `max_notional_per_order`, an engine limit, in C. The
 other named the right bin for all 11 ideas in its reasons but left out the list of letters the program reads. So no
 strategy-side rule went to a wrong bin. The rule above still sends haiku to step 2, and it is run as written.
+
+## Result of step 2 (2026-12-23)
+
+Haiku, 400 answers, 200 pairs. "Drop" is present minus new text, in points, with the 95% interval.
+
+| Reading | Pairs | Strategy-side rules not in C: present, new, drop | Engine-side ideas not in A: present, new, drop |
+|---|---|---|---|
+| As written above: a letter the program cannot read is wrong | 200 | 11.2%, 3.6%, +7.6 (+2.7 to +12.8) | 13.1%, 3.6%, +9.5 (+4.4 to +14.7) |
+| Same, answers with a complete list only | 167 | 0.1%, 0.4%, -0.3 (-0.8 to +0.1) | 2.0%, 0.0%, +2.0 (+1.0 to +3.2) |
+| Lists without numbers read by their order, complete lists only | 189 | 0.7%, 0.6%, +0.1 (-0.6 to +0.7) | 2.4%, 0.2%, +2.2 (+1.1 to +3.5) |
+
+**The rule fixed beforehand is met, and the pass is not real.** In that reading 171 of the 177 strategy-side errors are missing
+letters: 24 answers with the present text and 9 with the new one gave their list in another form (`编号: C` without the
+number), or none. The list's form has nothing to do with the clause. The fault is in the design: a missing letter should
+not have counted as a wrong bin. The last two rows were chosen after seeing this, so they are not a preregistered test; they
+can only argue against the change, not for one.
+
+**Among readable lists the clause does not do what it was for.**
+
+- Strategy-side rules are put in the wrong bin in under 1% of cases with either text. The interval excludes the 5 points the
+  test was to detect, and leaves nothing of that size to gain.
+- With the new clause `max_adv_pct`, a cap on order size, went to A five times and never did in the present text's numbered lists:
+  "its risk checks" in the clause invites that.
+- Engine-side ideas went to C in 2% of cases, nearly always nautilus_trader's own RiskEngine settings, and the clause removes
+  that. This was a guard, not the objective, it is under the 5 points, and the reasons given say that Nautilus already has
+  the setting and nothing is to be built.
+
+**Conclusion: the text stays.** The issue's premise, that the overlap of the two bins loses research directions, is not borne
+out: sonnet made no error in 220 letters, haiku under 1%.
+
+Limits: the letters come from a short triage with the reference in the prompt, not from a session that reads a project; one
+clause was tried; only haiku ran in step 2.
