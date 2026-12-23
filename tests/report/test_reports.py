@@ -7,12 +7,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import shutil
 import unittest
 from unittest import mock
 
 from ledger import db, metrics, strategies
+from shared import pools
 from shared.refusals import refuse
 from shared.errors import Refusal
 from registration import availability, duties, precheck, register
@@ -38,6 +40,12 @@ def market_returns(market_name, commit, universe_rule, start, end) -> dict:
 def unreachable(*window):
     """A market whose service refuses the connection."""
     cause = Refusal("MARKET_UNREACHABLE", "connection refused")
+    raise refuse("MARKET_RETURNS_UNAVAILABLE", f"{cause.code}: {cause.message}") from cause
+
+
+def threaded(*window):
+    """An unreachable market whose refusal says how many threads the reading process's libraries may start."""
+    cause = Refusal("MARKET_UNREACHABLE", " ".join(os.getenv(name, "unset") for name in pools.WORKER_THREADS))
     raise refuse("MARKET_RETURNS_UNAVAILABLE", f"{cause.code}: {cause.message}") from cause
 
 
@@ -410,6 +418,15 @@ class ReportTests(unittest.TestCase):
                                      "market measures as missing")
                 with seams.use(market_returns=unprofiled):
                     self.assertEqual(graph.research_graph(self.profile, workers=workers)["format"], graph.FORMAT)
+
+    def test_the_research_graph_workers_start_with_one_thread_per_library(self):
+        with seams.use(market_returns=threaded), mock.patch.dict(os.environ):
+            for name in pools.WORKER_THREADS:
+                os.environ.pop(name, None)
+            found = {workers: refused(graph.research_graph, self.profile, workers=workers).message
+                     for workers in (1, 3)}
+        # Eight workers of 16 threads each held 156 of the MCP service's 512 processes (#6054).
+        self.assertEqual([("unset unset unset" in found[1]), ("1 1 1" in found[3])], [True, True], found)
 
     def test_the_research_graph_is_the_same_from_one_process_or_several(self):
         one = graph.research_graph(self.profile, workers=1)
