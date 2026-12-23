@@ -1,1 +1,0 @@
-- Fixed — mcp: the work directory a killed export worker leaves (now `.export-work-…`, beside a fresh export's window or in the export cache's day) is removed at the service's next start; before, its leading-dot name matched no prefix the sweep removes, and in the cache it stayed for 30 days (#5972).
