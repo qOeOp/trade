@@ -42,16 +42,18 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
-# A bars replay's peak stage memory, measured 2026-12-22 on the research lines' history segments and a fill probe
-# (docs/plans/history-width-20261205.zh.md, "2026-12-22"): the most any of its stages holds that a limit cannot
-# reclaim (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about
-# BASE_BYTES plus CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its window,
-# FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES more per contract month.
-BASE_BYTES = 210 * 2**20
-CONTRACT_BYTES = 5_876 * 2**10
-CONTRACT_MONTH_BYTES = 320 * 2**10
-FILL_BYTES = 45 * 2**10
-METRICS_MONTH_BYTES = 16_636 * 2**10
+# A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments
+# (docs/plans/history-width-20261205.zh.md, "2026-12-23"): the most any of its stages holds that a limit cannot reclaim
+# (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about BASE_BYTES
+# plus CONTRACT_BYTES per contract it loads, FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES per
+# contract month. Measured on the image whose native stage reads each Catalog file in windows of about two million
+# events (#5958): its market data then holds about one window whatever the segment's length, and BASE_BYTES includes it.
+# What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most measured, 40 KiB at 202k fills
+# (about 9 KiB at 55k), so a replay with fewer fills is reserved more than it holds.
+BASE_BYTES = 800 * 2**20
+CONTRACT_BYTES = 5_972 * 2**10
+FILL_BYTES = 40 * 2**10
+METRICS_MONTH_BYTES = 5_248 * 2**10
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
 # days and 1149 MiB at 30, about COMPARE_DAY_MIB a day over COMPARE_BASE_MIB. Its limit is that times
@@ -275,7 +277,7 @@ def stage_peak(contracts: int, contract_months: int, fills: int, metrics: bool) 
     """The bytes a bars replay's stages peak at with `contracts` contracts, `contract_months` months of them in its
     window and `fills` fills, streaming metrics or not, as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
     return (BASE_BYTES + CONTRACT_BYTES * contracts + FILL_BYTES * fills
-            + (CONTRACT_MONTH_BYTES + (METRICS_MONTH_BYTES if metrics else 0)) * contract_months)
+            + (METRICS_MONTH_BYTES * contract_months if metrics else 0))
 
 
 def compare_child_mib(days: int) -> int:

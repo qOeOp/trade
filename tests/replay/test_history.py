@@ -448,26 +448,29 @@ class DiscountTests(unittest.TestCase):
 class ReservationTests(unittest.TestCase):
     def test_a_segment_reserves_its_measured_bound_twice_over_at_most_a_stage_limit(self):
         mib = 2**20
-        with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, CONTRACT_MONTH_BYTES=mib,
-                            FILL_BYTES=mib // 4, METRICS_MONTH_BYTES=3 * mib):
-            self.assertEqual(history.reservation(10, 40, 400, False), history.HEADROOM * (100 + 50 + 40 + 100) * mib)
-            self.assertEqual(history.reservation(10, 40, 400, True), history.HEADROOM * (100 + 50 + 160 + 100) * mib,
+        with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, FILL_BYTES=mib // 4,
+                            METRICS_MONTH_BYTES=3 * mib):
+            self.assertEqual(history.reservation(10, 40, 400, False), history.HEADROOM * (100 + 50 + 100) * mib)
+            self.assertEqual(history.reservation(10, 40, 400, True), history.HEADROOM * (100 + 50 + 120 + 100) * mib,
                              "streamed metrics add to each contract month")
             self.assertEqual(history.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
-        # Measured 2026-12-22 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
+        # Measured 2026-12-23 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
         # and its memory.peak with page cache). Each fits in its reservation with room for a peak between samples,
         # and the reservation is not more than about HEADROOM times what it measures.
-        measured = {(526, 2078, 230, False): (3.77, 4.52), (525, 1558, 2398, False): (3.81, 4.57),
-                    (116, 1095, 340, False): (1.23, 1.54), (116, 1095, 4325, False): (1.27, 1.60),
-                    (146, 571, 77_487, False): (4.58, 6.42), (638, 10521, 17323, False): (7.74, 9.22),
-                    (639, 10780, 3760, False): (7.30, 8.79), (639, 10780, 15482, False): (7.48, 8.90),
-                    (298, 6478, 1971, False): (4.25, 5.10), (3, 39, 4850, False): (0.36, 0.42),
-                    (3, 75, 515, True): (1.51, 1.58), (3, 39, 234, True): (0.77, 0.93), (3, 12, 30, True): (0.39, 0.48)}
+        measured = {(526, 2078, 230, False): (3.83, 3.98), (525, 1558, 2398, False): (3.87, 4.09),
+                    (116, 1095, 340, False): (1.50, 1.64), (116, 1095, 4325, False): (1.53, 1.71),
+                    (638, 10521, 17323, False): (4.74, 9.30), (298, 6478, 1971, False): (2.27, 2.51),
+                    (37, 179, 207, False): (1.07, 1.18), (37, 179, 2098, False): (1.07, 1.23),
+                    (3, 75, 515, True): (1.17, 1.22), (3, 39, 234, True): (1.07, 1.19), (3, 12, 30, True): (0.70, 0.72)}
         for size, (held, peak) in measured.items():
             reserved = history.reservation(*size) / 2**30
             self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
             self.assertGreater(reserved, peak, f"{size}: above even its page cache")
             self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
+        # A probe that opens and closes every contract every four hours: what a fill costs grows with the fills.
+        self.assertGreaterEqual(history.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
+        self.assertEqual(history.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
+        self.assertGreater(STAGE_MEMORY_BYTES / 2**30, 1.7 * 9.15, "202k fills: 9.15 GiB held, 12.5 with page cache")
         self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
