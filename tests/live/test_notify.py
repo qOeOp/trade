@@ -228,6 +228,50 @@ class Sending(Base):
         self.assertIn("run-a (example) ended: stopped flat", texts[-2])
         self.assertIn(f"Fills: {notify.TOGETHER}", texts[-1])
 
+    def test_a_control_restarted_between_an_alert_and_the_waiting_fills_tells_each_once(self):
+        self.facts = [run(), run("run-b")]
+        self.tick(DAY)
+        now = DAY + HOUR
+        self.facts[0]["orders"] = [fill(f"t{n}", now + n) for n in range(notify.TOGETHER)]
+        self.tick(now, Telegram(failures=[notify.Failure("network")]))
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": "1", "text": "has NO STOP."}]
+        texts = self.tick(now + 1).texts()  # the alert alone: the first fill waits to be tried again
+        self.assertEqual(texts, ["Live run run-b (example) has NO STOP."])
+        for memory in (notify._WAITING, notify._LEFT, notify._UNSAVED, notify._TROUBLES):
+            memory.clear()  # a new process
+        texts = []
+        for second in range(1, 8):
+            texts += self.tick(now + second * notify.BACKOFF_NS).texts()
+        self.assertEqual(texts, ["Live run run-a (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."] * notify.TOGETHER)
+
+    def test_alerts_told_late_keep_their_order_and_say_what_is_over(self):
+        self.facts = [run(), run("run-b"), run("run-c")]
+        self.tick(DAY)
+        bare = {"event": "held_uncovered", "text": "has NO STOP."}
+        self.facts[0].update(
+            restarts=[{**bare, "observed_ns": "1"}, {"event": "held_covered", "observed_ns": "2", "text": "has its stop back."},
+                      {**bare, "observed_ns": "3"}],
+            gate=[{"event": "connection_lost", "observed_ns": "1"}, {"event": "entries_opened", "observed_ns": "2"},
+                  {"event": "connection_lost", "observed_ns": "3"}],
+            key_checks=[{"event": "key_check_failed", "code": "X", "observed_ns": "1"},
+                        {"event": "key_check_passed", "code": None, "observed_ns": "2"}])
+        self.facts[1]["restarts"] = [{"event": "restart_limited", "observed_ns": "1"},
+                                     {"event": "resuming", "observed_ns": "2", "held": False}]
+        self.facts[2].update(host={"state": "clean_stopped", "mode": "run", "exit_code": 0},
+                             restarts=[{**bare, "observed_ns": "1"}])
+        self.facts[2]["orders"] = [fill("t1", 1)]
+        texts = [text for second in range(3) for text in self.tick(DAY + HOUR + second * 10**10).texts()]
+        found = [(text.split()[2], next((said for said in ("connection has been down", "entries are open", "NO STOP", "stop back",
+                                                          "failed the periodic", "passes the", "no longer started", "started again",
+                                                          "fill:", "ended: stopped flat") if said in text), text),
+                  text.endswith((notify.OVER, "The run has ended since: stopped flat."))) for text in texts]
+        self.assertEqual(found, [
+            ("run-a", "connection has been down", True), ("run-a", "entries are open", False),
+            ("run-a", "connection has been down", False), ("run-a", "NO STOP", True), ("run-a", "stop back", False),
+            ("run-a", "NO STOP", False), ("run-a", "failed the periodic", True), ("run-a", "passes the", False),
+            ("run-b", "no longer started", True), ("run-b", "started again", False), ("run-c", "NO STOP", True),
+            ("run-c", "fill:", False), ("run-c", "ended: stopped flat", False)])
+
     def test_a_message_for_many_fills_is_tried_again_or_dropped_as_one(self):
         for status, dropped in ((502, 0), (400, 1)):
             with self.subTest(status=status):
