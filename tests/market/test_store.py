@@ -390,10 +390,19 @@ class ImportTests(unittest.TestCase):
                 for item in jobs:
                     (Path(item["work"]) / "left" / "data").mkdir(parents=True)
                 raise refuse("WORKERS_LOST", "killed")
-        with patch.object(export.pools, "worker_pool", lambda workers, computes: Killed(workers)):
+        # In a container of 4 GiB (the MCP service's default): beside HELD_MEMORY its room holds two workers of an
+        # export with quotes, and the export gives them back when it ends (#6182; sized from the whole limit, one).
+        cgroup, given = tempdir(self.addCleanup, prefix="cgroup-"), []
+        (cgroup / "memory.max").write_text(f"{4 * 2**30}\n")
+        with patch.object(export.pools, "worker_pool", lambda workers, computes: given.append(workers) or Killed(workers)), \
+                patch.object(export.pools, "CGROUP", cgroup), patch.object(export.pools, "ROOM", cgroup, create=True), \
+                patch.object(export, "CPU_LIMIT", cgroup / "cpu.max"), patch.dict(os.environ), \
+                patch.object(export.os, "process_cpu_count", return_value=16):
+            os.environ.pop("TRADE_LOCKS", None)
             assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
                            ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
         self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
+        self.assertEqual((given, list(cgroup.glob("room-*"))), ([2], []))
 
     def test_a_cached_export_reads_no_bar_file_and_one_missed_reads_each_once(self):
         start, end, day, scope = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR], ["CCCUSDT", "BTCUSDT"]
