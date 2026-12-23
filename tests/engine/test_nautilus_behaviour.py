@@ -201,6 +201,18 @@ class ThinMinuteTests(unittest.TestCase):
         strategy.Subscriptions.publish_data(source, DataType(strategy.MINUTE_LEVEL), None)
         self.assertEqual([code for code, _ in source.breaches], [strategy.OUTSIDE] * 2)
 
+    def test_the_clients_own_data_is_refused_and_a_sources_own_is_served(self):
+        """rc7's Binance client sends a BinanceBar with every kline, which no replay streams."""
+        asked: list = []
+
+        native = type("Native", (), {"subscribe_data": lambda self, data_type: asked.append(data_type.type_name)})
+        source = type("Source", (strategy.Subscriptions, native), {"strategy_id": "S-1"})()
+        breaches: list = []
+        source._runner_breach = lambda *found: breaches.append(found)
+        for name in ("BinanceBar", "BinanceFuturesTicker", "BinanceFuturesLiquidation", "MySignal"):
+            source.subscribe_data(DataType(name))
+        self.assertEqual(([code for code, _ in breaches], asked), ([strategy.OUTSIDE] * 3, ["MySignal"]))
+
     def test_a_flat_minute_fills_only_what_was_sent_at_its_close(self):
         """A remainder does not fill there because some command made the venue match again (#5209)."""
         def act(source, count):
