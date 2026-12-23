@@ -152,6 +152,14 @@ class GapFillImportTests(unittest.TestCase):
         self.assertEqual(caught.code, 'SEQUENCE_GAP')
         self.assertIn('quote identity check: quote change', caught.message)
 
+    def test_a_raw_archive_with_a_value_that_is_none_refuses(self):
+        for column, text in ((0, 'x'), (1, '0'), (2, '1E-9'), (3, '1.7E12')):
+            with self.subTest(column=column):
+                caught = self.refusal(lambda raw, a, t, column=column, text=text: [
+                    (*row[:column], text, *row[column + 1:]) if row[0] == t + 13 else row for row in raw])
+                self.assertEqual(caught.code, 'SEQUENCE_GAP')
+                self.assertIn('its raw trades archive does not parse', caught.message)
+
     def test_a_raw_archive_without_the_trades_inside_refuses_before_reading_quotes(self):
         caught = self.refusal(lambda raw, a, t: [row for row in raw if not t + 7 <= row[0] <= t + 10])
         self.assertEqual(caught.code, 'SEQUENCE_GAP')
