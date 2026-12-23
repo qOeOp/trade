@@ -899,7 +899,7 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_a_terminated_history_test_ends_an_export_that_would_not(self):
         """#6151: a segment exports on its own thread, so SIGTERM left the test waiting for the export's workers, for
-        good when they hang."""
+        good when they hang; also when it comes before the main thread has the segment's future (#6163's CI)."""
         world = self.world
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
@@ -910,11 +910,20 @@ class HistoryRunTests(unittest.TestCase):
                 waited = pool.submit(time.sleep, 30)
                 os.kill(os.getpid(), signal.SIGTERM)
                 return waited.result()
-        began = time.monotonic()
-        with patch.object(history.registration_inputs, "market_inputs", hangs), self.assertRaises(SystemExit) as caught:
-            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
-        self.assertEqual(caught.exception.code, 143)
-        self.assertLess(time.monotonic() - began, 15)
+
+        class Slow(history.ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                attempt = super().submit(*args, **kwargs)
+                time.sleep(20)  # SIGTERM ends it, before the caller has the future
+                return attempt
+        for name, executor in (("running", history.ThreadPoolExecutor), ("starting", Slow)):
+            with self.subTest(name):
+                began = time.monotonic()
+                with (patch.object(history.registration_inputs, "market_inputs", hangs),
+                      patch.object(history, "ThreadPoolExecutor", executor), self.assertRaises(SystemExit) as caught):
+                    history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
+                self.assertEqual(caught.exception.code, 143)
+                self.assertLess(time.monotonic() - began, 15)
 
     def test_a_second_history_test_of_a_line_is_refused_while_one_runs(self):
         """#5538: two `line history` calls on one line replayed the same segments and interrupted each other's."""
