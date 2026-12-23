@@ -93,6 +93,15 @@ class LiveViewTests(LiveViewFixture):
         views._READS.clear()
         self.assertEqual(rewritten.cursor, views._sample(path, "native", journal=True).cursor)
 
+    def test_a_running_runs_journal_is_read_only_by_the_kept_read(self):
+        # The whole-journal reader (state.journal) of the host view cost a page read the run's length, not its growth.
+        self.launch_record()
+        self.native("minute_result", minute_ns=1, result="1")
+        with patch.object(host_runtime, "docker", side_effect=self.docker_view(self.inspected(running=True), [])), \
+                patch.object(state, "journal", wraps=state.journal) as whole:
+            self.assertEqual(views.run_view(self.root, self.run_id)["host"]["state"], "running")
+        self.assertNotIn("events.jsonl", [call.args[0].name for call in whole.call_args_list])
+
     def test_minute_results_keep_journal_order_and_unknowns_and_drop_damaged_rows(self):
         self.native("minute_result", minute_ns=60_000_000_000, result="-2.50000000")
         self.native("minute_result", minute_ns=120_000_000_000, result=None)

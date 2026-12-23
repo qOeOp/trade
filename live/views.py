@@ -19,7 +19,7 @@ import threading
 import time
 
 from engine.live_errors import REFUSALS, LiveRefusal
-from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
+from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from ledger import db, native_reports
 from live import daily, runs, state
 from live.compare import WITHDRAWING_REASONS
@@ -545,8 +545,9 @@ def run_view(root: Path, run_id: str) -> dict:
 
 
 def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
-    """Read one run, and its own stop reason (runs.stop_reason) from the host status the view read, for the notifier
-    only: never in the browser-safe view. Invalid root/run-id uses existing Live refusals; damaged facts become unknown.
+    """Read one run, and its own stop reason (engine.live_stop.first_stop, over the journal rows this read kept) for the
+    notifier only: never in the browser-safe view. Invalid root/run-id uses existing Live refusals; damaged facts
+    become unknown.
 
     No lifecycle command, credential reader, or account client is invoked. Docker
     inspection is delegated to the existing read-only host observation.
@@ -678,4 +679,5 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                          "complete": host_stable, "state": "complete" if host_stable else "unknown"})
         result["evidence"] = evidence
         result["complete"] = all(row["complete"] for row in evidence)
-        return result, host.get("stop_reason") if host else None
+        # A journal cut short keeps no rows here, and its whole lines still say why.
+        return result, runs.stop_reason(directory) if samples["native"].status == "cut" else first_stop(native or [])

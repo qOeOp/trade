@@ -17,7 +17,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import threading
 import time
 
 from engine.config import Refusal as EngineRefusal, read_universe
@@ -557,8 +556,9 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     actual = inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     if release:
         _release_if_resolved(root, run_id, directory)
-    flat = _flat(directory, run_id) if launch and actual and actual["State"].get("ExitCode") == 0 else None
     running = bool(actual and actual["State"].get("Running"))
+    # Docker gives a running container exit code 0 too: its journal, which only grows, is not read whole for that.
+    flat = _flat(directory, run_id) if actual and not running and actual["State"].get("ExitCode") == 0 else None
     result = ("running" if running else flat if flat
               else "not_armed" if launch and _release_reason(root, run_id, launch) == "never_armed"
               else "interrupted" if actual and _interrupted(directory, launch, actual)
@@ -577,33 +577,12 @@ def _identity(path: Path) -> tuple[int, int, int, int] | None:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-# Each read journal's stop reason with the journal's _identity before the read: an ended run's journal no longer
-# changes, and the control, the page and the notifier ask for every run's every 10 seconds.
-_REASONS: dict[tuple[Path, Callable], tuple[tuple[int, int, int, int], str | None]] = {}
-_REASONS_LOCK = threading.Lock()  # the control's maintenance, notifier and request threads all read stop reasons
-REASONS_KEPT = 64
-
-
 def stop_reason(directory: Path, reason=first_stop) -> str | None:
     """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
-    path = directory / "out" / "events.jsonl"
-    identity, key = _identity(path), (path, reason)
-    with _REASONS_LOCK:
-        found = _REASONS.get(key)
-    if identity is not None and found is not None and found[0] == identity:
-        return found[1]
     try:
-        rows, _ = state.journal(path)
+        return reason(state.journal(directory / "out" / "events.jsonl")[0])
     except LiveRefusal:
         return None
-    result = reason(rows)
-    if identity is not None:
-        with _REASONS_LOCK:
-            _REASONS.pop(key, None)
-            _REASONS[key] = (identity, result)
-            while len(_REASONS) > REASONS_KEPT:
-                del _REASONS[next(iter(_REASONS))]
-    return result
 
 
 def maintain_locked(root: Path, run_id: str) -> dict:
@@ -623,6 +602,12 @@ def observe_locked(root: Path, run_id: str) -> dict:
 def observe(root: Path, run_id: str) -> dict:
     with state.existing(root) as root:
         return observe_locked(root, run_id)
+
+
+def status(root: Path, run_id: str) -> dict:
+    """live status: observe(), and why the run first began to stop (stop_reason)."""
+    with state.existing(root) as root:
+        return {**observe_locked(root, run_id), "stop_reason": stop_reason(state.directory(root, run_id))}
 
 
 def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
@@ -646,7 +631,6 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
             "candidate": manifest["candidate"], "source": manifest["source"],
             "image_ref": manifest["runtime"]["image_ref"], "symbols": manifest["symbols"],
             "exit_code": exit_code,
-            "stop_reason": stop_reason(directory),
             **({"note": UNRESOLVED_NOTE} if result == "unresolved" else {})}
 
 
