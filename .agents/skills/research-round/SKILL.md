@@ -146,4 +146,6 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
   of its source; the user chooses its line.
 - Resolving duty scope or stance: [duty-directory.md](references/duty-directory.md).
 - Authoring a complete report: [report.md](templates/report.md).
+- A candidate the user means to run in Live, the replay at the wallet before its launch included:
+  [live-candidate.md](references/live-candidate.md).
 - Runtime, data, contract or execution environment identity changes: [changes.md](references/changes.md).
