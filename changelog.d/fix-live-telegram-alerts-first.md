@@ -1,0 +1,1 @@
+- Fixed — live: a Telegram notice that may need you now (a position without a stop, an unresolved run) no longer waits behind fills still to be told or tried again: each run's fills and flat end come after the other notices, the daily summary last (#6201).

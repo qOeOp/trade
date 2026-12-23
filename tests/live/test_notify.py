@@ -187,10 +187,10 @@ class Sending(Base):
         now = self.outage(450)
         self.facts[0]["host"]["state"] = "unresolved"
         texts = self.tick(now).texts()
-        self.assertEqual(texts[0], "Live run run-a (example): 450 fills from 2026-11-09 01:00:00 UTC to 2026-11-09 "
+        self.assertIn("is UNRESOLVED and needs attention now", texts[0])  # its own message, before the fills
+        self.assertEqual(texts[1], "Live run run-a (example): 450 fills from 2026-11-09 01:00:00 UTC to 2026-11-09 "
                                    "01:07:29 UTC could not be told in time; this one message stands for all of them.")
         self.assertEqual(len(texts), 2)
-        self.assertIn("is UNRESOLVED and needs attention now", texts[1])  # its own message, in the same pass
         self.assertEqual(set(self.record()), set(notify.FRESH))
         self.assertEqual(self.record()["attempts"], {})
         self.facts[0]["orders"] = self.facts[0]["orders"][1:] + [fill("later", now)]
@@ -210,6 +210,23 @@ class Sending(Base):
             texts += self.tick(now).texts()
             now += 10**10
         self.assertEqual(texts, ["Live run run-a (example) fill: SELL 0.001 BTCUSDT-PERP.BINANCE at 75000."] * len(first))
+
+    def test_an_alert_waits_for_no_fill_and_the_end_and_the_summary_follow_the_fills(self):
+        self.facts = [run(), run("run-b")]
+        self.tick(DAY + 23 * HOUR)
+        now, texts = DAY + 23 * HOUR + 10**10, []
+        self.facts[0].update(orders=[fill(f"t{n}", now + n) for n in range(notify.TOGETHER)],
+                             daily_fills={"2026-11-09": notify.TOGETHER})
+        self.tick(now, Telegram(failures=[notify.Failure("network")]))  # the first fill waits to be tried again
+        self.facts[0]["host"]["state"] = "clean_stopped"
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": "1", "text": "has NO STOP."}]
+        self.assertEqual(self.tick(now + 1).texts(), ["Live run run-b (example) has NO STOP."])
+        self.assertIn("run-b:restart:held_uncovered:1", self.record()["done"])
+        for second in range(6):
+            texts += self.tick(DAY + 24 * HOUR + second * 10**10).texts()
+        self.assertEqual([" fill: " in text for text in texts], [True] * notify.TOGETHER + [False] * 2)
+        self.assertIn("run-a (example) ended: stopped flat", texts[-2])
+        self.assertIn(f"Fills: {notify.TOGETHER}", texts[-1])
 
     def test_a_message_for_many_fills_is_tried_again_or_dropped_as_one(self):
         for status, dropped in ((502, 0), (400, 1)):
@@ -399,9 +416,9 @@ class Sending(Base):
                           host={"state": "clean_stopped", "mode": "run", "exit_code": 1}, custody={"archived": True}),
                       run("run-b", "unresolved", terminal={"observed_ns": "9"})]
         texts = self.tick(DAY + 10).texts()
-        self.assertEqual(texts[0], "Live run run-a (example) ended: stopped flat. Stop reason: drawdown. Result: -1.5 USDT. "
+        self.assertEqual(texts[1], "Live run run-a (example) ended: stopped flat. Stop reason: drawdown. Result: -1.5 USDT. "
                                    "Needs attention: exit code 1.")
-        self.assertIn("run-b (example) is UNRESOLVED and needs attention now", texts[1])
+        self.assertIn("run-b (example) is UNRESOLVED and needs attention now", texts[0])
         self.assertEqual(self.record()["closed"], ["run-a"])
         self.assertEqual(self.record()["done"], ["@daily:2026-11-09", "run-b:unresolved:run"])
         self.assertEqual(self.tick(DAY + 20).calls, [])

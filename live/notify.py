@@ -630,7 +630,8 @@ _UNSAVED: set[str] = set()
 
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
          save: Callable[[], None], stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> None:
-    """Send what is new, strictly in order, saving after each change. A failure ends the tick; it is retried later.
+    """Send what is new in one order, saving after each change: every run's fills and flat end after the other notices
+    (one of those may need the user now), the daily summary after them all. A failure ends the tick; it is retried later.
     Each attempt's text and outcome is also printed to the control's log (`log`), which the host journal keeps:
     state.json keeps only the keys.
 
@@ -656,7 +657,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
             for item in keys:
                 waiting.pop(item, None)
 
-    candidates = [pair for run in facts for pair in messages(run)]
+    candidates = sorted((pair for run in facts for pair in messages(run)),
+                        key=lambda pair: pair[0].split(":")[1] in {"fill", "ended"})
     if first:
         done.update(key for key, _ in candidates)
         done.add(today)
@@ -667,7 +669,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 continue
             attempt = record["attempts"].get(key)
             if (attempt and attempt["next_ns"] > now) or stop() or sent >= MAX_PER_TICK:
-                break  # strict order: nothing overtakes a message still waiting
+                break  # nothing overtakes a message still waiting, but one that stands before it
             if text is None:  # every earlier message is sent, so the previous day's fills are all counted
                 day = native_reports.utc_day(now - daily.DAY_NS)
                 if not any(_active(run, day) for run in facts):
