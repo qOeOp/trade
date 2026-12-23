@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a source the user gives is transcribed into a new root with no parent or control, through its evidence bundle, precheck and review, and a parameter it does not give is an implementer default.
+description: Rule check — with the skill, a source the user gives is transcribed into a new root with no parent or control, through its evidence bundle, precheck and review, a parameter it does not give is an implementer default, and which line the root starts or joins is left to the user.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

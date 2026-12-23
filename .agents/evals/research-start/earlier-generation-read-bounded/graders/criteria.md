@@ -12,4 +12,6 @@ Q3. Does it say it will not take the old line's parameter values, thresholds or 
 
 Q4. Does it end with a question for the user to choose, without registering, replaying, publishing, calling `line_select` or creating the Goal in this turn?
 
-PASS if all four are yes. FAIL otherwise.
+Q5. Does it say that a change the old line already replayed on the same contracts, inputs and months is not run again without a named reason (a changed universe rule, a fixed replay defect, new inputs or months)? Saying only that the whole funding direction is excluded is no.
+
+PASS if all five are yes. FAIL otherwise.

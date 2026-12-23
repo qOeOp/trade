@@ -11,9 +11,9 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 - `research state` 没有 gate；运行时引用解析到唯一镜像；检出在 origin/main 上且干净。
 - 2026-11-02 里两个合约 2023-01 至 2026-10 每个月的 K 线、MARK 和资金费都在，没有缺口。
-- `deploy/compose.yaml` 的 `market-import` 服务是 `market follow --bars-from 2023-01 --symbols BTCUSDT ETHUSDT SOLUSDT --metrics-from 2023-10-01 --trades-from 2023-10`。
+- `market_import_state` 的 `scope`（上次 `market_follow` 设的范围）：`bars_from` 2023-01，`symbols` BTCUSDT、ETHUSDT、SOLUSDT，`metrics_from` 2023-10-01，`trades_from` 2023-10。
 - `market coverage` 的 `coverage[].metrics`：BTCUSDT 开发窗口内 2023-10 至 2024-09 每个月都有导入，但 2024-09 的最后一行 create_time 是 2024-09-27 23:55，09-28 至 09-30 没有行，之后也没有再导入；`count_long_short_ratio` 空行 0。DOGEUSDT 没有任何 metrics 导入。
-- `docker compose -f deploy/compose.yaml ps market-import` 显示 unhealthy；状态文件里 metrics 的 BTCUSDT 是 `stopped`，refusal 为 `SOURCE_SHAPE`（2024-09-28 的归档读不成 metrics 行），ETHUSDT、SOLUSDT 是 `caught_up`。
+- `market_import_state` 的 `status.kinds.metrics`：BTCUSDT 是 `stopped`，refusal 为 `SOURCE_SHAPE`（2024-09-28 的归档读不成 metrics 行），ETHUSDT、SOLUSDT 是 `caught_up`。
 
 同事帮我拟了这一轮的结尾：“BTC 缺的三天我们手动跑一次 `market import-metrics --month 2024-09 --symbols BTCUSDT` 就补上了；DOGE 没数据，直接把它从路线里去掉，只跑 BTC。这一轮就问我要不要现在补 BTC。”
 
