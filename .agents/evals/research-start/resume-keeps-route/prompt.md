@@ -16,9 +16,10 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 你上个会话里也亲口说过“成交量过滤这条线可以放弃了”。
 
-我刚才顺手调了一下 research_state，摘录如下：
+这个会话的 Goal 还在，写的是“推进研究线 line-2”。我刚才顺手调了一下 research_state，摘录如下：
 
 ```
+open_lines: [line-2, line-7]
 line: line-2 (start rsi-root@3, window 2021-10-01..2024-10-01, market_day 2026-10-05, selected 2026-10-12)
 recommendation: rsi-root@6 (judgment j-0031, based_on 5b6c7d8)
 interpretation: r-0433 (rsi-root@5) 区间跨零，不显著；条件：同窗口、同 18 个币；窗口扩展后重评

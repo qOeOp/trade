@@ -265,8 +265,7 @@ class Compare(unittest.TestCase):
             run, replay = (shared.groups(shared.orders(trade(name, scaled))) for name in ("P", "R"))
             compared = [shared.compare_group(a, b, {}, {}) for a, b in shared.pair(run, replay)]
             self.assertEqual([group["class"] for group in compared], ["same"])
-            given = {"taken": taken, "marks": marks, "places": equity.price_places(
-                [{"instrument_id": xrp, "close": "0.9320"}])} | changed
+            given = {"taken": taken, "marks": marks.get, "places": {"XRPUSDT": 4}} | changed
             return [item["cause"] for item in equity.equity_differences(
                 [(minute, replayed[minute] + gap) for minute, gap in zip(closes, gaps, strict=True)], replayed, compared,
                 **given)]
@@ -277,12 +276,12 @@ class Compare(unittest.TestCase):
             with self.subTest(wrong=wrong):
                 self.assertEqual(causes([gap + wrong for gap in real]), ["unexplained"] * 4)
         self.assertEqual(causes([-gap for gap in real]), ["unexplained"] * 4)
-        for name, changed in (("no archived MARK", {"marks": {}}), ("no bar of the run", {"places": {}}),
-                              ("a run that did not value the minute at its marks", {"taken": {}}),
+        for name, changed in (("no archived MARK", {"marks": {}.get}), ("no bar of the run", {"places": {}}),
                               ("a finer grid", {"places": {"XRPUSDT": 5}})):
             with self.subTest(name):
                 self.assertEqual(causes(real, **changed), ["unexplained"] * 4)
-        self.assertEqual(equity.price_places([{"instrument_id": xrp, "close": close} for close in ("0.93", "0.932")]), {})
+        self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
+                                     {"BTCUSDT": []}, START, START + 2 * MINUTE)["BTCUSDT"]["places"], {2, 3})
 
     def test_a_resumed_runs_value_of_a_minute_it_was_down_in_is_the_pauses(self):
         """Paper runs 3 and 4 (2026-11-18, held) and the clean-room run 2 (2026-12-21, recovered, #5886): the minute a
@@ -438,7 +437,7 @@ class InputTests(unittest.TestCase):
                 mock.patch("paper.recovery.operation", return_value=nullcontext()), \
                 mock.patch("replay.seams.current"):
             assert_refused(self, "COMPARE_UNCOVERED", compare.compare, object(), {}, None, 7, Path("/nonexistent"))
-        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE, "COMPARE_UNCOVERED"))
+        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE))
 
     def test_a_sealed_run_reads_its_native_order_events_and_a_running_one_has_none(self):
         """#5512: the trailing terms come from the seal's native events; an in-run comparison has none to read."""
@@ -531,18 +530,6 @@ class InputTests(unittest.TestCase):
             self.assertEqual(rerun.archive_marks({}, "2026-10-25", "BTCUSDT", START, START + MINUTE),
                              {START: Decimal("0.93241752")})
         self.assertEqual(stored.call_args.args[3], "MARK")
-        # read when a minute needs them, once per contract; the run's price places too (#4966)
-        with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read_marks:
-            marks = rerun.Marks({}, "d", ["BTCUSDT", "ETHUSDT"], START, START + MINUTE)
-            self.assertEqual((read_marks.call_count, sorted(marks)), (0, ["BTCUSDT", "ETHUSDT"]))
-            self.assertEqual((marks["BTCUSDT"][START], marks.get("BTCUSDT")[START], marks.get("XRPUSDT")),
-                             (Decimal(1), Decimal(1), None))
-            self.assertEqual(read_marks.call_count, 1)
-        bars = mock.MagicMock()
-        bars.__iter__.return_value = iter([{"instrument_id": "BTCUSDT-PERP.BINANCE", "close": "1.50"}])
-        places = equity.Places(bars)
-        self.assertEqual(bars.__iter__.call_count, 0)
-        self.assertEqual(("BTCUSDT" in places, places["BTCUSDT"], bars.__iter__.call_count), (True, 2, 1))
 
     def test_a_replay_without_order_events_has_no_order_comparison(self):
         _, result = self.compared_run(False)
@@ -564,8 +551,7 @@ class InputTests(unittest.TestCase):
         from market import read
         rows = archived(3)
         with mock.patch.object(read, "stored_bars", return_value={"market_day": "c" * 32, "bars": {"rows": rows}}) as stored:
-            commit, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 3 * MINUTE,
-                                           "COMPARE_UNCOVERED")
+            commit, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 3 * MINUTE)
             self.assertEqual(stored.call_args_list[0].args[5], shared.utc_text(START + 2 * MINUTE),
                              "the coverage check reads the last minute alone (#4966)")
             self.assertEqual((commit, dict(found)), ("c" * 32, {"BTCUSDT": rows}))

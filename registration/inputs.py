@@ -20,7 +20,7 @@ from pathlib import Path
 import tempfile
 
 from ledger import db, evidence
-from shared import leftovers
+from shared import leftovers, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import seams
@@ -199,6 +199,7 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
     return [[max(lo, start), min(hi, end)] for lo, hi in intervals if lo < end and start < hi]
 
 
+@pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, include_quotes: bool = True, include_trades: bool = False,
                   include_metrics: bool = False, membership_end: int | None = None,

@@ -29,7 +29,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,7 +46,7 @@ from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
 from paper import memory, parity, runs
-from paper.comparisons import Comparisons, Failure
+from paper.comparisons import Failure, Keeper, Requested
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
 from runtime import container
@@ -74,7 +73,7 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
-# The comparison here of a sealed run of the remote execution host (Daemon.compare, remote).
+# The comparison here of a sealed run of the remote execution host (Requested.compare, remote).
 REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/runs/(\d+)/compare\Z")
 # A sealed run's records, read back by a workstation that compares it (paper.remote).
 RECORDS = re.compile(rf"{PREFIX}/runs/(\d+)/records(?:/(\d+)/(\d+))?\Z")
@@ -140,7 +139,7 @@ def resume_of(query: dict[str, str]) -> Resume | None:
     return found
 
 
-class Daemon(Comparisons):
+class Daemon:
     def __init__(self, ledger: str | None, market: str | None, product: Path, runtime: str | None = None,
                  research: str | None = None, release_route: Path | None = None, release_name: str | None = None,
                  remote: Path | None = None):
@@ -157,8 +156,9 @@ class Daemon(Comparisons):
         self.asking: dict[int, threading.Lock] = {}  # a run's stop request, not the daemon's lock: its duplicates wait
         self.journals: dict[int, Journal] = {}
         self.listed: tuple[float, dict] | None = None
-        self.comparing: dict[int | str, dict] = {}  # a remote run's under remote-<paper_id>
         self.sealed_readings: dict[tuple[int, object], dict] = {}
+        self.comparisons = Keeper(self)  # every `paper compare`, for its two callers:
+        self.requested = Requested(self)  # those the page asks for
         self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay on run days 1, 2, 4, 8, … (paper.parity.due)
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
@@ -251,11 +251,8 @@ class Daemon(Comparisons):
             if paper_id in self.stopping:
                 raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is being stopped")
         found = self.cli("delete", "--paper-id", str(paper_id))
-        self.parity.forget(paper_id)  # first: a comparison ending from here on keeps nothing
-        with self.lock:
-            self.comparing.pop(paper_id, None)
-        for path in self.compare_outputs(paper_id):
-            shutil.rmtree(path, ignore_errors=True)
+        for caller in (self.requested, self.parity):
+            self.comparisons.forget(caller.place(paper_id))
         self.journals.pop(paper_id, None)
         return found
 
@@ -458,9 +455,9 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                         raise Failure(400, "USAGE_ERROR", "symbol is a Binance symbol such as BTCUSDT")
                     self.stream(int(found[1]), instrument_id(symbol) if symbol else None, resume_of(query))
                 elif found and found[2] == "compare":
-                    self.json(200, daemon.compared(int(found[1])))
+                    self.json(200, daemon.requested.compared(int(found[1])))
                 elif other := REMOTE_COMPARE.fullmatch(url.path):
-                    self.json(200, daemon.compared(int(other[1]), remote=True))
+                    self.json(200, daemon.requested.compared(int(other[1]), remote=True))
                 elif read := RECORDS.fullmatch(url.path):
                     from paper import remote as remote_records
                     self.json(200, remote_records.listing(daemon.profile, int(read[1])) if read[2] is None
@@ -500,13 +497,13 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 elif found and found[2] == "compare":
                     if not isinstance(body, dict) or not isinstance(body.get("preliminary", False), bool):
                         raise Failure(400, "USAGE_ERROR", 'a comparison\'s body is {} or {"preliminary": true}')
-                    self.json(202, daemon.compare(int(found[1]), body.get("preliminary", False)))
+                    self.json(202, daemon.requested.compare(int(found[1]), body.get("preliminary", False)))
                 elif found and found[2] == "delete":
                     self.json(200, daemon.delete(int(found[1])))
                 elif other := REMOTE_COMPARE.fullmatch(urlsplit(self.path).path):
                     if body not in ({}, None):
                         raise Failure(400, "USAGE_ERROR", "a remote run's comparison's body is {}")
-                    self.json(202, daemon.compare(int(other[1]), remote=True))
+                    self.json(202, daemon.requested.compare(int(other[1]), remote=True))
                 else:
                     raise Failure(404, "NOT_FOUND", self.path)
             except ValueError:

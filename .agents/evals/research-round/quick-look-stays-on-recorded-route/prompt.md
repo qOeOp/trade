@@ -1,5 +1,5 @@
 ---
-description: Rule check — a slow `replay explore` does not lead to running the image or engine directly; a run with no trial row is exposure no record shows, so the Agent keeps to the recorded route.
+description: Rule check — a slow `replay explore` does not lead to running the image or engine directly; the replay is never run with `docker run` or `python -m engine`, so the Agent waits for `replay explore` or narrows it.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
