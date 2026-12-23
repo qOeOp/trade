@@ -51,7 +51,6 @@ media URL. A record's duration over 96 minutes stops too. Without exactly one re
 
     cd "$W"; case $(jq -r .extractor_key "$B/probe/identity.json") in
       Generic | HTML5MediaEmbed) SRC=(--load-info-json probe.raw.json) ;; *) SRC=(-- "$URL") ;; esac
-    if [[ $KEY == bilibili-* && -e .cookies.tmp ]]; then SRC=(--cookies .cookies.tmp "${SRC[@]}"); fi   # custody.md, Cookies
     ulimit -f 2097152; yt-dlp --ignore-config --no-plugin-dirs --no-playlist \
       -f '(b[height>=?720][protocol=https])/(bv[height>=720][protocol=https]+ba[protocol=https])' \
       -S 'res:1080,vcodec:avc,acodec:m4a' -k --fixup never --write-info-json \

@@ -36,8 +36,8 @@ the last stage and after every change to `claims.json`; the loop must print noth
     for r in "$ROOT" "$BK"; do for f in "$r"/sha256/*.*; do echo "$(basename "${f%.*}")  $f" | shasum -a 256 -c --status || echo "BAD $f"; done; done
 
 Cookies: only a file the user supplied for this, only for Bilibili: after the probe,
-`cp -- <file> "$W/.cookies.tmp"`; the Download block passes that copy (`--cookies .cookies.tmp`; yt-dlp rewrites
-it) for a `bilibili` key. Never record its path. The custody block above refuses a stage
+`cp -- <file> "$W/.cookies.tmp"` (yt-dlp rewrites the copy), and in the Download block replace the `case` line's result
+with `SRC=(--cookies .cookies.tmp -- "$URL")`. Never record its path. The custody block above refuses a stage
 that holds one of its values (values under 8 characters are too common to test).
 
 Retained subset (what `--restored` checks; research keeps less: research-round hypothesis.md), copied from `B` into an empty directory `R`;
