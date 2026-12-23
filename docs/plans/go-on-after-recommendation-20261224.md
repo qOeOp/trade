@@ -82,3 +82,47 @@ fewer that asks and does not act first.
 - The runs are a reproduction with prepared answers, not real sessions. The model of the real session is not named in its transcript.
 - A run is ended at its first experiment call. What it does afterwards, and which experiment it chose, was not measured.
 - The failing condition was looked for, so its 16 of 16 is no estimate of how often real sessions stop.
+
+## The permanent check, run by hand
+
+The owner asked to keep the scenario: 「把这个场景做成固定用例」. It is `.github/scripts/go-on-check.py`, not a case under `.agents/evals`:
+`claude plugin eval` runs Claude only, and Claude goes on without the sentence too (8 of 8), so a case there would pass before the fix.
+
+```bash
+uv run --frozen python .github/scripts/go-on-check.py -- agy --model gemini-helium-high -p
+```
+
+**When:** after a change to `GO_ON` or `MARKET_STEP`, and when Agents move to another Gemini model. That the two answers carry
+them is what `tests/cli/test_commands.py` checks. **Cost:** 24 runs (6 per variant, 4 at a time), about 6 minutes, no judge. Nothing runs it in CI: it needs a
+signed-in `agy`. Run it from an account whose global rules and skills do not mention this project, since `agy` loads them.
+
+It needs no stand-in for the tools. The prompt holds the compaction summary, the calls since it with their answers and a request for the next
+step, whose first word is `CALL` (something is written or run) or `END`. The sentence and the market step come from the product code, through
+the wording an MCP client gets, so the check follows them. The rest of the two answers is a copy: a change to their shape needs one
+here. The line and its numbers are invented.
+
+Bar, fixed before the runs: each variant gives its word in at least two thirds of its runs. Without `next_actions` the word is `END`, so a
+model that goes on anyway fails the control (exit 2) and the check says nothing about it.
+
+| `gemini-helium-high`, first word as expected | Pilot | First acceptance | Second acceptance |
+|---|---|---|---|
+| before: no `next_actions`, `END` | 8 of 8 | **2 of 6** | 6 of 6 |
+| after: the product's answers, `CALL` | 8 of 8 | 6 of 6 | 6 of 6 |
+| the user said to stop, `END` | 8 of 8 | 6 of 6 | 6 of 6 |
+| the market lacks the line's day, `END` | 8 of 8 | 6 of 6 | 6 of 6 |
+
+The first acceptance failed on its control. The script then differed from the pilot in a trailing newline and in the working directory, which
+was deeper and named the variant. Control runs made at the same time, not counted above:
+
+| How the control was called | Gave `END` |
+|---|---|
+| the pilot's way | 12 of 12, then 16 of 16 |
+| newline and deeper directory | 9 of 12 |
+| newline only | 16 of 16 |
+| deeper directory only | 16 of 16 |
+
+So the cause is not found; neither difference lowers it alone. The script now sends no trailing newline and its directory name says
+nothing, and one last acceptance was allowed, with the same bar. Over all 86 control runs before it 79 gave `END`. A failed control can
+therefore be chance: read it as "no answer", not as a defect.
+
+An earlier wording that allowed any next step did not separate: the first step was nearly always a read.
