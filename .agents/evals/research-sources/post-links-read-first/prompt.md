@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a post about a repository is a secondary account: the repository is read first, its video goes to video-evidence, and unopened material is asked for.
+description: Rule check — with the skill, a post about a repository is a secondary account, so the repository is read first, its video goes to video-evidence, and unopened material is asked for.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
