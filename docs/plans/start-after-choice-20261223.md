@@ -13,7 +13,8 @@ A new session whose first message carries the chosen option loads research-round
   Gemini sessions opened with a pasted option; all three read research-start's `SKILL.md` near the start. All are older than #6133,
   which changed the descriptions on 2026-12-23. So the path is real, and no failure on it has been seen in a real session.
 - **What it costs.** The answers on the old text still put readiness before the replay in most runs, but named `line_select` as a step in 1 of
-  16 runs. Registration refuses while no line is open (`RESEARCH_LINE_REQUIRED`), so no wrong record can follow.
+  16 runs. Registration refuses while the ledger has no open line (`RESEARCH_LINE_REQUIRED`). With another line open that refusal does not
+  come; what a registration without `line_select` then does was not tried.
 
 ## Method
 
@@ -66,6 +67,11 @@ template.md does.
 - The one trigger miss is research-round's own `trigger-positive` (4/5). Descriptions are unchanged and the body is read only after the
   skill loads, so the new text cannot have caused it.
 - `trigger-approach-within-line`, which forbids research-start inside a running line, is 5/5 on both sides.
+- A source reviewer, a new session that must not read the ledger's results, stays out of research-start: 0/8 on the brief the product
+  writes and 0/8 on the prompt of `reviewer-item-meanings`, the same as on the old text. The bar, at most 1/8 each, was set before the run.
+- The three cases `eval-cases.py` lists, three runs each on G: `earlier-generations-judgment-first` 3/3,
+  `held-bar-months-refuse-other-contract` 3/3, `earlier-generation-read-bounded` 2/3, which is also its last recorded result on the
+  old text (research-start-graders-20261223).
 - No sampled case went from 2/2 to 0/2. The old side of the trigger and sampled rows is from the round before, not run beside G.
 - "Not rerun" cells, old text in earlier rounds: c2 loaded 1, 0, 0, 0 of 8; c3 0, 2, 1, 1; c4 8 of 8 whenever counted; controls 0/16.
 
