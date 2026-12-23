@@ -15,8 +15,9 @@ import unittest
 from unittest import mock
 
 from deploy import notices as notices_module
-from paper import compare, parity, serve
+from paper import compare, comparisons, parity, serve
 from crosscheck import comparison, rerun
+from shared import paths
 from tests.paper.test_serve import new_daemon
 
 DAY = parity.DAY_NS
@@ -87,6 +88,12 @@ class Verdict(unittest.TestCase):
             written(Path(name), 71, D + 2 * DAY, result())
             self.assertEqual(parity.latest(Path(name), 7)["boundary_ns"], D + DAY)
             self.assertIsNone(parity.latest(Path(name), 8))
+            note = Path(name) / "7-unjudged.json"
+            for unread in ("{", "[]", '{"state": "failed"}', '{"state": "failed", "failures": 1}'):
+                note.write_text(unread)
+                self.assertEqual(parity.latest(Path(name), 7)["state"], "agrees", unread)
+            note.write_text(json.dumps({"state": "failed", "failures": 1, "boundary_ns": D + DAY}))
+            self.assertEqual(parity.latest(Path(name), 7)["state"], "failed")
 
 
 class Scheduling(unittest.TestCase):
@@ -96,17 +103,19 @@ class Scheduling(unittest.TestCase):
         self.root = Path(temporary.name)
         self.daemon = new_daemon(market_args=list)
         self.daemon.parity.root = self.root
+        self.keeper = self.daemon.comparisons
         self.gate = self.daemon.parity
         self.calls: list[tuple] = []
         self.answer = result()
 
         def cli(*args, **kwargs):
             self.calls.append(args)
-            written(Path(args[args.index("--output") + 1]).parent, 3,
-                    int(Path(args[args.index("--output") + 1]).name.rsplit("-", 1)[1]), self.answer)
+            output = paths.temporary_path(args[args.index("--output") + 1])  # refused when it exists, as the command does
+            output.mkdir(parents=True)
+            (output / "comparison.json").write_text(json.dumps(self.answer))
             return {}
         self.daemon.cli = cli
-        patches = [mock.patch.object(parity.threading, "Thread",
+        patches = [mock.patch.object(comparisons.threading, "Thread",
                                      side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))),
                    mock.patch.object(parity.runs, "containers", return_value=[]),
                    mock.patch.object(parity.runs, "paused_runs", return_value=set()),
@@ -116,6 +125,9 @@ class Scheduling(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+
+    def restart(self):
+        self.keeper.states.clear()
 
     def check(self, now):
         self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
@@ -128,6 +140,7 @@ class Scheduling(unittest.TestCase):
         argv = self.calls[0]
         self.assertEqual(argv[argv.index("--until") + 1], "2025-12-08T00:10:00Z")
         self.assertIn("--preliminary", argv)
+        self.assertEqual(argv[argv.index("--timeout-seconds") + 1], "3540", "it ends itself before it is ended")
         self.assertEqual(self.gate.of(3)["state"], "agrees")
         self.check(D + DAY - 1)
         self.assertEqual(len(self.calls), 1, "a judged boundary is not compared again")
@@ -144,15 +157,17 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(self.gate.of(3)["boundary_ns"], D + 15 * DAY, "day 17 still shows day 16's")
 
     def test_a_run_deleted_while_compared_keeps_nothing(self):
-        compare = self.daemon.cli
+        compare, during = self.daemon.cli, []
 
         def deleted_meanwhile(*args, **kwargs):
-            self.gate.forget(3)
+            self.keeper.forget(self.gate.place(3))
+            during.append((self.gate.of(3), self.keeper.busy(self.root)))
             return compare(*args, **kwargs)
         self.daemon.cli = deleted_meanwhile
         self.check(D + parity.WAIT_NS)
         self.assertEqual((list(self.root.iterdir()), self.gate.of(3)), ([], {"state": "none"}))
-        self.assertFalse(self.gate.busy)
+        self.assertEqual(during, [({"state": "none"}, True)], "no other run's starts beside the one still running")
+        self.assertFalse(self.keeper.busy(self.root))
 
     def test_a_run_started_after_the_boundary_waits_for_the_next(self):
         self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D + 60 * 10**9}},
@@ -164,37 +179,82 @@ class Scheduling(unittest.TestCase):
         self.check(D + parity.WAIT_NS)
         self.check(D + parity.WAIT_NS)
         self.assertEqual(self.daemon.cli.call_count, 1)
-        self.gate.known[3]["at"] -= parity.RETRY_SECONDS
+        self.keeper.states[self.gate.place(3)]["at"] -= parity.RETRY_SECONDS
         self.check(D + parity.WAIT_NS)
         found = self.gate.of(3)
         self.assertEqual((found["state"], found["failures"], found["reason"]), ("failed", 2, "SOURCE_UNREACHABLE: 429"))
 
+    def test_a_boundary_left_unjudged_is_judged_by_a_later_try(self):
+        """`paper compare` refuses an output that exists: what a boundary left behind made each later try of it fail."""
+        cli, passes = self.daemon.cli, D + parity.WAIT_NS
+
+        def waiting():
+            with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
+                self.check(passes)
+
+        def failed():
+            self.daemon.cli = mock.Mock(side_effect=serve.Failure(409, "SOURCE_UNREACHABLE", "429"))
+            self.check(passes)
+
+        def failed_halfway():
+            def partly(*args, **kwargs):
+                cli(*args, **kwargs)
+                raise serve.Failure(409, "REPLAY_TIMEOUT", "late")
+            self.daemon.cli = partly
+            self.check(passes)
+
+        def replay_failed():
+            self.answer = result(status="failed")
+            self.check(passes)
+            self.assertTrue(Path(self.gate.of(3)["path"]).exists(), "what the failed replay wrote can be read")
+            self.answer = result()
+
+        def cut_off():  # the controller ended during the comparison
+            (self.root / f"3-{D}" / "market").mkdir(parents=True)
+
+        for before in (waiting, failed, failed_halfway, replay_failed, cut_off):
+            with self.subTest(before=before.__name__):
+                before()
+                self.restart()  # a restart
+                self.daemon.cli = cli
+                self.check(passes)
+                self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("reason")), ("agrees", None))
+                self.keeper.forget(self.gate.place(3))
+                self.keeper.deleted.clear()
+                self.restart()
+
     def test_failures_in_a_row_outlive_a_restart_and_a_failed_boundary_drops_an_earlier_agreement(self):
         """Production 2026-12-12: 27 failed tries read back after a restart as the day before's `agrees`."""
+        cli = self.daemon.cli
         self.check(D + parity.WAIT_NS)
         self.assertEqual(self.gate.of(3)["state"], "agrees")
         self.daemon.cli = mock.Mock(side_effect=serve.Failure(409, "SOURCE_UNREACHABLE", "403"))
         self.check(D + DAY + parity.WAIT_NS)
-        self.gate.known[3]["at"] -= parity.RETRY_SECONDS
+        self.keeper.states[self.gate.place(3)]["at"] -= parity.RETRY_SECONDS
         self.check(D + DAY + parity.WAIT_NS)
-        self.gate.known.clear()  # a restart reads it back
+        self.restart()  # a restart reads it back
         found = self.gate.of(3)
         self.assertEqual((found["state"], found.get("failures"), found.get("boundary_ns"), found.get("reason")),
                          ("failed", 2, D + DAY, "SOURCE_UNREACHABLE: 403"))
-        self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"])
+        self.assertEqual({path.name for path in self.root.iterdir()}, {f"3-{D}", "3-unjudged.json"})
         self.check(D + DAY + parity.WAIT_NS)  # tried again at once, and still counted
         self.assertEqual(self.gate.of(3)["failures"], 3)
+        self.daemon.cli = cli
+        self.restart()
+        self.check(D + DAY + parity.WAIT_NS)
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3)["failures"]), ("agrees", 0))
+        self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"])
 
     def test_a_boundary_left_failed_or_waiting_in_check_outlives_a_restart(self):
-        self.check(D + parity.WAIT_NS)
+        self.gate.root = self.root / "in-run"  # not there before the first comparison
         with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED - 1}):
             self.check(D + DAY + parity.WAIT_NS)  # too big even with every run stopped
-        self.gate.known.clear()
+        self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("failed", 1))
         with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
             self.check(D + 2 * DAY + parity.WAIT_NS)
             self.check(D + 3 * DAY + parity.WAIT_NS)
-        self.gate.known.clear()
+        self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("waiting", 2))
 
     def test_a_try_that_wrote_a_comparison_and_then_failed_reads_back_failed(self):
@@ -205,7 +265,7 @@ class Scheduling(unittest.TestCase):
             raise serve.Failure(409, "REPLAY_TIMEOUT", "late")
         self.daemon.cli = written_then_failed
         self.check(D + parity.WAIT_NS)
-        self.gate.known.clear()
+        self.restart()
         self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("failed", 1))
 
     def test_it_waits_for_free_paper_memory_and_a_boundary_left_waiting_counts_as_a_failure(self):
@@ -250,24 +310,45 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(self.gate.of(3)["state"], "diverged")
         self.check(D + DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1)
-        self.gate.known.clear()  # a restart reads it back
+        self.restart()  # a restart reads it back
         self.check(D + 2 * DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1)
 
     def test_a_resume_during_the_comparison_discards_it(self):
-        def cli(*args, **kwargs):
+        cli = self.daemon.cli
+
+        def resumed(*args, **kwargs):
             (self.root / "run" / "out").mkdir(parents=True)
             (self.root / "run" / "out" / "launches.jsonl").write_text(json.dumps({"action": "resume", "wall_ns": 1}) + "\n")
             written(self.root, 3, D, result([{"class": "run_only", "cause": "unexplained"}]))
-        self.daemon.cli = cli
+        self.daemon.cli = resumed
         self.check(D + parity.WAIT_NS)
         found = self.gate.of(3)
         self.assertEqual((found["state"], found["reason"]), ("failed", "the run resumed during the comparison"))
+        self.assertEqual(list(self.root.glob("3-*/comparison.json")), [])
+        self.restart()
+        self.assertEqual(self.gate.of(3)["state"], "failed", "nor is it read back")
+        self.daemon.cli = cli
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(self.gate.of(3)["state"], "agrees")
 
     def test_one_comparison_at_a_time(self):
-        self.gate.busy = True
+        """A comparison takes a controller's memory (#5241): a second run's waits for the next pass."""
+        cli, during = self.daemon.cli, []
+
+        def beside(*args, **kwargs):
+            during.append(self.gate.of(3))
+            self.gate.check({"paper_id": 4, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, D + parity.WAIT_NS)
+            return cli(*args, **kwargs)
+        self.daemon.cli = beside
         self.check(D + parity.WAIT_NS)
-        self.assertEqual(self.calls, [])
+        self.assertEqual((len(self.calls), self.gate.of(4)), (1, {"state": "none"}))
+        self.assertEqual(during, [{"state": "comparing", "boundary_ns": D, "at": mock.ANY, "failures": 0}])
+
+    def test_one_the_page_asked_for_does_not_hold_it_back(self):
+        self.keeper.hold(self.daemon.requested.place(5), {"state": "comparing"})
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 1)
 
 
 class Notice(unittest.TestCase):
