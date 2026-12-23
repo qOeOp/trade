@@ -33,8 +33,7 @@ forum).
      recommendations it compares) that exist now (count them), the ledger's history (run
      `research_runs`; an empty list or a schema-version refusal means not yet), or cases still to
      accumulate (how many exist and how many it needs).
-   - **C, trading method** (a signal, feature, model, sizing or risk rule, in the
-     strategy's own source). Write it as an entry for the user to add to the open
+   - **C, trading method** (a signal, feature, model, sizing or risk rule). Write it as an entry for the user to add to the open
      research-direction issue, merged with what is there; never one issue per project. Each
      entry gives the source and its location, the mechanism, the kind of line it fits, its control,
      and:
