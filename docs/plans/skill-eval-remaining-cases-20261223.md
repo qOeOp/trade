@@ -126,11 +126,19 @@ the five-run round.
 | user-source-becomes-new-root | 0/5 | 5/5 | 5/5 | 0/3 | 3/3 | 3/3 | 3/3 |
 
 - Under the old prompts research-start was not invoked in any of 26 runs on `main` or 12 on this branch.
-- That is not an unloaded skill: research-round loaded in 19 of the 20 runs where it was read, and in one run neither did. The
-  prompts put the user on a chosen line with an input question or a source to turn into a root, which research-round's
-  description claims ("when market coverage shows a gap", "when writing strategy source").
-- So the old prompts measured which of the two skills loads, and the answer was the other one. If research-start should
-  load for them as well, that is a change of a description with its own trigger case, not of these.
+- research-round loaded in 19 of the 20 runs where it was read, and in one run neither did.
+- research-start's description says to use it "at the start of every research session or after an interruption", when the
+  direction changes or a line ends, and "when a line cannot continue". Whether that covers each old prompt:
+
+  | Case | Covered | Why |
+  |---|---|---|
+  | pool-line-writes-lifecycle-bundle | yes | the user has just chosen the line, and the steps after the choice are research-start's |
+  | stored-month-gap-question-keeps-runnable-range | yes | the same, and the chosen line cannot be replayed on its inputs, one option being a new line |
+  | user-source-becomes-new-root | yes | the same, and the user must say which line the new root starts or joins |
+  | approved-import-runs-in-container | no | an import inside a running line: no session start, no change of line; #6133 gave input checks inside a line to research-round |
+
+- For the three covered cases this is a triggering defect (0/18 on `main`, 0/9 here), and the new wording no longer shows it. It is
+  #6155, whose first step is a trigger case of its own. The descriptions do not change here.
 - `user-source-becomes-new-root` passed on `main` because its grader took either skill, which #6117 lists as a defect: it hid that
   research-round was the one loaded.
 - A first new wording, "我刚执行了 research-start" ("I have just run research-start"), gave 0/3 loads in each case: it reads as if the skill were already
