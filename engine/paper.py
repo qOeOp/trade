@@ -100,7 +100,7 @@ from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.live import LiveRiskEngineConfig
 from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, Venue
 
-from engine import delisting, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import delisting, flow, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint
 from engine.order_rules import MARKET_CAP, set_caps
@@ -321,7 +321,7 @@ def _main(args) -> bool:
 
 
 def _run(args) -> bool:
-    strategy_runtime.begin_run(args.output, {"Metrics": {instrument_id(symbol) for symbol in args.symbols}})
+    strategy_runtime.begin_run(args.output, dict.fromkeys(("Metrics", flow.KIND), {instrument_id(symbol) for symbol in args.symbols}))
     loaded = load_strategy(args.strategy_file, args.strategy_class, args.strategy_sha256)
     membership = read_universe(args.universe, list(args.symbols))
     binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import { CONTRACT } from "../../model/liveLaunchText";
-import { paperHeld } from "../../model/runSnapshot";
+import { paperHeld, paperUnknown } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
 import { deleteDialog, deletePaper, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, useLifecycleBusy, usePaperRuns, useStartBlocked, useStarting } from "../../state/paper";
@@ -94,7 +94,7 @@ export function PaperDialogs() {
   const candidate = useAtom(startDialog);
   const run = useAtom(stopDialog), listing = usePaperRuns();
   // What the run holds as the listing last says, not as it stood when the dialog opened.
-  const held = run ? paperHeld(listing?.runs.find((r) => r.paper_id === run.paper_id) ?? run) : [];
+  const shown = run && (listing?.runs.find((r) => r.paper_id === run.paper_id) ?? run), held = shown ? paperHeld(shown) : [];
   const doomed = useAtom(deleteDialog), locked = useLifecycleBusy("Delete", { run: doomed?.paper_id });
   return (
     <>
@@ -118,7 +118,7 @@ export function PaperDialogs() {
               {held.length ? <>
                 <p className="flex text-small text-fg-faint"><span>Open now</span><span className="ml-auto">Unrealised P&L</span></p>
                 {held.map((h) => <HeldLine key={h.key} held={h} />)}
-              </> : <p className="text-dense text-fg-muted">Currently flat</p>}
+              </> : <p className="text-dense text-fg-muted">{shown && paperUnknown(shown) ? "What it holds is unknown: the run has no readable account snapshot" : "Currently flat"}</p>}
             </section>
             <div className="flex justify-end gap-2 pt-1">
               <AlertDialog.Cancel asChild><FormButton>Cancel</FormButton></AlertDialog.Cancel>

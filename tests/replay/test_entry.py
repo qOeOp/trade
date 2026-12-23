@@ -24,6 +24,7 @@ from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
 from replay import entry, seams, watchdog
 from report import measures, runs
+from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
@@ -176,8 +177,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         return entry.explore(**arguments)
 
     def test_an_exploration_keeps_its_reports_and_the_ledger_its_trial_and_capture(self):
-        explored = self.explore("draft")
+        with patch.object(entry, "admitted", wraps=entry.admitted) as admitted:
+            explored = self.explore("draft")
         self.assertEqual((explored["purpose"], explored["status"], explored["problems"]), ("explore", "passed", []))
+        (reserved,) = {spec["reserved"] for spec in self.world.commands}
+        self.assertLess(reserved, container.STAGE_MEMORY_BYTES, "#6179: reserved by its size, not the whole limit")
+        self.assertEqual(admitted.call_args.args[2], reserved, "and that is what it holds among the host's replays")
         self.assertTrue((Path(explored["path"]) / "reports" / "fills.csv").is_file())
         self.assertEqual(explored["metrics"]["activity"]["real_fills"]["count"], 2)
         capture = execution.read_capture(self.world.conn, explored["trial_id"])
@@ -473,10 +478,12 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_a_passed_precheck_hashes_cached_reports_and_a_review_of_it_admits_the_source(self):
         published = self.world.publish("prechecked", parent=None)
-        with contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(io.StringIO()), patch.object(entry, "admitted", wraps=entry.admitted) as admitted:
             checked = entry.precheck(self.world.profile, self.world.market, MARKET_DAY, published["candidate"],
                                      None, WEEK, self.world.output("precheck"))
         self.assertEqual((checked["status"], checked["problems"]), ("passed", []))
+        self.assertLess(self.world.commands[-1]["reserved"], container.STAGE_MEMORY_BYTES, "#6179: by its size")
+        self.assertEqual(admitted.call_args.args[2], self.world.commands[-1]["reserved"], "which it holds in the room")
         capture = execution.read_capture(self.world.conn, checked["trial_id"])
         self.assertNotIn("reports/fills.csv", capture["files"])
         self.assertEqual(capture["statuses"]["reports/fills.csv"], "hashed")

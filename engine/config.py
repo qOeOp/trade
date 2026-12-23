@@ -73,6 +73,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/compare.py",
     "engine/strategy.py",
     "engine/fill.py",
+    "engine/flow.py",
     "engine/order_rules.py",
     "engine/protection.py",
     "engine/warmup.py",
@@ -228,7 +229,7 @@ REFUSALS: dict[str, str] = {
     "TRADES_NOT_SERVED": "A strategy subscribed to trades the run does not stream (no --trade-ticks, native "
                          "subscribe_trades, or paper trading); it would see none.",
     "SUBSCRIPTION_OUTSIDE_CONTRACT": "A strategy subscribed to data no run serves (quotes, books, index prices, "
-                                     "option data, the Binance client's own custom data such as BinanceBar, or bars "
+                                     "option data, the Binance client's own custom data other than a subscribed kline's BinanceBar, or bars "
                                      "other than Binance's LAST klines, 1-MINUTE or a period "
                                      "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
@@ -236,6 +237,12 @@ REFUSALS: dict[str, str] = {
                        "trading window.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
+    "KLINE_FLOW_MISSING": "The market does not hold the trade count, quote volume and taker buys of a contract's period to "
+                          "the last kline a source reads in a UTC month (its warm-up's, or in the window): they are still "
+                          "to be imported. Single klines without them are a limitation of the result.",
+    "KLINE_FLOW_NOT_SERVED": "A strategy subscribed to klines' trades and taker buys (BinanceBar), or reads their "
+                             "history (on_historical_data), in a run that does not stream them (no --kline-flow, or a "
+                             "contract outside the run); it would see none.",
     "SOURCE_SHUTDOWN": "A source called shutdown_system: the replay stopped feeding there and is not a result; the "
                        "message names the source's reason.",
     "DATA_COUNT_MISMATCH": "The engine consumed another number of events than the export receipts hold.",
@@ -408,6 +415,10 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--metrics", action="store_true",
                         help="every trading month of an active contract holds exported metrics (custom data); not "
                              "part of the effective configuration, the export receipts count them")
+    inputs.add_argument("--kline-flow", action="store_true",
+                        help="every kline of the periods WARMUP declares holds its exported trade count, quote volume and "
+                             "taker buys (custom data); not part of the effective configuration, the export receipts "
+                             "count them")
     inputs.add_argument("--held", type=Path,
                         help="a held replay's instructions (engine.held): stay at each cut for the next day's export; "
                              "not part of the effective configuration")
@@ -452,6 +463,7 @@ class RunnerConfiguration:
     leverage: str = ACCOUNT_CONTRACT["default_leverage"]  # canonical integer text
     recovery_check: bool = False
     held: Path | None = None
+    kline_flow: bool = False
 
 
 def starting_balance_of(text: str) -> str:
@@ -518,7 +530,7 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
                                args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
-                               args.recovery_check, args.held)
+                               args.recovery_check, args.held, args.kline_flow)
 
 
 def read_regular_file(path: Path) -> bytes:

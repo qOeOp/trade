@@ -3,7 +3,7 @@ import { CoinChip, CoinMenu, coinGroups, type Coin } from "../../ui/CoinMenu";
 import { Tabs } from "../../ui/Tabs";
 import { symbolOf } from "../../lib/journal";
 import type { LiveRun } from "../../model/liveTrading";
-import { shownLeg } from "../../model/runSnapshot";
+import { eventsUnread, heldUnknown, ordersUnknown, shownLeg, unwritten } from "../../model/runSnapshot";
 import { EquityChart } from "../charts/EquityChart";
 import { EquityReading } from "../charts/EquityReading";
 import { liveLine, liveReading } from "./liveEquity";
@@ -22,7 +22,8 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
   const warn = (s: string) => (shownLeg(run, s)?.bare ? "No stop" : undefined);
   const coinOf = (s: string): Coin => ({ symbol: s, side: side(s), warn: warn(s) });
   const traded = new Set((run.orders ?? []).filter((o) => o.event_type === "OrderFilled").map((o) => symbolOf(o.instrument_id)));
-  const groups = coinGroups(symbols, side, (s) => traded.has(s), warn);
+  // Unread, no contract can be told held, traded or not: one plain list.
+  const groups = heldUnknown(run) || ordersUnknown(run) ? [{ title: "Contracts", coins: symbols.map(coinOf) }] : coinGroups(symbols, side, (s) => traded.has(s), warn);
   const after = view !== "coins" || !symbol ? undefined
     : symbols.length > 1 ? <CoinMenu groups={groups} coin={coinOf(symbol)} onPick={onSymbol} /> : <CoinChip coin={coinOf(symbol)} />;
   return <Tabs label="Chart" value={view} onChange={onView} items={[
@@ -36,7 +37,8 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
 export function LiveEquity({ run }: { run: LiveRun }) {
   const line = useMemo(() => (run.equity ? liveLine(run.equity) : null), [run.equity]);
   if (!line) return <p className="grid h-full place-items-center px-3 text-center text-dense text-fg-faint">
-    {run.equity ? "No minute of this run has a known result yet" : "This run recorded no minute results: its runtime predates them"}
+    {run.equity ? "No minute of this run has a known result yet"
+      : eventsUnread(run) ? unwritten(run) ? "This run's events are still being written" : "The run's events cannot be read, so its equity cannot be drawn" : "This run recorded no minute results: its runtime predates them"}
   </p>;
   return <EquityChart line={line} remembers={`live:${run.id}:equity`} />;
 }

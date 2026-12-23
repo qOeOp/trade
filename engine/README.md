@@ -252,6 +252,28 @@ dispatch, so the row only joins the held data callbacks and releases none: they 
 came, at the next data dispatch (a MARK update arrives every second), after the fills their bars caused. Live holds
 no data callback, so its `on_data` runs as the row is handed over.
 
+A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
+environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`
+exports them beside every kline (`data/binance_bars/`, counted in `counts.kline_flow`) and is passed on to the runner,
+which refuses `KLINE_FLOW_MISSING` when a contract's period lacks them on the last two or more klines read of a UTC month,
+the warm-up's included: the import has not reached them. A single kline without them (on incident days Binance gives some with more taker buys than volume, which the
+market does not store) reaches the source alone, and the result's limitations list up to 200 of them by their opens. The flag stays out of the
+effective configuration as `--metrics` does. A source subscribes after its bars, in all three modes:
+
+```python
+self.subscribe_bars(bar_type)
+self.subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(bar_type)}))
+```
+
+`on_data` then gets Nautilus's own `BinanceBar` as `data.data` right after the kline's `on_bar` (closing together: the
+minute, the hour, the hour's, the four hours, theirs): the bar's values, `quote_volume`, `count`, `taker_buy_base_volume`
+(at the bar's size precision) and `taker_buy_quote_volume`, stamped as the bar. A source that defines
+`on_historical_data` gets each longer history's right after its `on_historical_bars`, one for each bar that has one. Unsubscribing the bar
+ends them too. Without the flag, or for a contract outside the run, both are `KLINE_FLOW_NOT_SERVED`. Paper and Live
+always serve them: rc7's client sends one after every kline (`engine.boundary` holds the bar for it, at most a minute; then
+the bar goes alone, said on stderr) and the warm-up and a Paper recovery's back-fill take them from the kline rows they
+read anyway. Nothing records them: `paper compare` and `live compare` replay a source that reads them with the flag.
+
 The effective configuration (`--describe`) holds `runtime_contract`, `execution_bar_minutes`,
 `market_root`, `market_day`, `universe_path`, `universe_sha256` (the membership file's bytes),
 `symbols`, `start`, `trade_start`, `end` and `account`; its digest leaves out the two host paths, so
@@ -275,12 +297,13 @@ A breach is not carried out: a replay refuses once the current chunk ends and Pa
 the breach's code; Live refuses at once and takes the STOP path.
 
 - Subscriptions (`engine.strategy.Subscriptions`): Binance's `LAST-EXTERNAL` klines, one-minute and of a period the
-  source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom trades and metrics a replay streams.
+  source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom trades and metrics a replay streams, and a
+  declared kline's `BinanceBar`.
   Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
   index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`), and the
-  Binance client's own custom data (`BinanceBar` and the other types of `nautilus_trader.adapters.binance`), is
+  Binance client's other custom data (the types of `nautilus_trader.adapters.binance`), is
   `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
-  and unstreamed custom data keep `TRADES_NOT_SERVED` and `METRICS_NOT_SERVED`. Paper and Live stream no trades and
+  and unstreamed custom data keep `TRADES_NOT_SERVED`, `METRICS_NOT_SERVED` and `KLINE_FLOW_NOT_SERVED`. Paper and Live stream no trades and
   read metrics from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,
   stamped 1 ms before the minute ends (`market.writers.write_marks`); Paper's and Live's is the first live update

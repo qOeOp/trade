@@ -41,7 +41,7 @@ from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, captur
 from tests.replay import world as replay_world
 from tests.replay.test_stage_command import IDENTITY
 from tests.replay.world import Market, ReplayWorld, registered_grid
-from shared import locks, pools
+from shared import clock, locks, pools
 from shared.errors import Refusal
 from tests.runtime.test_pairing import in_image
 from tests.helpers import refused, tempdir
@@ -453,10 +453,10 @@ class ReservationTests(unittest.TestCase):
         mib = 2**20
         with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, FILL_BYTES=mib // 4,
                             METRICS_MONTH_BYTES=3 * mib):
-            self.assertEqual(history.reservation(10, 40, 400, False), history.HEADROOM * (100 + 50 + 100) * mib)
-            self.assertEqual(history.reservation(10, 40, 400, True), history.HEADROOM * (100 + 50 + 120 + 100) * mib,
+            self.assertEqual(room.reservation(10, 40, 400, False), room.HEADROOM * (100 + 50 + 100) * mib)
+            self.assertEqual(room.reservation(10, 40, 400, True), room.HEADROOM * (100 + 50 + 120 + 100) * mib,
                              "streamed metrics add to each contract month")
-            self.assertEqual(history.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
+            self.assertEqual(room.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
         # Measured 2026-12-23 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
         # and its memory.peak with page cache). Each fits in its reservation with room for a peak between samples,
         # and the reservation is not more than about HEADROOM times what it measures.
@@ -466,15 +466,15 @@ class ReservationTests(unittest.TestCase):
                     (37, 179, 207, False): (1.07, 1.18), (37, 179, 2098, False): (1.07, 1.23),
                     (3, 75, 515, True): (1.17, 1.22), (3, 39, 234, True): (1.07, 1.19), (3, 12, 30, True): (0.70, 0.72)}
         for size, (held, peak) in measured.items():
-            reserved = history.reservation(*size) / 2**30
+            reserved = room.reservation(*size) / 2**30
             self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
             self.assertGreater(reserved, peak, f"{size}: above even its page cache")
             self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
         # A probe that opens and closes every contract every four hours: what a fill costs grows with the fills.
-        self.assertGreaterEqual(history.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
-        self.assertEqual(history.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
+        self.assertGreaterEqual(room.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
+        self.assertEqual(room.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
         self.assertGreater(STAGE_MEMORY_BYTES / 2**30, 1.7 * 9.15, "202k fills: 9.15 GiB held, 12.5 with page cache")
-        self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
+        self.assertLessEqual(3 * room.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
@@ -486,10 +486,19 @@ class ReservationTests(unittest.TestCase):
                  "b": {"memory_stats": {"usage": 2**29, "stats": {"total_inactive_file": 2**20}}},
                  "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
                  "theirs": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
+                 "sized": {"memory_stats": {"usage": 3 * 2**30, "limit": 16 * 2**30, "stats": {}}},
+                 "within": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
+                 "theirsized": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
+                 "theirsover": {"memory_stats": {"usage": 5 * 2**30, "limit": 16 * 2**30, "stats": {}}},
                  "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}}}
         mine, elsewhere = "0" * 16, "1" * 16
         labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
-                  "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {}}
+                  "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {},
+                  # #6179: replays that reserved 2 GiB of their 16 GiB limit, here and elsewhere
+                  "sized": {container.ROOM: mine, container.RESERVED: str(2 * 2**30)},
+                  "within": {container.ROOM: mine, container.RESERVED: str(2 * 2**30)},
+                  "theirsized": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)},
+                  "theirsover": {container.ROOM: elsewhere, container.RESERVED: str(2 * 2**30)}}
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
         class Engine(http.server.BaseHTTPRequestHandler):
@@ -509,6 +518,7 @@ class ReservationTests(unittest.TestCase):
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             daemon_threads = True
+            request_queue_size = 64  # every container's stats are asked at once; the default backlog of 5 refuses some
 
             def get_request(self):  # BaseHTTPRequestHandler reads a client address
                 request, _ = super().get_request()
@@ -519,9 +529,12 @@ class ReservationTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
-            self.assertEqual(room.engine_memory(mine), (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28, 16 * 2**30),
+            self.assertEqual(room.engine_memory(mine),
+                             (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28 + 2**30, (16 + 2 + 5) * 2**30),
                              "without the inactive page cache, this place's stage, and containers that ended; a "
-                             "replay's stage reserved elsewhere by its limit")
+                             "replay's stage reserved elsewhere by its limit. #6179: a stage whose replay reserved "
+                             "less than its limit counts here for the 1 GiB it holds over that, elsewhere for what "
+                             "it reserved or holds, the more of the two")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
                 f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
             answers["/info"] = {}
@@ -579,6 +592,57 @@ class ReservationTests(unittest.TestCase):
         ours.release(mine)
         theirs.release(running)
 
+    def test_a_replay_reserves_by_its_size_and_keeps_its_stages_limit(self):
+        """#6179 (owner decision 2026-12-24): every replay that is no history segment reserved the whole 16 GiB
+        stage limit whatever it held. If this fails, a seven-day precheck of 50 contracts that holds under half a
+        GiB keeps every other replay on a 16 GiB engine waiting again, or a quote replay, which nothing measured,
+        is admitted as a small one."""
+        gib, bars = 2**30, {"include_quotes": False, "include_trades": False, "include_metrics": False}
+        week = {"start": clock.moment_ns(clock.utc("2026-10-25T00:00:00Z")),
+                "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
+        symbols = [f"C{n}USDT" for n in range(50)]
+        need = entry.reserved(symbols, week, bars)
+        self.assertEqual(need, room.reservation(50, 50, 20_000, False),
+                         "as a history segment of its contracts in the month its window touches, 20,000 fills assumed")
+        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 50, 1260, False),
+                         "a reproduction: the fills its run sealed")
+        self.assertEqual(entry.reserved(symbols, week, {**bars, "include_metrics": True}),
+                         room.reservation(50, 50, 20_000, True), "its metrics for each contract month")
+        year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
+        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 600, 200 * 600, False),
+                         "a longer first replay: 200 fills a contract month, more than any measured (184)")
+        # (change check) a probe of 116 contracts over a year made 201,725 fills and held 9.15 GiB: three such first
+        # replays must not be admitted at once on a 16 GiB engine
+        self.assertEqual(entry.reserved(symbols + [f"D{n}USDT" for n in range(66)], year, bars), STAGE_MEMORY_BYTES)
+        for track in ("include_quotes", "include_trades"):
+            self.assertEqual(entry.reserved(symbols, week, {**bars, track: True}), STAGE_MEMORY_BYTES, track)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
+        reservations = room.Reservations(SimpleNamespace(service_root=folder))
+        floor = lambda _: (16 * gib, gib + gib // 2, 0)  # noqa: E731 - the 32 GiB computer's engine: room for 13.5 GiB
+        held = []
+        while (handle := reservations.take(need, floor)) is not None:
+            held.append(handle)
+        self.assertEqual(len(held), (16 * gib - gib - gib // 2 - room.MARGIN) // need)
+        self.assertGreaterEqual(len(held), 3, "several prechecks at once where the whole limit admitted one")
+        over = lambda _: (16 * gib, gib + gib // 2 + need, 0)  # noqa: E731 - one stage holds a reservation more than it took
+        reservations.release(held.pop())
+        self.assertIsNone(reservations.take(need, over), "what a stage holds over its reservation is room no replay gets")
+        for handle in held:
+            reservations.release(handle)
+        place = room.label(SimpleNamespace(service_root=folder))
+        command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                              room=place, reserved=need)
+        self.assertIn(f"{container.RESERVED}={need}", command)
+        self.assertEqual(command[command.index("--memory") + 1], container.STAGE_MEMORY, "the stage's limit is whole")
+        for wrong in (0, -1, 1.5, True, "1g --privileged"):
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                            room=place, reserved=wrong)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                        reserved=need)
+
     def test_a_reserved_replays_stage_carries_its_places_label(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         place = room.label(SimpleNamespace(service_root=folder))
@@ -598,7 +662,7 @@ class HistoryRunTests(unittest.TestCase):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
         self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)))
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
         self.world.close()
@@ -1455,7 +1519,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         world.market = market or world.market
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
-            self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+            self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second", "third"][:len(returns)])
         for daily in returns:
             world.scenario = {"returns": daily}
@@ -1538,7 +1602,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def test_a_research_run_waits_for_room_other_processes_reserve(self):
         """#5920: research replays from several sessions and line histories share one Docker engine; a research run
-        holds the whole stage limit in the host's reservations, waits (saying so) while another process's leave no
+        holds its reservation among the host's, waits (saying so) while another process's leave no
         room, and starts once they do. If this fails, research replays start beside line history segments and other
         replays whatever the engine's memory, or fail instead of waiting."""
         world = ReplayWorld("research-room")
@@ -1549,8 +1613,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
         holder = subprocess.Popen([sys.executable, "-c", (
             "import fcntl, sys\n"
             "handle = open(sys.argv[1], 'w'); fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
-            "handle.write('1'); handle.flush(); print('held', flush=True); sys.stdin.read()"),
-            str(folder / "segment-other")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            "handle.write(sys.argv[2]); handle.flush(); print('held', flush=True); sys.stdin.read()"),
+            str(folder / "segment-other"), str(STAGE_MEMORY_BYTES)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.enterContext(holder)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline(), "held\n")
@@ -1579,9 +1643,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
             test.join(120)
         self.assertFalse(test.is_alive())
         self.assertEqual(done[0]["status"], "passed")
-        self.assertEqual(set(held), {STAGE_MEMORY_BYTES}, "each stage ran holding the whole stage limit")
         self.assertEqual({command["room"] for command in world.commands}, {room.label(world.profile)},
                          "#6188: each stage carries its place's label, by which other places count its limit")
+        # #6179: it reserves what its size takes, and its stages keep the whole limit and say what was reserved
+        (sized,) = set(held)
+        self.assertLess(sized, STAGE_MEMORY_BYTES // 4, "each stage ran holding the reservation of a replay of its size")
+        self.assertEqual({(command["memory"], command["reserved"]) for command in world.commands}, {(None, sized)})
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
     def test_a_waiting_replay_gets_room_before_later_takers(self):
@@ -1885,7 +1952,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         refs = self.images(own={}, fixed={"fill_model": "MinuteFillModel"},
                            later={"fill_model": "MinuteFillModel"}, defective={},
                            other={"fill_model": "MinuteFillModel", "queue_position": "changed"})
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, grid = registered_grid(world, ["first", "second"])
         for daily in ([0.002, -0.001], [0.003, -0.001]):
             world.scenario = {"returns": daily}
@@ -2037,7 +2104,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         world = ReplayWorld("history-close-during-research")
         self.addCleanup(world.close)
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second", "third"])
         world.scenario = {"returns": [0.002, -0.001]}
         for ref in refs[:2]:

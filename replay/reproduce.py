@@ -22,6 +22,7 @@ from shared import clock, paths
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, reproduction, seams as registration_seams
 from replay import entry
+from runtime import container
 
 
 def _iso(moment: datetime) -> str:
@@ -47,6 +48,8 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
                         "--maintenance-margin", account["maintenance_margin_rate"]]
     if given["include_metrics"]:  # the runner is given --metrics again
         runner_argv.append("--metrics")
+    if given["include_flow"]:
+        runner_argv.append("--kline-flow")
     runner_argv += ["--starting-balance", account["starting_balance_usdt"], "--leverage", account["default_leverage"]]
     return recorded, runner_argv, given
 
@@ -99,11 +102,15 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                          missing=("effective_config",))
         if not same_image:
             registration_seams.current.require_main_build(dict(identity), dict(inspection))
-        with entry.admitted(ledger, "the reproduction"):
+        # Reserved for the fills the run sealed; the whole stage limit when its fingerprint counts none.
+        fills = (expected.get("fills") or {}).get("rows")
+        need = (entry.reserved(exported["symbols"], window, flags, fills) if type(fills) is int
+                else container.STAGE_MEMORY_BYTES)
+        with entry.admitted(ledger, "the reproduction", need):
             reproduction_id, argv, mounts = entry.stage_trial(ledger, output, "explore", revision, identity,
                                                               inspection, exported, runner_argv, window)
             native_exit, audit_exit = entry.execute(ledger, reproduction_id, identity, mounts, output, argv,
-                                                    "explore", table_hashes=not same_image)
+                                                    "explore", table_hashes=not same_image, reserved=need)
         with db.connect(ledger, "writer") as conn:
             trial_op = conn.one("SELECT op_id FROM trial WHERE trial_id = %s", (reproduction_id,))["op_id"]
             fingerprints, _ = problems.capture_fingerprint(execution.read_capture(conn, reproduction_id),

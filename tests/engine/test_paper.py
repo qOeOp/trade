@@ -16,11 +16,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
+from nautilus_trader.adapters.binance import BinanceBar
+from nautilus_trader.model import (BarType, CustomData, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 from nautilus_trader.trading import Strategy
 
-from engine import (boundary, history, klines, order_rules, paper, paper_journal, paper_recorder,
+from engine import (boundary, flow, history, klines, order_rules, paper, paper_journal, paper_recorder,
                     paper_session, paper_source, realtime, warmup_read, warmup_venue)
 from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
@@ -118,6 +119,41 @@ class HoldTests(unittest.TestCase):
             ran.append([at for _, _, at in seen[sum(map(len, ran)):]])
         self.assertEqual(ran, [[], [], [2], [1], [3]], "the minute, then at the next dispatch its kline, then the "
                                                        "next minute")
+
+    def test_a_klines_trades_run_a_dispatch_after_their_kline_and_never_twice(self):
+        """engine.flow: handed right after its kline, held until the dispatch after the one its bar ran in, so it sees
+        the fills of an order sent on the bar, as in a replay."""
+        prices, got = dict.fromkeys(("open", "high", "low", "close"), "1.00"), []
+
+        class Source:
+            def on_data(self, data):
+                got.append((ran[-1] if ran else None, data.data.ts_event))
+
+        kind, close, ran = f"{IID}-5-MINUTE-LAST-EXTERNAL", 1000 * 5 * MINUTE_NS, []
+        btc = type("Held", (), {**paper_source.paper_callbacks(Source), "clock": None})()
+        btc._paper_held, btc._paper_released_ns, self.now[0] = [], 0, close
+        strategy_runtime = paper.strategy_runtime
+        strategy_runtime.STRATEGIES["BTC"] = btc
+        for period in ("1-MINUTE", "5-MINUTE"):
+            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
+        strategy_runtime.klines_of(btc)["flows"].add(kind)
+
+        def follow(ended):
+            return CustomData(flow.data_type(kind), BinanceBar.from_dict({
+                "type": "BinanceBar", "bar_type": kind, **prices, "volume": "2.000", "quote_volume": "2.0", "count": 1,
+                "taker_buy_base_volume": "1.000", "taker_buy_quote_volume": "1.0", "ts_event": ended - 1_000_000,
+                "ts_init": ended - 1_000_000}))
+
+        def bar(period, ended):
+            btc.on_bar(SimpleNamespace(bar_type=f"{IID}-{period}-LAST-EXTERNAL", ts_event=ended - 1_000_000,
+                                       ts_init=ended - 1_000_000))
+        steps = [lambda: bar("5-MINUTE", close), lambda: btc.on_data(follow(close)), lambda: btc.on_data(follow(close)),
+                 lambda: bar("1-MINUTE", close), *(lambda at=at: bar("1-MINUTE", close + at * MINUTE_NS) for at in range(1, 5))]
+        for index, step in enumerate(steps):
+            ran.append(index)
+            step()
+        # handed with the minute (3): the minute runs at 4, its kline at 5, the kline's trades at 6
+        self.assertEqual(got, [(6, close - 1_000_000)])
 
     def test_a_repeated_or_revised_bar_never_reaches_the_source_twice(self):
         # Binance may push a closed kline again (audit loopback s10_dup_live): the source would decide twice on one bar.

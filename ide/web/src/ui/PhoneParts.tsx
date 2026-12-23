@@ -83,10 +83,14 @@ export function EntryMark({ held, several, places }: { held: Held; several: bool
   return several ? <>{entry}<span className="block text-small text-fg-muted">{fixed(held.mark, places) ?? MISSING}</span></> : entry;
 }
 
+/** What could not be read; `yet`: what is not written yet. */
+export const Unknown = ({ yet = false }: { yet?: boolean }) => yet ? <>Not known yet</> : <span className={textClass("misses")}>Unknown</span>;
+
 /** The Positions heading's aside: the mark when exactly one position is held (several show theirs in the table), at
- *  `places` decimals (unknown: as many as it needs). */
-export const heldAside = (held: readonly Held[], approx: boolean, places = -1): ReactNode =>
-  !held.length ? "None open" : held.length === 1 && held[0]!.mark !== null && `mark ${approx ? "≈ " : ""}${fixed(held[0]!.mark, places)}`;
+ *  `places` decimals (unknown: as many as it needs); `unknown`: what to say instead
+ *  of none when what is held could not be read. */
+export const heldAside = (held: readonly Held[], approx: boolean, unknown: ReactNode, places = -1): ReactNode =>
+  !held.length ? unknown || "None open" : held.length === 1 && held[0]!.mark !== null && `mark ${approx ? "≈ " : ""}${fixed(held[0]!.mark, places)}`;
 
 /** A plain table of a few columns at the page's edges: the first column left, the others right; a row of one cell
  *  is a note under the row above it, across the columns. The page's 12 px margin is kept at its edges only: five

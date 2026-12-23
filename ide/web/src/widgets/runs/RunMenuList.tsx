@@ -17,12 +17,12 @@ import { textClass } from "../../theme/roles";
 import { RunList, runOrder } from "../paper/RunPicker";
 
 type Kind = "live" | "paper";
-type Phase = "all" | "unresolved" | "active" | "waiting" | "ended";
-// A live run is left unresolved (it ran and the account waits to be reconciled), executes, has ended, or was
-// prepared and not started; a paper run runs or is sealed.
-const livePhase = (r: LiveRun): Phase => (liveStatus(r).word === "Unresolved" ? "unresolved" : r.running ? "active" : r.ended ? "ended" : "waiting");
+type Phase = "all" | "unresolved" | "active" | "other" | "ended";
+// A live run is left unresolved (it ran and the account waits to be reconciled), executes, has ended, or is none of
+// these: not started, interrupted, or its state not known; a paper run runs or is sealed.
+const livePhase = (r: LiveRun): Phase => (liveStatus(r).word === "Unresolved" ? "unresolved" : r.running ? "active" : r.ended ? "ended" : "other");
 const PHASES: Record<Kind, readonly [Phase, string][]> = {
-  live: [["all", "All"], ["unresolved", "Unresolved"], ["active", "Running"], ["waiting", "Not started"], ["ended", "Ended"]],
+  live: [["all", "All"], ["unresolved", "Unresolved"], ["active", "Running"], ["other", "Other"], ["ended", "Ended"]],
   paper: [["all", "All"], ["active", "Running"], ["ended", "Sealed"]],
 };
 
