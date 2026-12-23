@@ -79,12 +79,12 @@ const stopsFor = (h: Held, working: readonly Working[]) => {
 export const away = (trigger: number | null, mark: number | null) => (trigger === null || mark === null || !mark ? null : Math.abs(trigger - mark) / mark);
 
 /** Whether an order still works, as the control says (`open`, live/views.py); undefined when it is not known. A control of
- *  another release may not say: then only an event that ends any order, or a fill of all of it, tells it has ended, and
- *  one filled in part may still work. */
-function works(r: LiveEventRow): boolean | undefined {
+ *  another release may not say: then only an event that ends any order, or fills of all of it (`filled`, of the rows it
+ *  sent), tells it has ended, and one filled in part may still work. */
+function works(r: LiveEventRow, filled: number): boolean | undefined {
   if (r.open != null) return r.open;
   if (r.event_type !== "OrderFilled") return !["OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"].includes(r.event_type);
-  return (num(r.last_qty) ?? 0) < (num(r.quantity) ?? 0) ? undefined : false;
+  return filled < (num(r.quantity) ?? 0) - 1e-9 ? undefined : false;
 }
 
 /** The orders that have not ended, or may not have, each with the quantity its fills left. Every other fact comes from
@@ -93,12 +93,18 @@ function works(r: LiveEventRow): boolean | undefined {
  *  None once the run ended: as its positions, its orders are gone at Binance, though a cancelled stop may still read accepted. */
 export function liveWorking(run: LiveRun): Working[] {
   if (run.ended) return [];
-  return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => works(r) === false ? [] : [{
-    key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
-    qty: num(r.left ?? r.quantity), trigger: num(r.trigger_price), price: num(r.price),
-    type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " ") + (works(r) ? "" : " (may have filled)"),
-    reduceOnly: false, ...works(r) ? {} : { unknown: true as const },
-  }]);
+  const filled = new Map<string, number>();
+  for (const r of run.orders ?? []) if (r.event_type === "OrderFilled" && r.client_order_id)
+    filled.set(r.client_order_id, (filled.get(r.client_order_id) ?? 0) + (num(r.last_qty) ?? 0));
+  return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => {
+    const open = works(r, filled.get(r.client_order_id!) ?? 0);
+    return open === false ? [] : [{
+      key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
+      qty: num(r.left ?? r.quantity), trigger: num(r.trigger_price), price: num(r.price),
+      type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " ") + (open ? "" : " (may have filled)"),
+      reduceOnly: false, ...open ? {} : { unknown: true as const },
+    }];
+  });
 }
 
 /** A Live run now: what it holds (marked at its venue's mark price, each with its stop), its working orders split into

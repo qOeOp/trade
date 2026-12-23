@@ -284,11 +284,11 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
                 continue  # prepared, never started
             try:
                 status = runs.observe(root, run_id)
+                events = state.journal(directory / "out" / "events.jsonl")[0]
             except LiveRefusal:
                 continue  # compare_run leaves it alone
             if status.get("mode") != "run":
                 continue
-            events = compare._lines(directory / "out" / "events.jsonl")
             pending = _pending(directory, {"events": events}, status, today)
             if pending is not None:
                 found[run_id] = compare.replayed_from(events, pending[0] - (WEEK - 1) * DAY_NS, pending[0] + DAY_NS)

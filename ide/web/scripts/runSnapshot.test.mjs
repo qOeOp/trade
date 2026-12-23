@@ -40,6 +40,8 @@ test("a Live run holds what its positions' latest native events leave open, and 
   // A control of another release that does not say: the order is shown as one that may have filled, never as a stop in place.
   const unsaid = liveSnapshot(said());
   assert.deepEqual([unsaid.stops, unsaid.held.map((h) => h.stops), unsaid.entries.map((o) => [o.key, o.type])], [[], [[]], [["S", "stop market (may have filled)"]]]);
+  const rest = run({ orders: [...said().orders, row("OrderFilled", T + 2000, { client_order_id: "S", order_side: "BUY", last_qty: "0.002" })] });
+  assert.deepEqual(liveWorking(rest), [], "filled whole in two fills");
   assert.deepEqual(lastFill(run()), { ms: T + 1000, symbol: "BTCUSDT", buy: false, qty: 0.002, px: 74652.3 });
 });
 

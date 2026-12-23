@@ -107,7 +107,7 @@ def read_pack(directory: Path) -> dict:
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the run's inputs cannot be read") from exc
     if hashlib.sha256(source).hexdigest() != manifest["source"]["source_sha256"]:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the captured source does not match the manifest")
-    events = _lines(out / "events.jsonl")
+    events = state.journal(out / "events.jsonl")[0]  # a damaged line refuses: its decisions would read as never made
     reports = _reports(out / EVIDENCE)
     later = 0  # the first journal line of the processes the newest reports do not hold: all of them without any
     orders = []

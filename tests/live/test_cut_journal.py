@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import notify, release, runs, state, views
+from live import compare, daily, notify, release, runs, state, views
 from tests.helpers import refused
 from tests.live.authority_fixture import launch, maintain
 from tests.live.test_runs import LiveFixture
@@ -31,9 +31,9 @@ class CutJournalTests(LiveFixture):
         with self.journal.open("ab") as stream:
             stream.write(cut)
 
-    def ended(self, code):
+    def ended(self, code, running=False):
         return patch.object(runs, "inspect_runner", return_value={"State": {
-            "Running": False, "Status": "exited", "ExitCode": code}})
+            "Running": running, "Status": "running" if running else "exited", "ExitCode": code}})
 
     def reconcile(self):
         with patch.object(runs.host_runtime, "checked", return_value="a" * 64), \
@@ -115,6 +115,10 @@ class CutJournalTests(LiveFixture):
         self.started(cut=CUT + b"\n")
         with self.ended(137):
             self.assertEqual(refused(maintain, self.root, self.run_id, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
+        with self.ended(0, running=True):  # its page and Telegram say its records cannot be read; no day is compared
+            self.assertEqual(runs.status(self.root, self.run_id)["state"], "running")
+            self.assertEqual(daily.needed(self.root, 10**19), {})
+        self.assertEqual(refused(compare.read_pack, self.directory, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         self.assertEqual(refused(state.set_cut_aside, self.journal, {}, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         for path in (self.directory / "lifecycle.jsonl", self.root / "account.jsonl"):
             with path.open("ab") as stream:
