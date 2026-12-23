@@ -402,9 +402,9 @@ host's control never reads `.env`, and a `live` run binds only a version saved u
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
 
-In Hedge mode Binance takes a closing stop larger than its leg, leaves it as it is while the leg shrinks, and at the
-trigger fills what the leg holds, never past zero (asked on Binance Demo, 2026-12-23, #5652). The loopback venue still
-expires such a stop (#6197).
+In Hedge mode Binance takes a closing STOP_MARKET larger than its leg, leaves it as it is while the leg shrinks, and at
+the trigger fills what the leg holds, never past zero (asked on Binance Demo with a LONG leg, 2026-12-23, #5652). The
+loopback venue still expires such a stop (#6197).
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the
