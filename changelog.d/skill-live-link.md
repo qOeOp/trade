@@ -1,1 +1,0 @@
-- Fixed — skills: research-round links the rules for a candidate that goes to Live from its always-read text, so the replay at the wallet is made on the run's own symbols and leverage, inside a research window (#6117).
