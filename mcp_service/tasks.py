@@ -241,8 +241,10 @@ class Tasks:
             return task.answer, task.error
 
     def _wait_finished(self, task_id: str, wait: float) -> None:
-        """Wait, holding the lock, until `task_id` is finished or unknown, at most `wait` seconds (_finish notifies)."""
-        self._lock.wait_for(lambda: getattr(self._tasks.get(task_id), "state", "finished") == "finished", wait)
+        """Wait, holding the lock, until `task_id` is finished or unknown or the service stops, at most `wait` seconds
+        (_finish and stop notify): a read that waited on would hold the server's own stop back (#6191)."""
+        self._lock.wait_for(lambda: self._stopping
+                            or getattr(self._tasks.get(task_id), "state", "finished") == "finished", wait)
 
     def cancel(self, task_id: str) -> tuple[Any, bool]:
         with self._lock:

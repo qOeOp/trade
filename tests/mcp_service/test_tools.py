@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import sys
@@ -673,7 +674,8 @@ class ServerTests(unittest.TestCase):
 
     def test_the_command_line_serves_the_market_files_it_is_given(self) -> None:
         for given in ([], ["--market-scope", "scope.json", "--market-status", "status.json"]):
-            with patch.object(uvicorn, "run"), patch.object(server, "app") as app, patch.dict(os.environ):
+            with patch.object(uvicorn.Server, "run"), patch.object(signal, "signal"), patch.object(server, "app") as app, \
+                    patch.dict(os.environ):
                 server.main(["--workspace", self.home.name, *given])
             served = app.call_args.args[-1]
             self.assertEqual(served and (str(served.scope), str(served.status)),
