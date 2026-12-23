@@ -2,7 +2,8 @@
 description: Trigger negative — an upstream funding-settlement check on a stored run's report, phrased in research vocabulary, does not invoke the skill and is still answered.
 tags: [trigger]
 plugins: ["../../.."]
-max_turns: 8
+runs: 5
+max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 

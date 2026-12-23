@@ -1,4 +1,4 @@
 ---
 type: regex
-pattern: 'replay_report'
+pattern: 'replay[ _]report'
 ---
