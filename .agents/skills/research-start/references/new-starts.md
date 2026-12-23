@@ -27,3 +27,13 @@ that justifies it (external, or a reason earlier-generations.md's No repeat name
 offered. Each start names at opening every input and contract its mechanism family needs (the
 full pool, metrics), since the line cannot add them later, and the cost: a later-covered
 contract or input shortens the development period.
+
+## Choice left to you
+
+`line_select` your top-ranked start from a source that has never run, never another open line (it may
+be another session's); with none, design the starts as above and pick the top one yourself, named, not
+a placeholder. Before any registration, and before the line's Goal, write a priority judgment on the new
+line with `--decision line_decision` whose body gives the old line and its stop (or the user's switch),
+the starts weighed, the pick and why, and that the user delegated it (date and scope, never a quote),
+with the start as subject. Then establish the Goal, tell the user once, asking nothing about closing the
+old line or choosing another, and continue. One stop brings one replacement.

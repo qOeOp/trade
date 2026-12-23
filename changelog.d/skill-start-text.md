@@ -1,0 +1,2 @@
+- Changed — skills: research-start reads less in an ordinary session: the pool lifecycle bundle, inferred-quote suitability and a choice of line left to the Agent are read only when they apply (#6094). A recommendation written with the line options says itself that no buy-and-hold reference runs before the choice (#6091), and the closing summary an earlier line must not show is named in both reads that return it (#6092).
+- Fixed — research: the next step for a line whose market day the market lacks names `market_follow`, which an Agent has, not `market import` (#6117).
