@@ -267,7 +267,8 @@ candidate's control again before the journal and at commit. While Live is busy o
 holds the lock, the current Web/control pair stays, Web-only changes included, and the next tick asks again; an
 inspection that fails to run counts as unavailable. A new control does not take over, read or migrate a run an earlier
 version prepared (0.x keeps no compatibility, as for Paper above). Such a run stays on disk under `runs/`, and while
-its runner container still runs the account counts as unavailable. During a paired update, new effect-producing Live
+its runner container still runs the account counts as unavailable. A run whose strategy or universe file is missing or
+changed counts as unavailable until its slot is released on the proof every release of a slot rests on. During a paired update, new effect-producing Live
 requests wait for a committed owner; reads and STOP remain available. Existing runners are never restarted for
 publication. Once the new route is committed, still inside the account lock under which Live answered idle, the
 release stops every other control (`docker stop`, verified by its revision label). A rollback stops the candidate's

@@ -10,23 +10,25 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 import unittest.mock
 from unittest.mock import patch
 
-from cli import main as cli
+from cli import live_commands, main as cli
 from engine.config import RUNTIME_CONTRACT
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, configuration, dossier, runs, state
+from live import authority, configuration, dossier, inventory, runs, state
 from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
 
 
 MARKET_TERMS = dossier.market_terms  # LiveFixture replaces it; test_market_terms_* reads it
+REQUIRE_CLEAR = inventory.require_clear  # install replaces it; release_check asks it
 MARKET = {"market_day": "2026-11-09", "terms": {"BTCUSDT": {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}}}
 EVIDENCE = [{"trial_id": 7, "starting_balance_usdt": "100", "image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "c" * 64}]
 IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
@@ -81,6 +83,13 @@ class LiveFixture(unittest.TestCase):
                      mode=mode, container="runner", credentials_path=str(self.credentials))
         state.append(self.directory / "lifecycle.jsonl", "container_started", self.run_id,
                      mode=mode, container="runner", container_id="c" * 64)
+
+    def damage(self, kind):
+        path = self.directory / "inputs" / ("universe.json" if kind == "universe" else "strategy.py")
+        if kind == "missing":
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(b"changed")
 
     def inspected(self, role="runner", *, running=True, mode="run"):
         names = host_runtime.resource_names(self.root, self.run_id)
@@ -227,13 +236,6 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "clean_stopped")
             self.assertIsNone(runs.active_run(self.root))
 
-    def damage(self, kind):
-        path = self.directory / "inputs" / ("universe.json" if kind == "universe" else "strategy.py")
-        if kind == "missing":
-            path.unlink()
-        else:
-            path.write_bytes(b"changed")
-
     def test_damaged_inputs_release_the_slot_on_the_same_proof_alone(self):
         """#6176: the verified container ended with 0 and the journal is flat since the launch, or the run never armed."""
         damaged = {}
@@ -264,7 +266,6 @@ class LiveCustodyTests(LiveFixture):
 
     def test_a_running_run_with_damaged_inputs_is_not_told_as_a_failed_key(self):
         from contextlib import contextmanager
-        from types import SimpleNamespace
         from live import control, serve
         self.launch_record()
         self.damage("missing")
@@ -602,7 +603,6 @@ class LiveCustodyTests(LiveFixture):
 
     def test_a_running_runs_key_is_checked_hourly_and_each_failure_and_recovery_journalled_once(self):
         from contextlib import contextmanager
-        from types import SimpleNamespace
         from live import control, serve
         control._KEY_CHECKED.pop(self.run_id, None)
         refused = LiveRefusal("LIVE_KEY_IP_UNRESTRICTED", "no restriction")  # a timed run, as any other
@@ -1128,7 +1128,7 @@ class FakeHost:
             wanted = argv[argv.index("--filter") + 1].removeprefix("label=trade.live.run").removeprefix("=")
             rows = [c for c in self.containers.values()
                     if not wanted or c["Config"]["Labels"]["trade.live.run"] == wanted]
-            field = (lambda c: c["Id"]) if wanted else (lambda c: c["Config"]["Labels"]["trade.live.run"])
+            field = (lambda c: c["Id"]) if wanted or "-aq" in argv else (lambda c: c["Config"]["Labels"]["trade.live.run"])
             return self.result(out="\n".join(field(c) for c in rows))
         if argv[:2] == ("network", "ls"):
             return self.result(out="\n".join(n["Labels"]["trade.live.run"] for n in self.networks.values()
@@ -1212,6 +1212,69 @@ class LiveRecycleTests(LiveFixture):
         self.assertFalse([call for call in host.calls[len(calls):] if call[0] == "logs"])
         with patch.object(host_runtime, "docker", side_effect=AssertionError("logs must not read Docker")):
             self.assertEqual(runs.logs(self.root, self.run_id)["lines"], [f"log of {'c' * 64}"])
+
+    def release_check(self, host):
+        """What a release asks (deploy.live_host.LiveHost.barrier), which writes nothing."""
+        def files():
+            return {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        before, calls = files(), len(host.calls)
+        with patch.object(host_runtime, "docker", side_effect=host), \
+                patch.object(inventory, "require_clear", REQUIRE_CLEAR):
+            found = live_commands.live_release_inspect(SimpleNamespace(configuration=self.authority.file))
+        self.assertEqual((files(), {call[0] for call in host.calls[calls:]} - {"ps", "container", "image", "network"}),
+                         (before, set()))
+        return found["state"]
+
+    def test_a_release_waits_for_a_run_with_damaged_inputs_until_it_is_proven_over_and_keeps_its_record(self):
+        """#6223: on the slot release's own proof."""
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id, credential_ref="a" * 32)
+        host = self.host_for(clean=False)
+        self.damage("missing")
+        ended = host.containers[self.runner]["State"]
+        journal = self.directory / "out" / "events.jsonl"
+
+        def waits(**fields):
+            ended.update({"Running": False, "Status": "exited", "ExitCode": 0, **fields})
+            self.assertEqual(self.release_check(host), "unavailable")
+            self.assertTrue(self.status(host)["account_owned"])
+            self.assertEqual(self.release_check(host), "unavailable")
+
+        waits(Running=True, Status="running")
+        waits()  # not flat
+        state.append(journal, "clean_stop", self.run_id)
+        waits(ExitCode=1)
+        waits(ExitCode=137)
+        ended["ExitCode"] = 0
+        self.assertEqual(self.release_check(host), "unavailable")  # its slot is not released yet
+        with patch.object(runs, "_recycle"):
+            self.assertEqual(self.status(host)["state"], "clean_stopped")
+        for kind in ("missing", "changed", "universe"):
+            self.damage(kind)
+            self.assertEqual(self.release_check(host), "idle", kind)  # its containers still there
+        for part in ("inputs/manifest.json", "lifecycle.jsonl", "out/events.jsonl"):
+            whole = (self.directory / part).read_bytes()
+            (self.directory / part).write_bytes(b"{\n" + whole)
+            self.assertEqual(self.release_check(host), "unavailable", part)
+            (self.directory / part).write_bytes(whole)
+        ended.update(Running=True, Status="running")
+        self.assertEqual(self.release_check(host), "busy")  # a runner that is up, whatever was recorded
+        ended.update(Running=False, Status="exited")
+        kept = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
+        self.status(host)  # the maintenance of the control before or after the release
+        self.assertEqual(host.containers, {})
+        self.assertEqual(self.release_check(host), "idle")
+        self.assertEqual(runs._log_file(self.directory, self.runner).read_text(), f"log of {'c' * 64}\n")
+        for path, data in kept.items():
+            self.assertTrue(path.read_bytes().startswith(data), path)
+
+    def test_a_release_goes_on_beside_a_damaged_run_that_never_armed(self):
+        state.append(self.directory / "lifecycle.jsonl", "prepared", self.run_id, credential_ref="a" * 32)
+        self.damage("missing")
+        self.assertEqual(self.release_check(FakeHost({}, {})), "idle")  # only prepared
+        host = self.host_for(exit_code=1, clean=False, armed=False)
+        self.assertEqual(self.release_check(host), "unavailable")
+        self.assertEqual(self.status(host)["state"], "not_armed")
+        self.assertEqual(self.release_check(host), "idle")
 
     def test_an_unresolved_run_keeps_everything(self):
         host = self.host_for(exit_code=137, clean=False)
