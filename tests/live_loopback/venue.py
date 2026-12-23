@@ -323,16 +323,22 @@ class Venue:
         return (leg, side) in (("LONG", "SELL"), ("SHORT", "BUY")) and quantity > abs(held)
 
     def _trigger(self, algo: Algo, price: Decimal) -> None:
-        """A STOP_MARKET fills at its trigger. A STOP (a stop with a limit) becomes a resting LIMIT: the price ran
-        past its limit too, and a later minute that comes back to it fills it."""
+        """A STOP_MARKET fills at its trigger, one larger than its leg for what the leg holds: its order is made for
+        that much, as Binance Demo did with a LONG leg (#5652; a SHORT one is taken to be the same). A STOP (a stop with a
+        limit) becomes a resting LIMIT: the price ran past its limit too, and a later minute that comes back to it fills
+        it. Not seen at Binance: a stop that triggers on an empty leg, or a STOP larger than its leg; both expire here."""
         position = self.positions.get((algo.symbol, algo.position_side))
+        quantity = algo.quantity
+        if algo.type != "STOP" and position and position.amount and \
+                self._beyond(algo.symbol, algo.side, algo.position_side, quantity):
+            quantity = abs(position.amount)
         order = Order(next(self.ids), algo.client_id, algo.symbol, algo.side, algo.position_side,
-                      "LIMIT" if algo.type == "STOP" else "MARKET", algo.quantity, algo.price, "GTC", algo.reduce_only)
+                      "LIMIT" if algo.type == "STOP" else "MARKET", quantity, algo.price, "GTC", algo.reduce_only)
         algo.status, algo.actual_order_id, algo.update_ms = "TRIGGERED", str(order.order_id), now_ms()
         self._algo_update(algo)
         self.orders[order.order_id] = order
         if algo.reduce_only and (position is None or not position.amount) or \
-                self._beyond(algo.symbol, algo.side, algo.position_side, algo.quantity):
+                self._beyond(algo.symbol, algo.side, algo.position_side, quantity):
             order.status = "EXPIRED"
             self._order_update(order, "EXPIRED")
         else:
@@ -340,7 +346,7 @@ class Venue:
             if algo.type == "STOP":
                 return
             self._fill(order, price, maker=False)
-            algo.filled = algo.quantity
+            algo.filled = quantity
         algo.status = "FINISHED"
         self._algo_update(algo)
 
