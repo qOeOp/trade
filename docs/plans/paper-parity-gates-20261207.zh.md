@@ -39,7 +39,10 @@
 
 - 一旦 `diverged`，这个运行不再对账。每次对账都从运行开始比起，结果只会一直是分歧；不再对账也省下成本。
 - 一个边界还在 `waiting` 时，每过一个 UTC 日边界记一次失败（与逐日对账时一样，不等到下一个比对日）。
-- 对账期间运行恢复过（`launches.jsonl` 多了一行），这次结果作废、记为失败，因为恢复会把日志截回 checkpoint（`engine/paper_checkpoint.py`）。
+- 对账期间运行恢复过，结果照常采用。2026-12-23 前这样的结果作废、记为失败，理由是恢复会把日志截回 checkpoint，但实际不会：
+  恢复只截断 `account.spool`（`engine/paper_redis.py`），对账不读它；`events.jsonl` 的大小与 checkpoint 不同就拒绝恢复
+  （`engine/paper_checkpoint.py` 的 `read`），否则只往后追加。对账在 T 之后至少 5 分钟才开始，只读 T 之前写入的行，所以
+  恢复追加的行读不到。用户 2026-12-23 批准删除这项检查：「按建议来」。
 
 **命令**：`paper compare --paper-id N --preliminary --until T`，对未封存的运行生效。
 

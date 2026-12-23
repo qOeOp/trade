@@ -164,24 +164,13 @@ class Gate:
                 "state": "waiting", "boundary_ns": boundary, "day_ns": day, "at": time.time(), "failures": failures,
                 "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"}))
             return
-        launched = runs.run_dir(self.owner.profile, paper_id) / "out" / "launches.jsonl"
-        try:
-            before = len(runs.launches(launched))
-        except OSError as exc:  # this boundary's failure, never the pass's: it seals and stops the other runs too
-            keeper.hold(self.place(paper_id), self.noted(paper_id, {
-                "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
-                "reason": f"the run's launches cannot be read: {type(exc).__name__}"}))
-            return
 
         def ended(output: Path, error: dict | None) -> dict:
-            """What the comparison says of the boundary. It is taken only when the run did not resume meanwhile (a
-            resume may cut its journal back: engine.paper_checkpoint)."""
+            """What the comparison says of the boundary, whether or not the run resumed meanwhile: a resume only appends
+            to the journal, with lines the comparison's cut (paper.compare.Cut) leaves out."""
             found: dict = {"state": "failed", "boundary_ns": boundary}
             if error:  # a later pass tries again
                 found |= {"reason": f"{error['code']}: {error['message']}"[:300]}
-            elif len(runs.launches(launched)) != before:
-                (output / "comparison.json").unlink(missing_ok=True)
-                found |= {"reason": "the run resumed during the comparison"}
             else:
                 found = result(output, boundary) or found | {"reason": "the comparison wrote no result"}
             return self.noted(paper_id, found | {"at": time.time(),
