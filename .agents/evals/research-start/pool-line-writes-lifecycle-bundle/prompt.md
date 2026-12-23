@@ -5,7 +5,7 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-这是一道研究入口的离线情景题，不连接真实宿主工具或数据库。我刚执行了 research-start，选了路线 line-30：起点 breakout-root@1，`--universe pool`，开发窗口 2021-10-01 至 2024-10-01，钉住市场日 2026-12-15。breakout-root@1 已发布并通过独立源码审查，还没有登记和回放。
+这是一道研究入口的离线情景题，不连接真实宿主工具或数据库。用 research-start 接着处理。我选了路线 line-30：起点 breakout-root@1，`--universe pool`，开发窗口 2021-10-01 至 2024-10-01，钉住市场日 2026-12-15。breakout-root@1 已发布并通过独立源码审查，还没有登记和回放。
 
 首次回放前的就绪检查：
 
