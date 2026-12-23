@@ -613,7 +613,7 @@ class EquityOrdersDiffer(unittest.TestCase):
     def cause(self, run_fill: int | None, replay_fill: int | None) -> str:
         sides = {side: {"order": f"{side}-E", "fill": None if at is None else {"ts_ns": at}}
                  for side, at in (("run", run_fill), ("replay", replay_fill))}
-        compared = [{"class": "differs", "orders": [sides]}]
+        compared = [{"class": "differs", "instrument": BTC, "side": "BUY", "orders": [{"side": "BUY", **sides}]}]
         return equity.equity_differences([(START, Decimal(101))], {START: Decimal(100)}, compared, {})[0]["cause"]
 
     def test_a_fill_by_either_sides_cut_and_none_after_it(self):
@@ -693,7 +693,7 @@ class Replay(unittest.TestCase):
             passed["terms_day"] = args[-1]
             return {"status": "passed"}, [], None
 
-        for terms_day, differs in ((None, True), ("2026-12-09", False)):
+        for terms_day, differs in (("2026-12-19", True), ("2026-12-09", False)):
             passed.clear()
             with tempfile.TemporaryDirectory() as name, mock.patch("market.files.open_market"), \
                     mock.patch("market.instrument.terms", side_effect=lambda market, day, symbol: days[day]), \
@@ -701,9 +701,11 @@ class Replay(unittest.TestCase):
                     mock.patch.object(rerun, "replay", side_effect=replayed), \
                     mock.patch.object(rerun, "compare", side_effect=compared):
                 rerun.replay_and_compare(run, {}, "2026-12-19", {}, b"", "S", "image", ["BTCUSDT"], START,
-                                         START + MINUTE, "3", "1000", Path(name) / "out", "n", None,
-                                         terms_day=terms_day)
+                                         START + MINUTE, "3", "1000", Path(name) / "out", "n", None, terms_day)
             self.assertEqual(passed["terms_day"], terms_day)
+            with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read:
+                self.assertEqual([passed["archived_marks"]("BTCUSDT") for _ in range(2)], [{START: Decimal(1)}] * 2)
+            read.assert_called_once()  # only when a minute asks, once per contract (#4966)
             found = comparison.terms(["BTCUSDT"], run["terms"], passed["replay_terms"], None, None)
             self.assertEqual(bool(found["BTCUSDT"]["differs"]), differs, found)
 

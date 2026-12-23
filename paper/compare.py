@@ -267,7 +267,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
         start, end = window(lines, seal)
         symbols = list(row["symbols"])
         if not preliminary:  # the archive's coverage first: a run it does not hold yet waits on no Binance read (#5890)
-            market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
+            market_day, archived = rerun.archive(market, at, symbols, start, end)
         opened = files.open_market(market, "reader")
         read = run_journal.Reading.of(lines)  # one pass for the settlements' positions and the published ones
         settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
@@ -293,12 +293,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"])
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
                                            bool(run["metrics"]), output / "market", intervals)
-            market_day, archived = rerun.archive(market, None, symbols, start, end, "COMPARE_UNCOVERED")
+            market_day, archived = rerun.archive(market, None, symbols, start, end)
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-            output, name, timeout, existing=preliminary, terms_day=str(row["market_day"]))
+            output, name, timeout, str(row["market_day"]), existing=preliminary)
         result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
                   "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
