@@ -51,67 +51,128 @@ def _name(command: list[str]) -> str | None:
     return command[command.index("--name") + 1]
 
 
-def _remove(name: str) -> bool:
-    """Whether the kernel killed the named container at its memory limit; it is removed (stopped if running). A
-    Docker client that fails or hangs reads as no: the stage's own exit code or exception stands.
+def state(name: str) -> tuple[str, bool]:
+    """(the named container's status, whether the kernel killed it at its memory limit); ("", False) when there is
+    none.
 
     Docker's OOMKilled alone misses kills: on a hosted runner (Docker 29.4.2, containerd 2.4.2, cgroup v2) 18 of 120
     stages killed at a 64m limit ended with exit code 137 and OOMKilled false, still false 2 s later (#5105). Nothing
     in the product SIGKILLs a stage's container while its client waits (its own stops remove it, and replay.watchdog
     acts only once this process is gone), so an exited container's 137 is a kill at its limit too; an operator's
     `docker stop` (python as PID 1 ignores SIGTERM) reads the same way."""
-    try:
-        state = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}} {{.State.Status}} "
-                                "{{.State.ExitCode}}", name], capture_output=True, text=True, check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        state = None
+    found = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}} {{.State.Status}} "
+                            "{{.State.ExitCode}}", name], capture_output=True, text=True, check=False, timeout=60)
+    oom_killed, status, exit_code = ((found.stdout if found.returncode == 0 else "").split() + ["", "", ""])[:3]
+    return status, oom_killed == "true" or (status == "exited" and exit_code == "137")
+
+
+REMOVE_AFTER = (1.0, 4.0)  # seconds before each further attempt to remove a container
+
+
+def _remove(name: str, cut: bool) -> bool:
+    """Whether the kernel killed the named container at its memory limit; it is removed (stopped if running), again
+    after a failed removal. `cut`: its docker client was killed, perhaps before Docker had created the container, so
+    one not there yet is looked for again too (#6070). A Docker client that fails or hangs reads as no: the stage's
+    own exit code or exception stands."""
+    status, killed = "", False
     with suppress(OSError, subprocess.TimeoutExpired):
-        _stop(name)
-    if state is None or state.returncode != 0:
-        return False
-    oom_killed, status, exit_code = (state.stdout.split() + ["", "", ""])[:3]
-    return oom_killed == "true" or (status == "exited" and exit_code == "137")
+        status, killed = state(name)
+    for after in (*REMOVE_AFTER, None):
+        try:
+            why = _stop(name)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            why = f"{type(exc).__name__}: {exc}"
+        if after is None or (why is None and (status or not cut)):
+            break
+        time.sleep(after)
+        with suppress(OSError, subprocess.TimeoutExpired):
+            status = state(name)[0]
+    if why is not None:
+        print(f"container {name} could not be removed: {why}", file=sys.stderr)
+    return killed
 
 
 REAP_SECONDS = 10.0  # at most for a killed client's exit, and for each output copy's end once the client ended
 
 
-class _Interrupts:
-    """SIGINT and SIGTERM while one stage's client runs, on the main thread (elsewhere this process's handlers run
-    there, not here): each is held, and `deliver`, called only from this module's own wait, hands the first to the
-    handler that was in force, so that its exception never leaves Popen's waits or a stop half done (#6065). The
-    handlers are restored on exit, and a signal held then is handed over unless one already was: later ones ask
-    for the stop the first began."""
+class Stop:
+    """The stop of the stages one command runs (`stopping`): its first SIGINT or SIGTERM, or `ask`, the caller's own
+    (a history test whose main thread raised). Each running stage, on any thread, sees it at its own wait, where its
+    client is killed and reaped and its container removed (_run); no further one starts. While the main thread runs a
+    stage a signal is only noted, so that no exception leaves Popen's waits or a removal half done (#6065);
+    elsewhere it raises KeyboardInterrupt there. Later signals ask for the stop the first began."""
 
-    def __enter__(self) -> _Interrupts:
-        self.held: list[int] = []
-        self.previous: dict[int, object] = {}
-        self.delivered = False
-        if threading.current_thread() is threading.main_thread():
-            for number in (signal.SIGINT, signal.SIGTERM):
-                self.previous[number] = signal.signal(number, lambda number, frame: self.held.append(number))
-        return self
+    def __init__(self) -> None:
+        self.asked, self.signal, self.noting = False, None, False  # plain values: a handler may take no lock
 
-    def deliver(self) -> None:
-        if self.held:
-            number, self.delivered = self.held[0], True
-            self.held.clear()
-            _hand(number, self.previous[number])
+    def ask(self) -> None:
+        self.asked = True
 
-    def __exit__(self, kind, value, traceback) -> None:
-        for number, handler in self.previous.items():
-            signal.signal(number, signal.SIG_DFL if handler is None else handler)  # type: ignore[arg-type]
-        if self.held and not self.delivered:  # as after a timeout's stop
-            _hand(self.held[0], self.previous[self.held[0]])
+    def check(self) -> None:
+        if self.asked:
+            raised = KeyboardInterrupt()
+            raised.signal = self.signal  # type: ignore[attr-defined]
+            raise raised
+
+    def _signalled(self, number, frame) -> None:
+        if not self.asked:
+            self.asked, self.signal = True, number
+            if not self.noting:
+                self.check()
+
+    @contextmanager
+    def stage(self) -> Iterator[None]:
+        """Around one stage; one that ended while the stop was asked reads as interrupted."""
+        self.check()
+        main = threading.current_thread() is threading.main_thread()
+        if main:
+            self.noting = True
+        try:
+            yield
+        finally:
+            if main:
+                self.noting = False
+            self.check()
 
 
-def _hand(number: int, handler) -> None:
-    """Act on signal `number` as `handler`, a value signal.signal returned, would have."""
-    if callable(handler):
-        handler(number, None)
-    elif handler != signal.SIG_IGN:  # SIG_DFL, or a handler not set from Python
-        signal.signal(number, signal.SIG_DFL)
-        signal.raise_signal(number)
+_stop_of: Stop | None = None  # the outermost `stopping` block's
+
+
+@contextmanager
+def stopping() -> Iterator[Stop]:
+    """The block whose stages one stop ends, the outermost one's inside another. On the main thread SIGINT (unless
+    ignored) and SIGTERM ask for it (#4219), and a SIGTERM leaves as SystemExit(143); the caller's handlers are restored
+    after. A process runs one such command at a time."""
+    global _stop_of
+    if _stop_of is not None:
+        yield _stop_of
+        return
+    stop = _stop_of = Stop()
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        previous = {number: signal.signal(number, stop._signalled) for number in (signal.SIGTERM, signal.SIGINT)
+                    if number == signal.SIGTERM or signal.getsignal(number) != signal.SIG_IGN}
+    try:
+        yield stop
+    except KeyboardInterrupt as exc:
+        if terminated(exc):
+            raise SystemExit(128 + signal.SIGTERM) from None
+        raise
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
+        _stop_of = None
+
+
+def terminated(exc: BaseException) -> bool:
+    """Whether `exc` is the KeyboardInterrupt of a stop that SIGTERM asked for."""
+    return type(exc) is KeyboardInterrupt and getattr(exc, "signal", None) == signal.SIGTERM
+
+
+def run(command: list[str], stdout, stderr, timeout: float | None) -> int:
+    """Run one stage container to its end (`Seams.run`) under the command's stop."""
+    with stopping() as stop, stop.stage():
+        return current.run(command, stdout, stderr, timeout)
 
 
 def _reaped(client: subprocess.Popen) -> int | None:
@@ -127,12 +188,13 @@ def _reaped(client: subprocess.Popen) -> int | None:
     return client.returncode
 
 
-def _wait(client: subprocess.Popen, command: list[str], timeout: float | None, interrupts: _Interrupts) -> int:
-    """The client's exit code, waited for in short sleeps, between which a held signal is acted on; TimeoutExpired
+def _wait(client: subprocess.Popen, command: list[str], timeout: float | None) -> int:
+    """The client's exit code, waited for in short sleeps, between which the command's stop is seen; TimeoutExpired
     once `timeout` seconds pass."""
     end, delay = None if timeout is None else time.monotonic() + timeout, 0.001
     while (code := _reaped(client)) is None:
-        interrupts.deliver()
+        if _stop_of is not None:
+            _stop_of.check()
         if end is not None and time.monotonic() >= end:
             raise subprocess.TimeoutExpired(command, timeout)  # type: ignore[arg-type]
         time.sleep(delay)
@@ -163,28 +225,26 @@ def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
     it arrives; subprocess.TimeoutExpired once `timeout` seconds pass, and any exception kills the client. A
     container the command keeps is removed afterwards, and MemoryLimit raised when it ended at its memory limit;
     otherwise a failed write of its output is raised. A client that cannot start is exit code 127, its error in
-    `stderr`. A SIGINT or SIGTERM reaches the handler in force only at the wait (_Interrupts): the client is then
-    killed and reaped, its output copied and its container removed before the handler's exception leaves here,
-    each within a bounded time, whatever other signals arrive."""
+    `stderr`. The command's stop (Stop) reaches it only at the wait: the client is then killed and reaped, its output
+    copied and its container removed before KeyboardInterrupt leaves here, each within a bounded time."""
     name, code = _name(command), None
     failures: list[Exception] = []
-    with _Interrupts() as interrupts:
+    try:
+        client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        stderr.write(str(exc).encode("utf-8", errors="replace"))
+        return 127
+    copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
+              for pair in ((client.stdout, stdout), (client.stderr, stderr))]
+    try:
+        for copy in copies:
+            copy.start()
+        code = _wait(client, command, timeout)
+    finally:
         try:
-            client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        except OSError as exc:
-            stderr.write(str(exc).encode("utf-8", errors="replace"))
-            return 127
-        copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
-                  for pair in ((client.stdout, stdout), (client.stderr, stderr))]
-        try:
-            for copy in copies:
-                copy.start()
-            code = _wait(client, command, timeout, interrupts)
+            _end(client, copies, failures)
         finally:
-            try:
-                _end(client, copies, failures)
-            finally:
-                killed = name is not None and _remove(name)
+            killed = name is not None and _remove(name, cut=code is None)
     if killed:
         raise MemoryLimit(code)
     if failures:
@@ -192,11 +252,14 @@ def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
     return code
 
 
-def _stop(name: str) -> None:
-    """Stop (kill) and remove the named container; killing the docker client alone leaves it running. A stage
-    whose client still runs then reads it as gone (`_remove`: not killed at its memory limit)."""
-    subprocess.run(["docker", "rm", "--force", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   check=False, timeout=60)
+def _stop(name: str) -> str | None:
+    """Stop (kill) and remove the named container; killing the docker client alone leaves it running. Why Docker did
+    not, None once there is none. A stage whose client still runs then reads it as gone (`_remove`: not killed at its
+    memory limit)."""
+    done = subprocess.run(["docker", "rm", "--force", name], capture_output=True, text=True, check=False, timeout=60)
+    if done.returncode == 0 or "No such container" in done.stderr:
+        return None
+    return done.stderr.strip() or f"exit code {done.returncode}"
 
 
 WATCH_LOG = "watchdog.stderr.txt"  # beside each stage's <stage>.stderr.txt; not part of the capture
@@ -232,7 +295,7 @@ def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes:
 class Seams:
     container_command: Callable[..., list[str]]
     run: Callable[[list[str], object, object, float | None], int]
-    stop: Callable[[str], None]
+    stop: Callable[[str], object]
     watch: Callable[..., Callable[[], None]]
     inputs: Callable[..., object]  # a stage's market export mount source (runtime.inputs.mounted)
     memory: Callable[[], tuple[int, int]]  # the engine's memory and what its containers hold (replay.room)

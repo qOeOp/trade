@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import tempfile
 
-from replay import entry, seams
+from replay import seams
 from runtime import container, image, pairing
 from shared import paths
 from shared.refusals import refuse
@@ -66,7 +66,7 @@ def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: l
     """analyze on a resolved runtime `identity` (replay source reads a recorded one)."""
     output.mkdir()
     work = Path(tempfile.mkdtemp(prefix="analysis-"))  # under the temporary root, which docker-api-mcp mounts from
-    with entry._terminate_as_interrupt(), tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+    with seams.stopping(), tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         try:
             shutil.copyfile(script, work / "script.py")
             if inputs is not None:
@@ -77,7 +77,7 @@ def run(identity: dict, script: Path, inputs: Path | None, output: Path, argv: l
             command = container.analysis_command(
                 identity, [(work, "/work", True), (output, container.REPORTS, False)], list(argv), name)
             try:
-                code = seams.current.run(command, stdout, stderr, SECONDS)
+                code = seams.run(command, stdout, stderr, SECONDS)
             except subprocess.TimeoutExpired:
                 code = None
             except seams.MemoryLimit:

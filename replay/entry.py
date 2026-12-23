@@ -27,7 +27,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 from ledger import db, execution, lines, metrics, problems, strategies, trials
@@ -264,33 +263,21 @@ def container_name(ledger: db.LedgerProfile, trial_id: int, stage: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "-", f"replay-{ledger.database}-trial-{trial_id}-{stage}")
 
 
-def _stop(name: str) -> None:
-    try:
-        seams.current.stop(name)
-    except Exception as exc:  # the interrupt or failure that called this is what the caller must see
-        print(f"container {name} could not be stopped: {type(exc).__name__}: {exc}", file=sys.stderr)
-
-
 def _stage(command: list[str], container: str, workdir: Path, name: str, left: float | None,
            timeout: float | None) -> int:
-    """Run one stage's container to its end with its logs in `workdir`; an interrupt or the timeout stops it
-    (the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT). Its start, end and the engine's
-    progress lines go to this process's stderr after the container's name: the progress MCP's task_status reads."""
+    """Run one stage's container to its end with its logs in `workdir`; the command's stop or the timeout ends it
+    (seams.run; the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT). Its start, end and the
+    engine's progress lines go to this process's stderr after the container's name: the progress MCP's task_status
+    reads."""
     out, err = StageLog(workdir / f"{name}.stdout.txt"), StageLog(workdir / f"{name}.stderr.txt", relay=container)
     print(f"{container}: started", file=sys.stderr, flush=True)
     try:
-        code = seams.current.run(command, out, err, left)
+        code = seams.run(command, out, err, left)
         print(f"{container}: exited {code}", file=sys.stderr, flush=True)
         return code
-    except seams.MemoryLimit:
-        raise  # the container is gone; the caller records the stage's exit
     except subprocess.TimeoutExpired as exc:
-        _stop(container)
         raise refuse("REPLAY_TIMEOUT", f"the replay exceeded its timeout of {timeout} s in stage {name}",
                      write_status="not_written") from exc
-    except BaseException:
-        _stop(container)
-        raise
     finally:
         out.close()
         err.close()
@@ -315,47 +302,6 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
             ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/audit.json"])
 
 
-def _terminated(exc: BaseException) -> bool:
-    """Whether `exc` is the KeyboardInterrupt a SIGTERM raised inside _terminate_as_interrupt."""
-    return type(exc) is KeyboardInterrupt and getattr(exc, "signal", None) == signal.SIGTERM
-
-
-@contextlib.contextmanager
-def _terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM ends the block as SIGINT does, so the stop and the seal run (#4219), and leaves it as SystemExit(143);
-    the caller's handlers are restored after. Inside, both raise KeyboardInterrupt, on which Popen.__exit__ waits for
-    its child only briefly, where after any other exception it waits without a limit, on a lock that a signal can
-    leave held (#6065). Only the first signal raises: later ones, here or in a block this one encloses, are ignored
-    until the outermost block ends, so a second one cannot cut short the stop the first began. Only the main thread
-    can own a signal: elsewhere the caller's stay."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    numbers = (signal.SIGTERM,) + (() if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else (signal.SIGINT,))
-    previous = {number: signal.getsignal(number) for number in numbers}  # an ignored SIGINT stays ignored
-    outer = getattr(previous[signal.SIGTERM], "stopping", None)
-    stopping: list[int] = [] if outer is None else outer
-
-    def interrupt(signum, frame):
-        if not stopping:
-            stopping.append(signum)
-            raised = KeyboardInterrupt()
-            raised.signal = signum  # type: ignore[attr-defined]
-            raise raised
-    interrupt.stopping = stopping  # type: ignore[attr-defined]
-    for number in numbers:
-        signal.signal(number, interrupt)
-    try:
-        yield
-    except KeyboardInterrupt as exc:
-        if outer is None and _terminated(exc):
-            raise SystemExit(128 + signal.SIGTERM) from None
-        raise
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, signal.SIG_DFL if handler is None else handler)
-
-
 @contextlib.contextmanager
 def admitted(ledger: db.LedgerProfile, label: str) -> Iterator[None]:
     """Holds room for one replay whose stages run at the whole stage limit (runtime.container.STAGE_MEMORY_BYTES)
@@ -364,7 +310,7 @@ def admitted(ledger: db.LedgerProfile, label: str) -> Iterator[None]:
     once none runs. SIGTERM ends the wait as SIGINT
     does; nothing has been written then."""
     reservations, need = room.Reservations(ledger), container.STAGE_MEMORY_BYTES
-    with _terminate_as_interrupt():
+    with seams.stopping():
         handle = reservations.take(need, seams.current.memory)
         if handle is None:
             began, ticket = time.monotonic(), reservations.ticket()
@@ -441,7 +387,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     except Exception as exc:  # the replay and its own seal go on; only a kill would then leave the trial unsealed
         print(f"trial {trial_id}'s watch did not start ({type(exc).__name__}: {exc})", file=sys.stderr)
         sealed = _unwatched
-    with _terminate_as_interrupt():
+    with seams.stopping():
         try:
             native_exit = run("native", layout["runner_module"], mounts, list(runner_args))
             if _reports_complete(workdir):
@@ -453,7 +399,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             failed = True
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
             detail = (f"{exc.code}: {exc.message}" if isinstance(exc, Refusal)
-                      else f"SystemExit: {128 + signal.SIGTERM}" if _terminated(exc)  # as it leaves the block
+                      else f"SystemExit: {128 + signal.SIGTERM}" if seams.terminated(exc)  # as it leaves the block
                       else f"{type(exc).__name__}: {exc}")
             outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
             raise
@@ -510,7 +456,7 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
                 research: db.LedgerProfile | None, memory: int | None, terms_day: str | None = None) -> dict:
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
-    with _terminate_as_interrupt():
+    with seams.stopping():
         exported = None
         try:
             # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
