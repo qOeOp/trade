@@ -473,9 +473,8 @@ class Compare(unittest.TestCase):
                                                              "2026-11-11T08:01:00+08:00")],
                          [START, START + MINUTE, START + MINUTE])
 
-    def test_live_compare_carries_taken_and_attributes_mark_rounding_only_for_precision_delta(self):
-        """#3660: Live minute_result carries observed_ns (taken), so price-precision mark rounding deltas are
-        attributed as mark_rounding while an extra 0.01 USDT delta stays unexplained."""
+    def test_live_compare_attributes_mark_rounding_only_for_precision_delta(self):
+        """#3660: price-precision mark rounding deltas are attributed as mark_rounding while an extra 0.01 USDT delta stays unexplained."""
         xrp = "XRPUSDT-PERP.BINANCE"
         xrp_terms = {"price_increment": "0.0001", "size_increment": "0.1", "min_notional": "5"}
         directory = self.root / "runs" / "trial-xrp"
@@ -503,7 +502,7 @@ class Compare(unittest.TestCase):
         # Minute 0: flat before entry (segment() treats the first minute_result as the inherited baseline).
         # Minute 1: archive MARK close 0.93241752 -> rounded 0.9324 -> exact Nautilus rounding delta = 0.37515926 USDT.
         # Minute 2: archive MARK close 0.93314173 -> rounded 0.9331 -> exact delta = 0.89357284; add +0.01 USDT -> unexplained.
-        # Minute 3: result is None -> omitted from equity and taken.
+        # Minute 3: result is None -> omitted from equity.
         # observed_ns is the host clock, 50 ms behind or 2 s ahead of the venue here: taken is the minute's end.
         events = [{"event": "started", "observation": "connected-account-1.json", "observed_ns": START - 10**9},
                   {"event": "warmup", "at_ns": START},
@@ -558,13 +557,18 @@ class Compare(unittest.TestCase):
                      "10.0"] for i in range(first, last)]
             return {"market_day": "2026-11-11", "bars": {"rows": rows}}
 
-        with mock.patch.object(rerun, "replay", side_effect=replayed), \
-                mock.patch("market.read.stored_bars", side_effect=stored), \
-                mock.patch("market.files.open_market"), \
-                mock.patch("market.instrument.terms", return_value=xrp_terms), \
-                mock.patch.object(compare.run_journal, "published_settlements", return_value={}):
-            found = compare.compare(self.root, "trial-xrp", {}, None, self.root / "out-xrp")
-        result = json.loads(Path(found["path"]).read_text())
+        def whole(output: str) -> dict:
+            with mock.patch.object(rerun, "replay", side_effect=replayed), \
+                    mock.patch("market.read.stored_bars", side_effect=stored), \
+                    mock.patch("market.files.open_market"), \
+                    mock.patch("market.instrument.terms", return_value=xrp_terms), \
+                    mock.patch.object(compare.run_journal, "published_settlements", return_value={}):
+                return json.loads(Path(compare.compare(self.root, "trial-xrp", {}, None, self.root / output)["path"]).read_text())
+        result = whole("out-xrp")
         self.assertEqual([(item["minute_ns"], item["cause"]) for item in result["equity"]["differences"]],
                          [(START + MINUTE, "mark_rounding"), (START + 2 * MINUTE, "unexplained")])
         self.assertEqual(result["summary"]["equity_unexplained_minutes"], 1)
+        # Bars that show two precisions name none: no rounding is taken for the marks'.
+        (evidence / "market.jsonl").write_text("".join(json.dumps(row) + "\n" for row in [
+            *market[:-1], market[-1] | {"close": "0.93200"}]))
+        self.assertEqual([item["cause"] for item in whole("out-two")["equity"]["differences"]], ["unexplained"] * 2)
