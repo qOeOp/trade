@@ -1364,13 +1364,15 @@ class StreamTests(unittest.TestCase):
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
         others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
                        ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
-        lines = [*journal(), kline(0, iid, close, close + 10**9), *others,
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:],
+                 kline(0, iid, close, close + 10**9), *others,
                  line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
         self.assertEqual(serve.readings(ROW, journal_of(lines))["late_bars"], 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
+        stop = START + 5 * MINUTE
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": json.dumps({"status": "complete", "late_bars": 2}).encode(),
+                "seal.json": json.dumps({"status": "complete", "late_bars": 2, "stopped_ns": stop}).encode(),
                 "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 512):
             response = self.stream()
@@ -1381,7 +1383,9 @@ class StreamTests(unittest.TestCase):
             kind, readings = events(response)
         self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]),
                          ("readings", 2 + len(others), START + 69 * MINUTE, 2))
-        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 2}))
+        # Due by the seal's stop, not by the last bar the capture holds.
+        self.assertEqual(readings["missing_bars"], 2)
+        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 2, "stopped_ns": stop}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
         write(self.out / "events.jsonl", journal())

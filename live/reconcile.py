@@ -120,8 +120,8 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
         pass  # the account lock is never held through a comparison, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "paper-") as attempt:
         with db.connect(profile, "reader") as conn:
-            read = run_journal.Reading.of(run_journal.JournalFile(records.paper_files(conn, paper_id, "events/")))
-        if read.held_since is not None:
+            files = records.paper_files(conn, paper_id, "events/")
+        if run_journal.Reading.of(run_journal.JournalFile(files)).held_since is not None:
             return {"paper_id": paper_id, "market_day": None, "retry": False,
                     "reason": "the run was held after an interruption"}
         try:
