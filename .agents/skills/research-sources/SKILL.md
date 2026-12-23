@@ -1,6 +1,6 @@
 ---
 name: research-sources
-description: Searches and reads sources outside the product - scholarly and working papers, economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
+description: Searches and reads sources outside the product - scholarly and working papers, economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when asked whether papers support a claim (one made in a video too), when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
 ---
 
 # Research sources
