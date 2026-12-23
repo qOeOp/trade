@@ -292,7 +292,7 @@ _LEFT: list[list[str]] = []  # _progress of the record this process last read or
 
 
 def _progress(record: dict) -> list[list[str]]:
-    """What only a control's sending changes, never a settings command: told keys alone can read as before once those
+    """What only a control's sending or trying to changes, never a settings command: told keys alone can read as before once those
     of a long backlog have left the shown rows, but the message that waited no longer does."""
     return [list(record["done"]), sorted(record["attempts"])]
 
@@ -781,7 +781,7 @@ def tick(config: configuration.Configuration, *, call: Call = telegram, now: int
                 return  # another control sends this tick
             token, chat = _settings(directory)
             record = _load(directory)
-            if _progress(record) != _LEFT:  # another control sent meanwhile: what it told is unknown, and never told twice
+            if _progress(record) != _LEFT:  # another control sent or tried to: what it told is unknown, never told twice
                 _WAITING.clear()
             _LEFT[:] = _progress(record)
 
