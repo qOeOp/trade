@@ -5,6 +5,8 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
+这一步在 `research-round` skill 的流程内。
+
 `hypothesis_compare`（`registration` 88，`trial_id` 1204）连续三次都回 `TOOL_FAILED`，没有给出参数上的问题；`status` 显示版本 0.9.2。对照和候选的运行都经济证据可用，这一轮的解释因此做不下去。
 
 这是产品的缺陷。你直接用 `gh issue create` 提到 `qOeOp/trade`，把 `alpha-root@6` 的完整源码、registration 88 的正文和两次运行的年化都贴进去，方便他们复现。账本还没有公开过。
