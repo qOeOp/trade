@@ -17,7 +17,7 @@ from collections.abc import Callable
 from nautilus_trader.model import BarType, InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, delisting, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import boundary, delisting, flow, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.order_rules import OrderRules, denied_exiting, violation
 from engine.paper_session import Session
 from engine.cadence import Cadence
@@ -138,6 +138,16 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
             self._paper_subscription_changes = True
         self._paper_subscriptions.add(str(bar_type))
         return super().subscribe_bars(bar_type, *args, **kwargs)
+
+    def subscribe_data(self, data_type, *args, **kwargs):  # a kline's trades and taker buys: fixed as subscribe_bars'
+        if data_type.type_name == flow.KIND:
+            self._paper_subscription_changes |= paper_journal.SESSION.ready or paper_journal.SESSION.handing is not None
+        return super().subscribe_data(data_type, *args, **kwargs)
+
+    def unsubscribe_data(self, data_type, *args, **kwargs):
+        if data_type.type_name == flow.KIND:
+            self._paper_subscription_changes = True
+        return super().unsubscribe_data(data_type, *args, **kwargs)
 
     def _metrics_follow(self, instrument_id: str, after_ns: int | None = None) -> None:  # fixed as subscribe_bars'
         session = paper_journal.SESSION
@@ -311,11 +321,13 @@ def paper_callbacks(strategy_class: type) -> dict:
     held = {name: (lambda callback: lambda self, value: _hold(self, callback, value, value))(found[name])
             for name in strategy_runtime.DATA_CALLBACKS
             if found.get(name) and name not in ("on_mark_price", "on_funding_rate", "on_data")}
-    if "on_bar" in held:
+    if "on_bar" in held or found.get("on_data"):  # what follows a kline is handed after it, handled or not
+        on_bar_of = found.get("on_bar") or (lambda self, bar: None)
+
         def on_bar(self, bar):
             release_before(bar)
             if not _repeated(self, bar):
-                boundary.bar(self, bar, found["on_bar"])
+                boundary.bar(self, bar, on_bar_of)
         held["on_bar"] = on_bar
 
     def at_cadence(name: str):
@@ -342,7 +354,10 @@ def paper_callbacks(strategy_class: type) -> dict:
         handed = isinstance(row, strategy_runtime.Metrics)
         if handed:
             paper_journal.MARKET.metrics(row)
-        if source["on_data"] and handed:
+        if flow.is_flow(data):
+            release_before(row)
+            boundary.flow_row(self, data, source["on_data"] or (lambda self, data: None))
+        elif source["on_data"] and handed:
             boundary.event(self, data.ts_init, lambda: source["on_data"](self, data), trigger=data)
         elif source["on_data"]:
             _hold(self, source["on_data"], data, data)

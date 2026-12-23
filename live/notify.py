@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 import copy
-from datetime import date, datetime, timedelta, UTC
+from datetime import date, timedelta
 import os
 from pathlib import Path
 import re
@@ -27,6 +27,7 @@ from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import native_reports
 from live import configuration, daily, runs, state, views
+from live.notify_summary import active, demo, summary, timestamp, title, wallet_of
 
 
 ACTIONS = frozenset({"notify_save", "notify_test", "notify_remove"})
@@ -205,7 +206,7 @@ def _inputs_damaged(root: Path, run: dict) -> bool:
         runs.read_manifest(root, run["run_id"])
     except LiveRefusal as exc:
         return exc.code == "LIVE_IDENTITY_CHANGED"
-    except Exception:  # a manifest without its digests: told as a run the control cannot see
+    except Exception:  # never an error that keeps the other runs from being told
         return False
     return False
 
@@ -272,7 +273,7 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             + (f" ({refusal})" if refusal else "") + ". It closed no position and cancelled no stop at Binance, and "
             "nothing manages its exits now. The control keeps trying; look at the run, and at its position at Binance."), PERSISTS_NS
     if host.get("state") == "running" and host.get("mode") == "run" and not held:
-        last = next((_ns(minute) for minute, _ in reversed(run.get("minute_results") or [])), None)
+        last = next((timestamp(minute) for minute, _ in reversed(run.get("minute_results") or [])), None)
         if last is None or now - last > QUIET_NS:
             return f"{run_id}:quiet:{last or latest.get('observed_ns', 0)}", (
                 "is up but has written no minute result for over ten minutes: its runner is stuck or gets no mark "
@@ -343,7 +344,7 @@ def _fill_messages(run: dict, name: str) -> list[tuple[str, str]]:
     rows |= {_fill_key(run, row): row for row in _shown_fills(run)}
     result, held = [], _together(run["run_id"])
     if held:
-        times = sorted(ns for key in held if (ns := _ns(rows[key].get("ts_event"))) is not None)
+        times = sorted(ns for key in held if (ns := timestamp(rows[key].get("ts_event"))) is not None)
         period = f" from {utc(times[0])} to {utc(times[-1])}" if times else ""
         result.append((held[0], f"{name}: {len(held)} fills{period} could not be told in time; this one message "
                                 "stands for all of them."))
@@ -369,15 +370,6 @@ def messages(run: dict) -> list[tuple[str, str]]:
     """(key, text) for what this run's current facts say, in order, each ending with the run's page."""
     link = _link(run["run_id"])
     return [(key, text + link) for key, text in _messages(run)]
-
-
-def demo(run: dict) -> bool:
-    """A run on Binance Demo Trading (its manifest's config.environment): never the real account."""
-    return (run.get("config") or {}).get("environment") == "demo"
-
-
-def title(run: dict) -> str:
-    return "Demo" if demo(run) else "Live"
 
 
 def _messages(run: dict) -> list[tuple[str, str]]:
@@ -575,66 +567,9 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
     return result
 
 
-def _ns(value) -> int | None:
-    return int(value) if isinstance(value, str) and value.isdigit() else None
-
-
-def _wallet(facts: list[dict]) -> tuple[int, str, str] | None:
-    """The newest observed USDT wallet among the runs read: (observed_ns, wallet, run_id)."""
-    observed = [(ns, account["usdt_wallet"], run["run_id"]) for run in facts
-                if (account := run.get("account")) and account.get("usdt_wallet") is not None
-                and (ns := _ns(account.get("observed_ns"))) is not None]
-    return max(observed) if observed else None
-
-
-def _summary(facts: list[dict], day: str) -> str:
-    """One section per environment with a run active on `day`: the real account's and Binance Demo Trading's wallets,
-    positions and fills never add up."""
-    sections = []
-    for environment in ("Live", "Demo"):
-        group = [run for run in facts if title(run) == environment]
-        if any(_active(run, day) for run in group):
-            sections.append(_section(group, day, environment))
-    return "\n\n".join(sections)
-
-
-def _section(facts: list[dict], day: str, environment: str) -> str:
-    wallet = _wallet(facts)
-    when = datetime.fromtimestamp(wallet[0] // 10**9, UTC).strftime("%Y-%m-%d %H:%M UTC") if wallet else ""
-    lines = [f"{environment} daily summary for {day} (UTC)"
-             + (", Binance Demo Trading, not the real account" if environment == "Demo" else ""),
-             f"Wallet: {wallet[1]} USDT, observed {when} by run {wallet[2]}" if wallet else "Wallet: no account observation"]
-    open_rows = []
-    for run in facts:
-        if (run.get("host") or {}).get("state") in runs.ENDED:
-            continue  # an ended run's flat end is proven; its events are not positions now
-        latest: dict[str, dict] = {}
-        for row in run.get("positions") or []:
-            if row.get("position_id"):
-                latest[row["position_id"]] = row
-        open_rows += [f"{run['run_id']} {row.get('instrument_id') or row['position_id']} {row.get('side') or '?'} "
-                      f"{row.get('quantity') or '?'}" for row in latest.values() if row.get("event_type") != "PositionClosed"]
-    lines.append("Open positions (no recorded close): " + ("; ".join(open_rows) if open_rows else "none"))
-    fills = sum((run.get("daily_fills") or {}).get(day, 0) for run in facts)
-    lines.append(f"Fills: {fills}")
-    return "\n".join(lines)
-
-
-def _active(run: dict, day: str) -> bool:
-    """Whether the run was running, filled or ended on `day` (UTC): a minute's result, a fill, a start or its end
-    that day. A running run whose minutes are unread counts, so a summary is never left out for want of a read."""
-    minutes = run.get("minute_results")
-    if (run.get("host") or {}).get("state") == "running" and not minutes:
-        return True
-    times = [_ns(minute) for minute, _ in minutes or []]
-    times += [_ns(row.get("observed_ns")) for row in run.get("restarts") or []]
-    times.append(_ns((run.get("terminal") or {}).get("observed_ns")))
-    return day in (run.get("daily_fills") or {}) or any(type(ns) is int and native_reports.utc_day(ns) == day for ns in times)
-
-
 def _last_day(run: dict) -> str | None:
     """The run's latest day with a fill or its terminal event; it is read until the summary after that day."""
-    terminal = _ns((run.get("terminal") or {}).get("observed_ns"))
+    terminal = timestamp((run.get("terminal") or {}).get("observed_ns"))
     days = [*(run.get("daily_fills") or {}), *([native_reports.utc_day(terminal)] if terminal is not None else [])]
     return max(days) if days else None
 
@@ -643,7 +578,7 @@ def _dated(key: str, text: str, now: int) -> str:
     """A notice of one recorded event (its key ends in when that was) told LATE_NS after it says when it was: what it
     says may have changed since, which only later notices tell."""
     parts = key.split(":")
-    at = _ns(parts[-1]) if parts[1] in {"gate", "restart", "key"} else None
+    at = timestamp(parts[-1]) if parts[1] in {"gate", "restart", "key"} else None
     return text if at is None or now - at <= LATE_NS else f"Told late, this was at {utc(at)}: {text}"
 
 
@@ -706,12 +641,12 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 break  # nothing overtakes a message still waiting, but one that stands before it
             if text is None:  # every earlier message is sent, so the previous day's fills are all counted
                 day = native_reports.utc_day(now - daily.DAY_NS)
-                if not any(_active(run, day) for run in facts):
+                if not any(active(run, day) for run in facts):
                     done.add(key)  # no Live run ran, filled or ended that day: nothing to summarise
                     record["done"] = sorted(done)
                     save()
                     continue
-                text = _summary(facts, day)
+                text = summary(facts, day)
             else:
                 text = _dated(key, text, now)
             said = " / ".join(line.strip() for line in text.splitlines() if line.strip())  # one log line
@@ -749,7 +684,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     # A run ended flat with its resources archived never changes again. Once every message of it is sent and the
     # summary after its last day is out, stop reading it and drop its keys. The run holding the newest wallet
     # observation stays read, so the summary can still show it.
-    wallet = _wallet(facts)
+    wallet = wallet_of(facts)
     for run in facts:
         run_id, last = run["run_id"], _last_day(run)
         if ((run.get("host") or {}).get("state") in FINAL and (run.get("custody") or {}).get("archived") is True

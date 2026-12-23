@@ -21,7 +21,7 @@ passed ones included, is replayed there (ledger.lines.history_plan), whose confi
 run's in the correction alone (_corrected).
 
 Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
-`reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
+reservation (replay.room.reservation), a bound derived from its participant's research run and the stage memory measured on such replays
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
 line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
@@ -71,17 +71,6 @@ def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
     return measures.derive_measures(measures.run_facts(conn, trial_id), wanted=("sharpe_365",))["sharpe_365"]["value"]
 
 
-# A segment's stages are limited to HEADROOM times their measured peak (runtime.container.stage_peak).
-HEADROOM = 2
-
-
-def reservation(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
-    """The memory limit of a bars replay's stages with `contracts` contracts, `contract_months` months of them in its
-    window and `fills` fills, streaming metrics or not: HEADROOM times the measured bound, at most
-    runtime.container.STAGE_MEMORY_BYTES."""
-    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills, metrics))
-
-
 def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict | None]:
     """The coverage receipt of each item's research run (execution.recorded_coverage), read once per run; None when
     it is unreadable."""
@@ -125,7 +114,7 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
                                        clock.day_ms(window["trade_end"].date())))
         held = ([(month, symbol) for month in months for symbol in symbols] if symbols is not None
                 else [(month, symbol) for month, symbol in members if month in months])
-        needs.append(reservation(len({symbol for _, symbol in held}), len(held),
+        needs.append(room.reservation(len({symbol for _, symbol in held}), len(held),
                                  math.ceil(fills * max(1.0, longer)), given["include_metrics"]))
     return needs
 

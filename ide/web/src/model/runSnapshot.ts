@@ -39,6 +39,20 @@ function latest(rows: readonly LiveEventRow[], key: (row: LiveEventRow) => strin
   return [...found.values()];
 }
 
+/** Whether the run may hold something, so a list the control could not read (null) is not an empty one: not one that
+ *  ended or was never started, nor one without the account slot, which is given up only on proof that nothing is held. */
+const mayHold = (run: LiveRun) => !run.ended && run.hostState !== "prepared" && run.accountOwned !== false;
+/** What the run holds, or its orders, is not known: never shown as none. */
+export const heldUnknown = (run: LiveRun) => run.positions == null && mayHold(run);
+export const ordersUnknown = (run: LiveRun) => run.orders == null && mayHold(run);
+/** A journal being written: it grew while it was read, or the runner is up and has not written its first event (it reads
+ *  the account first). Not known yet, not damaged. */
+export const unwritten = (run: LiveRun) => native(run) === "changed" || run.running && native(run) === "missing";
+/** The run's events could not be read, an ended run's included, so its fills and equity are not known either; a run that
+ *  never armed has none. */
+export const eventsUnread = (run: LiveRun) => run.orders == null && !["prepared", "not_armed", "preflight_complete", "preflight_failed"].includes(run.hostState ?? "");
+const native = (run: LiveRun) => run.evidence?.find((e) => e.source === "native")?.state;
+
 /** The positions whose latest native event leaves them open: none once the run ended, since every ended state is flat
  *  at Binance and a run ended by `venue_flat` may lack the close in its records (live/README.md). */
 export function liveHeld(run: LiveRun): Held[] {
@@ -109,13 +123,15 @@ export function liveWorking(run: LiveRun): Working[] {
 
 /** A Live run now: what it holds (marked at its venue's mark price, each with its stop), its working orders split into
  *  the stops protecting a position and the entries, its fills, money, state and when it was last observed. */
-export type LiveSnapshot = { held: Held[]; working: Working[]; stops: Working[]; entries: Working[]; fill: Fill | null; fills: number;
+export type LiveSnapshot = { held: Held[]; working: Working[]; stops: Working[]; entries: Working[]; fill: Fill | null; fills: number | null;
+  /** `fills` is null when the events could not be read. The positions, or the orders, could not be read: the lists are empty and mean nothing. */
+  heldUnknown: boolean; ordersUnknown: boolean; unwritten: boolean;
   money: Money | null; status: LiveStatus; observed: number | null };
 export function liveSnapshot(run: LiveRun): LiveSnapshot {
-  const working = liveWorking(run), open = liveHeld(run), stops = working.filter((o) => protects(o, open));
+  const unread = ordersUnknown(run), working = liveWorking(run), open = liveHeld(run), stops = working.filter((o) => protects(o, open));
   const held = marked(open, run.marks).map((h) => ({ ...h, stops: stopsFor(h, stops) }));
   return { held, working, stops, entries: working.filter((o) => !stops.includes(o)), fill: lastFill(run),
-    fills: (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
+    fills: eventsUnread(run) ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
 }
 
 /** The run's last native fill. */
@@ -149,10 +165,11 @@ export function liveStatus(run: LiveRun): LiveStatus {
   return { word: state ? state.replace(/_/g, " ") : "Unknown", tone: "misses" };
 }
 
-/** A Live run left unresolved, in words: "Live run rsi@1 is unresolved and left BTCUSDT long 0.002 open". */
+/** A Live run left unresolved, in words: "Live run rsi@1 is unresolved and left BTCUSDT long 0.002 open", or that what
+ *  it left open is not known. */
 export const unresolvedLine = (run: LiveRun) => {
   const held = liveHeld(run);
-  return `${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate} is unresolved${held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : ""}`;
+  return `${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate} is unresolved${held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : heldUnknown(run) ? "; what it left open is unknown" : ""}`;
 };
 
 /** The Runs button's dot, on the desktop's stripe and the phone's tab: red while a Live run is unresolved or holds a
@@ -166,6 +183,10 @@ const liveObserved = (run: LiveRun) => {
   const t = ms(run.observedNs.account ?? run.observedNs.terminal);
   return Number.isFinite(t) ? t : null;
 };
+
+/** Whether a paper run that is not sealed has no state to read its positions from; one that has sent no order, as
+ *  before its first snapshot, holds nothing. */
+export const paperUnknown = (run: PaperRun) => run.state !== "sealed" && !run.readings?.held && run.readings?.orders_submitted !== 0;
 
 /** A paper run's open positions as the runner's last state has them. */
 export function paperHeld(run: PaperRun): Held[] {

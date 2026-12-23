@@ -40,7 +40,7 @@ def _verified(root: Path, run_id: str, role: str, found: dict) -> None:
         if not _exited(found):  # an earlier version's run is never read, and one still running is never idle
             raise _unavailable()
         return
-    directory, manifest = runs.read_manifest(root, run_id)
+    directory, manifest = runs.ownership_manifest(root, run_id)
     name = found.get("Name", "").removeprefix("/")
     if role == "runner":
         launch = next((row for row in runs.host_events(directory)

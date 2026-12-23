@@ -19,6 +19,7 @@ from decimal import Decimal
 
 from nautilus_trader.model import BarType, FundingRateUpdate, InstrumentId
 
+from engine import flow
 from engine.config import MINUTE_NS, Refusal, Window, utc_text
 
 PERIODS = {"1-MINUTE": 1, "3-MINUTE": 3, "5-MINUTE": 5, "15-MINUTE": 15, "30-MINUTE": 30, "1-HOUR": 60,
@@ -89,10 +90,36 @@ def bar_type(instrument_id, period: str) -> BarType:
 
 
 def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
-    """How many klines of the declared `periods` the exports hold with ts_init in [start, end): the replay streams them
+    """How many klines of the declared `periods` the exports hold with ts_init in [start, end), and how many of their
+    trades and taker buys where the receipt counts these (--kline-flow): the replay streams them
     beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
     are warm-up histories only."""
-    return sum(len(bar_stamps(row, period, start, end - 1)) for row in rows for period in periods)
+    return sum(len(bar_stamps(row, period, start, end - 1)) + (
+        len(flow.stamps(row, bar_type(row["instrument_id"], period), start, end - 1)) if "kline_flow" in row["counts"] else 0)
+        for row in rows for period in periods)
+
+
+def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[str], list[str]]:
+    """Of the klines of the declared periods from the first of the history a start at `trade_start` receives up to `end`:
+    (the periods and UTC months whose trades and taker buys (engine.flow) are not imported to their last kline read, the
+    other klines without them, each by its open). An import fills a month in order, so two or more klines past its last
+    row are still to come; Binance gives single ones no sound values (docs/plans/kline-taker-flow-20261224.zh.md)."""
+    from datetime import UTC, datetime
+    months, klines = [], []
+    for period, count in declared:
+        if period == "1-MINUTE":
+            continue
+        kind, first = bar_type(row["instrument_id"], period), history_range(trade_start, period, count)[0]
+        held, read = set(flow.stamps(row, kind, first, end - 1)), dict[str, list[tuple[str, bool]]]()
+        for stamp in bar_stamps(row, period, first, end - 1):
+            opened = f"{datetime.fromtimestamp((stamp + MILLISECOND_NS - period_ns(period)) // 10**9, UTC):%Y-%m-%dT%H:%MZ}"
+            read.setdefault(opened[:7], []).append((opened, stamp in held))
+        for month, own in read.items():
+            if not any(found for _, found in own[-2:]) and len(own) > 1:
+                months.append(f"{row['symbol']} {period} {month}")
+            else:
+                klines += [f"{row['symbol']} {period} {opened}" for opened, found in own if not found]
+    return months, klines
 
 
 def bucket_start(at_ns: int, period: str) -> int:

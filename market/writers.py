@@ -1,11 +1,12 @@
 """Nautilus Catalog writers (`market.write_bars`, `market.write_marks`, `market.write_funding`, `market.write_quotes`,
-`market.write_trades`, `market.write_metrics`): integer market rows as the engine's native data, exactly, and the price
+`market.write_trades`, `market.write_metrics`, `market.write_kline_flow`): integer market rows as the engine's native data, exactly, and the price
 precision a contract's stored prices need (`price_grid`, `price_precision`)."""
 
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pyarrow as pa
@@ -86,10 +87,7 @@ def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int
     if not all(_exact(bars[name], price_scale, price_precision) for name in ("open", "high", "low", "close")):
         raise refuse("EXPORT_INEXACT", f"{bar_type}: a price is not exact at precision {price_precision}",
                      missing=(bar_type,))
-    volume = bars["volume"].astype(np.int64)
-    if size_precision < volume_scale:
-        quantum = 10 ** (volume_scale - size_precision)
-        volume = (volume + quantum // 2) // quantum * quantum
+    volume = rounded(bars["volume"], size_precision)
     if not len(ts):
         return 0
     wrangler = BarDataWrangler(bar_type, price_precision, size_precision)
@@ -110,6 +108,48 @@ def write_bars(catalog, bar_type: str, bars: dict[str, np.ndarray], step_ms: int
         catalog.write_bars(converted)
         written += len(converted)
     return written
+
+
+def rounded(volume: np.ndarray, size_precision: int) -> np.ndarray:
+    """Integer volumes at series.VOLUME_SCALE rounded half up to the instrument's `size_precision`."""
+    volume = volume.astype(np.int64)
+    if size_precision < series.VOLUME_SCALE:
+        quantum = 10 ** (series.VOLUME_SCALE - size_precision)
+        volume = (volume + quantum // 2) // quantum * quantum
+    return volume
+
+
+def write_kline_flow(root: Path, bar_type: str, bars: dict[str, np.ndarray], flow: pa.Table | None, step_ms: int,
+                     price_precision: int, size_precision: int) -> int:
+    """market.write_kline_flow: one Nautilus BinanceBar per kline of `bars` whose row `flow` (kline_flow.stored) holds,
+    beside its bar's directory under data/binance_bars/ and named as its file is: the bar's values as write_bars gives
+    them, its taker buy volume rounded as its volume. A kline without a row gets none: the runner lists or
+    refuses it (engine.load.require_flow)."""
+    if flow is None or not len(bars["ts_open"]):
+        return 0
+    opens, held = bars["ts_open"], flow.column("ts_open").to_numpy()
+    keep = np.isin(held, opens)
+    flow, held = flow.filter(pa.array(keep)).combine_chunks(), held[keep]
+    at = np.searchsorted(opens, held)
+    stamps = pa.array((held + step_ms - 1) * 1_000_000, pa.int64()).cast(pa.timestamp("ns", "UTC"))
+    decimal = pa.decimal128(38, NAUTILUS_SCALE)
+    columns = {**{name: nautilus_decimal(bars[name][at], series.PRICE_SCALE) for name in ("open", "high", "low", "close")},
+               "volume": nautilus_decimal(rounded(bars["volume"][at], size_precision), series.VOLUME_SCALE),
+               "quote_volume": pc.cast(flow["quote_volume"], decimal), "count": pc.cast(flow["count"], pa.uint64()),
+               "taker_buy_base_volume": nautilus_decimal(rounded(flow["taker_buy_volume"].to_numpy(), size_precision),
+                                                         series.VOLUME_SCALE),
+               "taker_buy_quote_volume": pc.cast(flow["taker_buy_quote_volume"], decimal), "ts_event": stamps, "ts_init": stamps}
+    table = pa.table(columns, schema=pa.schema(
+        [pa.field(name, column.type, name in ("open", "high", "low", "close", "volume")) for name, column in columns.items()],
+        metadata={"bar_type": bar_type, "instrument_id": bar_type.rsplit("-", 4)[0],
+                  "price_precision": str(price_precision), "size_precision": str(size_precision)}))
+    directory = Path(root) / "data" / "binance_bars" / quote(bar_type, safe="")
+    for offset in range(0, table.num_rows, CHUNK):
+        part = table.slice(offset, CHUNK)
+        directory.mkdir(parents=True, exist_ok=True)
+        first, last = (int(part["ts_init"][index].value) for index in (0, -1))
+        pq.write_table(part, directory / lifecycle.file_name(first, last), compression="snappy")
+    return table.num_rows
 
 
 def write_marks(catalog, instrument_id, bars: dict[str, np.ndarray], step_ms: int, price_precision: int) -> int:

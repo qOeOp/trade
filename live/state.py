@@ -120,6 +120,10 @@ def encode(value: dict) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
 
+def malformed() -> LiveRefusal:
+    return fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+
+
 def read(path: Path) -> dict:
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -131,7 +135,23 @@ def read(path: Path) -> dict:
             raise ValueError
         return value
     except (OSError, ValueError, TypeError) as exc:
-        raise fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed") from exc
+        raise malformed() from exc
+
+
+SHAPES = {"source": dict, "candidate": dict, "candidate.revision": int, "config": dict, "symbols": list, "evidence": list}  # every other part is text
+
+
+def declared(manifest: dict, *names: str) -> None:
+    """Refuse a manifest without one of these parts ("runtime.image_ref" is runtime's image_ref) as one that cannot be
+    read: valid JSON is not yet a whole manifest (#6234). Asked where a part is read, so a run is refused only what it
+    lacks: its stop, and the release of a run proven over, need less than its start."""
+    for name in names:
+        value: object = manifest
+        for part in name.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        if (not isinstance(value, SHAPES.get(name, str))
+                or name == "config.memory" and not re.fullmatch(r"[0-9]+[mg]", str(value))):
+            raise malformed()
 
 
 def append(path: Path, event: str, run_id: str, **details) -> None:

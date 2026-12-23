@@ -2,7 +2,7 @@
 
 - Replay, Paper and Live serve 1-minute LAST bars (`{instrument_id}-1-MINUTE-LAST-EXTERNAL`), MARK
   updates and funding updates, never quotes, books or index prices (`SUBSCRIPTION_OUTSIDE_CONTRACT`);
-  trades and metrics need their runner arguments
+  trades, metrics and klines' taker buys need their runner arguments
   and have arrival times of their own ([trades-metrics.md](trades-metrics.md)). For a period `WARMUP` declares (3, 5,
   15, 30 MINUTE; 1, 2, 4, 6, 8, 12 HOUR; 1 DAY) subscribe to Binance's own klines,
   `{instrument_id}-<N>-<UNIT>-LAST-EXTERNAL`, the warm-up history's type; native `INTERNAL`

@@ -1,5 +1,5 @@
 """Export one market day as Nautilus ParquetDataCatalogs for a replay window (`market.export_catalogs`,
-`market.export_episode`, `market.split_episodes`, `market.native_symbol`, `market.write_bars`, `market.write_marks`, `market.write_quotes`, `market.write_funding`, `market.write_metrics`).
+`market.export_episode`, `market.split_episodes`, `market.native_symbol`, `market.write_bars`, `market.write_marks`, `market.write_quotes`, `market.write_funding`, `market.write_metrics`, `market.write_kline_flow`).
 
 Per contract, `<root>/<SYMBOL>/` holds its receipt `export.json` and one Catalog per piece: the whole
 contract when no lifecycle is given (the Catalog sits in the contract directory), one
@@ -32,7 +32,7 @@ import uuid
 import numpy as np
 
 from engine.config import EXECUTION_BAR_MINUTES
-from market import coverage, files, history, instrument, klines, lifecycle, quotes, schema, series, universe, writers
+from market import coverage, files, history, instrument, kline_flow, klines, lifecycle, quotes, schema, series, universe, writers
 from market.sources import DAY, MINUTE
 from shared import clock, leftovers, pools
 from shared.refusals import refuse
@@ -102,24 +102,29 @@ def export_episode(job: dict) -> dict:
     work.mkdir()
     try:
         receipt = _export_episode(job, work)
-        while True:
-            try:
-                work.rename(target)
-                return receipt
-            except OSError as exc:
-                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
-                    raise
-            found = complete(target)
-            if found:  # another process put the same export in place first; a reader may be using it
-                return found
-            stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
-            try:
-                target.rename(stale)
-            except FileNotFoundError:
-                continue
-            shutil.rmtree(stale, ignore_errors=True)
+        return _placed(work, target) or receipt
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _placed(work: Path, target: Path) -> dict | None:
+    """Rename the complete export `work` to `target`; the receipt of the one another process put there first, if any."""
+    while True:
+        try:
+            work.rename(target)
+            return None
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                raise
+        found = complete(target)
+        if found:  # another process put the same export in place first; a reader may be using it
+            return found
+        stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
+        try:
+            target.rename(stale)
+        except FileNotFoundError:
+            continue
+        shutil.rmtree(stale, ignore_errors=True)
 
 
 def _export_episode(job: dict, path: Path) -> dict:
@@ -132,7 +137,8 @@ def _export_episode(job: dict, path: Path) -> dict:
     cuts = job.get("cuts") or history.piece_cuts(job.get("episodes"))
     terms = instrument.terms(market, job.get("terms_day") or market_day, symbol,
                              any(first is not None for first, _ in stored["edges"].values()))
-    bars = history.read_series(market, market_day, symbol, start, end)
+    bars = (history.kept_series(Path(job["bars"]), symbol) if "bars" in job  # its export's one read of each file
+            else history.read_series(market, market_day, symbol, start, end))
     raw: dict[str, Any]
     raw = {"last": bars["LAST"], "mark": bars["MARK"],
            "funding": coverage.read_funding(market, market_day, symbol, start, end)}
@@ -143,6 +149,7 @@ def _export_episode(job: dict, path: Path) -> dict:
                                     stored["edges"], months)
     split = lifecycle.split_episodes(symbol, job.get("episodes"), raw, start_ns, end_ns)
     venue = klines.stored(market, market_day, symbol, end)  # each piece's own: piece_cuts
+    flows = kline_flow.stored(market, market_day, symbol, end) if job.get("include_flow") else None
     places, grid = writers.price_grid(stored, terms["price_increment"])
     precision = writers.price_precision(terms["price_increment"], places, grid)
     size_increment = instrument.decimals(terms["size_increment"])
@@ -171,9 +178,15 @@ def _export_episode(job: dict, path: Path) -> dict:
                   "quote": quoted,
                   "funding": writers.write_funding(root, str(iid), piece["funding"]),
                   "instrument_close": 0, "instrument_status": 0}
+        flowed = 0
         for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted; a replay streams the declared periods'
             writers.write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, schema.KLINE_INTERVALS[interval],
                        precision, size_increment)
+            if flows is not None:  # only on request, as trades; every period's, so a source is free to declare any
+                flowed += writers.write_kline_flow(root, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, flows.get(interval),
+                                                   schema.KLINE_INTERVALS[interval], precision, size_increment)
+        if flows is not None:
+            counts["kline_flow"] = flowed
         if trades is not None:  # only on request, so an export without trades keeps its receipt bytes
             counts["trade"] = trades
         if metrics is not None:  # likewise
@@ -213,6 +226,21 @@ def complete(path: Path) -> dict | None:
     return found if isinstance(found, dict) and found.get("format") == FORMAT and found.get("pieces") else None
 
 
+def _linked(kept: Path, path: Path) -> dict | None:
+    """The receipt of the complete export `kept` once `path` holds hard links to its files (or is it); None when
+    `kept` is not complete. Linked beside the window and renamed into it whole, as export_episode writes."""
+    found = complete(kept)
+    if found and kept != path and not complete(path):
+        beside = path.parent.parent / f"{WORK}{path.parent.name}-{path.name}-{uuid.uuid4().hex}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copytree(kept, beside, copy_function=os.link)
+            _placed(beside, path)
+        finally:
+            shutil.rmtree(beside, ignore_errors=True)
+    return found
+
+
 def default_cache() -> Path:
     return Path(tempfile.gettempdir()) / "trade-market-catalog"
 
@@ -220,7 +248,7 @@ def default_cache() -> Path:
 ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
 EXPORTER_FILES = ("market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/importers.py", "market/instrument.py",
-                  "market/klines.py", "market/lifecycle.py", "market/metrics.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
+                  "market/kline_flow.py", "market/klines.py", "market/lifecycle.py", "market/metrics.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
                   "market/files.py", "market/schema.py", "market/writers.py", "uv.lock")
 
 
@@ -233,9 +261,11 @@ def exporter_sha256() -> str:
 
 # market.export_catalogs
 
-def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]) -> str:
-    """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
-    `end_ms` reads, and the universe months it lists in export.json (every one at the market day): a month filled in later
+def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]
+               ) -> dict[str, str]:
+    """By contract of `symbols`, the hash of the path, size and modification time of the files its export at
+    `market_day` before `end_ms` reads, its own and those every contract shares, and the universe months it lists in
+    export.json (every one at the market day): a month filled in later
     changes what a market day holds, and the stat is all this costs. Of bar an
     export reads every file through the market day (contract_history), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
@@ -244,12 +274,13 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
              for table in ("instrument", "bar", "funding", "kline", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
     stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
-    stats = []
+    stats: dict[str | None, list] = {}
     for table, stop in stops.items():
         for entry in files.entries(market, table, symbols, None, stop):
             found = (market.root / entry.relative).stat()
-            stats.append((entry.relative, found.st_size, found.st_mtime_ns))
-    return hashlib.sha256(json.dumps(stats).encode()).hexdigest()
+            stats.setdefault(entry.symbol, []).append((entry.relative, found.st_size, found.st_mtime_ns))
+    return {symbol: hashlib.sha256(json.dumps([stats.get(None), stats.get(symbol)]).encode()).hexdigest()
+            for symbol in symbols}
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
@@ -283,12 +314,12 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
                     fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
                     include_quotes: bool = True, include_trades: bool = False, include_metrics: bool = False,
-                    split_halts: bool = True, terms_day: str | None = None) -> dict:
+                    include_flow: bool = False, split_halts: bool = True, terms_day: str | None = None) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
     `include_quotes=False` omits unused quote conversion for bars execution; `include_trades` adds every stored
     aggregate trade as a TradeTick and its count, `include_metrics` every visible metrics row and its count (the
-    receipt names the visibility rule); `split_halts=False` keeps a contract that halted and traded again whole, as a
+    receipt names the visibility rule), `include_flow` the trades, quote volume and taker buys of every kline and their count; `split_halts=False` keeps a contract that halted and traded again whole, as a
     Paper or Live run trades it; `terms_day`, a market day at or before the export's, gives each instrument the terms
     observed by then instead of by the export's day, as a Live run trades on its manifest's terms (live.compare): an
     old day's export then stays the same at every later market day; all other inputs are unchanged.
@@ -314,30 +345,38 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         window = Path(tempfile.mkdtemp(prefix="market-export-", dir=root))
         leftovers.guard(window)  # removed by registration.inputs.cleanup, or when this process ends
     else:
-        key = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
-               f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
-               f"-x{exporter_sha256()[:16]}-f")
-        key += files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
+        cache = Path(root or default_cache()) / market_day
+        made = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
+                f"{'-m1' if include_metrics else ''}{'-k1' if include_flow else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
+                f"-x{exporter_sha256()[:16]}-f")
+        read = files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
             table for table, wanted in (("agg_trade", include_quotes or include_trades),
                                         ("agg_trade_fill", include_quotes or include_trades),
-                                        ("metrics", include_metrics)) if wanted))[:16]
+                                        ("metrics", include_metrics), ("kline_flow", include_flow)) if wanted))
+
+        def marked(value) -> str:
+            return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        # A contract's export depends on its own files and episodes only, so it is kept by them, and a set of contracts
+        # is their union: the set's folder holds hard links to each one's files.
+        listed = episodes or {}
+        own = {symbol: cache / (made + read[symbol][:16] + (f"-e{marked(listed[symbol])}" if symbol in listed else "")
+                                ) / symbol for symbol in symbols}
+        key = made + marked(sorted(path.parent.name for path in own.values()))
         if lifecycle_files:
-            key += "-l" + hashlib.sha256(json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in
-                                                     sorted(lifecycle_files.items())}).encode()).hexdigest()[:16]
-        if episodes:
-            key += "-e" + hashlib.sha256(json.dumps(episodes, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        window = Path(root or default_cache()) / market_day / key
+            key += "-l" + marked({name: hashlib.sha256(data).hexdigest() for name, data in lifecycle_files.items()})
+        window = cache / key
+        facts = cache / f"history-x{exporter_sha256()[:16]}-f"
     receipts: dict[str, dict] = {}
     jobs: list[dict[str, Any]] = []
     for symbol in symbols:
-        found = None if fresh else complete(window / symbol)
+        found = None if fresh else complete(window / symbol) or _linked(own[symbol], window / symbol)
         if found:
             receipts[symbol] = found
         else:
             jobs.append({"profile": profile, "market_day": market_day, "symbol": symbol, "start_ns": start_ns,
-                         "end_ns": end_ns, "path": str(window / symbol), "include_quotes": include_quotes,
-                         "include_trades": include_trades, "include_metrics": include_metrics,
-                         "terms_day": terms_day})
+                         "end_ns": end_ns, "path": str(window / symbol if fresh else own[symbol]),
+                         "include_quotes": include_quotes, "include_trades": include_trades,
+                         "include_metrics": include_metrics, "include_flow": include_flow, "terms_day": terms_day})
     work = window.with_name(f"{WORK}{window.name}-{uuid.uuid4().hex}")
     try:
         if jobs:
@@ -363,7 +402,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 stops: dict[str, int | None] = {}
                 # One read of each bar file for every contract (a file holds them all), not one per contract. A listed
                 # contract's spans its bundle leaves out are derived from the same halts (listed_spans).
-                stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool)
+                stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool,
+                                                  (end_ms, work / "bars"), None if fresh else facts)
                 for symbol in unlisted:
                     spans = stored[symbol]["halts"]
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
@@ -378,9 +418,11 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),
                                                                      start_ns, end_ns)
-                    job["history"] = stored[symbol]
+                    job["history"], job["bars"] = stored[symbol], str(work / "bars")
                 for receipt in pool.map(export_episode, jobs):
                     receipts[receipt["symbol"]] = receipt
+                    if not fresh:
+                        _linked(own[receipt["symbol"]], window / receipt["symbol"])
         for name, data in sorted((lifecycle_files or {}).items()):
             target = window / "lifecycle-evidence" / name
             target.parent.mkdir(parents=True, exist_ok=True)

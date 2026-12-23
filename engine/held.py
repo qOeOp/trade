@@ -155,7 +155,7 @@ class Following:
         pool = read_universe(Path(instruction["universe"]) if instruction.get("universe") else None,
                              list(self.config.symbols))
         inputs, limitations, _, _ = self.plan(found, found_window, self.strategy, pool,
-                                              self.account["execution"] == "quotes", self.config.metrics)
+                                              self.account["execution"] == "quotes", self.config.metrics, self.config.kline_flow)
         return found, found_window, limitations, holding(found, inputs)
 
 

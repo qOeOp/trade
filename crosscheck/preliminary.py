@@ -2,7 +2,7 @@
 archived yet read from its public REST endpoints, as a working copy under the comparison's temporary directory.
 
 `overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, Binance's
-klines, funding and, for a source that read metrics, the run's contracts' metrics) and rewrites, beside them, only the
+klines and what it gives with them (market.kline_flow), funding and, for a source that read metrics, the run's contracts' metrics) and rewrites, beside them, only the
 months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement or metrics row, the REST rows up to the window's end (market.sources:
 klines and markPriceKlines, fundingRate; market.metrics: futures/data). Nothing reaches the market directory: every file written lies under the
@@ -24,7 +24,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from engine.config import utc_text
-from market import files, klines, metrics as stored_metrics, schema, series, sources, store
+from market import files, kline_flow, klines, metrics as stored_metrics, schema, series, sources, store
 from market.sources import DAY, MINUTE
 from shared import clock
 
@@ -93,23 +93,33 @@ def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetche
 def _klines(market: files.Market, symbols: list[str], intervals: list[str], start: int, end: int,
             fetched: dict) -> list[files.Written]:
     """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
-    an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD)."""
-    new: dict[tuple[date, str], list[pa.RecordBatch]] = {}
-    for symbol in symbols:
-        latest: dict[str, int] = {}
-        for batch in files.read_table(market, None, "kline", [symbol], start - SEARCH_MS, end):
+    an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD).
+    With them their trades and taker buys after the last stored, where it holds any near the window."""
+    new: dict[tuple[str, date, str], list[pa.RecordBatch]] = {}
+
+    def last(table: str, symbol: str) -> dict[str, int]:
+        found: dict[str, int] = {}
+        for batch in files.read_table(market, None, table, [symbol], start - SEARCH_MS, end):
             for interval, at in zip(*klines._latest(batch), strict=True):
                 if interval in intervals:
-                    latest[interval] = max(latest.get(interval, at), at)
+                    found[interval] = max(found.get(interval, at), at)
+        return found
+    for symbol in symbols:
+        latest, flowed = last("kline", symbol), last("kline_flow", symbol)
         for interval in sorted(latest, key=schema.KLINE_INTERVALS.__getitem__):
             step = schema.KLINE_INTERVALS[interval]
-            low, high = latest[interval] + step, end // step * step
+            after, high = latest[interval], end // step * step
+            low = min(after, flowed.get(interval, after)) + step  # the market may hold klines newer than these rows
             rows = sources.rest_klines("LAST", symbol, interval, low, high, patient=False) if low < high else []
-            fetched.setdefault(symbol, {}).setdefault("klines", {})[interval] = len(rows)
+            fetched.setdefault(symbol, {}).setdefault("klines", {})[interval] = sum(row[0] > after for row in rows)
             for month, part in _by_month(rows, lambda row: row[0]).items():
-                bars, _ = store.bar_rows(series.rows_table(part), symbol, "LAST")
-                new.setdefault((month, symbol), []).extend(klines._rows(symbol, interval, bars).to_batches())
-    return [_whole(market, "kline", month, symbol, batches) for (month, symbol), batches in sorted(new.items())]
+                if fresh := [row for row in part if row[0] > after]:
+                    bars, _ = store.bar_rows(series.rows_table(fresh), symbol, "LAST")
+                    new.setdefault(("kline", month, symbol), []).extend(klines._rows(symbol, interval, bars).to_batches())
+                if own := [row for row in part if row[0] > flowed.get(interval, high)]:
+                    new.setdefault(("kline_flow", month, symbol), []).extend(kline_flow.rows_of(
+                        series.rows_table(own, kline_flow.SOURCE_SCHEMA), symbol, interval).to_batches())
+    return [_whole(market, table, month, symbol, batches) for (table, month, symbol), batches in sorted(new.items())]
 
 
 def _funding(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
@@ -157,6 +167,7 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, metrics: boo
     root.mkdir(mode=0o700)
     for table in LINKED:
         _link(real, root, table, None)
+    _link(real, root, "kline_flow", symbols)
     if metrics:
         _link(real, root, "metrics", symbols)
     copy = files.open_market({"root": str(root)}, "import")

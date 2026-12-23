@@ -400,7 +400,8 @@ def _rest(path: str, params: dict, patient: bool = True):
 def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_ms: int,
                 now_ms: int | None = None, patient: bool = True) -> list[tuple]:
     """market.rest_klines: closed klines with open_time in [start_ms, end_ms) from the public endpoint,
-    (open_time, open, high, low, close, volume, close_time, quote_volume) with decimal strings."""
+    (open_time, open, high, low, close, volume, close_time, quote_volume, count, taker_buy_volume,
+    taker_buy_quote_volume) with decimal strings (KLINE_COLUMNS' order)."""
     if price_type not in KIND_OF or interval not in STEP_MS or not isinstance(start_ms, int) \
             or not isinstance(end_ms, int) or start_ms >= end_ms or _off_grid(start_ms, interval) \
             or _off_grid(end_ms, interval):
@@ -419,10 +420,10 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
         if not page:
             break
         for item in page:
-            if not isinstance(item, list) or len(item) < 8 or _off_grid(int(item[0]), interval):
+            if not isinstance(item, list) or len(item) < 11 or _off_grid(int(item[0]), interval):
                 raise refuse("SOURCE_SHAPE", f"{path} for {symbol}: {item!r} is no kline row", missing=(symbol,))
             if int(item[0]) < end_ms and int(item[6]) < now:
-                rows.append((int(item[0]), *(str(value) for value in item[1:6]), int(item[6]), str(item[7])))
+                rows.append((int(item[0]), *(str(value) for value in item[1:6]), int(item[6]), *(str(value) for value in item[7:11])))
         following = int(page[-1][0]) + STEP_MS[interval]  # the next kline's open: none is left past end_ms
         if following <= cursor:
             break

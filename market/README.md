@@ -7,7 +7,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `schema.py` | the tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline`, each with its key, time column, file layout and the row rules every file keeps |
+| `schema.py` | the tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline` with its `kline_flow`, each with its key, time column, file layout and the row rules every file keeps |
 | `files.py` | the market directory: its paths, market days, reads, atomic writes and the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
@@ -26,6 +26,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, the days of a contract month and the breaks they accept |
 | `tradeimport.py` | `import_month` of complete aggTrades: one file per contract month, several contracts of a month written at once, a day's break filled (`gapfill.py`) before its month is written |
 | `gapfill.py` | a day's exchange-level aggTrades break filled from its raw trades archive (`day_fill`): the break's range, the fill rows, the coverage and quote identity checks |
+| `klines.py`, `kline_flow.py` | Binance's own klines of the longer intervals, checked against the stored minutes; the trades, quote volume and taker buys it gives with each |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
 | `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
 | `archives.py` | the archive cache `market follow` downloads into: each archive whose data the market holds and no later import reads is dropped (`evict`) |
@@ -95,6 +96,12 @@ that costs.
   warm-up reads (#5095: on incident days the longer archives hold the placeholders too, and REST's kline is sometimes
   built from part of the trades its own minutes hold; the import counts those as `unlike_minutes`), and
   `SOURCE_CONFLICT` when REST holds none. Volume is not compared (Binance's archives disagree on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
+- **Trades and taker buys of each kline** (`kline_flow.py`, docs/plans/kline-taker-flow-20261224.zh.md): the trade
+  count, quote volume, and base and quote volume of the taker buys Binance gives with a stored kline, taken only from a
+  source row that is that kline and holds no more taker buys than volume: the archives', then public REST's. A minute's
+  are not stored. `market import-klines` writes them after the klines; a kline no source gives so stays without
+  (`flow.refused`), itself untouched. `market follow` fills what stored klines lack at
+  the end of each round, newest month first, for at most an hour. It moves no market day.
 - **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
   A minute two sources both hold must agree on every field, except a minute the monthly and daily archives
   hold differently: it is public REST's when REST gives one of the two rows (`SOURCE_CONFLICT` when it gives
@@ -470,6 +477,13 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   one read of each `bar` month file for all the exported contracts at once (`contract_history`): a file holds every
   contract. Read once per contract
   instead, a 259-contract pool export of 7 days at market day 2026-10-30 took 1065 s with 4 workers; read once per
-  file, 80 s, byte for byte the same export (one contract: 21 s, 8 s). The export
+  file, 80 s, byte for byte the same export (one contract: 21 s, 8 s). The same read keeps each contract's bars of
+  the window in the export's work directory (`kept_series`), about the size of the export while it runs: read again
+  per contract, a 199-contract export of six months read 97.8 GB for 1,231 CPU-s; kept, 64.0 GB for 1,088. The export
   cache key includes the exporter's source hash and the path, size and modification time of the files it reads.
+  A cached contract is kept by its own files and episodes (the folder its export alone has): a set's folder holds
+  hard links to them, so a contract is exported once for every set it is in. What each bar file gave
+  (`history-x<exporter>-f/` at the market day, one file per bar file by its size and time) is kept as well, so a
+  cached export of another window reads only the bar files its window reaches into; of those facts only
+  `gcd_start` depends on the window, and outside the window it is the file's `gcd` or 0. A fresh export uses neither.
 - Exports read a table's files row group by row group and write 250,000 rows per file.

@@ -12,7 +12,7 @@ import { useSize } from "../../ui/hooks/useSize";
 import { ago, change, funding, price, usd, fixed } from "../../lib/format";
 import { level } from "../../model/market";
 import type { Coin, Snapshot } from "../../../../overview/src/contract";
-import { liveHeld, paperHeld, type Held } from "../../model/runSnapshot";
+import { heldUnknown, liveHeld, paperHeld, type Held } from "../../model/runSnapshot";
 import { layout } from "../../model/treemap";
 import { ACTIVE } from "../../model/chain";
 import { useLiveTrading } from "../../state/liveTrading";
@@ -23,7 +23,8 @@ import { PhoneTop } from "./PhoneTop";
 import { heldAge } from "../../widgets/market/CoinsWindow";
 
 const FIXED = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
-type Yours = { where: string; held: Held };
+/** `held` null: what the run holds of the contract is not known. */
+type Yours = { where: string; symbol: string; held: Held | null };
 
 /** The sectors at the All level, one level only: the desktop heatmap's tiles, colour and scale; no drill-down. */
 function Sectors({ snapshot }: { snapshot: Snapshot }) {
@@ -54,8 +55,9 @@ export function MarketTab() {
   const service = useOverviewService(), snapshot = useSnapshot(), now = useNow(10_000);
   const live = useLiveTrading().view.runs.filter((r) => !r.ended), paper = (usePaperRuns()?.runs ?? []).filter((r) => ACTIVE.has(r.state));
   const yours = useMemo(() => [
-    ...live.flatMap((r) => liveHeld(r).map((held): Yours => ({ where: "Live", held }))),
-    ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${r.paper_id}`, held }))),
+    ...live.flatMap((r) => heldUnknown(r) ? (r.symbols ?? []).map((symbol): Yours => ({ where: "Live", symbol, held: null }))
+      : liveHeld(r).map((held): Yours => ({ where: "Live", symbol: held.symbol, held }))),
+    ...paper.flatMap((r) => paperHeld(r).map((held): Yours => ({ where: `Paper ${r.paper_id}`, symbol: held.symbol, held }))),
   ], [live, paper]);
   const traded = [...live.flatMap((r) => r.symbols ?? []), ...paper.flatMap((r) => r.symbols)];
   const updated = snapshot?.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : null;
@@ -89,9 +91,9 @@ export function MarketTab() {
           </Section></div>}
           <PhoneHeading title="Prices" aside="Binance perpetuals" />
           <PhoneTable head={["Coin", "Price", "24h", "Funding"]} rows={coinsOf(snapshot, traded).flatMap((c) => {
-            const mine = yours.filter((y) => y.held.symbol === c.symbol);
+            const mine = yours.filter((y) => y.symbol === c.symbol);
             const row = [c.base, price(c.price), <span className={pnlClass(c.change24h, 2)}>{change(c.change24h)}</span>, <span className={pnlClass(c.funding == null ? null : c.funding * 100, 4)}>{funding(c.funding)}</span>];
-            return mine.length ? [row, [<span className="text-small font-normal text-fg-faint">Yours: {mine.map((y, i) => <span key={i}>{i ? " · " : ""}{y.where} <Side long={y.held.long} word={y.held.long ? "long" : "short"} /> {fixed(y.held.qty)}</span>)}</span>]] : [row];
+            return mine.length ? [row, [<span className="text-small font-normal text-fg-faint">Yours: {mine.map((y, i) => <span key={i}>{i ? " · " : ""}{y.where} {y.held ? <><Side long={y.held.long} word={y.held.long ? "long" : "short"} /> {fixed(y.held.qty)}</> : "unknown"}</span>)}</span>]] : [row];
           })} />
           <PhoneHeading title="Sectors" aside="24h · by market cap" />
           <Sectors snapshot={snapshot} />

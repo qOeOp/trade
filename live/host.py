@@ -97,6 +97,8 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
     found = inspect("container", name)
     if found is None:
         return None
+    state.declared(manifest, "runtime.image_ref", "runtime.platform",
+                   "config.environment" if role == "egress" else "config.memory")
     runtime = manifest["runtime"]
     names = resource_names(root, run_id)
     pinned = inspect("image", runtime["image_ref"])

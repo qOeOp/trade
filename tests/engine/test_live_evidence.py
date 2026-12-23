@@ -20,7 +20,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.persistence import DataCatalogConfig
 
-from engine import history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup, warmup_read, warmup_venue
+from engine import flow, history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup, warmup_read, warmup_venue
 from engine.config import Refusal
 from engine.live_evidence import EVIDENCE, MARKET, Evidence
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
@@ -130,6 +130,50 @@ class LiveEvidenceTests(unittest.TestCase):
             live.strategy_runtime.STRATEGIES.clear()
             gc.collect()
             live.strategy_runtime.clear_failures()
+
+    def test_a_klines_trades_follow_it_and_decide_as_it(self):
+        """engine.flow in Live: served for the run's contracts, handed right after its kline whatever came between, on a
+        source without on_bar too, and what the source submits on it is decided on that kline's type."""
+        iid, kind = str(fixture.INSTRUMENT_ID), f"{fixture.INSTRUMENT_ID}-5-MINUTE-LAST-EXTERNAL"
+        for handles_bars in (True, False):
+            text = SOURCE if handles_bars else SOURCE.replace("def on_bar(", "def other(")
+            with self.subTest(handles_bars=handles_bars), patch(f"{__name__}.SOURCE", text):
+                live.strategy_runtime.begin_run(self.output, dict.fromkeys(("Metrics", flow.KIND), {iid}))
+                session, loaded = self.session(f'''        from nautilus_trader.model import DataType
+        self.subscribe_bars(BarType.from_str("{kind}"))
+        self.subscribe_data(DataType("BinanceBar", metadata={{"bar_type": "{kind}"}}))
+    WARMUP = {{"5-MINUTE": 0}}
+    def on_data(self, data):
+        self.observed.append(("flow", data.data.ts_event, str(self.decided())))
+''')
+                with unittest.mock.patch.object(warmup_read, "preread_source"):
+                    session.sources = live_source_runtime.live_source(loaded, session)
+                [source] = session.sources.values()
+                engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
+                try:
+                    add_venue(engine, fixture.fees())
+                    engine.add_instrument(fixture.INSTRUMENT)
+                    engine.add_strategy(source)
+                    source.decided = lambda session=session: session.deciding
+                    start = history.STATES[str(source.strategy_id)]["at"]
+                    close = -(-(start + 1) // (5 * MINUTE_NS)) * 5 * MINUTE_NS
+                    at = close - 1_000_000
+                    five = bar(at)
+                    five = Bar(BarType.from_str(kind), five.open, five.high, five.low, five.close, five.volume, at, at)
+                    data = flow.of_kline(five, [0] * 7 + ["4000.0", 12, "10.000", "1000.0"])
+                    minutes = [bar(stamp) for stamp in range(start + MINUTE_NS - 1_000_000, close, MINUTE_NS)]
+                    engine.add_data([*minutes[:-1], five, data, minutes[-1]])
+                    engine.run()
+                    self.assertEqual(source.observed, ["start", *["bar"] * (len(minutes) + 1) * handles_bars,
+                                                       ("flow", at, kind)])
+                    self.assertEqual({row["kind"] for row in rows(self.output)} - {"warmup"}, {"bar"})  # not evidence
+                finally:
+                    engine.dispose()
+                    session.node, session.sources = None, {}
+                    source = engine = None
+                    live.strategy_runtime.STRATEGIES.clear()
+                    gc.collect()
+                    live.strategy_runtime.clear_failures()
 
     def warm(self, klines, minutes):
         """Run the Live wrapper of a source declaring three minutes and two quarters of history through its T,

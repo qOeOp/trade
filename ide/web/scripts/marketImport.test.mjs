@@ -16,6 +16,7 @@ const status = (kinds = {}, extra = {}) => ({
     klines: { "15m": { ...caught, missing_from: null }, ...kinds.klines },
     metrics: { BTCUSDT: { ...caught, missing_from: null, missing_days: 0 }, ...kinds.metrics },
     trades: { BTCUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ETHUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ...kinds.trades },
+    ...(kinds.kline_flow && { kline_flow: kinds.kline_flow }),
   },
   ...extra,
 });
@@ -36,6 +37,9 @@ test("the worst condition is named first", () => {
   assert.deepEqual(line(status(lagging)), { text: "Market: lagging trades 2026-09", tone: "misses", running: false });
   const klines = { ...lagging, klines: { "15m": { state: "lagging", missing_from: "2026-08-05", left: 2 } } };
   assert.equal(line(status(klines)).text, "Market: lagging trades 2026-09", "a month of trades is named before a day of klines");
+  const filling = status({ kline_flow: { "*": { state: "waiting", left: 9 } }, klines: { "15m": { state: "waiting", missing_from: "2026-11-01", left: 1 } } });
+  assert.equal(line(filling).text, "Market: waiting klines from 2026-11-01 (archive not out)", "what is filled last is named last");
+  assert.equal(line(status({ kline_flow: { "*": { state: "waiting", left: 9 } } })).text, "Market: filling kline_flow");
   const unknown = Object.fromEntries(Object.entries(status().kinds).map(([k, e]) => [k, Object.fromEntries(Object.keys(e).map((c) => [c, { state: "unknown" }]))]));
   assert.deepEqual(line({ ...status(), kinds: unknown, round_refusal: { code: "MARKET_UNREACHABLE" } }).text, "Market: unknown — MARKET_UNREACHABLE");
   const stopped = { ...lagging, metrics: { SOLUSDT: { state: "stopped", refusal: { code: "NO_HISTORY" } } },

@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from market import archives, files, follow, health, klines, metrics, scope as ranges, sources, store, tradeimport
+from market import archives, files, follow, health, kline_flow, klines, metrics, scope as ranges, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -79,10 +79,10 @@ class KlineDueTests(unittest.TestCase):
         hour, low, end = 3_600_000, day_ms(JAN), day_ms(FEB)
         held = {"BTCUSDT": {"1h": end - hour, "1d": end - 2 * 86_400_000}, "ETHUSDT": {"1h": end - 2 * hour}}
         contracts = {"BTCUSDT": end, "ETHUSDT": end, "SOLUSDT": end}
-        self.assertEqual(follow.kline_due(held, contracts, ["1h", "1d"], low, end, {}),
+        self.assertEqual(klines.due(held, contracts, ["1h", "1d"], low, end, {}),
                          {"BTCUSDT": ["1d"], "ETHUSDT": ["1h", "1d"], "SOLUSDT": ["1h", "1d"]})
         # A contract imported at this end already is not asked again.
-        self.assertEqual(follow.kline_due(held, {"ETHUSDT": end}, ["1h"], low, end, {"ETHUSDT": end}), {})
+        self.assertEqual(klines.due(held, {"ETHUSDT": end}, ["1h"], low, end, {"ETHUSDT": end}), {})
 
     def test_a_contract_whose_minutes_stop_early_is_not_due_again_after_a_restart(self):
         """A contract delisted mid-month holds its klines through its last minute, and a month whose bars hold six
@@ -92,17 +92,17 @@ class KlineDueTests(unittest.TestCase):
         delisted = low + 10 * day + 5 * hour + 60_000  # its last minute opens at 05:00 on the 11th
         held = {"OLDUSDT": {"1h": low + 10 * day + 4 * hour, "1d": low + 9 * day}}
         contracts = {"OLDUSDT": delisted, "NEWUSDT": end}
-        self.assertEqual(follow.kline_due(held, contracts, ["1h", "1d"], low, end, {}),
+        self.assertEqual(klines.due(held, contracts, ["1h", "1d"], low, end, {}),
                          {"NEWUSDT": ["1h", "1d"]})
         early = {"NEWUSDT": {"1h": low + 5 * hour}}
-        self.assertEqual(follow.kline_due(early, {"NEWUSDT": low + 6 * hour}, ["1h", "1d"], low, low + 6 * hour, {}),
+        self.assertEqual(klines.due(early, {"NEWUSDT": low + 6 * hour}, ["1h", "1d"], low, low + 6 * hour, {}),
                          {})
 
     def test_a_conflict_of_one_interval_skips_that_interval_and_keeps_the_others(self):
         """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log):
+        def import_month(profile, month, cache, intervals, symbols, log, flow):
             calls.append(list(intervals))
             if "4h" in intervals:
                 raise refusal("SOURCE_CONFLICT")
@@ -122,7 +122,7 @@ class KlineDueTests(unittest.TestCase):
         """BARS_NOT_HELD refuses before any interval: it is not met again interval by interval, nor in a later round."""
         calls = []
 
-        def import_month(profile, month, cache, intervals, symbols, log):
+        def import_month(profile, month, cache, intervals, symbols, log, flow):
             calls.append(list(intervals))
             raise refusal("BARS_NOT_HELD")
         memory = follow.Memory()
@@ -135,7 +135,7 @@ class KlineDueTests(unittest.TestCase):
         self.assertEqual(memory.skipped, {("klines", f"BTCUSDT {interval}"): [JAN] for interval in klines.PREPARED})
 
     def test_the_prepared_intervals_and_any_held_one_are_kept(self):
-        self.assertEqual(follow.kline_intervals({JAN: {"BTCUSDT": {"5m": 0}}}),
+        self.assertEqual(klines.wanted_intervals({JAN: {"BTCUSDT": {"5m": 0}}}),
                          ["5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"])
 
 
@@ -543,6 +543,71 @@ class BarsReadyTests(unittest.TestCase):
             self.assertTrue(follow._bars_ready(Path("."), ["BTCUSDT", "ETHUSDT", "OLDUSDT"], date(2025, 1, 31)))
 
 
+class KlineFlowTests(unittest.TestCase):
+    """What the stored klines lack in kline_flow, filled after everything else of a round, newest month first."""
+
+    def filled(self, memory, answer, clock_=lambda: 0.0) -> tuple[list, dict]:
+        calls, entry = [], {"rows": 0}
+
+        def import_contract(profile, month, cache, symbol, intervals, log):
+            calls.append((month, symbol, list(intervals)))
+            return answer(symbol)
+        with patch.object(kline_flow.files, "open_market"), patch.object(kline_flow.time, "monotonic", clock_), \
+                patch.object(kline_flow, "due", return_value={"BTCUSDT": ["1h", "1d"], "ETHUSDT": ["1h"]}), \
+                patch.object(kline_flow, "import_contract", side_effect=import_contract):
+            follow._round_kline_flow({}, {"bars": {JAN: FEB, FEB: MAR}}, None, Path("."), memory, None, lambda line: None,
+                                     {"kline_flow": {"*": entry}}, lambda: None)
+        return calls, entry
+
+    def test_the_newest_month_comes_first_and_an_interval_without_a_source_is_not_asked_again(self):
+        memory = follow.Memory()
+        answer = lambda symbol: {"rows": 5, "quote_outside": 1, "refused": {"1h": "SOURCE_CONFLICT"} if symbol == "BTCUSDT" else {}}  # noqa: E731
+        calls, entry = self.filled(memory, answer)
+        self.assertEqual(calls, [(month, *rest) for month in (FEB, JAN)
+                                 for rest in (("BTCUSDT", ["1h", "1d"]), ("ETHUSDT", ["1h"]))])
+        self.assertEqual((entry, memory.skipped), ({"rows": 20, "left": 0, "quote_outside": 4}, {("kline_flow", "BTCUSDT 1h"): [JAN]}))
+        calls, _ = self.filled(memory, answer)
+        self.assertEqual([rest for _, *rest in calls][::2], [["BTCUSDT", ["1h", "1d"]], ["BTCUSDT", ["1d"]]],
+                         "the newest month's later klines still come")
+
+    def test_a_round_stops_starting_contracts_after_its_time_and_a_later_one_goes_on(self):
+        ticks = iter([0.0, 1.0, kline_flow.SECONDS, kline_flow.SECONDS, kline_flow.SECONDS])
+        calls, entry = self.filled(follow.Memory(), lambda symbol: {"rows": 1, "quote_outside": 0, "refused": {}}, lambda: next(ticks))
+        self.assertEqual((len(calls), entry), (1, {"rows": 1, "left": 3, "quote_outside": 0}))
+
+    def test_an_unreachable_source_waits_and_another_failure_stops_the_kind(self):
+        def down(symbol):
+            raise refusal("SOURCE_UNREACHABLE")
+
+        def full(symbol):
+            raise OSError("disk")
+        memory = follow.Memory()
+        self.assertEqual((self.filled(memory, down)[1]["left"], memory.stopped), (4, {}))
+        self.assertEqual((len(self.filled(memory, full)[0]), list(memory.stopped)), (1, [("kline_flow", "*")]))
+
+    def test_a_contract_whose_rows_are_refused_costs_no_other_contract_its_own(self):
+        def broken(symbol):
+            if symbol == "BTCUSDT":
+                raise refusal("CHECK_FAILED")
+            return {"rows": 1, "quote_outside": 0, "refused": {}}
+        memory = follow.Memory()
+        calls, entry = self.filled(memory, broken)
+        self.assertEqual((len(calls), entry["rows"], memory.stopped), (4, 2, {}))
+        self.assertEqual(memory.skipped, {("kline_flow", f"BTCUSDT {name}"): [JAN] for name in ("1h", "1d")})
+
+    def test_a_new_range_ends_the_backfill_at_the_next_contract(self):
+        with tempfile.TemporaryDirectory() as name:
+            path, memory = Path(name) / "scope.json", follow.Memory()
+            path.write_text("one")
+            memory.scope_read = path, ranges.stamp(path)
+
+            def answer(symbol):
+                path.write_text("another")
+                return {"rows": 1, "quote_outside": 0, "refused": {}}
+            calls, entry = self.filled(memory, answer)
+        self.assertEqual((len(calls), entry["left"]), (1, 3))
+
+
 class RoundOrderTests(unittest.TestCase):
     """A round with every importer stood in for: what stops what, and the holes once a month."""
 
@@ -553,7 +618,7 @@ class RoundOrderTests(unittest.TestCase):
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
-                patch.object(follow, "_klines", side_effect=klines_), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
+                patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
                 patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes

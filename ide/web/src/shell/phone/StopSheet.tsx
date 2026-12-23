@@ -16,12 +16,13 @@ const ICON = { done: "passed", doing: "loading", todo: "untested", failed: "fail
 const TONE = { done: "meets", doing: "recommended", todo: "fg-faint", failed: "fail" } as const;
 
 /** Where a requested stop is, from the request and the run as Live reads it again. */
-function steps(run: LiveRun, outcome: string | undefined, { held, entries, status }: LiveSnapshot): Step[] {
+function steps(run: LiveRun, outcome: string | undefined, { held, entries, heldUnknown, ordersUnknown, status }: LiveSnapshot): Step[] {
   const refused = outcome === "refused", ended = run.ended, unresolved = status.word === "Unresolved";
   return [
     { text: refused ? "Stop refused by Live" : outcome === "no_reply" ? "Stop · No reply received" : "Stop requested",
       state: refused || outcome === "no_reply" ? "failed" : outcome === "effect_recorded" ? "done" : "doing" },
-    { text: "Entry orders cancelled", state: refused ? "todo" : entries.length ? "doing" : "done" },
+    { text: "Entry orders cancelled", state: refused ? "todo" : entries.length || ordersUnknown ? "doing" : "done" },
+    ...heldUnknown ? [{ text: "Closing what it holds, which is unknown", state: refused ? "todo" : unresolved ? "failed" : "doing" } satisfies Step] : [],
     ...held.map((h): Step => ({ text: <>Closing {h.symbol} {h.long ? "long" : "short"} {fixed(h.qty)}</>, state: refused ? "todo" : unresolved ? "failed" : "doing" })),
     { text: unresolved ? "Unresolved: reconcile on the desktop" : "The run ends when the account is flat", state: unresolved ? "failed" : ended ? "done" : "todo" },
   ];

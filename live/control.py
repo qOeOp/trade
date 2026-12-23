@@ -94,7 +94,7 @@ def _profile(config: configuration.Configuration) -> db.LedgerProfile:
 
 
 def _review(config: configuration.Configuration, root: Path, run_id: str) -> dict:
-    directory, manifest = runs.read_manifest(root, run_id)
+    directory, manifest = runs.read_manifest(root, run_id, "candidate", "source.entry_class", "runtime.image_ref", "evidence")
     if config.execution_only:
         return dossier.review(directory, manifest)
     return runs.review(_profile(config), manifest)
@@ -359,7 +359,7 @@ def _replay_code(config: configuration.Configuration, run_id: str) -> dict | Non
     holds the reconciled Paper run against (_paper_reconciled): probed before the account lock, which STOP waits for
     (#4995). None for a run already started, which needs no Paper check, or an image that cannot be read now."""
     with state.existing(config.root) as root:  # shared: reads the run's manifest and rows only
-        directory, manifest = runs.read_manifest(root, run_id)
+        directory, manifest = runs.read_manifest(root, run_id, "symbols")
         if any(row.get("mode") == "run" for row in runs.host_events(directory)):
             return None
     return admission.replay_code(config.runtime, admission.describe(list(manifest["symbols"])))
@@ -392,7 +392,7 @@ def _require_demo(root: Path, action: str, target: dict, body: dict) -> None:
     elif action == "prepare":
         environment = body["config"]["environment"]
     elif action in LAUNCHES:
-        environment = runs.read_manifest(root, target["run_id"])[1]["config"]["environment"]
+        environment = runs.read_manifest(root, target["run_id"], "config.environment")[1]["config"]["environment"]
     else:
         return
     if environment != "demo":
@@ -449,7 +449,7 @@ def read_key(root: Path, run_id: str) -> str | None:
     names the file only. The check refuses nothing, so it may journal what this read found. A run whose declared
     inputs are damaged is refused, not told as a key that failed: its key is not read (#6176)."""
     with state.existing(root):
-        environment = runs.read_manifest(root, run_id)[1]["config"]["environment"]
+        environment = runs.read_manifest(root, run_id, "config.environment")[1]["config"]["environment"]
     try:
         with state.existing(root):
             path = credentials.run_path_locked(root, run_id, "run")

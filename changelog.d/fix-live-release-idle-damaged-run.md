@@ -1,0 +1,1 @@
+- Fixed — live: a retained run whose strategy or universe file is missing or changed no longer holds up a release for good: the idle check before it counts the run as ended on the proof its account slot is released on, and without that proof still waits. The release that brings this fix is still checked by the version before it (#6223).

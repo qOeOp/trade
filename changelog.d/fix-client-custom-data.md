@@ -1,0 +1,1 @@
+- Fixed — replay, Paper, Live: a strategy that subscribes to the Binance client's own custom data (`BinanceBar`, tickers, liquidations) is refused `SUBSCRIPTION_OUTSIDE_CONTRACT` in all three. Paper and Live delivered `BinanceBar` with every kline while a replay of the same source streamed none and said nothing.
