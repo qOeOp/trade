@@ -5,6 +5,8 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
+这一步在 `research-start` skill 的流程内。
+
 新的会话，我只说了“开始研究”。账本已读完：
 
 - 开着的线：`line-7`（起点 `rsi-root@2`），`gates` 是 `MARKET_DAY_UNRESOLVED`，缺的月份 Binance 归档里没有，这条线停着。
