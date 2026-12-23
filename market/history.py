@@ -140,7 +140,8 @@ def contract_history(market: files.Market, market_day: str, symbols: list[str], 
     contract's bars of [start_ms, end_ms) under the directory (kept_series)."""
     names, end_ms = sorted(symbols), files.day_end("bar", market_day)
     jobs = [(market, market_day, entry, names, start_ms,
-             kept if kept is not None and entry.end_ms > start_ms and entry.start_ms < kept[0] else None)
+             kept if kept is not None and start_ms is not None and start_ms < entry.end_ms and entry.start_ms < kept[0]
+             else None)
             for entry in files.entries(market, "bar", None, 0, end_ms)]
     found: dict[str, dict[str, Any]] = {
         symbol: {"rows": 0, "gcd": 0, "gcd_start": 0, "edges": {"LAST": (None, None), "MARK": (None, None)},
