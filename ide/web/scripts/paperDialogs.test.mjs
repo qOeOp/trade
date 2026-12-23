@@ -180,6 +180,12 @@ import { loader, namespace } from "./load.mjs";
     assert.doesNotMatch(html, /BTCUSDT/);
   });
 
+  test("a run whose state cannot be read is not said to be flat", async () => {
+    const html = await dialog({ ...run([]), readings: { held: null } }, []);
+    assert.match(html, /What it holds is unknown/);
+    assert.doesNotMatch(html, /Currently flat/);
+  });
+
   // "Delete run?" names only the copies that keep a deleted run: `paper delete` removes it from the Paper database,
   // whose Dolt history and backup keep it; the Paper database never reaches the research ledger or its public copy.
   test("deleting a sealed run names the Paper database, its history and backup, not the ledger or a public copy", async () => {
