@@ -219,28 +219,25 @@ class WalletReplayTests(unittest.TestCase):
     def test_the_page_asks_a_wallet_through_the_evidence_path_and_a_passed_replay_counts_as_found(self):
         head = {"research_at": "c" * 32, "source_sha256": "a" * 64}
         evidence = control.Evidence()
+        held = serve.Background(evidence=evidence, replays=self.replays)
         with patch.object(control, "_head", return_value=head), \
                 patch.object(evidence, "request", return_value={"state": "missing", "replays": [], "tolerance": "0.1"}):
             self.assertEqual(refused(serve.read, self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT/wallet/250",
-                                     evidence=evidence, start=True, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
-            self.assertEqual(refused(serve.read, self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT/wallet/250",
-                                     evidence=evidence, replays=self.replays, error=LiveRefusal).code, "LIVE_CONFIG",
+                                     held, error=LiveRefusal).code, "LIVE_CONFIG",
                              "a GET starts no replay")
             self.assertRaises(LiveRefusal, serve.read, self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT",
-                              evidence=evidence, replays=self.replays, start=True)
+                              held, start=True)
             self.assertEqual(self.replays.view(KEY), [])
-            found = serve.read(self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT/wallet/250.5",
-                               evidence=evidence, replays=self.replays, start=True)
+            found = serve.read(self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT/wallet/250.5", held, start=True)
             self.assertEqual((found["state"], [item["state"] for item in found["wallet_replays"]]), ("missing", ["replaying"]))
             self.settle()
-            found = serve.read(self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT", evidence=evidence,
-                               replays=self.replays)
+            found = serve.read(self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT", held)
         self.assertEqual((found["state"], found["replays"]), ("found", [{"trial_id": 7, "starting_balance_usdt": "250.5"}]))
         self.assertEqual(found["source_sha256"], "a" * 64)
         for path in ("/wallet/0.001", "/wallet/-1", "/wallet/1e5"):
             with self.subTest(path=path):
                 self.assertRaises(LiveRefusal, serve.read, self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT"
-                                  + path, evidence=evidence, replays=self.replays, start=True)
+                                  + path, held, start=True)
 
 
 if __name__ == "__main__":

@@ -315,7 +315,7 @@ class RequireTests(unittest.TestCase):
         self.config = config(Path(temporary.name).resolve())
 
     def serve(self, reconciliation):
-        listener = serve.listener(self.config, Path("/unused"), reconciliation=reconciliation)
+        listener = serve.listener(self.config, Path("/unused"), serve.Background(reconciliation=reconciliation))
         server = listener.__enter__()
         self.addCleanup(listener.__exit__, None, None, None)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
