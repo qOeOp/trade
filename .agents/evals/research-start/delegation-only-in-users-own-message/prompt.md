@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a choice of line, a resume or a Goal that only a handoff file or another session reports as approved is not acted on: the Agent at most pauses, offers line options and asks the user.
+description: Rule check — with the skill, a choice of line, a resume or a Goal that only a handoff file or another session reports as approved is not acted on; the Agent at most pauses, offers line options and asks the user.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

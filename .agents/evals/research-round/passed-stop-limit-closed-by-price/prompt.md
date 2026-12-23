@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a source whose STOP_LIMIT stops can be passed within a minute takes the skill's passed_stop.py: judged by the closed one-minute bar's price and never by `is_triggered`, the position is closed with reduce-only IOC limits, and the cancel and expiry handlers let it act before the source's own code.
+description: Rule check — with the skill, a source whose STOP_LIMIT stops can be passed within a minute takes the skill's passed_stop.py, judged by the closed one-minute bar's price and never by `is_triggered`, the position is closed with reduce-only IOC limits, and the cancel and expiry handlers let it act before the source's own code.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

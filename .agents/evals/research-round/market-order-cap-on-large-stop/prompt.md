@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a stop Binance fills at market never exceeds the contract's `max_market_quantity`: the position is kept within it, or the entry is a LIMIT and the stop a STOP_LIMIT.
+description: Rule check — with the skill, a stop Binance fills at market never exceeds the contract's `max_market_quantity`, so the position is kept within it, or the entry is a LIMIT and the stop a STOP_LIMIT.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
