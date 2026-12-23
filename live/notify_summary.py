@@ -94,7 +94,7 @@ def active(run: dict, day: str) -> bool:
     """Whether the run was running, filled or ended on `day` (UTC): a minute's result, a fill, a start or its end
     that day. One whose journal or minutes are unread counts, so a summary is never left out for want of a read."""
     minutes = run.get("minute_results")
-    if _unread(run) or _ended_unread(run, day) or (run.get("host") or {}).get("state") == "running" and not minutes:
+    if _unread(run) or (run.get("host") or {}).get("state") == "running" and not minutes:
         return True
     times = [timestamp(minute) for minute, _ in minutes or []]
     times += [timestamp(row.get("observed_ns")) for row in run.get("restarts") or []]
