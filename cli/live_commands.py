@@ -62,11 +62,6 @@ def live_release_inspect(args):
     return {"state": release.idle_locked(live_scope.root)}
 
 
-def live_demo_probe(args):
-    from live import demo_probe
-    return demo_probe.probe(args.configuration, args.environment, args.symbol, args.quantity)
-
-
 def live_status(args):
     from live import runs
     return runs.status(args.root, args.run_id)
@@ -141,19 +136,6 @@ COMMANDS = [
         "admission"), CONFIGURATION,
          epilog="The release host must already hold the original account lock across this inspection and its metadata "
                 "write."),
-    command(live_demo_probe, "live", "demo-probe", "place a closing stop larger than its leg on Binance Demo Trading (a "
-         "workstation's Demo-only control; live.demo_probe)", (
-        "on Binance Demo Trading only, in Hedge mode: a LONG leg of twice the quantity, a closing STOP_MARKET of all of "
-        "it, a MARKET SELL halving the leg, a closing STOP_MARKET of three times the quantity (canceled if placed), the "
-        "first stop left to trigger, then cancellation and a limit close of what is left; each order at most 100 USDT "
-        "at the mark; nothing in any database or the private root",
-        "symbol, quantity, terms, steps [{step, sent {method, path, params}, status, answer} or the order or "
-        "position read after it], note; never a credential"),
-         CONFIGURATION, option("--environment", required=True, help="demo; any other is refused"),
-         option("--symbol", required=True, help="a USD-M perpetual with nothing on it"),
-         option("--quantity", required=True, help="half the LONG leg"),
-         epilog="Only on a workstation's Demo-only control (deploy/live_demo.py): reads its snapshot and its selected "
-                "Demo key under its account lock; the account's mode and holdings must admit the probe."),
     command(live_status, "live", "status", "read private execution and unresolved account custody", (
         "nothing: observation does not archive logs, recycle containers or release custody; "
         "the paired controller owns maintenance",
