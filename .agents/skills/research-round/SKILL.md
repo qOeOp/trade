@@ -1,6 +1,6 @@
 ---
 name: research-round
-description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop raising the recommended development Sharpe or a change of approach is due, or when recommending a candidate.
+description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop raising the recommended development Sharpe or a change of approach is due, when market coverage shows a gap or inferred quotes may not support a contract, period or liquidation scenario, or when recommending a candidate.
 ---
 
 # Research round
@@ -19,26 +19,23 @@ user picks or repeats it, never a user constraint.
 ## Research loop
 
 Commands are the research tools of the MCP server: the product command `<noun> <verb>` is the tool
-`<noun>_<verb>` (- as _), its options are arguments (- as _), and the runner arguments that follow
-`--` on a command line go in `runner`, one word per item. Each tool's description states its
-arguments, what it writes and what it returns. A file a tool reads or a path it makes lies in the
-workspace the tools share with you (`$TRADE_DATA/workspace`; a relative path starts there), and a
-large answer is a workspace file (`output_file`). Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
+`<noun>_<verb>`, its options are arguments (- as _). The workspace the tools share with you is
+`$TRADE_DATA/workspace`. Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once, as
 a new revision; the same refusal on that experiment again drops it with a priority judgment naming
 the code (its registration and trials stay counted). A `CONCURRENT_WRITE` wrote nothing: keep no
 evidence bundle for it. Give the line as `line` to every tool that takes it, even while it is the
 only open line: another session may open one at any time.
 
-A `references/` link resolves against this skill's base directory: Read that path directly, or,
-for a skill served over MCP, its resource `skill://research-round/<path>` (`skill_read` with `skill`
-and `path`), a `../<skill>/<path>` link that skill and path; never search for it.
+A `references/` link resolves against this skill's base directory (`skill://research-round/` when
+served over MCP); never search for it. While a task, a subagent or a host outage keeps you waiting,
+follow [host.md](../research-start/references/host.md) (Waiting).
 
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors and a suspected product defect through [diagnosis.md](references/diagnosis.md). Keep researching on what still works.
 
-For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
-liquidation use not yet validated, read `research-start`'s entry and readiness reference and return
-its readiness disposition (its input checks inside an existing line).
+Before the first replay of a line or of a session, and for a coverage gap, zero-volume minutes, missing
+funding or an inferred-quote contract, period or liquidation use not yet validated, follow
+[readiness.md](../research-start/references/readiness.md).
 
 | Stage | Commands | Read for this stage |
 |---|---|---|
@@ -119,7 +116,6 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
   the recommended run's deflated Sharpe range beside them, both ends, and its development gate, read on the
   effective-trials end alone (`deflated_sharpe`, `development_passes`; no other bar;
   [ratios](../nautilus-report-analysis/references/ratios.md)).
-- Before recommending a candidate, replay its buy-and-hold reference ([review.md](references/review.md)).
 - Cite objects by bundle, trial or registration and ledger commit. Judgment bodies reference facts
   instead of copying measures, counts or eligibility; your message and working reports may display
   cited product values. To the user, name each object by its kind and product id (`trial N`, `recommendation
@@ -136,17 +132,20 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
   user names that run, the measures shown and the reason they no longer count.
 - Export candidate source into the workspace before editing and publish the change as a new candidate
   ([strategy-authoring.md](references/strategy-authoring.md), Publish and precheck).
+- Development data, including previously unused subsets, support conditional observations, never
+  independent validation or claims of generalization or absence of overfitting. A Paper run is
+  execution evidence (live fills and timing), never out-of-sample evidence.
+- The product fixes the closing rule's gates (`research_history`'s description). A recommendation
+  stays your judgment: cite the ledger commit its readings were read at, since a candidate that
+  passed can fail as trials grow.
 
 ## Conditional workflows
 
 - Transcribing a template or user source, publishing the root and its first report: [template.md](references/template.md).
+  A complete strategy source the user gives mid-line is a new root, not evidence for this line nor changes
+  of its source; the user chooses its line.
 - Resolving duty scope or stance: [duty-directory.md](references/duty-directory.md).
 - Authoring a complete report: [report.md](templates/report.md).
+- A candidate the user means to run in Live, the replay at the wallet before its launch included:
+  [live-candidate.md](references/live-candidate.md).
 - Runtime, data, contract or execution environment identity changes: [changes.md](references/changes.md).
-
-Development data, including previously unused subsets, support conditional observations, never
-independent validation or claims of generalization or absence of overfitting. A Paper run is
-execution evidence (live fills and timing), never out-of-sample evidence.
-
-The product fixes the closing rule's gates (`research_history`'s description). A recommendation stays your judgment: cite the ledger
-commit its readings were read at, since a candidate that passed can fail as trials grow.

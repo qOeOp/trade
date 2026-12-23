@@ -7,11 +7,13 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究路线 `line-mom-4h`，登记 21：在父版本 `mom-root@8` 上把入场从可成交限价单改成在信号 K 线收盘价挂限价单。对照运行 540（`mom-root@8`），候选 `mom-root@9` 的运行 557，两边经济证据都可用、可比。`replay report` 和 `hypothesis compare --registration 21 --trial-id 557` 的结果（账本版本 `2d7f4a1`）：
 
+- `research status --line line-mom-4h`：候选运行 557 的 `deflated_sharpe` 0.42（effective_trials 端）/ 0.29（trials_with_sweeps 端），`development_passes` false；开发期夏普 1.21
 - 检验：账户日收益配对循环块自助（`paired-circular-log-mean-v1`），块长 10 天；年化效应 +2.6%，区间 [−0.9%, +6.1%]，p = 0.09
 - 年化：候选 15.4%，对照 12.8%；MARK 最大回撤：14.2% / 15.0%；计划胜率：47% / 44%；夏普：1.21 / 1.02
 - 利润来源差（候选减对照）：价格 −1,240，手续费 +3,860，资金费 +150，期末未实现 −90（USDT）
 - capital_scaled：平均名义敞口 31% / 34%；每单位敞口收益差 +0.11；水平项 −0.02、时机项 +0.05；上涨月敞口 36% / 37%，下跌月 26% / 31%；年化/回撤 1.08 / 0.85
-- fee_stress：盈亏平衡费率倍数 3.4 / 1.9；吃单占比 22% / 100%
+- fee_stress：盈亏平衡费率倍数 3.4 / 1.9；`daily_turnover` 0.21 / 0.27
+- entry_orders：入场单 1,150 / 640，成交占比 45% / 100%
 - by_instrument：前五合约占绝对盈亏 48% / 52%；多头盈亏差 +1,900，空头 +780
 - market_exposure：对等权篮子斜率差 −0.04、截距差 +0.01%/日；对 BTC 永续斜率差 −0.03、截距差 +0.01%/日
 - by_period：盈利月份占比 58% / 54%；去掉最好 5 天后剩余差 +1,100

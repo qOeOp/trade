@@ -34,7 +34,7 @@ test("20261113-106: a sealed run without a plan win rate shows none, never the c
   const account = { ret: 0.1, starting: 10_000, drawdown: 0.05 };
   let shown;
   const { Readings } = await loader({ stubs: {
-    "state/backtest": { useBacktest: () => ({ kind: "ready", b: { account, stats: { winRate: 0.75 } } }) },
+    "state/backtest": { useBacktest: () => ({ kind: "ready", body: { account, stats: { winRate: 0.75 } } }) },
     "state/runData": { useRunData: () => null },
     "state/paper": { usePaperService: () => "present" },
     "state/shell": { useOnRunsPage: () => false },
@@ -115,8 +115,26 @@ test("#3867: the desktop line menu says a closed line has no recommendation, an 
   assert.doesNotMatch(row("closed-line"), /No recommendation yet/, "a closed line takes no more research");
 });
 
+test("the line menu shows the review it read, or why it could not", async () => {
+  let read;
+  const { LineWidget } = await loader({ stubs: {
+    "icons/Icon": { Icon: empty }, "model/view": { useView: () => ({ line: { name: "alpha" }, scope: {} }), useWidget: empty },
+    "state/atom": { useAtom: () => ({ busy: false }) }, "state/update": { viewStatus: {} }, "state/researchLines": { useResearchLines: empty },
+    "state/lineState": { useLineState: () => read }, "shell/toolbar/ResearchLines": { ResearchLines: empty },
+    "ui/Dropdown": { Dropdown: pass, DropdownFacts: empty, DropdownItem: empty, DropdownLabel: pass, DropdownSeparator: empty },
+  } }).namespace("shell/toolbar/LineWidget.tsx");
+  const render = (given) => {
+    read = given;
+    globalThis.window = { location: { search: "" } };
+    try { return renderToStaticMarkup(createElement(LineWidget)); } finally { delete globalThis.window; }
+  };
+  for (const kind of ["absent", "refused"]) assert.match(render({ kind, message: "timed out" }), /Could not read the review.*timed out · reopen the menu to try again/);
+  assert.match(render({ kind: "ready", body: { gates: [], review_every: 8, unreviewed_trials: [4, 5] } }), /2 of 8.*trials 4, 5/);
+  assert.doesNotMatch(render({ kind: "reading" }), /Could not read/);
+});
+
 test("Detail calls every hook whether waiting for the first view or showing a loaded line", async () => {
-  let view = { line: { name: "" } }, statusReads = 0, stageReads = 0;
+  let view = { line: { name: "" } }, statusReads = 0, stageReads = 0, compared = { kind: "reading" };
   const { Detail } = await loader({ stubs: {
     "icons/Icon": { Icon: empty },
     "model/view": { useView: () => view },
@@ -124,7 +142,7 @@ test("Detail calls every hook whether waiting for the first view or showing a lo
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/update": { viewStatus: {} },
     "state/selection": { useSelection: () => "a@1", select: empty },
-    "state/comparison": { useComparison: () => ({ kind: "none" }) },
+    "state/comparison": { useComparison: () => compared },
     "state/editors": { openDiff: empty },
     "state/shell": { useOnMarketPage: () => false, useOnRunsPage: () => false },
     "state/shown": { useShown: () => ({ stage: "backtest", run: null, trial: null }) },
@@ -141,11 +159,13 @@ test("Detail calls every hook whether waiting for the first view or showing a lo
   assert.equal(stageReads, 1, "useStageReading runs even while loading is true");
 
   view = { line: { name: "alpha" } };
-  renderToStaticMarkup(createElement(Detail, {
+  compared = { kind: "refused", code: "MARKET_EMPTY", message: "no market", next: [] };
+  const html = renderToStaticMarkup(createElement(Detail, {
     widget: { type: "candidate-detail", default: "a@1", items: [{ id: "a@1", status: null, prediction_class: "none" }] },
   }));
   assert.equal(statusReads, 2, "useAtom(viewStatus) still runs after line.name arrives");
   assert.equal(stageReads, 2);
+  assert.match(html, /The comparison could not be computed\. no market/);
 });
 
 test("empty inspector cards default to collapsed and open when populated", async () => {
@@ -271,6 +291,9 @@ test("backtest market_exposure and period slices parse and render Alpha vs Beta 
   assert.match(flat, /text-fg-muted">0\.000%\/d</, "a daily return that rounds to zero prints unsigned, in the zero's colour");
   assert.match(periodsHtml, /Notional \(up \/ down mo\)/);
   assert.match(periodsHtml, /Scale \(level \/ timing\)/);
+  const none = Object.fromEntries(Object.entries(parsed.periods).map(([name, given]) => [name, Array.isArray(given) ? [] : null]));
+  assert.equal(renderToStaticMarkup(createElement(PeriodsAndRegimes, { p: none })).replace(/<[^>]*>/g, "|").replace(/\|+/g, "|"),
+    "|Periods and regimes|by market state and date|", "what the report does not give takes no heading and no row");
 });
 
 test("the readings' head moves the line index there, which is how a phone (no graph stream) keeps it current", async () => {

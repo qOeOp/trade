@@ -15,7 +15,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `universe.py` | the rule `usdt-perp-listed30d-v2`: classification, monthly members, membership paths |
 | `store.py` | `import_month` of bars, funding, terms and members (one month's files; after the latest month or just before the earliest), exact scaling |
 | `importers.py` | what the importers share: the contracts named, a month's bounds, the import lock around one month (`import_contracts`), one file per contract written in a pool and placed in order (`contract_files`) |
-| `history.py` | what an export takes from each contract's whole stored history (price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
+| `history.py` | the reads of the stored one-minute bars (`bar_runs`, `read_series`), and what an export takes from each contract's whole stored history (price grid divisors, first and last bars, where its stored trades halt and stop), one read of each bar month file for all the exported contracts (`contract_history`, `trade_halts`) |
 | `export.py` | per-contract Catalogs (one per lifecycle episode): the market reads they take, the export cache and its process pool |
 | `writers.py` | the Catalog writers of bars, marks, funding, quotes, trades and metrics, exactly at a contract's price precision |
 | `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, their native events written into a Catalog, the native contract names and the episodes a contract's spans of trading split into |
@@ -246,7 +246,7 @@ with sparse trades may carry old inferred sides; trade gaps and activity are dia
 threshold. Validate suitability for each contract,
 period and intended liquidation use against observed BBO and matched native replay evidence;
 report missing evidence without automatically dropping contracts or shortening the window. See
-research-start's [`readiness.md`](../.agents/skills/research-start/references/readiness.md) for the boundary. `market coverage` gives each contract's
+research-start's [`quotes.md`](../.agents/skills/research-start/references/quotes.md) for the boundary. `market coverage` gives each contract's
 quote months: those of its stored aggTrades, and the parts of the interval no file covers.
 The historical four-day probe reported inferred BTCUSDT mid deviations within 0.7 bps at p99;
 its original reference files and contemporary hashes were not found. The subsequent
@@ -466,7 +466,7 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   own layout for it, which `ParquetDataCatalog.query` reads; status and close events go through the
   Catalog's writers, and the runner's count check ([`engine/README.md`](../engine/README.md)) covers both. Recheck them
   on a Nautilus upgrade.
-- What an export takes from a contract's whole history (the price grid, the first and last stored bars) comes from
+- What an export takes from a contract's whole history (the price grid, the first and last stored bars, its halts) comes from
   one read of each `bar` month file for all the exported contracts at once (`contract_history`): a file holds every
   contract. Read once per contract
   instead, a 259-contract pool export of 7 days at market day 2026-10-30 took 1065 s with 4 workers; read once per

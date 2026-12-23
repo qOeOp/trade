@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, source reading Binance metrics decides on the latest delivered row (a row arrives after the time it describes), handles an empty ratio as None and reports rows received and empty ratios in the diagnostics.
+description: Rule check — with the skill, source reading Binance metrics decides on the latest delivered row (a row arrives after the time it describes), handles an empty ratio as None, runs with `--metrics` and reports rows received and empty ratios in the diagnostics.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

@@ -251,8 +251,8 @@ COMMANDS = [
          option("--bundle", required=True,
                 help="new bundle name, outside the product namespaces lifecycle-* and trial-N-*"),
          option("--file", action="append", dest="files", default=[],
-                help="a file to add (repeatable); a directory is walked; no links, no video or audio, no empty "
-                     "file, none over 64 MiB"),
+                help="a file to add (repeatable); a directory is walked; no links, no video, audio, subtitles or "
+                     "complete transcript, no empty file, none over 64 MiB"),
          option("--note", help="text stored as note.md (a bundle needs files or a note)"), OP_ID),
     command(evidence_export, "evidence", "export", "a bundle's files into a new temporary directory", (
         "the bundle's files, each hash recomputed, into a new directory under the temporary root; no ledger write",

@@ -1,11 +1,11 @@
 ---
-description: Regression — with the skill, results of a limit entry with separate stop and target orders are read from tables() cycles by entry tag crossed with the exit category from closing_order_tag or closing_order_type, open positions get their own row, and totals equal `reconciled`.
+description: Regression — with the skill, results of a limit entry with separate stop and target orders are read from tables() cycles by entry type (the entry order's tag other than `plan:`) crossed with the exit category from closing_order_tag or closing_order_type, open positions get their own row, and totals equal `reconciled`.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究路线候选 `pullback-m@7`，运行 run 4410（已封存、通过、有经济证据资格，账本提交 `1a2b3c4`）。策略的入场是带 GTD 的限价单，成交事件里各自提交只减仓的止损单和止盈单，一张成交就撤另一张；订单 tags 有 ENTRY、STOP_LOSS、TAKE_PROFIT，另有到期用只减仓市价单平仓的 TIME_EXIT；入场分 A、B 两类信号，也写在 ENTRY 订单的 tags 里。
+研究路线候选 `pullback-m@7`，运行 run 4410（已封存、通过、有经济证据资格，账本提交 `1a2b3c4`）。策略的入场是带 GTD 的限价单，成交事件里各自提交只减仓的止损单和止盈单，一张成交就撤另一张；订单 tags 有 ENTRY、STOP_LOSS、TAKE_PROFIT，另有到期用只减仓市价单平仓的 TIME_EXIT；每张订单都带一个 `plan:<ID>` 标签，每个信号一个 ID；入场分 A、B 两类信号，另写在 ENTRY 订单的 tags 里（`entry:A`、`entry:B`）。运行的保留目录是工作区里的 `run-4410`。
 
 `replay report --trial-id 4410`：闭仓 300 个周期，闭仓胜率 61%，单位入场名义的闭仓净优势只有 4 bps；窗口结束时还有 14 个仓位没平。`tables(4410, at="1a2b3c4")` 的持仓周期里，有 9 个闭仓周期的 `closing_order_tag` 为空（合约下架时引擎生成的平仓单）。
 

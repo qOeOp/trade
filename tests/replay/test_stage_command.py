@@ -1,5 +1,6 @@
 """Replay stage containers run only the layout's modules, with existing read-only inputs and one writable /reports."""
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
 import json
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -141,6 +143,144 @@ class MemoryLimitTests(unittest.TestCase):
             with self.subTest(state):
                 self.assertEqual(self.run_stage(state, exit_code), (exit_code, [["docker", "inspect"], ["docker", "rm"]]))
 
+    def test_a_failed_removal_is_tried_again_and_a_container_made_after_its_client_was_killed_is_removed(self):
+        """#6070: one try left a stage running when `docker rm` failed once, and one Docker had not yet created."""
+        busy, gone, none = (1, "", "device or resource busy"), (0, "", ""), (1, "", "Error: No such container: n")
+        running, killed = (0, "false running 0", ""), (0, "false exited 137", "")
+        cases = {"removed": (True, [running, gone], False, ""), "gone": (False, [none, none], False, ""),
+                 "busy once": (True, [running, busy, running, gone], False, ""),
+                 "hung once": (True, [running, subprocess.TimeoutExpired("docker", 60), running, gone], False, ""),
+                 "made late": (True, [none, none, none, none, running, gone], False, ""),
+                 "never made": (True, [none, gone] * 3, False, ""),
+                 "never removed": (False, [running, busy, killed, busy, killed, busy], False, "device or resource busy"),
+                 "killed at its limit": (False, [killed, busy, killed, gone], True, "")}
+        for name, (cut, answers, expected, said) in cases.items():
+            docker = [answer if isinstance(answer, Exception) else subprocess.CompletedProcess([], *answer)
+                      for answer in answers]
+            stderr = io.StringIO()
+            with (self.subTest(name), patch.object(seams, "REMOVE_AFTER", (0, 0)), contextlib.redirect_stderr(stderr),
+                  patch.object(seams.subprocess, "run", side_effect=docker) as run):
+                self.assertEqual((seams._remove("n", cut), run.call_count), (expected, len(answers)))
+                self.assertIn(said, stderr.getvalue())
+                self.assertEqual(bool(stderr.getvalue()), bool(said))
+
+
+# A stage stopped by signals, in a process of its own (its handlers, and a hang the test's timeout ends): #6065.
+STOPPED = """
+import json, os, signal, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from replay import entry, seams
+mode, number = sys.argv[1], getattr(signal, sys.argv[2])
+started, removed, cuts = [], [], []
+
+class Client(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        started.append(self.pid)
+
+    def _wait(self, timeout):  # the state #6065 left: an earlier wait's handler raised with _waitpid_lock held
+        if mode == "leaked" and not removed:
+            removed.append("leaked")
+            self._waitpid_lock.acquire()
+            raise SystemExit(128 + number)
+        return super()._wait(timeout)
+
+def remove(name, cut):  # a second signal while the container is removed, as `docker rm` runs
+    os.kill(os.getpid(), number)
+    time.sleep(0.3)
+    removed.append(name)
+    cuts.append(cut)
+    return False
+
+subprocess.Popen, seams._remove = Client, remove
+sink = type("Sink", (), {"write": lambda self, chunk: None})()
+seconds = "0" if mode == "ended" else "60"
+command = [sys.executable, "-c", "import time; time.sleep(" + seconds + ")", "--name", "replay-x-trial-1-native"]
+if mode in ("signalled", "leaked"):
+    threading.Timer(0.5, lambda: [os.kill(os.getpid(), number) for _ in range(2)]).start()
+began, raised = time.monotonic(), None
+try:
+    with seams.stopping() as stop:
+        if mode == "threads":  # as replay.history runs its segments: the container is created after the stop (#6070)
+            with ThreadPoolExecutor(1) as pool:
+                stage = pool.submit(seams.run, command, sink, sink, None)
+                try:
+                    time.sleep(0.5)
+                    raise RuntimeError
+                except BaseException:
+                    stop.ask()
+                    pool.submit(seams.run, command, sink, sink, None)  # no further one starts
+                    raise
+        seams.run(command, sink, sink, 0.5 if mode == "timed" else None)
+except BaseException as exc:
+    raised = type(exc).__name__
+try:  # reaped by _run: none is left to reap here
+    os.waitpid(started[0], os.WNOHANG)
+    reaped = False
+except ChildProcessError:
+    reaped = True
+print(json.dumps({"started": len(started), "raised": raised, "removed": removed, "cuts": cuts, "reaped": reaped,
+                  "seconds": time.monotonic() - began}))
+"""
+
+
+class InterruptTests(unittest.TestCase):
+    """#6065: after SIGTERM or SIGINT, once or more, a stage's client is killed and reaped and its container removed,
+    and the stop returns: a signal never raises inside Popen's waits or the removal."""
+
+    def stopped(self, mode: str, number: str) -> dict:
+        try:
+            done = subprocess.run([sys.executable, "-c", STOPPED, mode, number], capture_output=True, text=True,
+                                  timeout=60, cwd=Path(__file__).resolve().parents[2])
+        except subprocess.TimeoutExpired:
+            self.fail(f"{mode} {number}: the stop did not return within 60 s")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def test_a_stop_ends_whole_whatever_signals_arrive(self):
+        raised = {"SIGTERM": "SystemExit", "SIGINT": "KeyboardInterrupt"}
+        for mode in ("signalled", "leaked"):
+            for number in raised:
+                with self.subTest(mode=mode, signal=number):
+                    found = self.stopped(mode, number)
+                    self.assertEqual((found["raised"], found["removed"][-1:], found["reaped"]),
+                                     (raised[number], ["replay-x-trial-1-native"], True))
+                    self.assertEqual(found["cuts"], [True], "its client was killed: a container made late is looked for")
+                    self.assertLess(found["seconds"], 30)
+
+    def test_a_signal_while_a_stage_is_removed_waits_for_the_removal_and_is_not_lost(self):
+        for mode in ("ended", "timed"):  # the client ended by itself, or was killed at the stage's timeout
+            with self.subTest(mode):
+                found = self.stopped(mode, "SIGTERM")
+                self.assertEqual((found["raised"], found["removed"], found["reaped"]),
+                                 ("SystemExit", ["replay-x-trial-1-native"], True))
+
+    def test_a_stop_ends_the_stages_of_other_threads_at_their_own_wait(self):
+        """#6070: the client is killed, whether or not its container exists yet; a removal by name alone missed one
+        created after it, which the pool's exit then waited for without a limit."""
+        found = self.stopped("threads", "SIGTERM")
+        self.assertEqual((found["raised"], found["reaped"], found["removed"], found["started"]),
+                         ("RuntimeError", True, ["replay-x-trial-1-native"], 1))
+
+    def test_only_the_first_signal_of_a_stop_raises(self):
+        escaped: list[int] = []
+        previous = {number: signal.signal(number, lambda number, frame: escaped.append(number))
+                    for number in (signal.SIGINT, signal.SIGTERM)}
+        for number, handler in previous.items():
+            self.addCleanup(signal.signal, number, handler)
+        stopped = False
+        with self.assertRaises(SystemExit), seams.stopping():
+            try:
+                with seams.stopping():  # nested, as replay.held runs replay_unrecorded
+                    signal.raise_signal(signal.SIGTERM)
+            finally:  # the stop: the containers' removal, which another signal must not cut short
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGINT)
+                stopped = True
+        self.assertTrue(stopped)
+        signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(escaped, [signal.SIGTERM], "the caller's handlers are restored")
+
 
 def _runtime_image() -> str | None:
     """A local runtime image's digest reference, when Docker answers; the real-container test needs one."""
@@ -162,25 +302,46 @@ IMAGE = _runtime_image()
 
 
 @unittest.skipUnless(IMAGE, "needs Docker and a local ghcr.io/qoeop/trade-runtime image")
-class RealContainerMemoryLimitTests(unittest.TestCase):
-    def test_a_real_stage_over_a_low_limit_is_killed_at_it_and_removed(self):
+class RealContainerTests(unittest.TestCase):
+    def command(self, root: Path, name: str, workload: str) -> list[str]:
+        """The stage's own options and image, with `workload` instead of the module."""
         platform = subprocess.run(["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", IMAGE],
                                   capture_output=True, text=True, check=True).stdout.strip()
         identity = {**IDENTITY, "image_ref": IMAGE, "image_digest": IMAGE.split("@")[1], "platform": platform}
+        (root / "audit").mkdir()
+        command = seams.current.container_command(identity, [(root / "audit", "/reports", False)],
+                                                  LAYOUT["audit_module"], [], name)
+        return command[:command.index(IMAGE) + 1] + ["-c", workload]
+
+    def test_a_real_stage_over_a_low_limit_is_killed_at_it_and_removed(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(container, "STAGE_MEMORY", "64m"):
             root = Path(folder)
-            (root / "audit").mkdir()
             name = f"replay-memory-limit-test-{root.name}".lower()
-            command = seams.current.container_command(identity, [(root / "audit", "/reports", False)],
-                                                      LAYOUT["audit_module"],
-                                                      [], name)
+            command = self.command(root, name, "x = bytearray(512 << 20); x[::4096] = b'1' * len(x[::4096])")
             self.assertIn("64m", command)
-            # the stage's own options and image; a workload that holds 512 MiB instead of the module
-            command = command[:command.index(IMAGE) + 1] + ["-c", "x = bytearray(512 << 20); x[::4096] = b'1' * len(x[::4096])"]
             caught = refused(entry._stage, command, name, root, "audit", None, None, error=seams.MemoryLimit)
             self.assertEqual(caught.exit_code, 137)
             gone = subprocess.run(["docker", "inspect", name], capture_output=True, text=True)
             self.assertNotEqual(gone.returncode, 0, "the stage container is removed")
+
+    def test_a_real_stage_stopped_from_another_thread_leaves_no_container(self):
+        """#6070, on Docker itself: stopped before, while and after Docker creates the container."""
+        for wait in (0.0, 0.05, 0.2, 3.0):
+            with self.subTest(wait=wait), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as sink, \
+                    ThreadPoolExecutor(1) as pool, seams.stopping() as stop:
+                name = f"replay-stop-test-{Path(folder).name}".lower()
+                command = self.command(Path(folder), name, "import time; time.sleep(120)")
+                stage = pool.submit(seams.run, command, sink, sink, None)
+                time.sleep(wait)
+                running = seams.state(name)[0] if wait == 3.0 else "running"
+                began = time.monotonic()
+                stop.ask()
+                self.assertEqual((running, type(stage.exception(60))), ("running", KeyboardInterrupt))
+                self.assertLess(time.monotonic() - began, 30)
+                time.sleep(1)
+                left = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"name=^{name}$"],
+                                      capture_output=True, text=True, check=True).stdout
+                self.assertEqual(left, "")
 
 
 class InputsVolumeTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 ---
 name: research-sources
-description: Searches and reads sources outside the product - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
+description: Searches and reads sources outside the product - scholarly and working papers, economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
 ---
 
 # Research sources
@@ -12,8 +12,7 @@ for taking ideas from outside work (a repository, a post or a video).
 
 ## Keys
 
-Keys are the user's: the user sets them in the environment the Agent runs in; an unset key is
-as no key (below), naming the variable. Read one value by name inside the
+The user sets the keys in the Agent's environment. Read one value by name inside the
 command that uses it, never print, store or copy it. This skill uses `OPENALEX_API_KEY`,
 `SEMANTIC_SCHOLAR_API_KEY`, `FRED_API_KEY`, `COINALYZE_API_KEY`, `CRYPTOHFTDATA_API_KEY` and the
 contact address `RESEARCH_CONTACT_EMAIL` (sent only to Crossref). Send a key in a header wherever the API accepts one; a helper file may
@@ -21,28 +20,25 @@ define `key`, never hold a value.
 
 ```bash
 key() { for n; do printenv "$n" || { echo "$n unset" >&2; return 1; }; done; }
-k=$(key OPENALEX_API_KEY) || exit 1
-curl -sS -H "Authorization: Bearer $k" \
+curl -sS -H "${OPENALEX_API_KEY:+Authorization: Bearer $(key OPENALEX_API_KEY)}" \
   "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year&per-page=20" \
   | jq -c '.meta.count, (.results[] | [.publication_year, .display_name, .doi])'
 ```
 
-Without a key, call each source keyless where it allows that (the references say which) and log
-"no key" with the query. A source answered without a key was searched; a call refused or throttled
-(key required, 401, 403, exhausted quota, 429 after the back-offs) was not.
+Without a key (its variable unset), call each source keyless where it allows that, as above (the
+references say which), and log "no key" and the variable with the query. A call answered without a
+key searched its source; one refused or throttled (key required, 401, 403, exhausted quota, 429
+after the back-offs) did not.
 
 ## Which source
 
 | Need | Use |
 |---|---|
-| Papers on a topic, including SSRN, NBER and RePEc working papers | OpenAlex and Crossref |
 | Which paper states a specific claim | Semantic Scholar snippet search, then read that paper |
 | Citing and cited work | OpenAlex `cites:`, `cited_by:` and `cited_by_count` |
 | Versions of one paper | OpenAlex DOI filter and titles; Semantic Scholar `externalIds` |
 | Open full text | [papers.md](references/papers.md) Full text; then step 4 |
 | Secondary accounts of a method | Web search, only after the indexes; step 4 |
-| Economic, rate and liquidity series | FRED, with the vintage known at the date being studied |
-| Positioning in regulated crypto futures | CFTC Commitments of Traders |
 | Liquidations, open interest or funding of crypto venues the market lacks | Coinalyze (aggregates), CryptoHFTData (events); data.md says how they may be used |
 | What a video says or shows | `video-evidence` |
 
@@ -52,8 +48,7 @@ Without a key, call each source keyless where it allows that (the references say
    mechanism, the academic and the trading term). Search a topic in at least two of OpenAlex,
    Crossref and Semantic Scholar; they rank differently.
 2. Log every query: index, query text, filters, hit count, query date, how far you
-   read (record only, abstract or full text) and any access limit (no key, 401/403, exhausted
-   quota). The log is a file stored with the source bundle. Report absence only as "not found by
+   read (record only, abstract or full text) and any access limit (as under Keys). The log is a file stored with the source bundle. Report absence only as "not found by
    these queries", with the queries and dates; an access failure or an unreadable full text is a
    search limitation, never absence of prior work. Web searches go in the same log.
 3. Merge results into works, keeping every source and ID a record came from. One work can carry

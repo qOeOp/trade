@@ -37,7 +37,7 @@ function useScope() {
  *  and how many) with "Show all" to go back to every contract. */
 export function TradesTools() {
   const { stage, s, only, tab, failures, sealed } = useScope(), r = useComparison(), backtest = useBacktest(), service = usePaperService();
-  const cycles = stage === "backtest" && backtest?.kind === "ready" ? backtest.b.cycles.filter((c) => !only || c.symbol === only).length : null;
+  const cycles = stage === "backtest" && backtest?.kind === "ready" ? backtest.body.cycles.filter((c) => !only || c.symbol === only).length : null;
   const reading = (stage === "backtest" && backtest?.kind === "reading") || (stage === "paper" && !s && service !== "absent" && service !== "offline");
   if (stage === "live") return <LiveTradesTools />;
   if (!s) {
@@ -84,7 +84,7 @@ export function TradesWindow() {
   const digits = useMemo(() => precisions(s?.lines ?? []), [s?.lines]);
   if (stage === "live") return <LiveTrades />;
   if (stage === "backtest") {
-    if (backtest?.kind === "ready") return <div className="@container/page"><Cycles cycles={backtest.b.cycles} only={only} /></div>;
+    if (backtest?.kind === "ready") return <div className="@container/page"><Cycles cycles={backtest.body.cycles} only={only} /></div>;
     if (backtest?.kind === "reading") return <TableSkeleton rows={4} />;
     return <Note>{backtestNote(backtest, trial?.trial_id ?? 0) ?? ""}</Note>;
   }

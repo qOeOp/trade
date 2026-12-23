@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, importers, schema, series, store
+from market import files, history, importers, schema, series, store
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -112,23 +112,15 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run, "the market holds no bars yet")
 
 
-def _minutes(market: files.Market, symbol: str, month: date) -> dict[str, np.ndarray]:
-    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
-    found = [batch.filter(pc.equal(batch.column("price_type"), "LAST"))
-             for batch in files.read_table(market, None, "bar", [symbol], low, high)]
-    return {name: np.concatenate([batch.column(name).to_numpy() for batch in found] or [np.empty(0, np.int64)])
-            for name in series.COLUMNS}
-
-
 def import_contract(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> dict:
     """One contract's klines of `intervals` in `month`, checked against its stored minutes and written with the
     intervals its file already holds."""
     label = f"{symbol} {month:%Y-%m}"
-    minutes = _minutes(market, symbol, month)
+    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
+    minutes = history.read_bars(market, None, symbol, "LAST", low, high)
     if not len(minutes["ts_open"]):
         raise refuse("BARS_NOT_HELD", f"{label}: the market holds no LAST minutes of it; import its bars first",
                      missing=(symbol,))
-    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
     stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), schema.KLINE.schema)
     kept = [stored.filter(pc.invert(pc.is_in(stored.column("interval"), pa.array(intervals))))]
     report: dict = {"rows": 0, "intervals": {}}

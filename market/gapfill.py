@@ -213,6 +213,8 @@ def _raw(path: Path, label: str, full: bool = True):
                             column.null_count for column in batch.columns):
                         raise ValueError("a row is not id, price, qty, quote_qty, time, is_buyer_maker")
                     ids = aggtrades._integers(batch.column(0))
+                    if np.any(ids < 0):
+                        raise ValueError("a trade id is no integer")
                     if np.any(np.diff(ids) <= 0) or (previous is not None and ids[0] <= previous):
                         raise refused(label, "the raw trade ids do not ascend")
                     previous = int(ids[-1])
@@ -222,13 +224,14 @@ def _raw(path: Path, label: str, full: bool = True):
                     makers = batch.column(5)
                     if not pc.all(pc.is_in(makers, value_set=aggtrades.MAKERS)).as_py():
                         raise ValueError("a maker flag is not true or false")
-                    yield {"trade_id": ids, "transact_time": aggtrades._integers(batch.column(4)),
-                           "price": aggtrades._decimals(batch.column(1)).to_numpy(),
-                           "quantity": aggtrades._decimals(batch.column(2)).to_numpy(),
+                    times = aggtrades._integers(batch.column(4))
+                    price, quantity = (aggtrades._decimals(batch.column(index)) for index in (1, 2))
+                    if np.any((times < 0) | (price < 1) | (quantity < 1)):
+                        raise ValueError("a time, price or quantity is not one")
+                    yield {"trade_id": ids, "transact_time": times, "price": price, "quantity": quantity,
                            "is_buyer_maker": pc.is_in(makers, value_set=aggtrades.BUYER_MAKER).to_numpy(
                                zero_copy_only=False)}
-    except (aggtrades._Irregular, pa.ArrowException, ValueError, OSError, zipfile.BadZipFile, zlib.error,
-            EOFError) as exc:
+    except (pa.ArrowException, ValueError, OSError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
         raise refused(label, f"its raw trades archive does not parse ({exc or type(exc).__name__})") from exc
 
 

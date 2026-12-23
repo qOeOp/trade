@@ -17,6 +17,20 @@ export type Setup = {
 const URL = "/api/setup/";
 const isSetup = (value: unknown): value is Setup => typeof (value as Setup | null)?.state === "string";
 
+/** One request under `path`: the answer `is` knows, or why it was refused or none came. */
+async function post<T extends object>(path: string, body: object, is: (value: unknown) => value is T): Promise<T | SetupRefusal> {
+  const failed = (message: string) => ({ code: "SETUP_UNAVAILABLE", message });
+  try {
+    const response = await pageFetch(`${URL}${path}`, {
+      method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const answer = await response.json() as T | SetupRefusal;
+    return is(answer) || "code" in answer ? answer : failed(`${response.status}`);
+  } catch (error) {
+    return failed(String(error));
+  }
+}
+
 /** Where the first start stands; "none" with no setup port behind this page; "down" when none answers now, which
  *  is also how a service that has its ledger and never opened the port looks. */
 export async function readSetup(): Promise<Setup | "none" | "down"> {
@@ -32,19 +46,8 @@ export async function readSetup(): Promise<Setup | "none" | "down"> {
 
 /** Starts the first start with `repository`, or with no repository when it is `local`; what the service answered, or
  *  why it refused. */
-export async function askSetup(repository: string | { local: true }): Promise<Setup | SetupRefusal> {
-  const failed = (message: string) => ({ code: "SETUP_UNAVAILABLE", message });
-  try {
-    const response = await pageFetch(URL, {
-      method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
-      body: JSON.stringify(typeof repository === "string" ? { repository } : repository),
-    });
-    const body = await response.json() as Setup | SetupRefusal;
-    return isSetup(body) || "code" in body ? body : failed(`${response.status}`);
-  } catch (error) {
-    return failed(String(error));
-  }
-}
+export const askSetup = (repository: string | { local: true }): Promise<Setup | SetupRefusal> =>
+  post("", typeof repository === "string" ? { repository } : repository, isSetup);
 
 /** Refusals of the repository: the page goes back to asking for it. */
 const OF_REPOSITORY = new Set(["BOOTSTRAP_FAILED", "REMOTE_INVALID", "SERVICE_CHECK_FAILED", "ISOLATION_BREACH", "USAGE_ERROR"]);
@@ -101,24 +104,14 @@ export async function readLedger(): Promise<RunningLedger | null> {
   }
 }
 
-async function post(path: string, body: object): Promise<RunningLedger | SetupRefusal> {
-  try {
-    const response = await pageFetch(`${URL}${path}`, {
-      method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    });
-    const answer = await response.json() as RunningLedger | SetupRefusal;
-    return isRunning(answer) || "code" in answer ? answer : { code: "SETUP_UNAVAILABLE", message: `${response.status}` };
-  } catch (error) {
-    return { code: "SETUP_UNAVAILABLE", message: String(error) };
-  }
-}
+const ask = (path: string, body: object) => post(path, body, isRunning);
 
 /** Makes the DoltHub key (only into an empty key directory) and answers with its public half. */
-export const makeKey = () => post("key", {});
+export const makeKey = () => ask("key", {});
 /** The user's confirmation of the move to `version`, of a later line, for the setup container to make; or taken back. */
-export const confirmCutover = (version: string) => post("cutover", { version });
-export const withdrawCutover = () => post("cutover", { withdraw: true });
+export const confirmCutover = (version: string) => ask("cutover", { version });
+export const withdrawCutover = () => ask("cutover", { withdraw: true });
 /** Names `path` the second backup location of the ledger kept here, synced at once and in the service's rounds. */
-export const addBackup = (path: string) => post("backup", { path });
+export const addBackup = (path: string) => ask("backup", { path });
 /** Connects the ledger kept here to `repository`: checked idle, restarted with the key, published. */
-export const connectDoltHub = (repository: string) => post("connect", { repository });
+export const connectDoltHub = (repository: string) => ask("connect", { repository });

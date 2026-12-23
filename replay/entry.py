@@ -27,7 +27,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 from ledger import db, execution, lines, metrics, problems, strategies, trials
@@ -264,33 +263,21 @@ def container_name(ledger: db.LedgerProfile, trial_id: int, stage: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "-", f"replay-{ledger.database}-trial-{trial_id}-{stage}")
 
 
-def _stop(name: str) -> None:
-    try:
-        seams.current.stop(name)
-    except Exception as exc:  # the interrupt or failure that called this is what the caller must see
-        print(f"container {name} could not be stopped: {type(exc).__name__}: {exc}", file=sys.stderr)
-
-
 def _stage(command: list[str], container: str, workdir: Path, name: str, left: float | None,
            timeout: float | None) -> int:
-    """Run one stage's container to its end with its logs in `workdir`; an interrupt or the timeout stops it
-    (the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT). Its start, end and the engine's
-    progress lines go to this process's stderr after the container's name: the progress MCP's task_status reads."""
+    """Run one stage's container to its end with its logs in `workdir`; the command's stop or the timeout ends it
+    (seams.run; the timeout, which only an unrecorded replay sets, is refused REPLAY_TIMEOUT). Its start, end and the
+    engine's progress lines go to this process's stderr after the container's name: the progress MCP's task_status
+    reads."""
     out, err = StageLog(workdir / f"{name}.stdout.txt"), StageLog(workdir / f"{name}.stderr.txt", relay=container)
     print(f"{container}: started", file=sys.stderr, flush=True)
     try:
-        code = seams.current.run(command, out, err, left)
+        code = seams.run(command, out, err, left)
         print(f"{container}: exited {code}", file=sys.stderr, flush=True)
         return code
-    except seams.MemoryLimit:
-        raise  # the container is gone; the caller records the stage's exit
     except subprocess.TimeoutExpired as exc:
-        _stop(container)
         raise refuse("REPLAY_TIMEOUT", f"the replay exceeded its timeout of {timeout} s in stage {name}",
                      write_status="not_written") from exc
-    except BaseException:
-        _stop(container)
-        raise
     finally:
         out.close()
         err.close()
@@ -316,23 +303,6 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
 
 
 @contextlib.contextmanager
-def _terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM raises SystemExit(143) as SIGINT raises KeyboardInterrupt, so the stop and the seal run (#4219); the
-    caller's handler is restored after. Only the main thread can own a signal: elsewhere the caller's stays."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def terminate(signum, frame):
-        raise SystemExit(128 + signum)
-    previous = signal.signal(signal.SIGTERM, terminate)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
-
-
-@contextlib.contextmanager
 def admitted(ledger: db.LedgerProfile, label: str) -> Iterator[None]:
     """Holds room for one replay whose stages run at the whole stage limit (runtime.container.STAGE_MEMORY_BYTES)
     among the replays every process on this host runs (replay.room): while those running leave none, it waits, saying
@@ -340,7 +310,7 @@ def admitted(ledger: db.LedgerProfile, label: str) -> Iterator[None]:
     once none runs. SIGTERM ends the wait as SIGINT
     does; nothing has been written then."""
     reservations, need = room.Reservations(ledger), container.STAGE_MEMORY_BYTES
-    with _terminate_as_interrupt():
+    with seams.stopping():
         handle = reservations.take(need, seams.current.memory)
         if handle is None:
             began, ticket = time.monotonic(), reservations.ticket()
@@ -417,7 +387,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     except Exception as exc:  # the replay and its own seal go on; only a kill would then leave the trial unsealed
         print(f"trial {trial_id}'s watch did not start ({type(exc).__name__}: {exc})", file=sys.stderr)
         sealed = _unwatched
-    with _terminate_as_interrupt():
+    with seams.stopping():
         try:
             native_exit = run("native", layout["runner_module"], mounts, list(runner_args))
             if _reports_complete(workdir):
@@ -428,7 +398,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         except BaseException as exc:
             failed = True
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
-            detail = f"{exc.code}: {exc.message}" if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
+            detail = (f"{exc.code}: {exc.message}" if isinstance(exc, Refusal)
+                      else f"SystemExit: {128 + signal.SIGTERM}" if seams.terminated(exc)  # as it leaves the block
+                      else f"{type(exc).__name__}: {exc}")
             outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
             raise
         finally:
@@ -484,7 +456,7 @@ def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime
                 research: db.LedgerProfile | None, memory: int | None, terms_day: str | None = None) -> dict:
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
-    with _terminate_as_interrupt():
+    with seams.stopping():
         exported = None
         try:
             # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary

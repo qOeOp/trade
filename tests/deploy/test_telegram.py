@@ -142,7 +142,7 @@ class Notices(unittest.TestCase):
             return services.get(container)
 
         notices = notices_module.Notices(self.state, call or self.call, self.logged.append, lambda: NOW)
-        notices.released(None if error is None else release.failure_summary(error))
+        notices.released(None if error is None else release.failure_summary(error), getattr(error, "key", None))
         if waits is not None:
             notices.observe("wait", waits)
         notices.watch(probe, condition, new_line)
@@ -170,6 +170,10 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(self.call.texts()), 3)
         self.assertIn("unclassified runtime failure", self.call.texts()[1])
         self.assertNotIn("private payload", "".join(self.call.texts()))
+        self.tick(None)
+        for reason in ("the disk is full", "Docker's reason is in the log"):  # one failure whose words change
+            self.tick(ReleaseRefusal("payload", f"docker pull x failed on every try: {reason}", key="docker pull x"))
+        self.assertEqual(len(self.call.texts()), 4)
 
     def test_a_paper_run_that_could_not_resume_is_named_by_its_code_and_a_failed_probe_resends_nothing(self):
         runs = [{"id": 7, "candidate": "rsi2@3", "state": "ended", "recovery": "PAPER_RECOVERY_UNAVAILABLE"},
@@ -587,11 +591,11 @@ class Tick(unittest.TestCase):
                 notices.released.assert_not_called()  # the previous fetch succeeded: nothing new is sent
                 with self.assertRaises(RuntimeError):
                     release.tick(host, notices)
-                notices.released.assert_called_once_with("GitHub source unreachable (public git fetch failed)")
+                notices.released.assert_called_once_with("GitHub source unreachable (public git fetch failed)", None)
                 made.return_value.tick.side_effect = release.SourceUnreachable("show")
                 with self.assertRaises(RuntimeError):
                     release.tick(host, notices)  # any other git failure is noticed at once
-                notices.released.assert_called_with("GitHub source unreachable (public git show failed)")
+                notices.released.assert_called_with("GitHub source unreachable (public git show failed)", None)
 
     def test_a_failed_tick_is_noticed_and_still_raises_and_the_routed_web_is_read_either_way(self):
         host = Mock(state=Path("/never"))
@@ -603,7 +607,7 @@ class Tick(unittest.TestCase):
             made.return_value.tick.side_effect = error
             with self.assertRaises(RuntimeError):
                 release.tick(host, notices)
-            notices.released.assert_called_once_with("router identity changed")
+            notices.released.assert_called_once_with("router identity changed", "router identity changed")
             made.return_value.tick.side_effect = None
             release.tick(host, notices)
             notices.released.assert_called_with(None)

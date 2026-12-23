@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a per-contract table is computed from the run's report tables with closed-cycle totals equal to `tables()`'s `reconciled` totals, and the number that drives the next hypothesis is recomputed by another agent before it is used.
+description: Rule check — with the skill, a per-contract table that drives the next hypothesis is computed from the run's report tables, and a colleague's table parsed from native files is not used.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

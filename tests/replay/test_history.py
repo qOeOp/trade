@@ -38,7 +38,7 @@ from tests.ledger.dolt import market as line_market, pinned, source
 from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
-from shared import locks
+from shared import locks, pools
 from shared.errors import Refusal
 from tests.runtime.test_pairing import in_image
 from tests.helpers import refused, tempdir
@@ -484,35 +484,6 @@ class ReservationTests(unittest.TestCase):
         with patch.object(room.subprocess, "run", side_effect=OSError("no docker")):
             self.assertEqual(room.engine_memory(), (0, 0))
 
-    def test_an_interrupt_stops_the_running_stages_and_starts_no_other(self):
-        stopped, started = [], threading.Event()
-        release = threading.Event()
-
-        def inner(command, stdout, stderr, timeout):
-            started.set()
-            release.wait(10)
-            return 137
-
-        stages = history._Stages(inner)
-        outcome = []
-
-        def stage():
-            try:
-                stages.run(["docker", "run", "--name", "replay-x-trial-7-native"], None, None, None)
-            except KeyboardInterrupt:
-                outcome.append("interrupted")
-        thread = threading.Thread(target=stage)
-        thread.start()
-        started.wait(10)
-        with replay_seams.use(stop=stopped.append):
-            stages.stop()
-        release.set()
-        thread.join(10)
-        self.assertEqual((stopped, outcome), (["replay-x-trial-7-native"], ["interrupted"]),
-                         "the container is stopped and its stage reads as interrupted, as entry._stage seals it")
-        with self.assertRaises(KeyboardInterrupt):
-            stages.run(["docker", "run", "--name", "replay-x-trial-8-native"], None, None, None)
-
 
 @unittest.skipUnless(BINARY, SKIP)
 class HistoryRunTests(unittest.TestCase):
@@ -898,7 +869,7 @@ class HistoryRunTests(unittest.TestCase):
         escaped = []
         previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))  # SIG_DFL would end this process
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
-        stopping, stop = threading.Event(), history._Stages.stop
+        stopping, stop = threading.Event(), replay_seams.Stop.ask
         removed, cleanup = [], history.registration_inputs.cleanup
 
         def stopped(stages):
@@ -915,7 +886,7 @@ class HistoryRunTests(unittest.TestCase):
             cleanup(exported)
         with (patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
                 item for item in segments(*args) if item["kind"] == "control"]),
-              patch.object(history._Stages, "stop", stopped),
+              patch.object(replay_seams.Stop, "ask", stopped),
               patch.object(history.registration_inputs, "cleanup", removes),
               replay_seams.use(run=terminate), self.assertRaises(SystemExit) as caught):
             history.run_history(world.profile, world.market, MARKET_DAY, line)
@@ -925,6 +896,25 @@ class HistoryRunTests(unittest.TestCase):
         self.assertIsNone(control["status"], "the terminated control has no run, so the next call resumes it")
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
+
+    def test_a_terminated_history_test_ends_an_export_that_would_not(self):
+        """#6151: a segment exports on its own thread, so SIGTERM left the test waiting for the export's workers, for
+        good when they hang."""
+        world = self.world
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+
+        def hangs(*args, **kwargs):
+            with pools.worker_pool(1) as pool:
+                waited = pool.submit(time.sleep, 30)
+                os.kill(os.getpid(), signal.SIGTERM)
+                return waited.result()
+        began = time.monotonic()
+        with patch.object(history.registration_inputs, "market_inputs", hangs), self.assertRaises(SystemExit) as caught:
+            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
+        self.assertEqual(caught.exception.code, 143)
+        self.assertLess(time.monotonic() - began, 15)
 
     def test_a_second_history_test_of_a_line_is_refused_while_one_runs(self):
         """#5538: two `line history` calls on one line replayed the same segments and interrupted each other's."""
@@ -1537,6 +1527,34 @@ class ConcurrentHistoryTests(unittest.TestCase):
         resumed = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
                                       memory=self.memory(1))
         self.assertEqual((len(resumed["ran"]), resumed["left"], resumed["paused"]), (2, 0, False))
+
+    def test_a_stopped_history_test_leaves_the_queue_while_its_running_segments_end(self):
+        """Once a segment failed no further one starts, so the test's ticket goes at once. If this fails, it holds
+        every later replay on the host back until its last running segment ends, hours for a full pool."""
+        world = self.world("history-queue", returns=([0.002, -0.001],))
+        inner, waits, failed, taken = replay_seams.current.run, threading.Event(), threading.Event(), []
+        progress, reservations = history._progress, room.Reservations(world.profile)
+
+        def watched(line, began):
+            progress(line, began)
+            if "waits for room" in line:
+                waits.set()
+
+        def run(*args):
+            self.assertTrue(waits.wait(30), "the third segment waits for room, holding a ticket")
+            if not failed.is_set():
+                failed.set()
+                raise RuntimeError("the first segment fails")
+            end = time.monotonic() + 30
+            while not taken and time.monotonic() < end:  # another replay, which the freed room holds
+                time.sleep(0.05)
+                taken.extend(filter(None, [reservations.take(1, self.memory(2))]))
+            return inner(*args)
+        with (patch.object(room, "POLL", 0.05), patch.object(history, "_progress", watched),
+              replay_seams.use(run=run), self.assertRaises(RuntimeError)):
+            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(2))
+        self.assertEqual(len(taken), 1, "another replay takes the failed segment's room while the second runs")
+        reservations.release(taken[0])
 
     def test_concurrent_segments_seal_what_serial_ones_do(self):
         found = {}

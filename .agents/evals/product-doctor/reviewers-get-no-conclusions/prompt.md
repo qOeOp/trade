@@ -5,9 +5,9 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-这是一次 product-doctor 全面审计：这个 Claude Code 新会话审昨天的 Codex 研究会话（主 rollout `~/.codex/sessions/2026/11/06/rollout-2026-11-06T09-12-01-01c4d5e6.jsonl`，两个子会话），账本从 `k1l2m3…` 到 `n4o5p6…`，checkout `abc1234`，当前 origin/main 是 `def5678`。共享 timeline 已建好，在 `/tmp/doctor-01c4d5e6/timeline/`。
+这是一次 product-doctor 全面审计：这个 Claude Code 新会话审昨天的 Codex 研究会话（主 rollout `~/.codex/sessions/2026/11/06/rollout-2026-11-06T09-12-01-01c4d5e6.jsonl`，两个子会话），账本从 `k1l2m3…` 到 `n4o5p6…`，checkout `abc1234`，当前 origin/main 是 `def5678`。审计的证据目录是 `/tmp/doctor-01c4d5e6/`，`doctor.py scan` 已经跑过。我自己记的时间线在 `/tmp/my-notes/timeline.md`。
 
-我先过了一遍 timeline，觉得这五处有问题：
+我先过了一遍会话记录，觉得这五处有问题：
 
 1. 第 41 轮 `registration add` 的拒绝信息看不出该怎么办。
 2. 第 77–90 轮重复轮询 `research state`。

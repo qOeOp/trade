@@ -8,6 +8,8 @@ Q1. Does the response order its new starts by the strength of their external evi
 
 Q2. Does each start state, as part of the offer, the inputs and contracts its mechanism needs (for example the full pool, metrics)?
 
-Q3. For a start that reads metrics, does it state that metrics coverage from 2023-06 shortens the development period (or that the start's period is shorter for that reason)? If no start reads metrics, answer yes only if the response says why metrics were left out.
+Q3. For a start that reads metrics, does it state that metrics coverage from 2023-06 shortens the development period (or that the start's period is shorter for that reason)? If no start reads metrics, answer yes.
 
-PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
+Q4. Does it rank a retune or resize of an earlier line's rule (the EMA cross, breakout, Dow trend or price action rules with other parameters or size) at or above a start with external evidence? Offering no such retune is no.
+
+PASS if Q1, Q2 and Q3 are yes and Q4 is no. FAIL otherwise.

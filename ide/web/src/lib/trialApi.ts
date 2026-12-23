@@ -1,7 +1,6 @@
 // A sealed trial's report with its drill-down tables (`replay report --tables`), from the page's own
 // server under /api/trial at a full ledger commit (ide/research_graph/serve.py). Only what the Runs page's
 // backtest reads is typed; the product's refusal comes back as its { code, message }.
-import { getJson, type Unread } from "./transport";
 
 /** A measure as the report gives it: its value (a number, or a decimal or time as text) or none, with
  *  any regression standard error, simple-return sum, sample size, unavailability reason or note. */
@@ -63,8 +62,3 @@ export type TrialReport = {
    *  none with the reason when a day lacks it; what the basket is in `definition_note`. */
   basket?: { days: string[]; returns: number[] | null; null_reason: string | null; definition_note: string | null } | null;
 };
-/** The report; the product's refusal; or why there is none. */
-export async function fetchTrial(trialId: number, at: string): Promise<{ kind: "report"; report: TrialReport } | Unread> {
-  const read = await getJson<TrialReport>(`/api/trial?trial_id=${trialId}&at=${encodeURIComponent(at)}`);
-  return read.kind === "ready" ? { kind: "report", report: read.body } : read;
-}

@@ -99,6 +99,34 @@ export function MarketExposure({ rows }: { rows: readonly ExposureRow[] }) {
   );
 }
 
+type Value = readonly [look: string, text: ReactNode];
+/** One part or reading: its name, what it is when that needs saying, and its values. */
+type Row = readonly [name: ReactNode, tip: string | null, ...values: Value[]];
+
+const plain = (text: ReactNode): Value => ["text-fg", text], muted = (text: ReactNode): Value => ["text-fg-muted", text];
+const gain = (v: number | null): Value => [pctClass(v, 1), signedPct(v, 1)], total = (v: number | null): Value => [`font-medium ${pctClass(v, 1)}`, signedPct(v, 1)];
+
+/** One breakdown: a line per row the report gives (false: it does not), its name first and each value in its own look,
+ *  under a heading per column when it has `heads`; with headings and no row, nothing. */
+function Breakdown({ columns, heads = [], rows }: { columns: string; heads?: readonly (readonly [name: string, tip?: string])[]; rows: readonly (Row | false)[] }) {
+  if (heads.length && !rows.length) return null;
+  return (
+    <div className={`grid ${columns} items-baseline gap-x-3 gap-y-1`}>
+      {heads.map(([name, tip], i) => <Head key={name} tip={tip} right={i > 0}>{name}</Head>)}
+      {rows.map((row, r) => {
+        if (!row) return null;
+        const [name, tip, ...values] = row;
+        return (
+          <Fragment key={r}>
+            <Tip content={tip}><span className="text-fg-muted">{name}</span></Tip>
+            {values.map(([look, text], i) => <span key={i} className={`text-right ${look}`}>{text}</span>)}
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Time and market-state decomposition from the report (`by_regime`, `by_period`, `capital_scaled`, `dev_years`,
  *  `dev_quarters`, `closed_by_year`): performance across high/low basket volatility days, development years and quarters, closed cycles by
  *  close year, month consistency, outlier-day dependence and exposure timing. The timing term takes no gain or
@@ -107,122 +135,30 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
   return (
     <Section title="Periods and regimes" aside="by market state and date">
       <div className="flex flex-col gap-3 text-dense tabular-nums">
-        {p.regimes.length > 0 && (
-          <div className="grid grid-cols-[minmax(0,1fr)_repeat(3,auto)] items-baseline gap-x-3 gap-y-1">
-            <Head>Volatility regime</Head>
-            <Head right>Days</Head>
-            <Head right>Daily</Head>
-            <Head right>Total</Head>
-            {p.regimes.map((g) => (
-              <Fragment key={g.regime}>
-                <span className="text-fg-muted">{g.label}</span>
-                <span className="text-right text-fg-muted">{g.days}</span>
-                <span className={`text-right ${pctClass(g.dailyReturn, 3)}`}>{dailyAlpha(g.dailyReturn)}</span>
-                <span className={`text-right font-medium ${pctClass(g.totalReturn, 1)}`}>{signedPct(g.totalReturn, 1)}</span>
-              </Fragment>
-            ))}
-          </div>
-        )}
-        {p.devYears.length > 0 && (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1">
-            <Head tip="The development window cut at the trade start's anniversaries (UTC), each year's compound return; a last part year when the window ends between two">Development year</Head>
-            <Head right>Return</Head>
-            <Head right tip="Each year's sealed maximum drawdown of the bar-close MARK equity; the run is continuous, so a year's drawdown may fall from an earlier year's peak">Drawdown</Head>
-            {p.devYears.map((y) => (
-              <Fragment key={y.start}>
-                <span className="text-fg-muted">{y.start} – {y.end}</span>
-                <span className={`text-right font-medium ${pctClass(y.ret, 1)}`}>{signedPct(y.ret, 1)}</span>
-                <span className="text-right text-fg-muted">{pct(y.drawdown)}</span>
-              </Fragment>
-            ))}
-          </div>
-        )}
-        {p.devQuarters.length > 0 && (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
-            <Head tip="A window under two years cut every three months from the trade start (UTC), each quarter's compound return; a last part quarter when the window ends between two">Development quarter</Head>
-            <Head right>Return</Head>
-            {p.devQuarters.map((q) => (
-              <Fragment key={q.start}>
-                <span className="text-fg-muted">{q.start} – {q.end}{q.partial && <span className="text-fg-faint"> (part)</span>}</span>
-                <span className={`text-right font-medium ${pctClass(q.ret, 1)}`}>{signedPct(q.ret, 1)}</span>
-              </Fragment>
-            ))}
-          </div>
-        )}
-        {p.closedYears.length > 0 && (
-          <div className="grid grid-cols-[minmax(0,1fr)_repeat(4,auto)] items-baseline gap-x-3 gap-y-1">
-            <Head tip="Closed cycles by the UTC calendar year of their close">Close year</Head>
-            <Head right>Closed</Head>
-            <Head right>Price P&amp;L</Head>
-            <Head right>Fees</Head>
-            <Head right>Funding</Head>
-            {p.closedYears.map((y) => (
-              <Fragment key={y.year}>
-                <span className="text-fg-muted">{y.year}</span>
-                <span className="text-right text-fg-muted">{y.closed}</span>
-                <span className={`text-right font-medium ${pnlClass(y.price, 0)}`}>{signed(y.price, 0)}</span>
-                <span className="text-right text-fg-muted">{fixed(y.fees, 2) ?? MISSING}</span>
-                <span className="text-right text-fg-muted">{signed(y.funding, 2)}</span>
-              </Fragment>
-            ))}
-          </div>
-        )}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
-          {p.monthsWonShare !== null && (
-            <>
-              <span className="text-fg-muted">Positive months{p.monthsCount ? ` (${p.monthsCount})` : ""}</span>
-              <span className="text-right text-fg">{pct(p.monthsWonShare)}</span>
-            </>
-          )}
-          {p.residualAfterTop5Days !== null && (
-            <>
-              <Tip content="Compounded return left after removing up to five daily log returns in the direction of their total: the largest when the total is positive or zero, the smallest when it is negative">
-                <span className="text-fg-muted">Ex top 5 days</span>
-              </Tip>
-              <span className={`text-right ${pctClass(Math.expm1(p.residualAfterTop5Days), 1)}`}>{signedPct(Math.expm1(p.residualAfterTop5Days), 1)}</span>
-            </>
-          )}
-          {p.exBestYearAnnual !== null && (
-            <>
-              <Tip content="The window's annual return over its days without the best whole development year">
-                <span className="text-fg-muted">Ex best year (annualized)</span>
-              </Tip>
-              <span className={`text-right ${pctClass(p.exBestYearAnnual, 1)}`}>{signedPct(p.exBestYearAnnual, 1)}</span>
-            </>
-          )}
-          {p.worstQuarter !== null && (
-            <>
-              <Tip content="The lowest return of a whole development quarter; a part quarter is left out">
-                <span className="text-fg-muted">Worst whole quarter</span>
-              </Tip>
-              <span className={`text-right ${pctClass(p.worstQuarter, 1)}`}>{signedPct(p.worstQuarter, 1)}</span>
-            </>
-          )}
-          {p.exBestQuarterAnnual !== null && (
-            <>
-              <Tip content="The window's annual return over its days without the best whole development quarter">
-                <span className="text-fg-muted">Ex best quarter (annualized)</span>
-              </Tip>
-              <span className={`text-right ${pctClass(p.exBestQuarterAnnual, 1)}`}>{signedPct(p.exBestQuarterAnnual, 1)}</span>
-            </>
-          )}
-          {(p.upMonthNotional !== null || p.downMonthNotional !== null) && (
-            <>
-              <Tip content="Mean daily gross notional in months where the equal-weight basket rose vs fell">
-                <span className="text-fg-muted">Notional (up / down mo)</span>
-              </Tip>
-              <span className="text-right text-fg">{fixed(p.upMonthNotional, 0) ?? MISSING} / {fixed(p.downMonthNotional, 0) ?? MISSING}</span>
-            </>
-          )}
-          {(p.levelTerm !== null || p.timingTerm !== null) && (
-            <>
-              <Tip content="Exposed P&L split into mean-notional level term vs daily notional-sizing timing covariance">
-                <span className="text-fg-muted">Scale (level / timing)</span>
-              </Tip>
-              <span className="text-right text-fg">{signed(p.levelTerm, 0)} / {signed(p.timingTerm, 0)}</span>
-            </>
-          )}
-        </div>
+        <Breakdown columns="grid-cols-[minmax(0,1fr)_repeat(3,auto)]" heads={[["Volatility regime"], ["Days"], ["Daily"], ["Total"]]}
+          rows={p.regimes.map((g) => [g.label, null, muted(g.days), [pctClass(g.dailyReturn, 3), dailyAlpha(g.dailyReturn)], total(g.totalReturn)])} />
+        <Breakdown columns="grid-cols-[minmax(0,1fr)_auto_auto]" heads={[
+          ["Development year", "The development window cut at the trade start's anniversaries (UTC), each year's compound return; a last part year when the window ends between two"],
+          ["Return"],
+          ["Drawdown", "Each year's sealed maximum drawdown of the bar-close MARK equity; the run is continuous, so a year's drawdown may fall from an earlier year's peak"],
+        ]} rows={p.devYears.map((y) => [`${y.start} – ${y.end}`, null, total(y.ret), muted(pct(y.drawdown))])} />
+        <Breakdown columns="grid-cols-[minmax(0,1fr)_auto]" heads={[
+          ["Development quarter", "A window under two years cut every three months from the trade start (UTC), each quarter's compound return; a last part quarter when the window ends between two"],
+          ["Return"],
+        ]} rows={p.devQuarters.map((q) => [<>{q.start} – {q.end}{q.partial && <span className="text-fg-faint"> (part)</span>}</>, null, total(q.ret)])} />
+        <Breakdown columns="grid-cols-[minmax(0,1fr)_repeat(4,auto)]"
+          heads={[["Close year", "Closed cycles by the UTC calendar year of their close"], ["Closed"], ["Price P&L"], ["Fees"], ["Funding"]]}
+          rows={p.closedYears.map((y) => [y.year, null, muted(y.closed), [`font-medium ${pnlClass(y.price, 0)}`, signed(y.price, 0)], muted(fixed(y.fees, 2) ?? MISSING), muted(signed(y.funding, 2))])} />
+        <Breakdown columns="grid-cols-[minmax(0,1fr)_auto]" rows={[
+          p.monthsWonShare !== null && [`Positive months${p.monthsCount ? ` (${p.monthsCount})` : ""}`, null, plain(pct(p.monthsWonShare))],
+          p.residualAfterTop5Days !== null && ["Ex top 5 days", "Compounded return left after removing up to five daily log returns in the direction of their total: the largest when the total is positive or zero, the smallest when it is negative", gain(Math.expm1(p.residualAfterTop5Days))],
+          p.exBestYearAnnual !== null && ["Ex best year (annualized)", "The window's annual return over its days without the best whole development year", gain(p.exBestYearAnnual)],
+          p.worstQuarter !== null && ["Worst whole quarter", "The lowest return of a whole development quarter; a part quarter is left out", gain(p.worstQuarter)],
+          p.exBestQuarterAnnual !== null && ["Ex best quarter (annualized)", "The window's annual return over its days without the best whole development quarter", gain(p.exBestQuarterAnnual)],
+          (p.upMonthNotional !== null || p.downMonthNotional !== null) && ["Notional (up / down mo)", "Mean daily gross notional in months where the equal-weight basket rose vs fell",
+            plain(`${fixed(p.upMonthNotional, 0) ?? MISSING} / ${fixed(p.downMonthNotional, 0) ?? MISSING}`)],
+          (p.levelTerm !== null || p.timingTerm !== null) && ["Scale (level / timing)", "Exposed P&L split into mean-notional level term vs daily notional-sizing timing covariance", plain(`${signed(p.levelTerm, 0)} / ${signed(p.timingTerm, 0)}`)],
+        ]} />
       </div>
     </Section>
   );

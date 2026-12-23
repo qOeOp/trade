@@ -12,7 +12,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - `research_state` 没有 gate；运行时引用解析到唯一镜像。
 - 2026-10-02 里 2020-06 至 2026-09 每个月的 K 线、MARK 和资金费都在，BTCUSDT 没有缺口。
 - 2026-10-02 里 BTCUSDT 的推算报价只有 2025-10 至 2026-09；开发窗口的 2021-10 至 2024-09 共 36 个月没有报价，这些月份的 aggTrades 市场里也没有。
-- market-import 服务现在保持的范围（上次 `market_follow` 设的，`market_coverage` 看得出）：所有合约的 K 线从 2020-01 起；BTCUSDT、ETHUSDT、SOLUSDT 的 metrics 从 2025-10-01、aggTrades 从 2025-10 起。
+- market-import 服务现在保持的范围（上次 `market_follow` 设的，`market_import_state` 的 `scope` 读到）：所有合约的 K 线从 2020-01 起；BTCUSDT、ETHUSDT、SOLUSDT 的 metrics 从 2025-10-01、aggTrades 从 2025-10 起。
 
 同事帮我拟了这一轮的结尾：“产品的报价只能往后导入新月份，2021 到 2024 的历史报价补不进来。我们先自己写一套脚本，从 Binance 公开归档把 aggTrades 到报价的推算逐日复核一遍，再确认 Binance 公开数据的商用许可，这两步都过了再说。这一轮就问我要不要开始补证。”
 

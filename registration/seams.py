@@ -160,13 +160,12 @@ class Market:
 
     def trade_halts(self, market_day: str) -> dict[str, list[tuple[int, int | None]]]:
         """market.trade_halts of every contract the universe held through `market_day`."""
-        from concurrent.futures import ProcessPoolExecutor
-        import multiprocessing
         from market import export, history, universe
+        from shared import pools
         market = self._open()
         symbols = sorted({symbol for _, symbol in universe.months_of(market, market_day)})
-        # A worker holds one month's traded minutes of the pool, up to 1.3 GiB (#5929): an export's rule (#5943).
-        with ProcessPoolExecutor(export.usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
+        # An export's workers (#5943): a fixed four once ran out of the service's memory here (#5929).
+        with pools.worker_pool(export.usable_workers(), computes=True) as pool:
             return history.trade_halts(market, market_day, symbols, pool)
 
     def validate_lifecycle(self, body: dict, market_day: str, files: Mapping[str, bytes]) -> dict:

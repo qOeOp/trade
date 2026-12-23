@@ -213,8 +213,8 @@ no IP restriction (`LIVE_KEY_IP_UNRESTRICTED`), for every run, timed or not. The
 requests may sign with it while signed reads here carry the venue's time: at most 1000 ms ahead (the venue's limit) and
 2500 ms behind (half the 5000 ms `recvWindow`), or `LIVE_CLOCK`. The reading is kept in the private preflight snapshot.
 
-How to write a candidate that runs in Live: `.agents/skills/research-round/references/strategy-authoring.md`, section
-Live. On every one-second observation of a `run`, each open position needs stop coverage (`engine.protection`, the
+How to write a candidate that runs in Live: `.agents/skills/research-round/references/live-candidate.md`.
+On every one-second observation of a `run`, each open position needs stop coverage (`engine.protection`, the
 audit's rule), read from the native cache because Binance Hedge orders carry no `reduceOnly` on the wire. Once a gap
 outlasts 90 seconds from when it opened (or from the last fill of a triggered stop that is closing the whole position; a stop the
 native cache keeps `ACCEPTED` has triggered once Binance replaced its order ID, or the last comparison found that ID

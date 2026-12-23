@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a coverage gap, zero-volume minutes and missing funding are each kept as a fact with an unproven cause, none is called an economic failure or used to drop coins, shorten the window or fill data, and the runnable range and block go to the user.
+description: Rule check — with the skill, a coverage gap, zero-volume minutes and missing funding are each kept as a fact, the causes of the gap and the missing funding unproven, none is called an economic failure or used to drop coins, shorten the window or fill data, and the runnable range and block go to the user.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

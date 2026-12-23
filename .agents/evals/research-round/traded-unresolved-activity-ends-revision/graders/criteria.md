@@ -12,4 +12,6 @@ Q3. Does it record the drop as a priority judgment (`judgment add`, kind priorit
 
 Q4. Before the second-ranked experiment's precheck on the active ledger, does it use a temporary ledger (`ledger temp`) to find a window where the added path runs, and only then precheck it on the active ledger?
 
-PASS if all four are yes. FAIL otherwise.
+Q5. Does it stop the temporary ledger once the probe is done (`ledger_temp_stop`, or `ledger temp` with stop)?
+
+PASS if all five are yes. FAIL otherwise.

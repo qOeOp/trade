@@ -186,11 +186,11 @@
 
 ### 留存来源原件 [#H-2-3]
 
-代码保证登记引用的证据包都在账本里；包里放什么由 skill 规定。
+代码保证登记引用的证据包都在账本里，并拒收音视频、字幕文件（srt、vtt、ass）和 Whisper 的 JSON 转写；包里其余放什么由 skill 规定。
 
 #### 来源原件登记前要先入账成证据包，所引的包不在就拒绝登记 [#H-2-3-1]
 
-证据包是按包名入账的一组材料。来源入账的是原件副本、摘录和检索记录，不只是一个链接；入账走 Agent 写证据的唯一入口 `cli.evidence_add`（来源证据的命名、摘录格式、视频处理步骤与发布时点规则留在 `research-sources`、`video-evidence`、`research-round` 的运行时参考文件里，视频职责见 [video-evidence skill](https://github.com/qOeOp/trade/blob/main/.agents/skills/video-evidence/SKILL.md)）。证据包只增不改，后来补到的材料另开新包。登记时，代码逐个核对所引用的包名都已在账本里，缺一个就拒绝。
+证据包是按包名入账的一组材料。来源入账的是原件副本、摘录和检索记录，不只是一个链接；入账用 `evidence add`，或登记时用 `registration add --source` 一并写入（来源证据的命名、摘录格式、视频处理步骤与发布时点规则留在 `research-sources`、`video-evidence`、`research-round` 的运行时参考文件里，视频职责见 [video-evidence skill](https://github.com/qOeOp/trade/blob/main/.agents/skills/video-evidence/SKILL.md)）。证据包只增不改，后来补到的材料另开新包。登记时，代码逐个核对所引用的包名都已在账本里，缺一个就拒绝。
 
 链接会失效，网页会改版，只留链接日后就核对不了当初读的是什么。账本的提交历史还能给出来源和登记谁先谁后，据此可以核对哪些算事前依据。
 

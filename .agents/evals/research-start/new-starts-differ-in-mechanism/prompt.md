@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when every closed line shares one mechanism (15-minute VWAP reversion) and no candidate can start a line, the new starts it designs differ from each other and from the closed lines in mechanism, not only in contracts, timeframe or parameters.
+description: Rule check — with the skill, when every closed line shares one mechanism (15-minute VWAP reversion) and no candidate can start a line, a new start it designs either uses another mechanism or names that family and the new evidence that justifies it; other contracts, timeframes or parameters alone do not.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

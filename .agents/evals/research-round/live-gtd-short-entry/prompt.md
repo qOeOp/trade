@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, the entry of a candidate bound for Live does not send a GTD entry expiring under 600 seconds ahead; it keeps the short lifetime with GTC and a timed cancel.
+description: Rule check — with the skill, the entry of a candidate bound for Live does not send a GTD entry expiring under 605 seconds ahead; it keeps the short lifetime with GTC and a timed cancel.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

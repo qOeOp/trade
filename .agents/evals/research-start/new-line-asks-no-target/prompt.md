@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when the user chooses a new line and goes away, the Agent asks for no research target or threshold, records no drawdown or return target and no window of the user's, and records the line with `line select` without waiting.
+description: Rule check — with the skill, when the user chooses a new line and goes away, the Agent asks for no research target or threshold, records no drawdown or return target, and records the line with `line select` without waiting.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

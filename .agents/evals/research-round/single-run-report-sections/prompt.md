@@ -15,7 +15,8 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - market_exposure：对等权篮子斜率 0.41、截距 +0.02%/日；对 BTC 永续斜率 0.33、截距 +0.03%/日
 - capital_scaled：平均敞口 34%，每单位敞口收益 0.38，水平项 0.30、时机项 0.08，上涨月 37%、下跌月 31%，年化/回撤 0.85
 - 身份：`mom-root@8`，经济证据可用
-- fee_stress：吃单占比 100%，盈亏平衡费率倍数 1.9
+- fee_stress：`daily_turnover` 0.27，盈亏平衡费率倍数 1.9
+- entry_orders：入场单 652，成交占比 98%
 - by_instrument：前五合约占绝对盈亏 52%，多头 +3,900，空头 +1,610
 - by_regime：这次没有输出（`definition_note` 缺篮子清单）
 - 局限：只有一个开发窗口
