@@ -17,6 +17,7 @@ from registration import comparability, inputs as registration_inputs, register,
 from registration import seams as registration_seams
 from replay import entry, reproduce
 from report import runs, status
+from runtime import container
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld, registered_grid
@@ -348,6 +349,15 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                 self.assertEqual(self.world.conn.rows("SELECT COUNT(*) FROM run"), [(0,)])
                 self.assertEqual([row["module"] for row in self.world.commands[first:]],
                                  ["runner", "audit", "fingerprint"] * 2)
+                # #6179: a bars replay reserves by its size, the reproduction for the fills its run sealed (fewer
+                # than a first replay is reserved for); a quote replay, which nothing measured, the whole limit
+                (first_run,), (again,) = ({row["reserved"] for row in rows} for rows in (
+                    self.world.commands[first:first + 3], self.world.commands[first + 3:]))
+                if initial:
+                    self.assertEqual((first_run, again), (None, None))
+                else:
+                    self.assertLess(again, first_run)
+                    self.assertLess(first_run, container.STAGE_MEMORY_BYTES)
 
     def test_changed_environment_or_either_margin_rate_refuses_before_starting_a_trial(self):
         trial_id = self.checked("quotes", "0.05", "0.025")

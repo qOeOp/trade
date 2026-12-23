@@ -24,6 +24,7 @@ from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
 from replay import entry, seams, watchdog
 from report import measures, runs
+from runtime import container
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import DEFAULT_FINGERPRINT, ReplayWorld, inspect, registered_grid
@@ -178,6 +179,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
     def test_an_exploration_keeps_its_reports_and_the_ledger_its_trial_and_capture(self):
         explored = self.explore("draft")
         self.assertEqual((explored["purpose"], explored["status"], explored["problems"]), ("explore", "passed", []))
+        (reserved,) = {spec["reserved"] for spec in self.world.commands}
+        self.assertLess(reserved, container.STAGE_MEMORY_BYTES, "#6179: reserved by its size, not the whole limit")
         self.assertTrue((Path(explored["path"]) / "reports" / "fills.csv").is_file())
         self.assertEqual(explored["metrics"]["activity"]["real_fills"]["count"], 2)
         capture = execution.read_capture(self.world.conn, explored["trial_id"])
@@ -477,6 +480,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             checked = entry.precheck(self.world.profile, self.world.market, MARKET_DAY, published["candidate"],
                                      None, WEEK, self.world.output("precheck"))
         self.assertEqual((checked["status"], checked["problems"]), ("passed", []))
+        self.assertLess(self.world.commands[-1]["reserved"], container.STAGE_MEMORY_BYTES, "#6179: by its size")
         capture = execution.read_capture(self.world.conn, checked["trial_id"])
         self.assertNotIn("reports/fills.csv", capture["files"])
         self.assertEqual(capture["statuses"]["reports/fills.csv"], "hashed")

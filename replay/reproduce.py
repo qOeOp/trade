@@ -101,11 +101,14 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
                          missing=("effective_config",))
         if not same_image:
             registration_seams.current.require_main_build(dict(identity), dict(inspection))
-        with entry.admitted(ledger, "the reproduction"):
+        # Reserved for the fills the run sealed; one whose fingerprint counts none, as any replay before its first run.
+        fills = (expected.get("fills") or {}).get("rows")
+        need = entry.reserved(exported["symbols"], window, flags, fills if type(fills) is int else None)
+        with entry.admitted(ledger, "the reproduction", need):
             reproduction_id, argv, mounts = entry.stage_trial(ledger, output, "explore", revision, identity,
                                                               inspection, exported, runner_argv, window)
             native_exit, audit_exit = entry.execute(ledger, reproduction_id, identity, mounts, output, argv,
-                                                    "explore", table_hashes=not same_image)
+                                                    "explore", table_hashes=not same_image, reserved=need)
         with db.connect(ledger, "writer") as conn:
             trial_op = conn.one("SELECT op_id FROM trial WHERE trial_id = %s", (reproduction_id,))["op_id"]
             fingerprints, _ = problems.capture_fingerprint(execution.read_capture(conn, reproduction_id),
