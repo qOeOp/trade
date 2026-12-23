@@ -498,8 +498,20 @@ class LiveHostBoundaryTests(unittest.TestCase):
                         host.pull(SERVICE, SERVICE_REF, B)
                     self.assertEqual(failure_summary(raised.exception),
                                      f"docker pull {SERVICE} failed on every try: {reason}")
+                    self.assertEqual(raised.exception.key, f"docker pull {SERVICE}")  # one notice, whatever the reason
         self.assertIn("snapshot extract-1 does not exist", out.getvalue())
         self.assertIn("i/o timeout", out.getvalue())
+        self.assertNotIn("SECRET", out.getvalue())
+
+    def test_a_signature_whose_url_was_cut_off_is_not_logged(self):
+        host, out = WebHost(self.web.config), io.StringIO()
+        said = 'Get "https://x.example/blob?sig=' + "SECRET" * 300 + '": dial tcp: i/o timeout'
+        error = subprocess.CompletedProcess([], 1, "", said)
+        with patch("deploy.release_host.subprocess.run", return_value=error), \
+                patch("deploy.release_host.time.sleep"), contextlib.redirect_stdout(out), \
+                self.assertRaises(ReleaseRefusal):
+            host.fetch(SERVICE)
+        self.assertIn("dial tcp: i/o timeout", out.getvalue())
         self.assertNotIn("SECRET", out.getvalue())
 
     def test_the_tries_of_one_pull_share_its_time(self):

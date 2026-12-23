@@ -185,6 +185,7 @@ PULL_REASONS = (
     (re.compile(r"failed to resolve reference|dial tcp|lookup |timeout|deadline exceeded|connection re|EOF"),
      "the registry was not reached or did not serve the image"),
 )
+STDERR_KEPT = 1200  # the end of a failed command's stderr a DockerFailure keeps
 URL_QUERY = re.compile(r"[?&][^\s\"']*")  # a blob's download URL carries a signature there
 
 
@@ -299,7 +300,7 @@ class DockerHost:
         )
         if check and result.returncode:
             stderr = result.stderr.decode(errors="replace") if binary else result.stderr
-            raise DockerFailure(args[0], result.returncode, stderr[-1200:])
+            raise DockerFailure(args[0], result.returncode, stderr[-STDERR_KEPT:])
         return result.stdout if binary else result.stdout.strip()
 
     def inspect(self, name: str) -> dict:
@@ -485,12 +486,6 @@ class DockerHost:
     def persist_route(self, name: str, *freeze: str | None) -> None:
         self.write_route("active.json", self.route_config(name, *freeze))
 
-    def held(self, reference: str) -> dict | None:
-        """The local image that carries this digest: the digest names its content, so the registry is not asked."""
-        found = self.docker("image", "inspect", "--format", "{{json .}}", reference, check=False)
-        value = json.loads(found) if found else None
-        return value if value and reference in (value["RepoDigests"] or ()) else None
-
     def fetch(self, reference: str) -> None:
         """`docker pull`, tried again after PULL_WAIT_SECONDS. Each failure's own words go to the tick's log (a pull
         runs no container, whose output they could quote); the notice names the image and one of PULL_REASONS."""
@@ -501,17 +496,19 @@ class DockerHost:
                 return
             except subprocess.TimeoutExpired:
                 raise ReleaseRefusal(f"docker pull {reference} timed out",  # an admitted digest, not a payload
-                                     f"docker pull {reference} did not finish in {PULL_TIMEOUT_SECONDS} s") from None
+                                     f"docker pull {reference} did not finish in {PULL_TIMEOUT_SECONDS} s",
+                                     key=f"docker pull {reference}") from None
             except DockerFailure as error:
-                said = " ".join(URL_QUERY.sub("", error.stderr).split())[-600:]
-                again = wait is not None and time.monotonic() + wait < end
-                print(f"docker pull {reference} failed (try {tried}): {json.dumps(said)}"
-                      + (f"; trying again in {wait} s" if again else ""), flush=True)
-                if not again:
+                # A kept end that begins inside a URL's query has lost the mark URL_QUERY looks for: its first word goes.
+                kept = error.stderr if len(error.stderr) < STDERR_KEPT else error.stderr.partition(" ")[2]
+                said = json.dumps(" ".join(URL_QUERY.sub("", kept).split())[-600:])
+                print(f"docker pull {reference} failed (try {tried}): {said}", flush=True)
+                if wait is None or time.monotonic() + wait >= end:
                     reason = next((words for pattern, words in PULL_REASONS if pattern.search(error.stderr)),
                                   "Docker's reason is in the log")
                     raise ReleaseRefusal(f"docker pull {reference} failed",
-                                         f"docker pull {reference} failed on every try: {reason}") from error
+                                         f"docker pull {reference} failed on every try: {reason}",
+                                         key=f"docker pull {reference}") from error
                 time.sleep(wait)
 
     def pull(self, reference: str, pattern, sha: str | None = None) -> str:
@@ -519,10 +516,12 @@ class DockerHost:
         given `sha`, that revision. The revision it was built from."""
         if not isinstance(reference, str) or not pattern.fullmatch(reference):
             raise RuntimeError("release has no immutable admitted digest")
-        value = self.held(reference)
-        if value is None:
+        inspect = ("image", "inspect", "--format", "{{json .}}", reference)
+        found = self.docker(*inspect, check=False)
+        if not found:  # a digest names its content: the registry is not asked for one this host holds
             self.fetch(reference)
-            value = json.loads(self.docker("image", "inspect", "--format", "{{json .}}", reference))
+            found = self.docker(*inspect)
+        value = json.loads(found)
         labels = value["Config"]["Labels"]
         source = labels.get("org.opencontainers.image.revision")
         if (
