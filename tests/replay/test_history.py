@@ -654,7 +654,7 @@ class HistoryRunTests(unittest.TestCase):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
         self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)))
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
         self.world.close()
@@ -1511,7 +1511,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         world.market = market or world.market
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
-            self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+            self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second", "third"][:len(returns)])
         for daily in returns:
             world.scenario = {"returns": daily}
@@ -1944,7 +1944,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         refs = self.images(own={}, fixed={"fill_model": "MinuteFillModel"},
                            later={"fill_model": "MinuteFillModel"}, defective={},
                            other={"fill_model": "MinuteFillModel", "queue_position": "changed"})
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, grid = registered_grid(world, ["first", "second"])
         for daily in ([0.002, -0.001], [0.003, -0.001]):
             world.scenario = {"returns": daily}
@@ -2096,7 +2096,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         world = ReplayWorld("history-close-during-research")
         self.addCleanup(world.close)
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
-        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        self.enterContext(patch.object(room, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second", "third"])
         world.scenario = {"returns": [0.002, -0.001]}
         for ref in refs[:2]:
