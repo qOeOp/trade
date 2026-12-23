@@ -27,6 +27,7 @@ that `WARMUP` declares. After `subscribe_bars(bar_type)` the source subscribes w
 takers; the rest of `volume` and `quote_volume` was sold by them), `quote_volume` and `count`. For the
 warm-up's klines define `on_historical_data(self, data)`: a list, right after `on_historical_bars`.
 Signal input only; Paper and Live serve the same rows. Reading them without the flag is
-`KLINE_FLOW_NOT_SERVED`; a contract's period without any in a month is `KLINE_FLOW_MISSING`. A single kline may
+`KLINE_FLOW_NOT_SERVED`; a contract's period not imported to the end of a month it reads is
+`KLINE_FLOW_MISSING`. A single kline may
 come without them: its `on_bar` runs and no row follows, so match rows to bars by `ts_event` and decide what the
 source does then; the result's limitations list them.
