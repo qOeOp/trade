@@ -16,7 +16,7 @@ same source, waits for a service version that fixes it.
 ## Causal comparability
 
 Check each plan's decision, submit and fill timestamps against the causal clock
-([strategy-authoring.md](strategy-authoring.md)) after precheck, and after replay when the change
+([causal-clock.md](causal-clock.md)) after precheck, and after replay when the change
 adds or retimes orders. A violation invalidates the economic interpretation even if the audit
 passed; withdraw it and repair through the publication/review/registration path.
 Register initialization conditions for changed timeframes or indicator lengths, and report when

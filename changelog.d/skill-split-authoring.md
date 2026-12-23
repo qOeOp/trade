@@ -1,0 +1,1 @@
+- Research (skills): the source reviewer reads the causal clock alone, in `references/causal-clock.md`, instead of the whole strategy-authoring file; the rules for trades and metrics inputs and for a candidate bound for Live are files of their own, read only when they apply.
