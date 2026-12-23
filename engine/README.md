@@ -278,7 +278,7 @@ the breach's code; Live refuses at once and takes the STOP path.
   source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom trades and metrics a replay streams.
   Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
   index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`), and the
-  Binance client's own custom data (`BinanceBar` and other `Binance*` types), is
+  Binance client's own custom data (`BinanceBar` and the other types of `nautilus_trader.adapters.binance`), is
   `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
   and unstreamed custom data keep `TRADES_NOT_SERVED` and `METRICS_NOT_SERVED`. Paper and Live stream no trades and
   read metrics from REST. Paper and Live give the source one MARK a minute and one funding update per settlement

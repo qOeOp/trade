@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from nautilus_trader.adapters import binance
 from nautilus_trader.model import DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
@@ -66,9 +67,6 @@ NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar
-# The names of the Binance client's own custom data (BinanceBar, sent with every kline; tickers, liquidations): Paper and
-# Live would receive it and a replay never does.
-CLIENT_DATA = "Binance"
 BREACHES: list[tuple[str, str]] = []  # (refusal code, what the source did)
 KLINE_BARS = re.compile(r"(?P<iid>.+?)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-EXTERNAL")
 # The native subscriptions the contract serves as asked; Subscriptions checks bars and data itself and refuses
@@ -125,7 +123,8 @@ class Subscriptions:
 
     def subscribe_data(self, data_type, *args, **kwargs):
         kind = data_type.type_name
-        if kind == MINUTE_LEVEL or kind.startswith(CLIENT_DATA):
+        # The Binance client's own types (BinanceBar with every kline, tickers): Paper and Live only, never a replay.
+        if kind == MINUTE_LEVEL or hasattr(binance, kind):
             return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
         if kind in NOT_SERVED:
             served = (data_type.metadata or {}).get("instrument_id")
