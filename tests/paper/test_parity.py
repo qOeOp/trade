@@ -84,7 +84,7 @@ class Verdict(unittest.TestCase):
             next(reading)
             journal.unlink()  # the run is sealed
             for passed in (reading, compare.Cut(journal, until)):
-                self.assertIn("sealed while it was compared", refused(list, passed).message)
+                self.assertIn("sealed meanwhile", refused(list, passed).message)
 
     def test_a_difference_with_no_known_cause_diverges_and_a_known_one_does_not(self):
         with tempfile.TemporaryDirectory() as name:

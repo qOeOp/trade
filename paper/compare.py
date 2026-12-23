@@ -205,8 +205,8 @@ class Cut:
             if not (isinstance(line.get("wall_ns"), int) and line["wall_ns"] >= self.until):
                 yield line
         if not self.path.is_file():
-            raise refuse("USAGE_ERROR", "the run was sealed while it was compared: it is compared to its stop, without "
-                         "--until")
+            raise refuse("USAGE_ERROR", "the run's journal is not there: the run was sealed meanwhile (compare it without "
+                         "--until) or has not begun")
 
 
 def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
