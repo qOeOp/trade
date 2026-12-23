@@ -651,9 +651,10 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
 
 
 def stop(root: Path, run_id: str) -> dict:
-    # Before the lock, which creates a missing root: a wrong one is refused with nothing written. A missing
-    # account.lock is no reason to refuse a STOP: serialized creates it again.
-    read_manifest(root.expanduser().absolute(), run_id)
+    # Taking the lock creates it, and a missing root: without one the run is looked for first, so a wrong root is
+    # refused with nothing written and a run whose lock file is gone still stops.
+    if not os.path.lexists(root.expanduser() / "account.lock"):
+        read_manifest(root.expanduser().absolute(), run_id)
     with state.serialized(root) as root:
         return stop_locked(root, run_id)
 
