@@ -233,6 +233,18 @@ def over(root: Path, run_id: str, directory: Path, manifest: dict) -> bool:
             or active_run(root) != run_id and _never_armed(root, run_id, directory, manifest))
 
 
+def ownership_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
+    """read_manifest for a check of whether retained runs still hold the account or a key: damaged declared inputs of a
+    run proven over hide no owner (the owner, 2026-12-23, #6176, #6223)."""
+    try:
+        return read_manifest(root, run_id)
+    except LiveRefusal:
+        directory, manifest = identified(root, run_id)
+        if not over(root, run_id, directory, manifest):
+            raise
+        return directory, manifest
+
+
 def _log_file(directory: Path, container: str) -> Path:
     return directory / "containers" / (container + ".log")
 

@@ -137,7 +137,7 @@ def idle_locked(root: Path) -> str:
         for item in retained:
             if any((item / part).is_symlink() or not (item / part).is_dir() for part in ("inputs", "out")):
                 return "unavailable"
-            run_dir, manifest = runs.read_manifest(root, item.name)
+            run_dir, manifest = runs.ownership_manifest(root, item.name)
             rows = _events(run_dir / "lifecycle.jsonl")
             if (sum(row.get("event") == "prepared" for row in rows) != 1
                     or any(row.get("run_id") != item.name for row in rows)):
