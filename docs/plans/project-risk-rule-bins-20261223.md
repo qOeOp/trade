@@ -93,22 +93,26 @@ Haiku, 400 answers, 200 pairs. "Drop" is present minus new text, in points, with
 
 **The rule fixed beforehand is met, and the pass is not real.** In that reading 171 of the 177 strategy-side errors are missing
 letters: 24 answers with the present text and 9 with the new one gave their list in another form (`编号: C` without the
-number), or none. The list's form has nothing to do with the clause. The fault is in the design: a missing letter should
-not have counted as a wrong bin. The last two rows were chosen after seeing this, so they are not a preregistered test; they
+number), or none. That difference may not be chance (Fisher p = 0.01), but the form of a list does not measure the bin. The
+fault is in the design: a missing letter should not have counted as a wrong bin. Step 1 had already shown it, in one answer, and
+the program was left as it was so that the rule stayed as written. The last two rows were chosen after seeing this, so they are not a preregistered test; they
 can only argue against the change, not for one.
 
 **Among readable lists the clause does not do what it was for.**
 
-- Strategy-side rules are put in the wrong bin in under 1% of cases with either text. The interval excludes the 5 points the
+- Strategy-side rules are put in the wrong bin in under 1% of cases with either text. The last row even overstates it: in the
+  answers read by order that show an error, the written reasons name the right bin. The interval excludes the 5 points the
   test was to detect, and leaves nothing of that size to gain.
 - With the new clause `max_adv_pct`, a cap on order size, went to A five times and never did in the present text's numbered lists:
   "its risk checks" in the clause invites that.
-- Engine-side ideas went to C in 2% of cases, nearly always nautilus_trader's own RiskEngine settings, and the clause removes
-  that. This was a guard, not the objective, it is under the 5 points, and the reasons given say that Nautilus already has
-  the setting and nothing is to be built.
+- **The best argument for the clause:** engine-side ideas went to C in 2% of cases, often marked worth trying, and the clause
+  removes that. This is the issue's second cost, an engine change proposed as research. In complete lists 14 of the 17 are
+  nautilus_trader's RiskEngine settings, where the reasons mostly say Nautilus has the setting already; the other three are Lean's
+  margin-call model. It was a guard, not the objective, and it is under the 5 points.
 
-**Conclusion: the text stays.** The issue's premise, that the overlap of the two bins loses research directions, is not borne
-out: sonnet made no error in 220 letters, haiku under 1%.
+**Conclusion: the text stays.** On these short descriptions the overlap of the two bins does not lose research directions:
+sonnet made no error in 220 letters, and haiku errs on strategy-side rules in under 1%.
 
-Limits: the letters come from a short triage with the reference in the prompt, not from a session that reads a project; one
-clause was tried; only haiku ran in step 2.
+Limits: the letters come from a short triage with the reference in the prompt, not from a session that reads a project. Several
+engine-side descriptions say that the engine does the refusing, which hints at the bin. One clause was tried, and only haiku
+ran in step 2.
