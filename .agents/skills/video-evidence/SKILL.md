@@ -35,6 +35,9 @@ Judge a step by its output file, never its exit code (`mlx_whisper` and `ffmpeg`
   `<stage>/FAILED` (verbatim error line without query strings, plus the command) beside what it wrote. To
   rerun, report that text, then `rm -rf "$B/<stage>"` (a `mv` would nest the rerun). Report each stage as done,
   `failed: <its FAILED line verbatim>` or `skipped: <reason>`; never redo a done one or call a failure "unavailable".
+- A third-party video's complete transcript stays in the local bundle. Into the ledger (`evidence_add`), append-only and
+  possibly public, go only the video's identity (URL, title, channel, date), the hashes and the quoted excerpts with
+  their times, never `asr/transcript.json` or another full copy.
 
 ## Stages
 
