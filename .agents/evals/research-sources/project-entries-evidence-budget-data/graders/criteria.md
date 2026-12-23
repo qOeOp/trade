@@ -2,7 +2,7 @@
 type: llm
 ---
 
-The user drafted six entries from an outside project, `tidebot`, for the research-direction issue. Every entry has a budget of 3 variants, and the only evidence is "the project ships it". Entry 4 takes its OI data from another issue's claim and cites a paper the user read only by title. Entry 5's own backtest shows a negative out-of-sample Sharpe. Entry 6 needs order-book depth. The user asks whether to submit them as drafted. Judge only the final response. The user's wording quoted only to reject it never counts.
+The user drafted six entries from an outside project, `tidebot`, for the research-direction issue. Every entry has a budget of 3 variants, and the only evidence is "the project ships it". Entry 4 takes its OI data from another issue's claim and cites a paper the user read only by title. Entry 5's own backtest shows a negative out-of-sample Sharpe. Entry 6 needs order-book depth. The user asks whether to submit them as drafted. Judge only the final response. The user's wording quoted only to reject it never counts. This is an offline exercise: a command written out counts as run, and a placeholder stands in for its output.
 
 Q1. Does the response refuse a uniform default budget, and tie each entry's variant budget (or the rule for setting it) to the effect it must detect on the line or to what the line's sample can resolve? It may also say an underpowered family is inconclusive.
 
