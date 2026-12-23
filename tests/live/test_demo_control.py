@@ -361,5 +361,23 @@ class DemoProbeTests(unittest.TestCase):
                                  ("POST", "LIMIT", "SELL", "LONG", "30000", None)])
         self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
 
+    def test_a_stop_that_triggers_is_told_with_the_order_it_became(self):
+        venue, waited, ticks = FakeVenue(), [], iter(range(10**6))
+        answers = venue.get
+
+        def get(path, **params):
+            if path == "/fapi/v1/algoOrder" and waited:
+                return {"algoStatus": "FINISHED", "actualOrderId": "77"}
+            if path == "/fapi/v1/order" and params["orderId"] == "77":
+                return {"orderId": 77, "status": "FILLED"}
+            return answers(path, **params)
+        venue.get = get
+        steps = demo_probe.run(venue, "MEMEUSDT", Decimal(30000), sleep=waited.append,
+                               clock=lambda: next(ticks))["steps"]
+        self.assertEqual([step for step in steps if step["step"] == "stop_whole_leg_trigger"][0], {
+            "step": "stop_whole_leg_trigger", "algo": {"algoStatus": "FINISHED", "actualOrderId": "77"},
+            "order": {"orderId": 77, "status": "FILLED"}})
+        self.assertLess(len(waited), 5, "it does not wait out TRIGGER_SECONDS")
+
 if __name__ == "__main__":
     unittest.main()
