@@ -183,7 +183,13 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
     if status.get("mode") != "run":
         return None
     directory = state.directory(root, run_id)
-    pack = compare.read_pack(directory)
+    try:
+        pack = compare.read_pack(directory)
+    except LiveRefusal as exc:
+        if exc.code != "LIVE_JOURNAL_UNAVAILABLE":
+            raise
+        # A damaged line refuses the comparison, not the day: the rows around it say which day failed.
+        pack, blocked = {"events": compare._lines(directory / "out" / "events.jsonl")}, exc.code
     found = _pending(directory, pack, status, today)
     if found is None:
         return None

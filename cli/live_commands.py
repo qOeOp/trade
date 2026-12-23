@@ -69,7 +69,7 @@ def live_demo_probe(args):
 
 def live_status(args):
     from live import runs
-    return runs.observe(args.root, args.run_id)
+    return runs.status(args.root, args.run_id)
 
 
 def live_logs(args):

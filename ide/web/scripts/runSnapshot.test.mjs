@@ -28,6 +28,22 @@ test("a Live run holds what its positions' latest native events leave open, and 
   assert.deepEqual(liveHeld(run()).map((h) => [h.symbol, h.long, h.qty, h.entry]), [["BTCUSDT", false, 0.002, 74652.3]]);
   assert.deepEqual(liveWorking(run()).map((o) => [o.key, o.buy, o.type, o.trigger]), [["S-1", true, "stop market", 75880]],
     "the filled entry and the cancelled one are not working");
+  // The control says which orders have not ended (live/views.py) and what their fills left of them.
+  const said = (open, left) => run({ orders: [row("OrderAccepted", T, { client_order_id: "S", order_side: "BUY", order_type: "STOP_MARKET", trigger_price: "75880", quantity: "0.003", open, left }),
+    row("OrderFilled", T + 1000, { client_order_id: "S", order_side: "BUY", last_qty: "0.001", open, left })] });
+  assert.deepEqual(liveSnapshot(said(true, "0.002")).stops.map((o) => [o.key, o.qty, o.type]), [["S", 0.002, "stop market"]], "a stop filled in part still protects");
+  assert.deepEqual(liveSnapshot(said(true, "0.002")).held.map((h) => h.stops), [[75880]]);
+  assert.deepEqual(liveWorking(said(false)), []);
+  const limit = [row("OrderAccepted", T, { client_order_id: "L", order_side: "SELL", order_type: "LIMIT", price: "74700", quantity: "0.002", open: true, left: "0.001" }),
+    row("OrderFilled", T + 1000, { client_order_id: "L", order_side: "SELL", last_qty: "0.001", open: true, left: "0.001" })];
+  assert.deepEqual(liveSnapshot(run({ orders: limit })).entries.map((o) => [o.key, o.qty, o.type, o.price]), [["L", 0.001, "limit", 74700]]);
+  // A control of another release that does not say: the order is shown as one that may have filled, never as a stop in place.
+  const unsaid = liveSnapshot(said());
+  assert.deepEqual([unsaid.stops, unsaid.held.map((h) => h.stops), unsaid.entries.map((o) => [o.key, o.type])], [[], [[]], [["S", "stop market (may have filled)"]]]);
+  const rest = run({ orders: [...said().orders, row("OrderFilled", T + 2000, { client_order_id: "S", order_side: "BUY", last_qty: "0.002" })] });
+  assert.deepEqual(liveWorking(rest), [], "filled whole in two fills");
+  const late = (orders) => liveWorking(run({ orders: [...orders, row("OrderCancelRejected", T + 3000, { client_order_id: "S" })] })).map((o) => o.key);
+  assert.deepEqual([late(rest.orders), late(said().orders)], [[], ["S"]], "a cancel refused after the last fill opens nothing again");
   assert.deepEqual(lastFill(run()), { ms: T + 1000, symbol: "BTCUSDT", buy: false, qty: 0.002, px: 74652.3 });
 });
 

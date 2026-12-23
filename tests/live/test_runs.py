@@ -192,21 +192,21 @@ class LiveCustodyTests(LiveFixture):
         self.launch_record()
         journal = self.directory / "out" / "events.jsonl"
         with patch.object(runs, "_outcome", return_value=("unresolved", 137)):
-            self.assertIsNone(maintain(self.root, self.run_id)["stop_reason"])
+            self.assertIsNone(runs.status(self.root, self.run_id)["stop_reason"])
             for reason, shown in (("interrupted", "interrupted"), ("rewarming", None), ("held_flat", "held_flat")):
                 state.append(journal, "stopping", self.run_id, reason=reason)
-                self.assertEqual(maintain(self.root, self.run_id)["stop_reason"], shown)
+                self.assertEqual(runs.status(self.root, self.run_id)["stop_reason"], shown)
                 state.append(journal, "resuming", self.run_id)  # the run goes on
-                self.assertIsNone(maintain(self.root, self.run_id)["stop_reason"])
+                self.assertIsNone(runs.status(self.root, self.run_id)["stop_reason"])
             state.append(journal, "stopping", self.run_id, reason="drawdown")
             state.append(journal, "stopping", self.run_id, reason="requested")  # A later reconcile's own stop.
-            self.assertEqual(maintain(self.root, self.run_id)["stop_reason"], "drawdown")
+            self.assertEqual(runs.status(self.root, self.run_id)["stop_reason"], "drawdown")
             with journal.open("ab") as stream:
                 stream.write(b'{"event":"par')
-            self.assertEqual(maintain(self.root, self.run_id)["stop_reason"], "drawdown", "its whole lines still say why")
+            self.assertEqual(runs.status(self.root, self.run_id)["stop_reason"], "drawdown", "its whole lines still say why")
             with journal.open("ab") as stream:
                 stream.write(b"\n")
-            result = maintain(self.root, self.run_id)
+            result = runs.status(self.root, self.run_id)
         self.assertEqual((result["state"], result["exit_code"], result["stop_reason"]), ("unresolved", 137, None))
 
     def test_failed_launch_retains_account_custody_and_inputs(self):
@@ -459,6 +459,9 @@ class LiveCustodyTests(LiveFixture):
                                      error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
             # #4213: a runner killed in a begun stop, of any reason, starts again under STOP only to finish it
             state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
+            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="interrupted")
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
             state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
@@ -605,10 +608,10 @@ class LiveCustodyTests(LiveFixture):
 
     def test_live_cli_does_not_load_active_research_or_publish(self):
         with patch.object(db, "profile", side_effect=AssertionError("active ledger")), \
-                patch.object(runs, "observe", wraps=runs.observe) as observe, \
+                patch.object(runs, "status", wraps=runs.status) as status, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(cli.main(["live", "status", "--root", str(self.root), "--run-id", self.run_id]), 0)
-        observe.assert_called_once_with(self.root, self.run_id)
+        status.assert_called_once_with(self.root, self.run_id)
         self.assertEqual(json.loads(output.getvalue())["state"], "prepared")
 
     def live_command(self, *arguments):

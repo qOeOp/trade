@@ -488,7 +488,8 @@ A run that is flat but failed (exit code 1) takes step 3 alone.
 A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved`
 too, and takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first
 moves that line to `out/events.jsonl.cut-<observed_ns of the start that left it>`, kept as evidence, and only a flat account releases the slot. A
-damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`).
+damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`), but while
+the runner is up `status` says `running`; no comparison is made of such a journal.
 
 Use one fixed private root for the configured account. The local lock cannot exclude manual trading or
 another host. Keep its inputs, native cache, logs and lifecycle originals together; a dead container is
