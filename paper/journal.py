@@ -168,7 +168,9 @@ def sealed_chunks(blocks: Iterable[bytes], since: Cursor, at: Cursor, instrument
         inside = [cursor for cursor in (since, at) if before < cursor.count <= reached.count]
         if inside:  # which lines are before a cursor is counted in all of them
             lines = run_journal.journal_lines(data)[0]
-            if any(lines[cursor.count - before - 1]["wall_ns"] != cursor.wall_ns for cursor in inside):
+            # one damaged line, which sent_lines counts unparsed, can leave fewer
+            if any(cursor.count - before > len(lines) or lines[cursor.count - before - 1]["wall_ns"] != cursor.wall_ns
+                   for cursor in inside):
                 raise NotThePage
         held, listed = max(0, since.count - before), max(0, at.count - before)
         if listed:

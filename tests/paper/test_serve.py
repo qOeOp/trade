@@ -978,6 +978,12 @@ class CursorTests(unittest.TestCase):
                     list(paper_journal.sealed_chunks([path.read_bytes()], since, end, None, None))
             self.assertEqual([found.stands(path) for found in (at, others[0], serve.Cursor(10**9, 4, at.wall_ns))], [True, False, False])
             self.assertFalse(at.stands(none))
+            # One line damaged in place, which the stream that named the position counted unparsed (sent_lines).
+            damaged = path.read_bytes() + b'{"kind": "bar", "wall_ns": 9, "instrument_id": "ETHUSDT-PERP.BINANCE" x}\n'
+            counted = paper_journal.sent_lines(damaged, "BTCUSDT-PERP.BINANCE")[1]
+            self.assertEqual(counted, len(journal()) + 1)
+            with self.assertRaises(serve.NotThePage):
+                list(paper_journal.sealed_chunks([damaged], serve.START, serve.Cursor(9, counted, 9), None, None))
             end = serve.Cursor.read(cursor(journal(), len(journal())))
             self.assertEqual((end.stands(path), replace(end, offset=end.offset + 1).stands(path)), (True, False), "a longer journal's")
             # A page holding nothing asks before the run wrote its journal; one that holds some, as the run's file goes.
@@ -1180,9 +1186,13 @@ class StreamTests(unittest.TestCase):
             path.unlink()
             self.daemon.journals.clear()
             return found
-        for query in ("", "&symbol=ETHUSDT"):
+
+        def before(at, path):
+            path.unlink(missing_ok=True)
+            return stands(at, path)
+        for query, going in itertools.product(("", "&symbol=ETHUSDT"), (gone, before)):
             write(self.out / "events.jsonl", whole)
-            with self.subTest(query=query), mock.patch.object(serve.Cursor, "stands", gone):
+            with self.subTest(query=query, going=going.__name__), mock.patch.object(serve.Cursor, "stands", going):
                 body = self.stream(f"?at={cursor(whole, len(whole))}{query}").read().decode()
             self.assertNotIn("id: ", body)
             self.assertNotIn("event: loaded", body)

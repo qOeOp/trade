@@ -562,6 +562,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             if at.stands(path):
                 self.send_event("resumed", True)
             else:
+                if at != START and not path.exists():
+                    raise FileNotFoundError(path)  # sealed and removed meanwhile: the page asks again
                 since = at = START
             offsets = array("q")
             if instrument and since != at:
