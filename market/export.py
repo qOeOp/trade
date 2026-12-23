@@ -252,15 +252,15 @@ def exporter_sha256() -> str:
 
 # market.export_catalogs
 
-def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...],
-               each: bool = False) -> str | dict[str, str]:
-    """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
-    `end_ms` reads, and the universe months it lists in export.json (every one at the market day): a month filled in later
+def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]
+               ) -> dict[str, str]:
+    """By contract of `symbols`, the hash of the path, size and modification time of the files its export at
+    `market_day` before `end_ms` reads, its own and those every contract shares, and the universe months it lists in
+    export.json (every one at the market day): a month filled in later
     changes what a market day holds, and the stat is all this costs. Of bar an
     export reads every file through the market day (contract_history), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
-    row held before (store._import), so no import changes what the market day reads of it. `each`: the hash of each
-    contract's own files and those every contract shares, by contract."""
+    row held before (store._import), so no import changes what the market day reads of it."""
     stops = {table: min(files.day_end(table, market_day), end_ms)
              for table in ("instrument", "bar", "funding", "kline", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
@@ -271,8 +271,7 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
             found = (market.root / entry.relative).stat()
             stats.append((entry.symbol, entry.relative, found.st_size, found.st_mtime_ns))
     return {symbol: hashlib.sha256(json.dumps([stat[1:] for stat in stats if stat[0] in (None, symbol)]).encode())
-            .hexdigest() for symbol in symbols} if each else hashlib.sha256(
-                json.dumps([stat[1:] for stat in stats]).encode()).hexdigest()
+            .hexdigest() for symbol in symbols}
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
@@ -341,23 +340,21 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         made = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
                 f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
                 f"-x{exporter_sha256()[:16]}-f")
-        tables = tuple(table for table, wanted in (("agg_trade", include_quotes or include_trades),
-                                                   ("agg_trade_fill", include_quotes or include_trades),
-                                                   ("metrics", include_metrics)) if wanted)
+        read = files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
+            table for table, wanted in (("agg_trade", include_quotes or include_trades),
+                                        ("agg_trade_fill", include_quotes or include_trades),
+                                        ("metrics", include_metrics)) if wanted))
 
         def marked(value) -> str:
             return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        key = made + files_read(market, market_day, symbols, end_ns // 1_000_000, tables)[:16]
+        # A contract's export depends on its own files and episodes only, so it is kept by them, and a set of contracts
+        # is their union: the set's folder holds hard links to each one's files.
+        own = {symbol: cache / (made + read[symbol][:16] + (f"-e{marked(episodes[symbol])}" if symbol in (episodes or {})
+                                                            else "")) / symbol for symbol in symbols}
+        key = made + marked(sorted(path.parent.name for path in own.values()))
         if lifecycle_files:
             key += "-l" + marked({name: hashlib.sha256(data).hexdigest() for name, data in lifecycle_files.items()})
-        if episodes:
-            key += "-e" + marked(episodes)
         window = cache / key
-        # A contract's export depends on its own files and episodes only, so it is kept by them (the folder its export
-        # alone has) and a set of contracts is their union: the set's folder holds hard links to each one's files.
-        own = {symbol: cache / (made + read[:16] + (f"-e{marked({symbol: episodes[symbol]})}"
-                                                    if symbol in (episodes or {}) else "")) / symbol
-               for symbol, read in files_read(market, market_day, symbols, end_ns // 1_000_000, tables, True).items()}
         facts = cache / f"history-x{exporter_sha256()[:16]}-f"
     receipts: dict[str, dict] = {}
     jobs: list[dict[str, Any]] = []
