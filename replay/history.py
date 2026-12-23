@@ -496,15 +496,14 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
                     if not running and waited is None:
                         break
-                    if running:
-                        until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
-                        ended: set[Future] = set()
-                        # At most 1 s each: Python handles a signal that did not wake this thread once the wait ends.
-                        while not ended and (left := until - time.monotonic()) > 0:
-                            ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
-                    else:  # wait() returns at once on no futures
-                        time.sleep(room.POLL)
-                        ended = set()
+                    until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
+                    ended: set[Future] = set()
+                    while not ended and (left := until - time.monotonic()) > 0:
+                        with stop.stage():  # at most 1 s: a signal inside wait() could leave a future's lock held
+                            if running:
+                                ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
+                            else:  # wait() returns at once on no futures
+                                time.sleep(min(left, 1))
                     if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
                         if waited is not None:  # the next line while it still waits, HEARTBEAT later
                             waited = time.monotonic()
