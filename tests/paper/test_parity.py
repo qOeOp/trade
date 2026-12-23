@@ -15,9 +15,11 @@ import unittest
 from unittest import mock
 
 from deploy import notices as notices_module
+from engine import paper_checkpoint, paper_journal, paper_redis
 from paper import compare, comparisons, parity, serve
-from crosscheck import comparison, rerun
+from crosscheck import comparison, rerun, run_journal
 from shared import paths
+from tests.helpers import refused
 from tests.paper.test_serve import new_daemon
 
 DAY = parity.DAY_NS
@@ -50,6 +52,39 @@ class Verdict(unittest.TestCase):
             self.assertEqual([line["wall_ns"] for line in compare.Cut(path, until)], [minute, minute + 59 * second])
             self.assertEqual([line["wall_ns"] for line in compare.Cut(path, until)], [minute, minute + 59 * second],
                              "read again on each pass")
+
+    def test_a_resume_during_a_pass_changes_nothing_the_comparison_reads(self):
+        """The recovery's own steps on a run's files (NativeCache, Journal), its Redis process aside."""
+        with tempfile.TemporaryDirectory() as name, \
+                mock.patch("engine.redis_child.start", return_value=(SimpleNamespace(poll=lambda: None), 1)), \
+                mock.patch("engine.redis_child.ready", return_value=True), \
+                mock.patch.object(paper_redis, "RedisCacheDatabase"):
+            output, rdb = Path(name), Path(name) / "dump.rdb"
+            journal, spool = output / "events.jsonl", output / paper_checkpoint.ACCOUNT_SPOOL
+            journal.write_text("".join(json.dumps({"kind": "bar", "n": n, "wall_ns": D + n, "text": "x" * 1000}) + "\n"
+                                       for n in range(5000)))
+            spool.write_bytes(b"a state\n")
+            rdb.write_bytes(b"cache")
+            (output / "recovery").mkdir()
+            paper_checkpoint.publish(output, "run", rdb)
+            spool.write_bytes(b"a state\nafter the checkpoint\n")
+            until = D + parity.CUT_NS
+            without = list(compare.Cut(journal, until))
+            reading = iter(compare.Cut(journal, until))
+            read = [next(reading)]
+            paper_redis.NativeCache(output, "run", "TRADER-001").working.cleanup()
+            resumed = paper_journal.Journal(output)
+            resumed.write("resumed")
+            resumed.close()
+            self.assertEqual(spool.read_bytes(), b"a state\n", "the recovery cut back what it does")
+            self.assertEqual(len(list(run_journal.JournalFile(journal))), 5001)
+            self.assertEqual(read + list(reading), without)
+            self.assertEqual(list(compare.Cut(journal, until)), without)
+            reading = iter(compare.Cut(journal, until))
+            next(reading)
+            journal.unlink()  # the run is sealed
+            for passed in (reading, compare.Cut(journal, until)):
+                self.assertIn("sealed meanwhile", refused(list, passed).message)
 
     def test_a_difference_with_no_known_cause_diverges_and_a_known_one_does_not(self):
         with tempfile.TemporaryDirectory() as name:
@@ -296,12 +331,6 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((self.calls, found["state"], found["failures"]), ([], "failed", 1))
         self.assertIn(f"needs {NEED} MiB", found["reason"])
 
-    def test_unreadable_launches_fail_that_boundary_and_not_the_pass(self):
-        (self.root / "run" / "out" / "launches.jsonl").mkdir(parents=True)
-        self.check(D + parity.WAIT_NS)
-        found = self.gate.of(3)
-        self.assertEqual((self.calls, found["state"], found["failures"]), ([], "failed", 1))
-
     def test_a_paused_runs_memory_counts_as_taken(self):
         with mock.patch.object(parity.runs, "paused_runs", return_value={5}), \
                 mock.patch.object(parity.runs, "memory_state",
@@ -320,23 +349,16 @@ class Scheduling(unittest.TestCase):
         self.check(D + 2 * DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1)
 
-    def test_a_resume_during_the_comparison_discards_it(self):
+    def test_a_result_is_taken_when_the_run_resumed_during_the_comparison(self):
         cli = self.daemon.cli
 
         def resumed(*args, **kwargs):
             (self.root / "run" / "out").mkdir(parents=True)
             (self.root / "run" / "out" / "launches.jsonl").write_text(json.dumps({"action": "resume", "wall_ns": 1}) + "\n")
-            written(self.root, 3, D, result([{"class": "run_only", "cause": "unexplained"}]))
+            return cli(*args, **kwargs)
         self.daemon.cli = resumed
         self.check(D + parity.WAIT_NS)
-        found = self.gate.of(3)
-        self.assertEqual((found["state"], found["reason"]), ("failed", "the run resumed during the comparison"))
-        self.assertEqual(list(self.root.glob("3-*/comparison.json")), [])
-        self.restart()
-        self.assertEqual(self.gate.of(3)["state"], "failed", "nor is it read back")
-        self.daemon.cli = cli
-        self.check(D + parity.WAIT_NS)
-        self.assertEqual(self.gate.of(3)["state"], "agrees")
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3)["failures"]), ("agrees", 0))
 
     def test_one_comparison_at_a_time(self):
         """A comparison takes a controller's memory (#5241): a second run's waits for the next pass."""
