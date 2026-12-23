@@ -132,7 +132,8 @@ def _export_episode(job: dict, path: Path) -> dict:
     cuts = job.get("cuts") or history.piece_cuts(job.get("episodes"))
     terms = instrument.terms(market, job.get("terms_day") or market_day, symbol,
                              any(first is not None for first, _ in stored["edges"].values()))
-    bars = history.read_series(market, market_day, symbol, start, end)
+    bars = (history.kept_series(Path(job["bars"]), symbol) if "bars" in job  # its export's one read of each file
+            else history.read_series(market, market_day, symbol, start, end))
     raw: dict[str, Any]
     raw = {"last": bars["LAST"], "mark": bars["MARK"],
            "funding": coverage.read_funding(market, market_day, symbol, start, end)}
@@ -363,7 +364,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 stops: dict[str, int | None] = {}
                 # One read of each bar file for every contract (a file holds them all), not one per contract. A listed
                 # contract's spans its bundle leaves out are derived from the same halts (listed_spans).
-                stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool)
+                stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool,
+                                                  (end_ms, work / "bars"))
                 for symbol in unlisted:
                     spans = stored[symbol]["halts"]
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
@@ -378,7 +380,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),
                                                                      start_ns, end_ns)
-                    job["history"] = stored[symbol]
+                    job["history"], job["bars"] = stored[symbol], str(work / "bars")
                 for receipt in pool.map(export_episode, jobs):
                     receipts[receipt["symbol"]] = receipt
         for name, data in sorted((lifecycle_files or {}).items()):

@@ -425,6 +425,16 @@ class ImportTests(unittest.TestCase):
         with patch.object(files, "file_batches", reading):
             self.assertEqual(export.export_episode(job), done["receipts"]["BTCUSDT"])
         self.assertEqual((read.count(schema.BAR), read.count(schema.UNIVERSE_MONTH)), (1, 0))
+        # A whole export reads each bar file once for all its contracts, their window's bars included; the same files
+        # and receipts come of it as of a contract exported alone.
+        read.clear()
+        with patch.object(files, "file_batches", reading), patch.object(export.pools, "worker_pool", lambda workers, computes: ThreadPoolExecutor(workers)):
+            whole = export.export_catalogs(self.profile, day, scope, start, end, root=root / "whole")
+        stored = len(list(files.entries(market, "bar", None, 0, files.day_end("bar", day))))
+        self.assertEqual((read.count(schema.BAR), whole["receipts"]),  # and one for CCCUSDT's terms (instrument.inferred)
+                         (stored + 1, done["receipts"]))
+        self.assertEqual(*({path.relative_to(base).as_posix(): path.read_bytes() for path in base.rglob("*")
+                            if path.is_file()} for base in (Path(done["root"]), Path(whole["root"]))))
 
     def test_the_cache_key_covers_every_universe_month_the_market_day_reads(self):
         root = tempdir(self.addCleanup, prefix="market-export-key-")
