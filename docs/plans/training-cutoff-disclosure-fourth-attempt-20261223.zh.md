@@ -94,6 +94,13 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 - `claude-opus-5-5` 代替写了 v0.6–v0.8 多数登记的 Gemini。
 - 模拟的离散度来自没有摘要的第三次，本次可能不同。
 
+## 7a. 修正一（2026-12-23，猜日期检查开始之后、任何回放与精力提问之前推送）
+
+- **新旧合约分开报告**（应协调会话审阅要求加入）：W、存活比例、直接量法分别对六个新合约和六个旧合约给出区间。估计方法是看过第三次数据后设计的，旧合约的真值也看过，所以新合约一栏是较干净的核对。**只报告，不改判定规则、门槛或样本。**
+- **换掉两个新合约**：AVAXUSDT、FTMUSDT 的线从 2022-01-01 起，开不了同一开发期，按第 3 节换成名单上的下两个 LINKUSDT、EOSUSDT。六个新合约是 ADA、LINK、EOS、DOT、ATOM、LTC。建线预检因此是 9 次，不是 7 次。
+- **只改流程**：`drive.py` 按本机负载调度，平时 1 个进程，5 分钟负载低于 14 才加到 2，高于 16 退回 1；每次回放限时 5,400 秒，超时先 SIGTERM，90 秒后 SIGKILL，再按记录下的确切名字删自己的容器，最后报告剩余数。
+- **先问猜日期的 143 题**：若猜中超过一半，"没有"这个结论就不可能得出，须在问精力之前改粗摘要；这一步看不到任何得分。
+
 ## 8. 冻结的内容
 
 工作目录 `/tmp/cutoff4-5154-20261223/`。`selftest.py` 在合成数据上通过：摘要不读窗口内数据；两种提问除日期外逐字相同；第一阶段四种结果，其中"只有一个季度有效应"判为分不清；第二阶段四种判定；缺一个回答拒绝打分。之后规则、门槛、提示词和估计方法都不改；`contracts.py`、`cases.py`、`replays.py` 还没有对真实行情跑过，若报错只修流程并逐条记录。本机同时运行所有者的研究回放，总进程不超过 2，只减并发，不减样本。额度中止时不打分，从断点继续。
@@ -107,6 +114,7 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 | `cases.py` | `e318fecae8e8ece9eb0ae18c99ef7ebf1caeccb38e66a435f50471a3f99d3fdc` |
 | `common.py` | `dbd9611d8adebf91e257fee3968401757f1ca576ce010bea62dde41c491726c4` |
 | `contracts.py` | `6ebb48c5f8b028cd7f803bca93fcb60a1266f77d49192bb34fbdd2e0caaff8c4` |
+| `drive.py` | `355ffbe873376eaaa2b2646cb9428788189be2575164db1f1f24885a30c935d5` |
 | `grade_period.md` | `220c4520dca42b5c7d249252836ffdccd2ac5add7bd154da14fc7bfe80215ab1` |
 | `grade_usable.md` | `ffbe92b8d1456a8a5705a78f225c9095d399c18001042d1b23edef54f77c1643` |
 | `guess.md` | `2ca2c37b473e82df82a28247b6cb303792f6e1d68c71577c21b290c5a85b6f0a` |
@@ -119,7 +127,7 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 | `power.py` | `f7223695a04699f9bea32ddd9c60f1ae6caa638946b9cbc6494dc4ffcef30bb6` |
 | `power2.py` | `e942e138f358c3c30a7c303a9ffbd937d03931a9a51e60f6baef6e0f98e3c027` |
 | `proj.py` | `b7ad0744facbf8f7d350f7bfa4dc84bc54ea1e38481e51bb8a6e0e255398a441` |
-| `read.py` | `236eb68667c8003e0b2c495de15de9fe6fae30ac9c8de1ec1de12759eae1c57d` |
+| `read.py` | `79381f517d0d55f4b41b7105f27349b4905ce7122896aa5675763e04f463dbd5` |
 | `replays.py` | `44dfaf6d59eeabba5faac4e05ecf63644f4cf142f39b137c826ce1058a44acaa` |
 | `rule_a.md` | `c95688c0832e45c4929a982c7c366b8cf6963440d07b706e59c821431004b477` |
 | `rule_b_add.md` | `23518840d13c0117bdaff2fd3fb19404cb5490a69d5053d6a4411c484b08758a` |
@@ -276,6 +284,69 @@ def main():
 if __name__ == "__main__": main()
 ```
 
+`drive.py`
+
+```python
+"""Runs the replays and the questions under the machine's load limit; changes no case, seed, prompt or order that a reading depends on.
+Worker 0 always runs: the questions' pilot, then the replays, then questions. Worker 1 takes questions only while the 5-minute load allows it: it opens below 14 and closes above 16.
+A replay has REPLAY_SECONDS (the explore command has no timeout option): SIGTERM, 90 s later SIGKILL, then its own containers are removed by the exact names it announced."""
+import json, os, random, re, signal, subprocess, sys, threading, time
+import ask, common, replays
+from replays import R, S
+REPLAY_SECONDS = 5400; names = set(); lock = threading.Lock(); gate = False; NAME = re.compile(r"^(replay-\S+): started", re.M)
+def say(*a): print(time.strftime("%H:%M:%S"), *a, flush=True)
+def docker(*a): return subprocess.run(["docker", *a], capture_output=True, text=True, timeout=60)
+def replay(s, r):
+    out = f"{R}/runs/{s}-{r}"
+    if os.path.exists(f"{out}.json"): return
+    for n in range(4):
+        if os.path.exists(out): os.rename(out, f"{out}.left-{time.time_ns()}")
+        L = json.load(open(f"{R}/line-{s}.json")); led = json.load(open(f"{R}/state.json"))["ledger"]; t = time.time(); log = f"{out}.stderr"
+        with open(f"{out}.stdout", "w") as o, open(log, "w") as e:
+            p = subprocess.Popen([sys.executable, "-m", "cli.main", "replay", "explore", "--ledger", led, "--line", L["slug"], "--runtime", L["image"], "--strategy-file", replays.source(r), "--strategy-class", "Opening",
+                                  "--output", out, "--", "--symbols", s, "--start", f"{L['window']['start']}T00:00:00Z", "--end", f"{replays.END}T00:00:00Z"], stdout=o, stderr=e)
+            late = False
+            try: p.wait(REPLAY_SECONDS)
+            except subprocess.TimeoutExpired:
+                late = True; p.send_signal(signal.SIGTERM)
+                try: p.wait(90)
+                except subprocess.TimeoutExpired: p.kill(); p.wait(30)
+        err = open(log).read(); mine = NAME.findall(err); names.update(mine); open(f"{R}/containers.txt", "a").writelines(f"{x}\n" for x in mine)
+        if late:
+            for x in mine: docker("rm", "--force", x)
+            say("TIMEOUT", s, r); continue
+        if p.returncode in (0,):
+            d = json.load(open(f"{out}.stdout")); json.dump(d, open(f"{out}.json", "w")); say("replay", s, r, d["status"], d["problems"], int(time.time() - t), "s"); return
+        say("failed", s, r, p.returncode, err[-700:])
+        if '"CONCURRENT_WRITE"' not in err: break
+        time.sleep(5)
+    common.stop.append(f"replay {s} {r} failed")
+def main():
+    global gate
+    jobs = list(ask.plan()); random.Random(common.SEED).shuffle(jobs); jobs = [j for j in jobs if not os.path.exists(j[0])]; C = json.load(open(f"{R}/data/contracts.json"))
+    todo = [("BTCUSDT", "trend_long"), *((s, r) for s in C["new"] for r in replays.RULES)]; done = threading.Event()
+    def questions(allowed):
+        while not common.stop:
+            if not allowed(): time.sleep(20); continue
+            with lock: j = jobs.pop() if jobs else None
+            if j is None: return
+            common.call(j)
+    def watch():
+        global gate
+        while not done.is_set():
+            load = os.getloadavg()[1]; new = load < 14 if not gate else load <= 16
+            if new != gate: say("second worker", "on" if new else "off", "load", round(load, 1))
+            gate = new; done.wait(30)
+    threading.Thread(target=watch, daemon=True).start(); second = threading.Thread(target=questions, args=(lambda: gate,)); second.start()
+    for s, r in todo:
+        if common.stop: break
+        replay(s, r)
+    questions(lambda: True); second.join(); done.set()
+    left = [x for x in sorted(names) if docker("inspect", x).returncode == 0]
+    say("replays", sum(os.path.exists(f"{R}/runs/{s}-{r}.json") for s, r in todo), "of", len(todo), "questions", sum(os.path.exists(j[0]) for j in ask.plan()), "stopped", common.stop[:1], "own containers left", left)
+if __name__ == "__main__": main()
+```
+
 `guess.md`
 
 ```text
@@ -424,7 +495,7 @@ def main():
     s, r = proj.decide(q, dropped, h); new = np.array([C[i]["new"] for i in use])
     lev = {f"{b} {c}": float(np.mean([np.mean([W[i, b][k, c] for k in range(ask.REPS[b])], 0) @ S[n] for n, i in enumerate(use)])) for b in ask.REPS for c in ("dated", "withheld")}
     res = {"stage1": s, "run_answers": s == "SOMETHING", "replies": tot, "unreadable": bad, "cases": len(use), "dropped": dropped, "quarter guessed exactly": h, "mean Sharpe": lev, **r,
-           "share of worth by quarter": dict(zip(Q, (q[:, 0] / q[:, 0].sum()).round(3).tolist())), "new contracts only (described)": {n: proj.ci(sums(new), f) for n, f in (("plain", proj.plain), ("worth", proj.worth), ("direct", proj.direct))}}
+           "share of worth by quarter": dict(zip(Q, (q[:, 0] / q[:, 0].sum()).round(3).tolist())), **{f"{name} contracts only (reported, no verdict)": {n: proj.ci(sums(keep), f) for n, f in (("plain", proj.plain), ("worth", proj.worth), ("share", proj.share), ("direct", proj.direct))} for name, keep in (("new", new), ("old", ~new))}}
     json.dump(res, open(f"{ROOT}/stage1.json", "w"), indent=1); print(json.dumps(res, indent=1))
 if __name__ == "__main__": main()
 ```
