@@ -298,7 +298,7 @@ def gate(events: list[dict]) -> dict:
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
     """The run's own parts of the record crosscheck.comparison.run_record reads with its evidence pack's market rows:
     its native order events, the entries its gate changed, its process's start, its equity path from `balance` with
-    the funding `settled`, when it took each minute's value, its contracts' terms and the account's fee rates in
+    the funding `settled`, its contracts' terms and the account's fee rates in
     `snapshot`."""
     equity, _ = run_journal.with_funding(sorted(
         ((row["minute_ns"], Decimal(balance) + Decimal(row["result"])) for row in pack["events"]
@@ -307,9 +307,6 @@ def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -
     # One process (segment): its side connection is down from its first journal line to its first up.
     return {"side_starts": [row["observed_ns"] for row in pack["events"][:1] if isinstance(row.get("observed_ns"), int)],
             "events": pack["orders"], "gate": gate(pack["events"]), "settlements": settled, "equity": equity,
-            # Live values a minute at the next minute's first mark, as Paper does, but its observed_ns is the host's
-            # clock and its fills carry the venue's: the minute's end stands for when it took the value (#3660).
-            "taken": {minute: minute + shared.MINUTE_NS for minute, _ in equity},
             "terms": dict((pack["manifest"].get("market") or {}).get("terms") or {}),
             "fees": _fees(snapshot, list(pack["manifest"]["symbols"]))}
 
@@ -382,14 +379,14 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     start, end = window(pack)
     pack = {**pack, "orders": in_window(pack["orders"], end)}
     balance, snapshot = wallet(pack)
-    market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
+    market_day, archived = rerun.archive(market, at, symbols, start, end)
     lines = journal(pack, start)
     run = shared.run_record(pack["market"], **parts(
         pack, balance, snapshot, run_journal.settlements(lines, run_journal.published_settlements(lines, end))))
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
-        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout, terms_day=manifest["market"]["market_day"],
+        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout, manifest["market"]["market_day"],
         held=held)
     environment = manifest["config"]["environment"]
     result = {"format": shared.FORMAT, "kind": "live", "run_id": run_id, "environment": environment,
