@@ -406,6 +406,10 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
                         for later, source in explores)]
 
 
+# What an open line without a gate calls for, and what the answer to a recorded recommendation or priority says
+# (cli.candidate_commands.judgment_add): a session read either last before it stopped to ask for the closing test (#6196).
+GO_ON = ("Go on in this turn with the line's next experiment, unless a gate of `research state` or the user stops it. "
+         "Passing the development gate is no stop, and neither is a closing test that only the user can start.")
 MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
                "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 
@@ -428,6 +432,21 @@ def _facts(profile, commit: str, line: str | None = None) -> dict:
             "counts": research_status(profile, commit, line=line)}
 
 
+def line_gates(conn: db.LedgerConnection, record: Mapping) -> tuple[list[dict], list[str]]:
+    """The gates the next registration on the line `record` (ledger.read_line) would meet, and the steps they call for;
+    without a gate, GO_ON."""
+    gates: list[dict] = []
+    steps: list[str] = []
+    try:
+        register.require_line_records(conn, record["line_id"])
+    except Refusal as exc:
+        gates, steps = [{"code": exc.code, "message": exc.message, "missing": list(exc.missing)}], list(exc.next_actions)
+    market = _unresolved_market(record)
+    gates += market
+    steps += [MARKET_STEP] if market else []
+    return gates, steps if gates else [GO_ON]
+
+
 @seams.reading_once
 def research_state(ledger, line: str | None = None, at: str | None = None, *,
                    history: bool = False, history_before: int | None = None, full: bool = False,
@@ -442,7 +461,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     line is the one named `line`, else the only open line; with no open line `line` is null with
     `line select` as the next step (gate RESEARCH_LINE_REQUIRED), with several the gate is LINE_AMBIGUOUS
     and the next step names one with --line. `next_actions` are the steps the gates call for (each refusal's repair
-    from the catalogue), empty without a gate.
+    from the catalogue); without a gate, GO_ON.
 
     By default interpretations and search exposures are those after the current recommendation, with the
     count of earlier ones in `earlier`, and both the read-time facts of their subjects (`facts` in each judgment)
@@ -508,15 +527,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]
-        try:
-            register.require_line_records(pinned, line_id)
-            gates: list[dict] = []
-            steps: list[str] = []
-        except Refusal as exc:
-            gates, steps = [{"code": exc.code, "message": exc.message, "missing": list(exc.missing)}], list(exc.next_actions)
-        market = _unresolved_market(record)
-        gates += market
-        steps += [MARKET_STEP] if market else []
+        gates, steps = line_gates(pinned, record)
         behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "open_lines": open_lines,
