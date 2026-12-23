@@ -127,12 +127,24 @@ def _reaped(client: subprocess.Popen) -> int | None:
     return client.returncode
 
 
+ABANDONED: set[str] = set()  # stage containers given up (`abandon`) whose _run is still waiting
+
+
+def abandon(name: str) -> None:
+    """Stop waiting for the stage container `name`: its _run kills and reaps its client and removes the container
+    as on an interrupt, and raises KeyboardInterrupt (a stopped history test's segment whose client outlived its
+    removals: replay.history._Stages.stop, #6070)."""
+    ABANDONED.add(name)
+
+
 def _wait(client: subprocess.Popen, command: list[str], timeout: float | None, interrupts: _Interrupts) -> int:
     """The client's exit code, waited for in short sleeps, between which a held signal is acted on; TimeoutExpired
-    once `timeout` seconds pass."""
-    end, delay = None if timeout is None else time.monotonic() + timeout, 0.001
+    once `timeout` seconds pass, KeyboardInterrupt once its container is abandoned."""
+    end, delay, name = None if timeout is None else time.monotonic() + timeout, 0.001, _name(command)
     while (code := _reaped(client)) is None:
         interrupts.deliver()
+        if name in ABANDONED:
+            raise KeyboardInterrupt
         if end is not None and time.monotonic() >= end:
             raise subprocess.TimeoutExpired(command, timeout)  # type: ignore[arg-type]
         time.sleep(delay)
@@ -185,6 +197,7 @@ def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
                 _end(client, copies, failures)
             finally:
                 killed = name is not None and _remove(name)
+                ABANDONED.discard(name)  # type: ignore[arg-type]
     if killed:
         raise MemoryLimit(code)
     if failures:

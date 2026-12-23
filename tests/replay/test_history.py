@@ -504,14 +504,63 @@ class ReservationTests(unittest.TestCase):
         thread = threading.Thread(target=stage)
         thread.start()
         started.wait(10)
-        with replay_seams.use(stop=stopped.append):
+        with replay_seams.use(stop=lambda name: (stopped.append(name), release.set())):  # its client then ends
             stages.stop()
-        release.set()
         thread.join(10)
         self.assertEqual((stopped, outcome), (["replay-x-trial-7-native"], ["interrupted"]),
                          "the container is stopped and its stage reads as interrupted, as entry._stage seals it")
         with self.assertRaises(KeyboardInterrupt):
             stages.run(["docker", "run", "--name", "replay-x-trial-8-native"], None, None, None)
+
+    def test_a_container_created_after_the_stop_read_the_names_is_removed_too(self):
+        """#6070: a stage's client creates its container after the interrupt's first removal missed it; the stop
+        removes it once it exists, so the stage, and the pool's exit that waits for it, end."""
+        started, created, gone, removed = threading.Event(), threading.Event(), threading.Event(), []
+
+        def inner(command, stdout, stderr, timeout):
+            started.set()
+            gone.wait(30)  # the client runs until its container is removed
+            return 137
+
+        def remove(name):
+            removed.append(created.is_set())
+            if created.is_set():
+                gone.set()
+        stages = history._Stages(inner)
+        thread = threading.Thread(target=lambda: self.assertRaises(KeyboardInterrupt, stages.run, [
+            "docker", "run", "--name", "replay-x-trial-7-native"], None, None, None), daemon=True)
+        thread.start()
+        started.wait(10)
+        threading.Timer(0.3, created.set).start()
+        with replay_seams.use(stop=remove):
+            stages.stop()
+        thread.join(10)
+        self.assertFalse(thread.is_alive(), "the stage still runs: its container was never removed")
+        self.assertEqual((removed[0], removed[-1]), (False, True))
+
+    def test_a_stage_whose_client_outlives_every_removal_is_abandoned(self):
+        """#6070: a client that runs on after every removal, each refused at its timeout (a Docker that does not
+        answer), is killed once the stop gives up, so the pool's exit does not wait for it."""
+        sink = type("Sink", (), {"write": lambda self, chunk: None})()
+        command = [sys.executable, "-c", "import time; time.sleep(60)", "--name", "replay-x-trial-9-native"]
+        stages, outcome = history._Stages(replay_seams._run), []
+
+        def stage():
+            try:
+                stages.run(command, sink, sink, None)
+            except KeyboardInterrupt:
+                outcome.append("interrupted")
+        thread = threading.Thread(target=stage, daemon=True)
+        def stop(name):  # docker rm --force that does not answer within its timeout
+            raise subprocess.TimeoutExpired(["docker", "rm", "--force", name], 60)
+        with (patch.object(replay_seams, "_remove", return_value=False), patch.object(history, "STOP_SECONDS", 0.5),
+              replay_seams.use(stop=stop)):
+            thread.start()
+            while not stages.running:
+                time.sleep(0.01)
+            stages.stop()
+            thread.join(15)
+        self.assertEqual((thread.is_alive(), outcome), (False, ["interrupted"]))
 
 
 @unittest.skipUnless(BINARY, SKIP)

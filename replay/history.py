@@ -66,6 +66,7 @@ from shared.refusals import refuse
 
 
 HEARTBEAT = 600.0  # seconds without a progress line at most while segments run
+STOP_SECONDS, STOP_EVERY = 120.0, 2.0  # an interrupted test's removal of its running containers: at most, and how often
 
 
 def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
@@ -151,16 +152,36 @@ class _Stages:
         finally:
             with self.lock:
                 self.running.discard(name)
+                seams.ABANDONED.discard(name)  # type: ignore[arg-type]
         if self.stopped:
             raise KeyboardInterrupt
         return code
 
     def stop(self) -> None:
+        """Start no further stage and remove the running ones' containers, again every STOP_EVERY seconds while
+        their clients still run: a container Docker creates after a removal, or one a removal missed, goes too.
+        Those still running after STOP_SECONDS are abandoned, so the pool's exit waits only for their bounded
+        cleanup (#6070)."""
         with self.lock:
-            self.stopped, names = True, list(self.running)
-        for name in names:
-            if name is not None:
-                seams.current.stop(name)
+            self.stopped = True
+        end, removed = time.monotonic() + STOP_SECONDS, -STOP_EVERY
+        while names := self.names():
+            if time.monotonic() >= end:  # their clients outlived every removal: their waits end (seams.abandon)
+                with self.lock:
+                    for name in self.running - {None}:
+                        seams.abandon(name)  # type: ignore[arg-type]
+                return
+            if time.monotonic() - removed >= STOP_EVERY:
+                removed = time.monotonic()
+                for name in names:
+                    if time.monotonic() < end:
+                        with contextlib.suppress(OSError, subprocess.SubprocessError):  # a Docker that does not answer
+                            seams.current.stop(name)
+            time.sleep(0.1)
+
+    def names(self) -> list[str]:
+        with self.lock:
+            return [name for name in self.running if name is not None]
 
 
 def _span(window: dict) -> dict:
