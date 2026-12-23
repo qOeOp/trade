@@ -1577,6 +1577,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertFalse(test.is_alive())
         self.assertEqual(done[0]["status"], "passed")
         self.assertEqual(set(held), {STAGE_MEMORY_BYTES}, "each stage ran holding the whole stage limit")
+        self.assertEqual({command["room"] for command in world.commands}, {room.label(world.profile)},
+                         "#6188: each stage carries its place's label, by which other places count its limit")
         self.assertEqual(list(folder.glob("segment-*")), [], "its reservation went with the run")
 
     def test_a_waiting_replay_gets_room_before_later_takers(self):
