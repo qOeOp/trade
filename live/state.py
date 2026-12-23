@@ -138,7 +138,7 @@ def read(path: Path) -> dict:
         raise malformed() from exc
 
 
-SHAPES = {"source": dict, "candidate": dict, "symbols": list, "evidence": list}  # every other part is text
+SHAPES = {"source": dict, "candidate": dict, "candidate.revision": int, "config": dict, "symbols": list, "evidence": list}  # every other part is text
 
 
 def declared(manifest: dict, *names: str) -> None:

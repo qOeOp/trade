@@ -73,6 +73,7 @@ def identified(root: Path, run_id: str) -> tuple[Path, dict]:
 
 DIGESTS = ("source.source_sha256", "universe_sha256")
 RUNTIME = ("runtime.image_ref", "runtime.platform", "config.environment", "config.memory")  # what its containers are made of
+CHOSEN = ("candidate.strategy_id", "candidate.revision", "symbols")
 SHOWN = ("candidate", "source", "runtime.image_ref", "symbols")  # what its status tells
 
 
@@ -349,7 +350,7 @@ def prepared_locked(root: Path, run_id: str, request_id: str, candidate: str, sy
     directory = state.directory(root, run_id)
     if not os.path.lexists(directory):
         return None
-    _, prior = read_manifest(root, run_id, "candidate", "symbols", *RUNTIME)
+    _, prior = read_manifest(root, run_id, *CHOSEN, "config")
     prepared = next((row for row in host_events(directory) if row["event"] == "prepared"), None)
     if prepared is None or prepared.get("request_id") != request_id:
         raise state.fail("LIVE_RUN_CONFLICT", "run-id was already prepared by another request")
@@ -527,7 +528,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     if mode == "run" and not any(row.get("mode") == "run" for row in host_events(directory)):
         if reconciled is None:  # live.reconcile.run_reconciled, asked at a first start only (#3894)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "a first start must ask for the Paper reconciliation")
-        state.declared(manifest, "candidate", "symbols")
+        state.declared(manifest, *CHOSEN)
         reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)

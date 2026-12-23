@@ -1014,7 +1014,7 @@ class LiveCustodyTests(LiveFixture):
                 return compare.compare(self.root, self.run_id, {}, None, self.root / "compared")
         for name, read, changed in (("start", lambda: start("run"), {"evidence": None}),
                                     ("start", lambda: start("run"), {"credential_binding": None}),
-                                    ("a first start", lambda: start("run"), {"candidate": None}),
+                                    ("a first start", lambda: start("run"), {"candidate": {"strategy_id": "example"}}),
                                     ("preflight", lambda: start("preflight"), {"credential_binding": None}),
                                     ("preflight", lambda: start("preflight"), {"runtime": None}),
                                     ("reconcile", lambda: start("reconcile"), {"config": None}),
