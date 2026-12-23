@@ -32,6 +32,7 @@ class AnalysisTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.ledger = SimpleNamespace(service_root=self.root / "service")  # its lock directory holds the reservations
+        self.enterContext(seams.use(memory=lambda: (0, 0)))  # never Docker's own answer (replay.room)
         (self.root / "probe.py").write_text("print('x')")
         (self.root / "in").mkdir()
         (self.root / "in" / "bars.csv").write_text("1")
