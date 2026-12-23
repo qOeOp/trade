@@ -585,6 +585,28 @@ class KlineFlowTests(unittest.TestCase):
         self.assertEqual((self.filled(memory, down)[1]["left"], memory.stopped), (4, {}))
         self.assertEqual((len(self.filled(memory, full)[0]), list(memory.stopped)), (1, [("kline_flow", "*")]))
 
+    def test_a_contract_whose_rows_are_refused_costs_no_other_contract_its_own(self):
+        def broken(symbol):
+            if symbol == "BTCUSDT":
+                raise refusal("CHECK_FAILED")
+            return {"rows": 1, "quote_outside": 0, "refused": {}}
+        memory = follow.Memory()
+        calls, entry = self.filled(memory, broken)
+        self.assertEqual((len(calls), entry["rows"], memory.stopped), (4, 2, {}))
+        self.assertEqual(memory.skipped, {("kline_flow", f"BTCUSDT {name}"): [JAN] for name in ("1h", "1d")})
+
+    def test_a_new_range_ends_the_backfill_at_the_next_contract(self):
+        with tempfile.TemporaryDirectory() as name:
+            path, memory = Path(name) / "scope.json", follow.Memory()
+            path.write_text("one")
+            memory.scope_read = path, ranges.stamp(path)
+
+            def answer(symbol):
+                path.write_text("another")
+                return {"rows": 1, "quote_outside": 0, "refused": {}}
+            calls, entry = self.filled(memory, answer)
+        self.assertEqual((len(calls), entry["left"]), (1, 3))
+
 
 class RoundOrderTests(unittest.TestCase):
     """A round with every importer stood in for: what stops what, and the holes once a month."""

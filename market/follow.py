@@ -24,7 +24,7 @@ import threading
 import time
 
 from market import archives, files, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
-from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
+from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
 from shared import clock
 from shared.files import atomic_write
 from shared.errors import Refusal
@@ -69,6 +69,11 @@ class Memory:
     klines_through: dict = field(default_factory=dict)  # (contract, month) -> the bars' end its klines were imported at
     bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts' LAST minutes' end
     bars_held: dict = field(default_factory=dict)  # a stored month -> (its first day not held, contracts done there)
+
+    scope_read: tuple = (None, None)  # the scope file and the stamp it had when the round's range was read
+
+    def superseded(self) -> bool:
+        return stamp(self.scope_read[0]) != self.scope_read[1]
 
     def stop(self, kind: str, symbol: str) -> dict | None:
         return self.stopped.get("*") or self.stopped.get((kind, "*")) or self.stopped.get((kind, symbol))
@@ -580,13 +585,17 @@ def _round_klines(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    def again(exc: Exception) -> bool:
-        if (action := sort("kline_flow", exc)) != "retry":
-            memory.stopped["*" if action == "all" else ("kline_flow", "*")] = _refusal(exc)
-        return action == "retry"
+    def failed(exc: Exception) -> str:
+        if (action := sort("kline_flow", exc)) == "retry":
+            return action
+        if getattr(exc, "code", None) in KLINE_SKIP:
+            return "contract"
+        memory.stopped["*" if action == "all" else ("kline_flow", "*")] = _refusal(exc)
+        return "kind"
     if not memory.stop("kline_flow", "*"):
         try:
-            kline_flow.backfill(profile, list(listing["bars"]), cache, memory.skipped, log, kinds["kline_flow"]["*"], again, spend)
+            kline_flow.backfill(profile, list(listing["bars"]), cache, memory.skipped, log, kinds["kline_flow"]["*"], failed,
+                                memory.superseded, spend)
         except Exception as exc:
             _kind_failed("kline_flow", exc, memory, [kinds["kline_flow"]["*"]])
 
@@ -775,6 +784,7 @@ def follow(profile: dict, scope: Scope | None, cache: Path, status_path: Path, *
             sleep(nap if file.scope is None else min(nap, (until - now).total_seconds()))
         if file.changed():  # written during the last round: this round takes it, its `at` read after the file
             memory, now = Memory(), clock()
+        memory.scope_read = file.path, file.seen
         kept = {key: value for key, value in status.items() if key not in ("waiting_for", "scope_refusal")}
         write_status(status_path, running := {**kept, **file.noted(), "at": status.get("at", now.isoformat()),
                                               "running_since": status.get("running_since", now.isoformat())})

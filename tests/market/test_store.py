@@ -1406,6 +1406,30 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(self.imported(["1d"])["per_symbol"]["BTCUSDT"]["flow"]["refused"], {})
         self.assertEqual(self.flows(), self.given(DAY, "1d"))
 
+    def test_one_unsound_value_costs_only_its_own_kline_and_a_row_given_twice_counts_once(self):
+        hours, true = native(self.minutes, self.HOUR), flow
+        with patch("tests.market.exchange.flow", lambda row: ("1.123456789", *true(row)[1:]) if row[0] == hours[30][0] else true(row)):
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", [*hours[:5], hours[4], *hours[5:]], "1h")
+            found = self.imported(["1h"])["per_symbol"]["BTCUSDT"]["flow"]
+        self.assertEqual((found["rows"], list(found["refused"])), (743, ["1h"]))
+        self.assertEqual(self.flows(), [row for row in self.given(self.HOUR, "1h") if row[1] != hours[30][0]])
+
+    def test_the_backfill_reads_its_sources_without_the_import_lock_and_again_when_the_klines_changed(self):
+        self.imported(["1d"])
+        file = Path(self.profile["root"]) / "kline_flow" / "2025-01" / "BTCUSDT.parquet"
+        file.unlink()
+        given, reads = kline_flow._given, []
+
+        def slow(*args):
+            reads.append(args[2])
+            if len(reads) == 1:
+                self.imported(["1h"])  # another import takes the lock meanwhile
+            return given(*args)
+        with patch.object(kline_flow, "_given", slow):
+            found = kline_flow.import_contract(self.profile, JAN, self.cache, "BTCUSDT", ["1d"], lambda line: None)
+        self.assertEqual((found["rows"], reads.count("1d")), (31, 2))
+        self.assertEqual(self.flows(), self.given(DAY, "1d") + self.given(self.HOUR, "1h"))
+
     def test_a_restated_klines_row_goes_until_its_source_is_read_again(self):
         self.imported(["1h", "1d"])
         market, day = files.open_market(self.profile, "import"), day_ms(JAN) + 3 * DAY
