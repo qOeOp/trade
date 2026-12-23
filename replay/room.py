@@ -8,11 +8,17 @@ so several research sessions and line histories on one engine never hold more th
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import http.client
+import json
+import os
 from pathlib import Path
+import socket
 import subprocess
 import time
+from urllib.parse import urlsplit
 import uuid
 
 from ledger import db
@@ -30,25 +36,79 @@ def folder(ledger: db.LedgerProfile) -> Path:
     return locks.directory(ledger.service_root / "locks")
 
 
+READ = 20.0  # seconds one request to the engine may take
+REPLAYS = "/replay-"  # how the engine lists the containers of replays (replay.entry.container_name, replay.analysis)
+READERS = 16
+
+
+class _Unix(http.client.HTTPConnection):
+    """A connection to the engine's socket."""
+
+    def __init__(self, path: str):
+        super().__init__("localhost", timeout=READ)
+        self.unix = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.unix)
+
+
+def _get(host: str, path: str):
+    """What the engine at `host` (unix:// or tcp://, as DOCKER_HOST names it) answers a GET of `path`; None when it
+    has none (a container that ended since it was listed)."""
+    url = urlsplit(host)
+    if url.scheme == "unix":
+        connection = _Unix(url.path)
+    elif url.scheme == "tcp":
+        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=READ)
+    else:
+        raise ValueError(f"Docker host {host!r} is neither a socket nor a TCP address")
+    with contextlib.closing(connection):
+        connection.request("GET", path)
+        answer = connection.getresponse()
+        body = answer.read()
+        if answer.status == 404:
+            return None
+        if answer.status != 200:
+            raise ValueError(f"the Docker engine answered {path} with {answer.status}")
+        return json.loads(body)
+
+
+def _holds(stats) -> int:
+    """What a container holds by its one-shot stats, as `docker stats` counts it: without the inactive page cache."""
+    memory = (stats or {}).get("memory_stats") or {}
+    cache = memory.get("stats") or {}
+    return max(0, int(memory.get("usage", 0)) - int(cache.get("inactive_file", cache.get("total_inactive_file", 0))))
+
+
 def engine_memory() -> tuple[int, int]:
-    """The bytes the Docker engine has (`docker info` MemTotal: the VM's on Docker Desktop, the host's on Linux) and
-    what its running containers hold now (`docker stats`); (0, 0) when Docker does not answer them."""
+    """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux) and what its
+    running containers other than replays' hold now; (0, 0) when Docker does not answer. Replays' containers
+    (REPLAYS) are left out: their reservations count them by their limits. Read from the engine's API in one-shot
+    form, each container's at once (#6189): `docker stats` waits two seconds for a CPU sample nobody reads and asks
+    for /events, which docker-api refuses."""
     try:
-        total = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
-                               check=True, timeout=60).stdout
-        usage = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}"], capture_output=True,
-                               text=True, check=True, timeout=60).stdout
-        return int(total), sum(container.size_bytes(line.split("/")[0]) for line in usage.splitlines() if line.strip())
-    except (OSError, subprocess.SubprocessError, ValueError):
+        host = os.environ.get("DOCKER_HOST") or subprocess.run(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True,
+            check=True, timeout=READ).stdout.strip()
+        total = int(_get(host, "/info")["MemTotal"])
+        others = [row["Id"] for row in _get(host, "/containers/json")
+                  if not any(name.startswith(REPLAYS) for name in row["Names"])]
+        with ThreadPoolExecutor(max_workers=READERS) as readers:
+            return total, sum(readers.map(
+                lambda found: _holds(_get(host, f"/containers/{found}/stats?stream=false&one-shot=true")), others))
+    except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, LookupError, TypeError,
+            AttributeError):
         return 0, 0
 
 
 class Reservations:
     """Each running replay holds one file, `segment-<token>` in the lock directory (`folder`), holding its limit and
     flocked by its holder, so it goes with the process that held it; one more lock, `segments`, makes each look and
-    each new file one step. That lock's file keeps what the engine had and its containers held when last read with no
-    reservation held (`memory`): read later, the containers of running replays, already counted by their limits,
-    would count twice. A replay that found no room waits in arrival order: it holds a `ticket`, `wait-<time>-<token>`,
+    each new file one step. What the engine has and its other containers hold is read at each look that finds a
+    reservation held (`memory`), never kept: a kept reading went stale while replays ran back to back, and a failed
+    one made every later replay wait (#6186). A replay that found no room waits in arrival order: it holds a `ticket`, `wait-<time>-<token>`,
     flocked the same way, and no reservation is taken past an earlier live ticket, so a line history whose segments
     end and start one after another does not keep a waiting replay out (#5920)."""
 
@@ -65,25 +125,18 @@ class Reservations:
     def take(self, need: int, memory: Callable[[], tuple[int, int]], ticket=None) -> object | None:
         """A held reservation of `need` bytes (release it with `release`) while no live ticket is earlier than
         `ticket` (any, without one) and those held on the host and `need` fit in the engine's memory less what its
-        other containers hold and MARGIN, or while none is held; None otherwise, and nothing is held."""
+        other containers hold now and MARGIN, or while none is held (the engine is not read then); None otherwise, and
+        nothing is held. A read Docker did not answer leaves no room beside those held."""
         with open(self.folder / "segments", "a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             mine = None if ticket is None else Path(ticket.name).name
             if any(mine is None or name < mine for name in self._live("wait-*") if name != mine):
                 return None
             held = sum(int(text) for text in self._live("segment-*").values())
-            lock.seek(0)
-            read = lock.read().split()
-            if held and len(read) == 2:
-                total, other = map(int, read)
-            else:
+            if held:
                 total, other = memory()
-                lock.seek(0)
-                lock.truncate()
-                lock.write(f"{total} {other}")
-                lock.flush()
-            if held and held + need > total - other - MARGIN:
-                return None
+                if held + need > total - other - MARGIN:
+                    return None
             handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             handle.write(str(need))

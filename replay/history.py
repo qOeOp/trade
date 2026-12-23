@@ -25,8 +25,7 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
 line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
-engine's memory, less what its containers held when it was last read with no replay running on the host and
-`room.MARGIN`; it waits otherwise, after the replays that waited before it, and
+engine's memory, less what its other containers hold now and `room.MARGIN`; it waits otherwise, after the replays that waited before it, and
 starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay

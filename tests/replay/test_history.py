@@ -4,6 +4,7 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
+import http.server
 import io
 import json
 from dataclasses import replace
@@ -15,6 +16,7 @@ import tempfile
 import random
 import re
 import signal
+import socketserver
 import statistics
 import subprocess
 import sys
@@ -471,18 +473,83 @@ class ReservationTests(unittest.TestCase):
         self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
-    def test_docker_memory_is_its_total_less_its_containers(self):
-        answers = {"info": "67305488384\n", "stats": "302.5MiB / 40GiB\n1.5GiB / 62.68GiB\n\n42kB / 3GiB\n"}
+    def test_docker_memory_is_its_total_less_what_containers_other_than_replays_hold(self):
+        """#6189, #6186: read from the engine's API in one-shot form, each look anew. If this fails, an admission
+        waits seconds for `docker stats` and has docker-api log a refused /events, or a running replay's own
+        container counts against the room its reservation already holds."""
+        stats = {"a": {"memory_stats": {"usage": 3 * 2**30, "stats": {"inactive_file": 2**30}}},
+                 "b": {"memory_stats": {"usage": 2**29, "stats": {"total_inactive_file": 2**20}}},
+                 "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}}}
+        names = {"a": "/trade-ide-ledger-1", "b": "/trade-paper-1-runner", "stage": "/replay-research-trial-7-runner",
+                 "ended": "/other", "gone": "/removed-since-listed"}
+        asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
-        def run(argv, **kwargs):
-            return subprocess.CompletedProcess(argv, 0, stdout=answers[argv[1]])
-        with patch.object(room.subprocess, "run", run):
-            self.assertEqual(room.engine_memory(), (67305488384, int(302.5 * 2**20) + int(1.5 * 2**30) + 42_000))
-        answers["stats"] = "-- / --\n"
-        with patch.object(room.subprocess, "run", run):
-            self.assertEqual(room.engine_memory(), (0, 0), "an unreadable answer admits one replay at a time")
-        with patch.object(room.subprocess, "run", side_effect=OSError("no docker")):
+        class Engine(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                found = re.fullmatch(r"/containers/(\w+)/stats\?stream=false&one-shot=true", self.path)
+                answer = (answers.get(self.path, [{"Id": key, "Names": [name]} for key, name in names.items()])
+                          if found is None else stats.get(found.group(1)))
+                body = json.dumps(answer).encode()
+                self.send_response(404 if answer is None else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+
+            def get_request(self):  # BaseHTTPRequestHandler reads a client address
+                request, _ = super().get_request()
+                return request, ("engine", 0)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        server = Server(str(folder / "d"), Engine)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
+            self.assertEqual(room.engine_memory(), (67305488384, 2 * 2**30 + 2**29 - 2**20),
+                             "without the inactive page cache, the replay's stage, and containers that ended")
+            self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
+                f"/containers/{key}/stats?stream=false&one-shot=true" for key in names if key != "stage")]))
+            answers["/info"] = {}
+            self.assertEqual(room.engine_memory(), (0, 0), "an unreadable answer leaves no room beside those held")
+        with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'none'}"}):
             self.assertEqual(room.engine_memory(), (0, 0))
+        with patch.dict(os.environ, {"DOCKER_HOST": "ssh://host"}):
+            self.assertEqual(room.engine_memory(), (0, 0))
+
+    def test_room_is_judged_on_what_docker_holds_now(self):
+        """#6186: the reading was kept from when no reservation was held. If this fails, memory an export held at
+        the last idle moment keeps a replay that fits waiting while others run back to back, and one failed Docker
+        read keeps every later replay waiting until the host is idle."""
+        gib, folder = 2**30, Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"TRADE_LOCKS": str(folder)}))
+        reservations = room.Reservations(SimpleNamespace(service_root=folder))
+        other, reads = [27 * gib], []
+
+        def memory():
+            reads.append(other[0])
+            return (70 * gib, other[0]) if other[0] >= 0 else (0, 0)
+        held = [reservations.take(16 * gib, memory), reservations.take(16 * gib, memory)]
+        self.assertEqual(reads, [27 * gib], "the first replay starts without a read: none is held")
+        self.assertIsNone(reservations.take(16 * gib, memory), "48 GiB of replays beside 27 GiB do not fit in 70")
+        other[0] = 15 * gib
+        held.append(reservations.take(16 * gib, memory))
+        self.assertIsNotNone(held[-1], "the other containers gave memory back while replays ran")
+        for handle in held:
+            reservations.release(handle)
+        other[0] = -1  # Docker does not answer
+        first = reservations.take(16 * gib, memory)
+        self.assertIsNone(reservations.take(16 * gib, memory), "no room beside a held one while Docker is unread")
+        other[0] = 15 * gib
+        second = reservations.take(16 * gib, memory)
+        self.assertIsNotNone(second, "the failed read is not kept")
+        reservations.release(first)
+        reservations.release(second)
 
 
 @unittest.skipUnless(BINARY, SKIP)
