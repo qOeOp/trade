@@ -22,6 +22,7 @@ import sys
 
 SKILLS = ".agents/skills/"
 EVALS = Path(".agents/evals")
+WORD = re.compile(r"\w+")
 SPAN = re.compile(r"`([^`\n]+)`")
 NAME = re.compile(r"--[a-z0-9][a-z0-9-]*|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+|[A-Za-z_]*_[A-Za-z0-9_]*")
 
@@ -32,7 +33,7 @@ def git(*args: str) -> str:
 
 def paragraphs(text: str) -> list[tuple[int, str]]:
     """The blank-line-separated paragraphs of `text`, each with its 1-based first line."""
-    return [(text.count("\n", 0, match.start()) + 1, match[0]) for match in re.finditer(r"\S.*(?:\n.*\S.*)*", text)]
+    return [(text.count("\n", 0, match.start()) + 1, match[0]) for match in re.finditer(r".*\S.*(?:\n.*\S.*)*", text)]
 
 
 def frontmatter(text: str) -> str:
@@ -44,7 +45,8 @@ def frontmatter(text: str) -> str:
 def changed(base: str) -> tuple[dict[str, set[str]], set[str]]:
     """The backticked names (flags, dotted or snake_case identifiers) of each changed paragraph by its place
     (`path:line`, or `path:line before` for its earlier text), and the skills whose SKILL.md frontmatter changed. The
-    earlier text of a rewritten paragraph has the later one's place; a heading alone and frontmatter have none (``)."""
+    earlier text of a reworded paragraph has the later one's place; a heading alone, frontmatter and a file that is not
+    Markdown have none (``)."""
     found: dict[str, set[str]] = defaultdict(set)
     triggers: set[str] = set()
     merge_base = git("merge-base", base, "HEAD").strip()
@@ -60,11 +62,16 @@ def changed(base: str) -> tuple[dict[str, set[str]], set[str]]:
         old, new = (paragraphs(text) for text in texts)
         diff = SequenceMatcher(None, [text for _, text in old], [text for _, text in new], autojunk=False)
         for kind, i, j, k, m in diff.get_opcodes():
-            if kind != "equal":
-                places = [f"{path}:{line}" for line, _ in new[k:m]]
-                places += [f"{path}:{line} before" for line, _ in old[i + len(places):j]]
-                for place, (_, text) in [*zip(places, new[k:m], strict=False), *zip(places, old[i:j], strict=False)]:
-                    found["" if re.fullmatch(r"#.*|---\n(?s:.*)", text) else place] |= {span for span in SPAN.findall(text) if NAME.fullmatch(span)}
+            if kind == "equal":
+                continue
+            placed = [(f"{path}:{line}", line, text) for line, text in new[k:m]]
+            for line, text in old[i:j]:  # its place is that of the new paragraph it was reworded into, the most alike
+                alike, place = max(((SequenceMatcher(None, WORD.findall(text), WORD.findall(later), False).ratio(), at)
+                                    for at, _, later in placed[:m - k]), default=(0, ""))
+                placed.append((place if alike >= 0.5 else f"{path}:{line} before", line, text))
+            for place, line, text in placed:
+                silent = path[-3:] != ".md" or re.fullmatch(r"#.*", text) or line == 1 and text.startswith("---\n")
+                found["" if silent else place] |= {span for span in SPAN.findall(text) if NAME.fullmatch(span)}
     return found, triggers
 
 

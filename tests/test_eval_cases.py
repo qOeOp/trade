@@ -110,6 +110,19 @@ class EvalCasesTests(unittest.TestCase):
                                      text=True, check=True)
                 self.assertEqual((run.stdout, run.stderr), ("", f"{skill}:3: no case selected\n"))
 
+    def test_a_new_or_deleted_paragraph_is_told_from_a_reworded_neighbour(self):
+        skill = ".agents/skills/s/SKILL.md"
+        cited, plain = "Read `alpha_one` before the run.", "Never close a line on one reading."
+        case = {".agents/evals/s/a/prompt.md": "Uses alpha_one.\n", ".agents/skills/s/a.py": "one = 1\n"}
+        for old, new, named in ((f"{cited}\n", f"{plain}\n\n{cited[:-1]} starts.\n", f"{skill}:1: "),
+                                (f"{plain}\n\n{cited}\n", f"{cited[:-1]} starts.\n", f"{skill}:1 before: ")):
+            with self.subTest(named=named):
+                base = self.commit({**case, skill: old})
+                self.commit({skill: new, ".agents/skills/s/a.py": f"one = {len(new)}\n"})
+                run = subprocess.run([sys.executable, str(SCRIPT), "--base", base], cwd=self.repo, capture_output=True,
+                                     text=True, check=True)
+                self.assertEqual((run.stdout, run.stderr), ("s/a: alpha_one\n", f"{named}no case selected\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
