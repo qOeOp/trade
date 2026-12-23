@@ -33,7 +33,7 @@ export function Ends({ ledger, running }: { ledger: RunningLedger; running: stri
 
 /** The user's confirmation of a move to a later version line (docs/plans/product-distribution-20261208.zh.md §4.4,
  *  §4.7), linked from the setup container's CONFIRM_IN_IDE: it says what the move ends and writes the confirmation
- *  down for the setup container, which makes the move when nothing runs. Until then nothing changes. */
+ *  down for the setup container, which makes the move, ending Paper's runs, when no replay runs. Until then nothing changes. */
 export function ConfirmCutover({ version, close }: { version: string | null; close: () => void }) {
   const [ledger, setLedger] = useState<RunningLedger | null | "reading">("reading");
   const [refusal, setRefusal] = useState<SetupRefusal | null>(null);
@@ -60,7 +60,7 @@ export function ConfirmCutover({ version, close }: { version: string | null; clo
   );
   else if (ledger.cutover) body = (
     <>
-      <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while nothing runs; until then research goes on on line {ledger.line}.</p>
+      <p>You confirmed the move to version {ledger.cutover.version} (line {ledger.cutover.line}). It happens the next time your Agent prepares this deployment while no replay or Paper comparison runs; until then research goes on on line {ledger.line}.</p>
       {refusal && <Failure refusal={refusal} />}
       <div><FormButton disabled={asking} onClick={() => void act(withdrawCutover)}>Take it back</FormButton></div>
     </>

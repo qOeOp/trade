@@ -48,8 +48,8 @@ from .durable import write_file
 from .images import ARCHITECTURES, write_env
 from .paper_host import profiles
 from .release_host import identities, paper_runs
-from .update import (LEDGER, PROJECT, Cutover, Docker, clean, compose, hashes, in_progress, kept_references,
-                     kept_running, paper_busy, read_env, runners, services, settle)
+from .update import (LEDGER, PROJECT, Cutover, Docker, Refused, clean, compose, hashes, in_progress, kept_references,
+                     kept_running, paper_busy, read_env, replays, runners, services, settle)
 
 LOST = ("where that directory or what it held is gone, it is to be restored; its containers, and the volume that holds its "
         "ledger, are only the user's to remove")
@@ -73,14 +73,6 @@ MAC_MEDIA = "/Volumes"
 # The user's confirmation of a move to a later line, which the IDE's page writes (ledger/running_page.py CONFIRMED) in
 # the service directory, so the cutover archives it with the old ledger: {version, line, from_line, confirmed_at}.
 CONFIRMED = Path("dolt") / "cutover-confirmed.json"
-
-
-class Refused(RuntimeError):
-    """A step that must not run here now; `code` says which (the entry container passes it on)."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 def release_of(path: Path) -> dict:
@@ -247,37 +239,36 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
     return None
 
 
-def idle(docker: Docker, runtime: str | None, data: Path | None = None) -> bool:
+def idle(docker: Docker, runtime: str | None, data: Path | None = None, ends: bool = False) -> bool:
     """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
     they can keep running through a move within the ledger's line to a release of runtime image `runtime`
-    (update.kept_running; None: a cutover, which ends them). Whether there are such runs. With `data`, right before
-    the move, Paper's lifecycle lock is taken and released first, so a run admitted before is among those listed."""
+    (update.kept_running; None: no such move), or the move `ends` them: a cutover the user confirmed, which stops and
+    seals them before its journal (Cutover.seal_paper). Whether there are such runs. With `data`, right before the
+    move, Paper's lifecycle lock is taken and released first, so a run admitted before is among those listed."""
     if data:
         try:
             settle(docker, profiles(docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip(), data))
         except RuntimeError as error:  # a lock held past its wait
             raise Refused("BUSY", f"not idle ({error}); prepare again once they end") from error
     open_runs = runners(docker)
-    busy = paper_busy(docker)
-    replays = docker("ps", "-q", "--filter", "label=trade.runtime.contract", "--filter", "name=replay-").split()
-    busy += ["a replay"] * len(replays)
-    keeps = bool(busy) and busy == open_runs and runtime is not None
+    busy = paper_busy(docker) + replays(docker)
+    keeps = bool(busy) and busy == open_runs and (ends or runtime is not None)
     why = None
     if keeps or not busy:
         try:
-            why = kept_running(docker, str(runtime)) if keeps else in_progress(docker)
+            why = in_progress(docker) if ends or not keeps else kept_running(docker, str(runtime))
         except RuntimeError as error:  # a controller that names no runtime image
             why = str(error)
-    if keeps:
+    if keeps and not ends:
         if why is not None:
             raise Refused("BUSY", f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; "
                                   "prepare again once they end, or stop them on the Paper page first (a run with no "
                                   "end runs until stopped)")
         return True
-    busy += [why] if why is not None else []
+    busy = [*([] if keeps else busy), *([why] if why is not None else [])]
     if busy:
         raise Refused("BUSY", f"not idle ({', '.join(busy)}); prepare again once they end")
-    return False
+    return keeps
 
 
 def volumes(docker: Docker) -> set[str]:
@@ -389,11 +380,11 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     # the installed one): nothing moves back, and its own checks run on the ledger as it stands.
     resumed_update = stopped is not None and stopped == release
     moving = how == "update" or (how == "first" and bool(running))  # resumed, it may meet moved services
-    # Only a move within the ledger's line keeps Paper's runs: a cutover ends them.
+    # Only a move within the ledger's line keeps Paper's runs: a cutover, confirmed by here (direction), ends them.
     within = pending is None and (before is None or (crossed or before)["line"] == release["line"])
     runtime = release["TRADE_RUNTIME_IMAGE"] if within else None
     if moving:
-        idle(docker, runtime)
+        idle(docker, runtime, ends=not within)
     unread = False  # a ledger that does not start as it stands: moved on from without reading it
     journal = pending
     if how == "update" and pending is None:  # a pending cutover goes on from its journal
@@ -431,8 +422,10 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
             try:
                 with redirect_stdout(sys.stderr):  # its own lines; stdout is this task's JSON
                     databases, placed = cutover.assess(running)
+                    # Read again before it ends any run: the user may have taken it back while the ledger was read.
+                    agreed = moved or confirmed(data, release, crossed or before)
                     if placed == "cutover" and agreed:  # its checks before it writes anything; its journal
-                        idle(docker, None)  # whatever the releases' lines said: it ends the open runs
+                        idle(docker, None, ends=True)  # whatever the releases' lines said
                         journal = cutover.begin(databases)
             except Refused:
                 raise
@@ -469,6 +462,8 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
         try:
             with redirect_stdout(sys.stderr):
                 cutover_of().run(journal, base)
+        except Refused:  # Paper's runs, before anything stopped: it says which
+            raise
         except RuntimeError as refused:  # the next session resumes it from its journal
             raise Refused("CUTOVER_FAILED", str(refused)) from refused
     # market-import from the first install too: with no range it waits, healthy, for market_follow's (§4.5); its

@@ -327,8 +327,12 @@ of the version's schema (fetched); an empty repository means the ledger is made 
 the update, for the owner to look at, and so does a repository that does not exist: create it once on dolthub.com,
 public; no update creates one. Next it ends the old generation's Paper runs (the owner, 2026-12-01): it asks the
 Paper controller to stop every run it has not sealed (the Paper page's Stop: working orders cancelled, then sealed
-with its journal and runner log into the Paper database the archive keeps) and waits up to 30 minutes until each is
-sealed and no runner runs (otherwise it stops, nothing archived); a `paper compare` under way still refuses the update.
+with its journal and runner log into the Paper database the archive keeps) and waits up to 30 minutes until the ledger
+holds none unsealed and no runner runs. Then it stops the controller under Paper's lifecycle lock, so no run starts
+after that look. A run that does not seal in time refuses the update by name (`PAPER_NOT_SEALED`): nothing is archived
+and the earlier version's services go on. The user's confirmation in the IDE of this very version and line is what lets
+it end them; a replay, a `paper compare` or a Paper operation under way still refuses the update (`BUSY`), and one that
+begins while the runs are sealed does too, the runs already ended.
 They cannot resume in the new generation, whose ledger holds none of their candidates. It then stops every service but the ledger and publishes once more (a ledger stopped
 since an interrupted update starts again for it first; a failed publish stops the update here), stops the project, archives the ledger's data into
 `$TRADE_DATA/archive/<UTC time>-<revision>/` (the contents of `dolt`, `dolt/paper`, `ledgers` and `dolt-backups` by

@@ -1,5 +1,5 @@
 """What a move removes and how it starts a new data generation, with Docker faked."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta, UTC
 import io
 import json
@@ -15,8 +15,8 @@ from deploy import generation
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
-from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, Cutover, Docker, clean, paper_busy, read_env,
-                           removable, stale_replays)
+from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Docker, Refused, clean,
+                           paper_busy, read_env, removable, stale_replays)
 
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=UTC)
@@ -163,14 +163,35 @@ class Workstation(Fake):
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
+        self.paper = "running"  # its controller's state
+        self.replays = ""
+        self.held = lambda: None
+        self.after_barrier = lambda: None  # what happens while Paper's lifecycle lock is waited for
+
+    @contextmanager
+    def barrier(self, command: list[str]):
+        self.after_barrier()
+        self.calls.append(("locked",))
+        yield self.held
+        self.calls.append(("released",))
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
         if args[:2] == ("exec", PAPER) and CONTROLLER_STOP in args:
             runs = [{"id": paper_id, "candidate": f"c{paper_id}", "state": "running"} for paper_id in self.open]
+            if self.paper != "running":
+                raise RuntimeError("docker exec failed: the container is not running")
             self.stops += list(self.open)
             self.open = {paper_id: left - 1 for paper_id, left in self.open.items() if left > 1}
             return json.dumps({"status": 200, "runs": runs})
+        if UNSEALED in args:
+            return json.dumps([{"id": paper_id, "candidate": f"c{paper_id}"} for paper_id in self.open])
+        if args in (("stop", PAPER), ("start", PAPER)):
+            self.paper = "exited" if args[0] == "stop" else "running"
+        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
+            return self.paper
+        if args[0] == "ps" and "label=trade.runtime.contract" in args:
+            return self.replays
         if args[:2] == ("ps", "--filter"):
             return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
         if args[:2] == ("volume", "ls"):
@@ -238,6 +259,9 @@ class CutoverTests(unittest.TestCase):
         self.cutover = Cutover(self.docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub,
                                sleep=self.sleep, clock=lambda: self.now)
         self.running = {"ledger": {"state": "running"}}
+        patcher = patch("deploy.update.lifecycle_barrier", lambda command: self.docker.barrier(command))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
@@ -255,14 +279,72 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(self.docker.open, {}, "every run is sealed before the journal")
         self.assertEqual(sorted(set(self.docker.stops)), [7, 8])
         self.assertIn("Ending Paper run 7 (c7) of the old data generation", output.getvalue())
-        self.assertFalse(self.stopped(), "no service stops before the journal")
-        self.cutover.journal.unlink()
-        self.docker.open, self.now = {9: 10**6}, 0.0
-        with self.assertRaisesRegex(RuntimeError, "did not seal the old generation's runs .*nothing was archived"), \
-                redirect_stdout(io.StringIO()):
+        self.assertFalse(self.stopped(), "no other service stops before the journal")
+        at = self.docker.calls.index
+        self.assertLess(at(("locked",)), at(("stop", PAPER)), "nothing starts a run from the last look on")
+        self.assertLess(at(("stop", PAPER)), at(("released",)))
+
+    def refused(self, code: str, text: str) -> None:
+        with self.assertRaisesRegex(Refused, text) as refused, redirect_stdout(io.StringIO()):
             self.cutover.begin({})
+        self.assertEqual(refused.exception.code, code)
         self.assertFalse(self.cutover.journal.exists())
         self.assertTrue((self.data / "dolt/service.json").is_file())
+        self.assertFalse(self.stopped())
+        self.assertEqual(self.docker.paper, "running", "the earlier line goes on")
+
+    def test_a_run_that_does_not_seal_leaves_the_old_line_and_is_named(self):
+        self.cutover.assess(self.running)
+        self.docker.open = {9: 10**6}
+        self.refused("PAPER_NOT_SEALED", r"did not stop and seal run 9 \(c9\) within .*Nothing was archived.*prepare again")
+
+    def test_a_run_started_before_the_lock_is_sealed_too(self):
+        self.cutover.assess(self.running)
+
+        def begun():
+            self.docker.open, self.docker.after_barrier = {11: 2}, lambda: None
+        self.docker.after_barrier = begun
+        with redirect_stdout(io.StringIO()):
+            self.cutover.begin({})
+        self.assertEqual((set(self.docker.stops), self.docker.open), ({11}, {}))
+        self.assertEqual(self.docker.calls.count(("locked",)), 2)
+
+    def test_a_replay_begun_while_the_runs_were_sealed_refuses_the_move(self):
+        self.cutover.assess(self.running)
+        self.docker.open = {7: 2}
+        self.docker.after_barrier = lambda: setattr(self.docker, "replays", "replay-x")
+        self.refused("BUSY", "a replay.*nothing was archived")
+
+    def test_a_lifecycle_lock_not_taken_or_lost_refuses_the_move_with_paper_running(self):
+        self.cutover.assess(self.running)
+        self.docker.after_barrier = Mock(side_effect=RuntimeError("Paper lifecycle barrier did not become ready"))
+        self.refused("BUSY", "did not become ready")
+        self.docker.after_barrier = lambda: None
+        self.docker.held = Mock(side_effect=[None, RuntimeError("Paper lifecycle barrier process exited")])
+        self.refused("BUSY", "process exited")
+
+    def test_a_controller_that_is_down_is_started_to_seal_its_runs(self):
+        self.cutover.assess(self.running)
+        self.docker.open, self.docker.paper = {7: 1}, "exited"
+        with redirect_stdout(io.StringIO()):
+            self.cutover.begin({})
+        self.assertEqual((self.docker.stops, self.docker.open), ([7], {}))
+        self.assertIn(("start", PAPER), self.docker.calls)
+
+    def test_a_resumed_cutover_seals_a_run_begun_since_its_journal_before_it_archives(self):
+        self.cutover.assess(self.running)
+        with redirect_stdout(io.StringIO()):
+            journal = self.cutover.begin({})
+            self.docker.paper, self.docker.open = "running", {12: 10**6}  # the services started again meanwhile
+            with patch("deploy.update.services", return_value=self.running):
+                with self.assertRaisesRegex(Refused, "run 12"):
+                    self.cutover.run(journal, ["compose"])
+                self.assertFalse(self.stopped())
+                self.assertTrue((self.data / "dolt/service.json").is_file(), "nothing archived")
+                self.docker.open = {12: 2}
+                self.cutover.run(journal, ["compose"])
+        self.assertEqual(self.docker.open, {})
+        self.assertFalse(self.cutover.journal.exists())
 
     def test_a_later_line_is_a_new_generation_even_with_the_same_schema(self):
         self.assertEqual(self.cutover.assess(self.running), ({}, "cutover"))

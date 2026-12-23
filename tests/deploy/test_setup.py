@@ -317,6 +317,7 @@ class SetupTests(unittest.TestCase):
             file.write("TRADE_IDE_PORT=8800\n")
         confirmation = self.data / setup.CONFIRMED
         confirmation.parent.mkdir(parents=True, exist_ok=True)
+        self.docker.runners = [RUNNER]  # an open Paper run, which only the confirmation ends
         for name, value in (("none", None), ("another version", {"version": "0.9.1", "line": "v0.9", "from_line": "v0.8"}),
                             ("from another line", {"version": "0.9.0", "line": "v0.9", "from_line": "v0.7"})):
             with self.subTest(name), patch.object(setup, "Cutover") as cutover:
@@ -327,6 +328,7 @@ class SetupTests(unittest.TestCase):
                 _, state = self.prepare(later, task=f"c-{len(name)}")
                 self.assertEqual(state["code"], "CONFIRM_IN_IDE")
                 self.assertIn("http://127.0.0.1:8800/?confirm=cutover&version=0.9.0", state["message"])
+                cutover.return_value.begin.assert_not_called()
                 cutover.return_value.run.assert_not_called()
         journal = {"line": "v0.9", "archive": "a"}
         confirmation.write_text(json.dumps({"version": "0.9.0", "line": "v0.9", "from_line": "v0.8",
@@ -335,15 +337,36 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.pending.return_value = None
             cutover.return_value.assess.return_value = ({}, "cutover")
             cutover.return_value.begin.return_value = journal
-            self.docker.runners = [RUNNER]
-            self.assertEqual(self.prepare(later, task="c-busy")[1]["code"], "BUSY", "it would end the open run")
-            self.docker.runners = []
-            # One started while the ledger was read: refused before the journal, which would seal it.
-            cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "runners", [RUNNER]) or (
+            # Confirmed, it ends open Paper runs (Cutover.seal_paper), and nothing else that works.
+            quiet = self.docker.listing
+            for number, busy in enumerate(({"replays": ["replay-x"]}, {"comparing": True},
+                                           {"listing": {**quiet, "starting": 1}},
+                                           {"listing": {**quiet, "states": ["running", "stopping"]}},
+                                           {"listing": {"status": 503}})):
+                with self.subTest(busy=busy), patch.multiple(self.docker, **busy):
+                    self.assertEqual(self.prepare(later, task=f"c-busy-{number}")[1]["code"], "BUSY")
+            # A replay begun while the ledger was read.
+            cutover.return_value.assess.side_effect = lambda _: setattr(self.docker, "replays", ["replay-x"]) or (
                 {}, "cutover")
             self.assertEqual(self.prepare(later, task="c-late")[1]["code"], "BUSY")
             cutover.return_value.begin.assert_not_called()
-            cutover.return_value.assess.side_effect, self.docker.runners = None, []
+            cutover.return_value.assess.side_effect, self.docker.replays = None, []
+            # A confirmed later line whose ledger is no cutover ends no run, so it waits for them.
+            cutover.return_value.assess.return_value = ({}, "same")
+            self.assertEqual(self.prepare(later, task="c-same")[1]["code"], "BUSY")
+            cutover.return_value.assess.return_value = ({}, "cutover")
+            # Taken back in the IDE while the ledger was read.
+            given = confirmation.read_text()
+            cutover.return_value.assess.side_effect = lambda _: confirmation.unlink() or ({}, "cutover")
+            self.assertEqual(self.prepare(later, task="c-back")[1]["code"], "CONFIRM_IN_IDE")
+            confirmation.write_text(given)
+            cutover.return_value.assess.side_effect = None
+            cutover.return_value.begin.assert_not_called()
+            # A run that does not seal: the refusal's own code, and the earlier line stays.
+            cutover.return_value.begin.side_effect = setup.Refused("PAPER_NOT_SEALED", "run 7")
+            self.assertEqual(self.prepare(later, task="c-stuck")[1]["code"], "PAPER_NOT_SEALED")
+            self.assertNotEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+            cutover.return_value.begin.reset_mock(side_effect=True)
             _, state = self.prepare(later, task="c-yes")
         self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
         cutover.return_value.begin.assert_called_once_with({})
