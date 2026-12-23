@@ -83,8 +83,8 @@ export const away = (trigger: number | null, mark: number | null) => (trigger ==
  *  sent), tells it has ended, and one filled in part may still work. */
 function works(r: LiveEventRow, filled: number): boolean | undefined {
   if (r.open != null) return r.open;
-  if (r.event_type !== "OrderFilled") return !["OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"].includes(r.event_type);
-  return filled < (num(r.quantity) ?? 0) - 1e-9 ? undefined : false;
+  if (filled && filled >= (num(r.quantity) ?? 0) - 1e-9) return false;
+  return r.event_type === "OrderFilled" ? undefined : !["OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"].includes(r.event_type);
 }
 
 /** The orders that have not ended, or may not have, each with the quantity its fills left. Every other fact comes from
