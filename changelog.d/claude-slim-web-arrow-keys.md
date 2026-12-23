@@ -1,1 +1,0 @@
-- Fixed — ide: in the toolbar's Runs menu one press of ↑ or ↓ moves one Paper run. Before, both the list and the menu around it took the key, so each press past the first skipped a run.
