@@ -59,7 +59,7 @@ export function LiveCard({ run, now }: { run: LiveRun; now: number }) {
         {fill && <FillLine fill={fill} zone={zone} />}
       </div>
       {money && money.room !== null && run.running && <div className="border-t border-line px-3 py-2"><LossTrack money={money} /></div>}
-      {heldUnknown && <p className={`border-t border-line px-3 py-2 text-small ${unwritten ? "text-fg-faint" : textClass("misses")}`}>{unwritten ? "Positions not known yet: the run has written no event" : "Positions unknown: the run's events cannot be read"}</p>}
+      {heldUnknown && <p className={`border-t border-line px-3 py-2 text-small ${unwritten ? "text-fg-faint" : textClass("misses")}`}>{unwritten ? "Positions not known yet: the run's events are being written" : "Positions unknown: the run's events cannot be read"}</p>}
       {held.map((h) => (
         <div key={h.key} className="space-y-0.5 border-t border-line px-3 py-2">
           <HeldLine held={h} />

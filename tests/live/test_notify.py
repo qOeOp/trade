@@ -427,9 +427,22 @@ class Sending(Base):
                 summary = notify.summary([damaged, flat], "2026-11-09").splitlines()
                 self.assertEqual(summary[-2:], [
                     "Open positions (no recorded close): run-a unknown, its events cannot be read: check Binance",
-                    "Fills: 2, without those of run-a, which cannot be read"] if held else [
+                    "Fills: 2, without those of run-a, which could not be read"] if held else [
                     "Open positions (no recorded close): none", "Fills: 2"])
                 self.assertEqual(bool(notify.summary([damaged], "2026-11-09")), held, "alone, it still gets a summary")
+
+    def test_the_summary_tells_a_journal_being_written_and_an_ended_runs_damaged_one_apart(self):
+        unread = {"positions": None, "orders": None, "daily_fills": None, "minute_results": None}
+        journal = lambda state: {"evidence": [{"source": "native", "state": state}]}
+        flat = run("run-b", daily_fills={"2026-11-09": 2})
+        writing, fills = "run-a not known yet, its events were being written: check Binance", "Fills: 2, without those of run-a, which could not be read"
+        for found, held, count in ((run(state_="running", **unread, **journal("missing")), writing, fills),
+                                   (run(state_=None, **unread, **journal("changed")), writing, fills),
+                                   (run(state_="clean_stopped", **unread, **journal("invalid")), "none", fills),
+                                   (run(state_="preflight_failed", **unread, **journal("missing")), "none", "Fills: 2")):
+            with self.subTest(found["host"], evidence=found["evidence"]):
+                self.assertEqual(notify.summary([found, flat], "2026-11-09").splitlines()[-2:],
+                                 [f"Open positions (no recorded close): {held}", count])
 
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
         demo = {"config": {"environment": "demo"}}

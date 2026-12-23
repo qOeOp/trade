@@ -49,9 +49,11 @@ test("a run that ended, was never started or gave its account slot up holds noth
 
 test("a runner that has not written its first event is not known yet, neither none nor damaged", async () => {
   const starting = run({ hostState: "running", running: true, evidence: [{ source: "native", state: "missing" }] });
-  assert.match(await holdings(starting), /^Positions Not known yet: the run has written no event.*Open orders Not known yet$/);
-  assert.match(await page(starting), /Positions Not known yet Open orders Not known yet The run has written no event yet\./);
+  assert.match(await holdings(starting), /^Positions Not known yet: the run's events are being written.*Open orders Not known yet$/);
+  assert.match(await page(starting), /Positions Not known yet Open orders Not known yet The run's events are still being written\./);
   assert.match(await card(starting), /Positions not known yet/);
+  const growing = run({ evidence: [{ source: "native", state: "changed" }] });
+  assert.match(await holdings(growing), /^Positions Not known yet/, "its journal grew while it was read");
   const gone = { evidence: [{ source: "native", state: "missing" }], hostState: "unresolved" };
   assert.match(await holdings(run(gone)), /Unknown: the run's events cannot be read/, "a run that is over with no journal is unknown");
 });
@@ -106,6 +108,9 @@ test("the chart's coins are not grouped as not traded, nor the chart said to hav
       coinGroups: () => [{ title: "Not traded", coins: [] }] } };
   const { LiveSwitches, LiveEquity } = await load(run(), stubs)("widgets/live/LiveSwitches.tsx");
   assert.match(draw(createElement(LiveEquity, { run: run() })), /events cannot be read/);
+  const over = run({ ended: true, hostState: "clean_stopped", accountOwned: false, evidence: [{ source: "native", state: "invalid" }] });
+  assert.match(draw(createElement(LiveEquity, { run: over })), /events cannot be read/, "an ended run's fills and equity are not known either");
+  assert.match(await page(over), /Positions None open Open orders None.*Fills Unknown/);
   assert.match(draw(createElement(LiveEquity, { run: run(EMPTY) })), /its runtime predates them/);
   for (const r of [run(), run(EMPTY)]) draw(createElement(LiveSwitches, { run: r, view: "coins", symbol: "BTCUSDT", onView() {}, onSymbol() {} }));
   assert.deepEqual(seen, [["Contracts"], ["Not traded"]]);

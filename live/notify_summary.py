@@ -48,11 +48,14 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
              f"Wallet: {wallet[1]} USDT, observed {when} by run {wallet[2]}" if wallet else "Wallet: no account observation"]
     open_rows, unread = [], []
     for run in facts:
+        if _unread(run) or run.get("daily_fills") is None and _journal(run) not in {None, "missing"}:
+            unread.append(run["run_id"])  # an ended run's fills too: only what it holds is proven
         if (run.get("host") or {}).get("state") in runs.ENDED:
             continue  # an ended run's flat end is proven; its events are not positions now
         if _unread(run):
-            unread.append(run["run_id"])
-            open_rows.append(f"{run['run_id']} unknown, its events cannot be read: check Binance")
+            writing = _journal(run) == "changed" or _journal(run) == "missing" and (run.get("host") or {}).get("state") == "running"
+            open_rows.append(f"{run['run_id']} " + ("not known yet, its events were being written" if writing else
+                                                    "unknown, its events cannot be read") + ": check Binance")
         latest: dict[str, dict] = {}
         for row in run.get("positions") or []:
             if row.get("position_id"):
@@ -61,8 +64,13 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
                       f"{row.get('quantity') or '?'}" for row in latest.values() if row.get("event_type") != "PositionClosed"]
     lines.append("Open positions (no recorded close): " + ("; ".join(open_rows) if open_rows else "none"))
     fills = sum((run.get("daily_fills") or {}).get(day, 0) for run in facts)
-    lines.append(f"Fills: {fills}" + (f", without those of {', '.join(unread)}, which cannot be read" if unread else ""))
+    lines.append(f"Fills: {fills}" + (f", without those of {', '.join(unread)}, which could not be read" if unread else ""))
     return "\n".join(lines)
+
+
+def _journal(run: dict) -> str | None:
+    """The state of the run's journal as views.observed read it."""
+    return next((row["state"] for row in run.get("evidence") or [] if row["source"] == "native"), None)
 
 
 def _unread(run: dict) -> bool:

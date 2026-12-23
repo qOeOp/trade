@@ -55,7 +55,7 @@ export function LivePage({ id }: { id: string }) {
         <PhoneHeading title="Open orders" aside={entries.length || (snap.ordersUnknown ? unknown : "None")} />
         {entries.length > 0 && <PhoneTable head={["Type", "Side", "Qty", "Price"]} rows={entries.map((o) => [
           <span className="font-normal">{o.type}</span>, <Side long={o.buy} word={o.buy === null ? undefined : o.buy ? "Buy" : "Sell"} />, fixed(o.qty) ?? MISSING, fixed(o.trigger ?? o.price) ?? MISSING])} />}
-        <p className="px-3 pt-2 text-small text-fg-faint">{snap.heldUnknown || snap.ordersUnknown ? snap.unwritten ? "The run has written no event yet." : "The run's events cannot be read. Check Binance for what it holds." : "As the run's native events last say. Binance is the account of record."}</p>
+        <p className="px-3 pt-2 text-small text-fg-faint">{snap.heldUnknown || snap.ordersUnknown ? snap.unwritten ? "The run's events are still being written." : "The run's events cannot be read. Check Binance for what it holds." : "As the run's native events last say. Binance is the account of record."}</p>
         <PhoneHeading title="Facts" />
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 pb-4 text-dense">
           <dt className="text-fg-muted">Account check</dt><dd className="text-right">{check ? `${check.state}${check.readAt ? ` · ${clock(Date.parse(check.readAt), zone)}` : ""}` : MISSING}</dd>

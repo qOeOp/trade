@@ -5,7 +5,7 @@ import { fetchMinutes, type FetchedMinutes } from "../../lib/barsApi";
 import type { JournalLine } from "../../lib/journal";
 import { liveChart, liveLevel } from "../../model/liveChart";
 import type { Held, PriceLine } from "../../model/paper";
-import { heldUnknown, liveSnapshot, unwritten } from "../../model/runSnapshot";
+import { eventsUnread, liveSnapshot, unwritten } from "../../model/runSnapshot";
 import type { LiveRun } from "../../model/liveTrading";
 import { CandleChart } from "../charts/CandleChart";
 
@@ -46,7 +46,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
     });
     return () => { current = false; };
   }, [key, tries]);
-  if (!plan) return <p className="grid h-full place-items-center px-3 text-dense text-fg-faint">{heldUnknown(run) && !unwritten(run) ? "The run's events cannot be read, so its fills and position cannot be drawn." : "No order or account observation places this run in time yet."}</p>;
+  if (!plan) return <p className="grid h-full place-items-center px-3 text-dense text-fg-faint">{eventsUnread(run) && !unwritten(run) ? "The run's events cannot be read, so its fills and position cannot be drawn." : "No order or account observation places this run in time yet."}</p>;
   const bars = drawn?.head === head ? drawn.bars : null, failed = read?.key === key && read.got.kind === "absent" ? read.got.message : null;
   if (!bars && !failed) return <div className="h-full px-3"><ChartSkeleton note={`Reading ${plan.symbol} minutes…`} /></div>;
   if (!bars) return <div className="grid h-full place-items-center px-3 text-center text-dense text-fg-faint">

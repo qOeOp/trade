@@ -45,8 +45,12 @@ const mayHold = (run: LiveRun) => !run.ended && run.hostState !== "prepared" && 
 /** What the run holds, or its orders, is not known: never shown as none. */
 export const heldUnknown = (run: LiveRun) => run.positions == null && mayHold(run);
 export const ordersUnknown = (run: LiveRun) => run.orders == null && mayHold(run);
-/** A runner that is up and has not written its first event (it reads the account first): not known yet, not damaged. */
-export const unwritten = (run: LiveRun) => run.running && !!run.evidence?.some((e) => e.source === "native" && e.state === "missing");
+/** A journal being written: it grew while it was read, or the runner is up and has not written its first event (it reads
+ *  the account first). Not known yet, not damaged. */
+export const unwritten = (run: LiveRun) => native(run) === "changed" || run.running && native(run) === "missing";
+/** The run's events could not be read, an ended run's included: its fills and equity are not known either. */
+export const eventsUnread = (run: LiveRun) => ordersUnknown(run) || run.orders == null && ![undefined, "missing"].includes(native(run));
+const native = (run: LiveRun) => run.evidence?.find((e) => e.source === "native")?.state;
 
 /** The positions whose latest native event leaves them open: none once the run ended, since every ended state is flat
  *  at Binance and a run ended by `venue_flat` may lack the close in its records (live/README.md). */
@@ -119,14 +123,14 @@ export function liveWorking(run: LiveRun): Working[] {
 /** A Live run now: what it holds (marked at its venue's mark price, each with its stop), its working orders split into
  *  the stops protecting a position and the entries, its fills, money, state and when it was last observed. */
 export type LiveSnapshot = { held: Held[]; working: Working[]; stops: Working[]; entries: Working[]; fill: Fill | null; fills: number | null;
-  /** The positions, or the orders (then `fills` is null), could not be read: the lists are empty and mean nothing. */
+  /** `fills` is null when the events could not be read. The positions, or the orders, could not be read: the lists are empty and mean nothing. */
   heldUnknown: boolean; ordersUnknown: boolean; unwritten: boolean;
   money: Money | null; status: LiveStatus; observed: number | null };
 export function liveSnapshot(run: LiveRun): LiveSnapshot {
   const unread = ordersUnknown(run), working = liveWorking(run), open = liveHeld(run), stops = working.filter((o) => protects(o, open));
   const held = marked(open, run.marks).map((h) => ({ ...h, stops: stopsFor(h, stops) }));
   return { held, working, stops, entries: working.filter((o) => !stops.includes(o)), fill: lastFill(run),
-    fills: unread ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
+    fills: eventsUnread(run) ? null : (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, heldUnknown: heldUnknown(run), ordersUnknown: unread, unwritten: unwritten(run), money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
 }
 
 /** The run's last native fill. */

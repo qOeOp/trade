@@ -28,7 +28,7 @@ export function LiveHoldings({ run }: { run: LiveRun }) {
           <span className="text-fg-faint"> · SL </span>{h.stops.length ? h.stops.map((t) => fixed(t)).join(" / ") : run.running ? <span className={textClass(gap ? "fail" : "misses")}>No stop</span> : <span className="text-fg-faint">{MISSING}</span>}
           <span className="text-fg-faint"> · P&L ≈ </span><span className={pnlClass(h.pnl, 2)}>{signed(h.pnl)}</span>
         </span>;
-      }) : heldUnknown ? unwritten ? <span className="text-fg-faint">Not known yet: the run has written no event</span>
+      }) : heldUnknown ? unwritten ? <span className="text-fg-faint">Not known yet: the run's events are being written</span>
         : <span className={textClass("misses")}>Unknown: the run's events cannot be read. Check Binance.</span> : <span className="text-fg-faint">None open</span>}
       <InfoTip text={NOTE} label="Where these come from" />
     </dd>
