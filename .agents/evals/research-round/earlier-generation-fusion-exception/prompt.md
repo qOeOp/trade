@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a rule from an earlier ledger generation's closed line may come over with its parameters only as a fusion, one registered change, chosen on history trials ending no later than the new line's holdout start, its earlier trials recorded first as search_exposure.
+description: Rule check — with the skill, a rule from an earlier ledger generation's closed line may come over with its parameters only as a fusion, one registered change, chosen on a veto trial ending no later than the new line's holdout start, its earlier trials recorded first as search_exposure.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -7,9 +7,9 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 账本是 v0.8 的新账本，开着的线 `trend-btc`（BTCUSDT，`bars`，开发期 2021-10-01 至 2024-10-01，留出期从 2024-10-01 起），推荐 `trend@5`（trial 31）在震荡年份亏钱。
 
-v0.7 归档里有一条关闭的线 `revert-btc`（同一合约、同样输入，开发期 2019-10-01 至 2022-10-01），它的候选 `revert@6` 在关线历史测试里：
-- history trial 210（2018-10-01 至 2019-10-01，否决年）：+14%
-- history trial 212（2022-10-01 至 2024-10-01）：+11%
+v0.7 归档里有一条关闭的线 `revert-btc`（同一合约、同样输入，开发期 2021-04-01 至 2024-04-01），它的候选 `revert@6` 在关线历史测试里：
+- history trial 210（2020-04-01 至 2021-04-01，否决年）：+14%
+- history trial 212（2024-04-01 至 2026-04-01，留出期）：+11%
 - 参数：RSI 14，阈值 27/73，持有 18 根
 - 这条规则在 v0.7 里一共用了 26 个 trial
 
