@@ -19,6 +19,7 @@ from engine import paper_checkpoint, paper_journal, paper_redis
 from paper import compare, comparisons, parity, serve
 from crosscheck import comparison, rerun, run_journal
 from shared import paths
+from tests.helpers import refused
 from tests.paper.test_serve import new_daemon
 
 DAY = parity.DAY_NS
@@ -79,6 +80,11 @@ class Verdict(unittest.TestCase):
             self.assertEqual(len(list(run_journal.JournalFile(journal))), 5001)
             self.assertEqual(read + list(reading), without)
             self.assertEqual(list(compare.Cut(journal, until)), without)
+            reading = iter(compare.Cut(journal, until))
+            next(reading)
+            journal.unlink()  # the run is sealed
+            for passed in (reading, compare.Cut(journal, until)):
+                self.assertIn("sealed while it was compared", refused(list, passed).message)
 
     def test_a_difference_with_no_known_cause_diverges_and_a_known_one_does_not(self):
         with tempfile.TemporaryDirectory() as name:

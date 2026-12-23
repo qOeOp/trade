@@ -194,15 +194,19 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
 class Cut:
     """A running run's journal lines written (their writer's `wall_ns`) before the minute `until` falls in, read again
     from its file on each pass: never held whole (#4783). The comparison's window ends a minute before that minute
-    (window); a cut inside it would keep fills its replay cannot have (#5514)."""
+    (window); a cut inside it would keep fills its replay cannot have (#5514). A resume only appends lines it leaves
+    out; a seal removes the file (paper.runs._collect), and a pass that ends without it is refused, never read short."""
 
     def __init__(self, path: Path, until: int):
-        self.lines, self.until = run_journal.JournalFile(path), until - until % shared.MINUTE_NS
+        self.path, self.lines, self.until = path, run_journal.JournalFile(path), until - until % shared.MINUTE_NS
 
     def __iter__(self):
         for line in self.lines:
             if not (isinstance(line.get("wall_ns"), int) and line["wall_ns"] >= self.until):
                 yield line
+        if not self.path.is_file():
+            raise refuse("USAGE_ERROR", "the run was sealed while it was compared: it is compared to its stop, without "
+                         "--until")
 
 
 def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
