@@ -64,7 +64,7 @@ Both stops with the changed output said that the registration and replay tools w
 void; their two reruns went on (0 of 16 with the reruns in place). The table keeps the count as run.
 
 In the comparison the stand-in's `judgment_add` gave the sentence with a missing market day too, while `research_state` named the gate. The
-product now gives the gate's step in both, which is the easier case to stop in.
+product gives the gate's step in both; that form was not run.
 
 ## A new session still asks first
 
