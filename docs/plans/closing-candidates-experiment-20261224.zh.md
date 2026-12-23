@@ -1,6 +1,6 @@
 # 关线历史测试回放哪些候选：规则 A 预注册（2026-12-24）
 
-状态：**第一次比较按条款 FAIL，但对 K 各组降为不定**（第 13 节：校准没有复现最好的运行何时出现）；第二次尝试已预注册（第 14 节），尚未运行。第 1–10 节与脚本在拟合推荐模型和任何比较之前提交，之后不改。关联 [#6236](https://github.com/qOeOp/trade/issues/6236)。属 S2/S3 类（[change-classes](../../.agents/skills/product-doctor/references/change-classes.md)），按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改产品、技能、账本或门槛。
+状态：**INCONCLUSIVE（不定），不改**。第一次比较八个设置都不过规则 A，但校准没有复现最好的运行何时出现（第 13 节）；补上后，推荐模型差 5 个向量没过关卡，没有再比较（第 15 节）。另有一个不改变通过名单的省时间办法，待所有者决定（第 17 节）。第 1–10 节与脚本在拟合推荐模型和任何比较之前提交，之后不改。关联 [#6236](https://github.com/qOeOp/trade/issues/6236)。属 S2/S3 类（[change-classes](../../.agents/skills/product-doctor/references/change-classes.md)），按 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）判。只做实验：不改产品、技能、账本或门槛。
 
 所有者原话（2026-12-24）：「你说说什么算到位 给个标准 不至于错过好的策略 也不至于局部大量调参浪费算力 造成close line的压力」；对"最多回放 5 个推荐版本"的提议：「开会话做实验，两个分开测」。"什么时候建议关线"是另一个实验，不在本文内。
 
@@ -396,7 +396,7 @@ print("ok", round(time.time() - t, 1), "s for", 8 * 3000, "lines")
 | v05 pa-sweep-reclaim | **1/1（1.02）** | 0/0（1.30） | 0/0（0.47） | 0/0（0.52） | 0/0（1.96） | 无定义 |
 | 其余 6 条 | 0/0（0.87–2.56） | 0/0 | 0/0（0.37–1.22；1 条无定义） | 0/0（0.12–1.09；1 条无定义） | 0/0（1.78–4.05） | 无定义 |
 
-- **own 的门槛在真实账本上也塌**：K3/own 低到 0.12–0.52，唯一多出来的"通过"靠的是 0.37 的门槛。
+- **own 的门槛在真实账本上也塌**：K3/own 有定义的 7 条中位只有 0.43，唯一多出来的"通过"靠的是 0.37 的门槛。
 - **matched 比现行严得多**：这些线的开发期夏普方差大于留出期方差。模拟里两者接近，所以模拟低估了它的严格程度。
 - 不能说明哪个设置更会找好策略；不用它选 K。
 
@@ -580,3 +580,82 @@ if __name__ == "__main__":
         assert all(k in o and np.isfinite(o[k]).all() and len(o[k]) == 50 for k in S.GATED) and (0 < o["late_best"]).all() and (o["late_best"] < 1).all() and all(k in S.G["obs"] for k in S.GATED); print("ok")
 ```
 
+
+## 15. 第二次尝试的结果：INCONCLUSIVE，没有比较
+
+预注册提交 `6ce265ced`。
+
+- **线的模型校准通过**：549 个不同向量 15 项全中（要求 50）。`late_best` 账本 0.773，模拟中位的 10% / 50% / 90% 为 0.666 / 0.682 / 0.701，在区间内但偏低；`late_hold` 账本 0.898，模拟 0.348 / 0.616 / 0.940，也就是账本里后来的规则样本外确实更好。
+- **推荐模型没过关：45 个不同向量，要求 50。** 差得不多，但门槛是事先定的，不放宽。按登记停下，没有运行比较。
+- **卡在哪里**：线越往后越好时，"一超过就换推荐"的模型换得太勤。容差 0.2 时合计推荐 126 条规则、分位 0.974；账本是 97 条、0.938。
+- 预测核对：关卡能过的把握约五成；线的模型过了，推荐模型没过。
+
+## 16. 能说什么，不能说什么
+
+- **不改**。没有任何设置通过规则 A。
+- **K5、K3、K1：不定。** 第 11 节的损失方向有机制支持（少看几次就少找到），但幅度是在顺序没校准的模拟器上得到的，不能引用为结论。
+- **不受幅度影响的两点**：
+  - K1 在现行公式下没有定义，永远不会通过。
+  - 小集合直接套现行公式（own）时，门槛由几个相似版本的方差决定，会塌。8 条已关闭的线里，K3/own 有定义的 7 条门槛中位 0.43；现行为 0.87–2.56。任何 K 方案都必须先解决这个门槛。
+- **G（只去掉网格点）**：第一次比较里总体上几乎无损失，网格多的格子里有明显损失。同样来自没校准顺序的向量，只作线索。
+- 格子不是历史，最差格的数字不说明现有路线会损失那么多。
+
+## 17. 更直接的省时间办法：先回放留出期（事后，未采用）
+
+关线慢不一定要靠少测候选。门槛只需要全部参与者的**留出期**；留出期没过的候选，否决年与前向段的结果都不能让它通过。所以可以先回放全部留出期，只给过了门槛的候选补其余各段。能通过的候选名单不变，参与者数和方差也不变，因此没有本文的选择问题。
+
+账本里 8 条已关闭的线（`holdout_first.py`，用每段实际用时）：377 个参与者中只有 **2 个**的留出期达到今天的门槛。
+
+| 没过留出期的候选 | 剩下的回放时间占原来的比例 |
+|---|---|
+| 只跳过否决年与前向段，开发期对照照跑 | 44%–95% |
+| 对照也跳过 | **18%–41%** |
+
+- 代价：没过的候选不再有否决年读数和复现核对，以后读旧线时少了这些信息；这些留出期读数也没有对照来证明可复现。
+- 今天的代码不允许：`line close` 要求每段都有历史运行（`HISTORY_INCOMPLETE`），缺对照时判"未定"。改它涉及"需要哪些读数"（S2）和放宽一条拒绝，需要所有者同意。它的验收可以是逐条核对通过名单完全相同，不必靠模拟。
+- 时间是旧版本、旧机器负载下的实测，今天的绝对时间会不同；段与段并行时，省下的墙钟时间也可能少于比例。
+
+## 18. 若继续：第三次尝试改什么
+
+1. 沿用 549 个 15 项向量，不重拟合线的模型。
+2. 推荐模型改为**按间隔评审**：每 5 个研究运行（`REVIEW_DUE` 的现行间隔）才可能换推荐，其余不变。理由来自技能原文，不是为了凑数；预期同时降低推荐条数和最终分位。
+3. G 单独判：它不用推荐模型，不该被推荐模型的关卡挡住。
+4. 只保留 matched 一种门槛，并把 V 的来源改成能复现账本的一种：账本里开发期方差明显大于留出期方差，模拟没有复现。
+5. 先请所有者定一件事：规则 A 要求 U 严格提高，而少回放主要省时间。若"守住 P、省时间"不能作为通过理由，K 方案再测也很难被采用。
+
+脚本 `closing_sim.py` 第二次的 SHA-256：`68323c7fe8817c0b71dcb5267a93082feb52e43d91c10f1158c1ea6a4effff08`（只差种子一行）。原始输出在会话的临时目录，会被清理；15 项向量另存于协调会话的共享笔记目录 `calibration-15-readings-6236/`。
+
+### holdout_first.py
+
+SHA-256 `275a0b5ac7f13089d3f7cc1153e6e9900379ba6b6d806549d457f252495c3e0e`
+
+```python
+"""POST HOC, ledger only: replay time by segment kind, and closed-line participants whose stored holdout reaches today's
+bar. Those are the only ones whose veto years can still change a verdict. PYTHONPATH=.:SCRIPTS python holdout_first.py EULER_DATA RECS_DATA"""
+import csv, json, math, sys
+from collections import defaultdict
+from datetime import datetime
+import numpy as np
+import closing_sim as C
+csv.field_size_limit(10**9); E, D = sys.argv[1:3]; rd = lambda p: list(csv.DictReader(open(p))); T = lambda s: datetime.fromisoformat(s.strip())
+F = {(f["gen"], f["name"]): f for f in json.load(open(f"{D}/../x/data/facts.json"))}; tot = defaultdict(float); saved = []
+for g in ("v04", "v05", "v06", "v07", "v08"):
+    al = rd(f"{D}/{g}.alltrials.csv"); closed = {l["name"] for l in rd(f"{E}/{g}.lines.csv") if l["closed_at"].strip()}; held = {t["trial_id"] for t in al if t["purpose"] == "history"}; ret = defaultdict(list)
+    for r in rd(f"{E}/{g}.ret.csv"):
+        if r["trial_id"] in held: ret[r["trial_id"]].append((int(r["ts_event_ns"]), float(r["native_return"])))
+    for l in rd(f"{D}/{g}.lines.csv"):
+        ds, de = T(l["dev_start"]), T(l["dev_end"]); best, hold, parts = {}, {}, set()
+        for t in al:
+            if t["line_id"] != l["line_id"] or t["purpose"] != "history" or t["status"] != "passed": continue
+            a, b = T(t["s"]), T(t["e"]); kind = "forward" if (a - de).days >= 725 else "holdout" if a >= de else "control" if b == de and a >= ds else "veto"
+            best[t["c"], kind, b if kind == "veto" else 0] = (T(t["sealed"]) - T(t["opened"])).total_seconds() / 3600; parts.add(t["c"])
+            if kind == "holdout" and (b - a).days >= 700:
+                v = [q for _, q in sorted(ret[t["trial_id"]])]
+                if len(v) > 2 and np.std(v) > 0: hold[t["c"]] = np.mean(v) / np.std(v, ddof=1) * math.sqrt(365)
+        h = defaultdict(float)
+        for (c, k, _), x in best.items(): h[k] += x
+        if l["name"] in closed and len(hold) > 1:
+            bar = float(C.bar(np.var(list(hold.values()), ddof=1), len(hold) + F[g, l["name"]]["prior"])); ok = {c for c, v in hold.items() if v >= bar}
+            need = h["holdout"] + h["control"] + sum(x for (c, k, _), x in best.items() if c in ok and k in ("veto", "forward"))
+            row = dict(line=l["name"], participants=len(parts), reach_bar=len(ok), hours={k: round(v, 1) for k, v in h.items()}, kept_with_control=round(need / sum(h.values()), 2), kept_holdout_only=round((need - sum(x for (c, k, _), x in best.items() if k == "control" and c not in ok)) / sum(h.values()), 2)); print(g, row)
+```
