@@ -60,6 +60,11 @@ def history(row: dict, bar_type, first: int, last: int) -> list[CustomData]:
     return [data for path in files(row, bar_type) for data in read(path, bar_type, first, last)]
 
 
+def unheld(klines: int, rows: int) -> bool:
+    """Whether `klines` with only `rows` of theirs were never imported, not klines Binance gives no sound row of."""
+    return klines > 1 and not rows
+
+
 def replayed(source, served: set[str], bar_type, first: int, last: int) -> list[CustomData] | None:
     """The rows of a declared history's klines in a replay, from its export; the run stops when it streams none."""
     iid = str(bar_type.instrument_id)

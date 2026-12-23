@@ -123,8 +123,8 @@ def write_kline_flow(root: Path, bar_type: str, bars: dict[str, np.ndarray], flo
                      price_precision: int, size_precision: int) -> int:
     """market.write_kline_flow: one Nautilus BinanceBar per kline of `bars` whose row `flow` (kline_flow.stored) holds,
     beside its bar's directory under data/binance_bars/ and named as its file is: the bar's values as write_bars gives
-    them, its taker buy volume rounded as its volume. A kline without a row gets none: the runner refuses it
-    (KLINE_FLOW_MISSING)."""
+    them, its taker buy volume rounded as its volume. A kline without a row gets none: the runner lists or
+    refuses it (engine.load.require_flow)."""
     if flow is None or not len(bars["ts_open"]):
         return 0
     opens, held = bars["ts_open"], flow.column("ts_open").to_numpy()

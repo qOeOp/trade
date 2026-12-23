@@ -219,5 +219,6 @@ RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
   --kline-flow                             export the trade count, quote volume and taker buys of the klines longer than a
                                            minute as custom data, each right after its kline
                                            (subscribe_data(DataType("BinanceBar", metadata={"bar_type": ...})) after
-                                           subscribe_bars; on_historical_data for the warm-up's); a kline a source reads
-                                           without them is KLINE_FLOW_MISSING"""
+                                           subscribe_bars; on_historical_data for the warm-up's); a period without any in
+                                           a UTC month is KLINE_FLOW_MISSING, a single kline without them a
+                                           limitation of the result"""

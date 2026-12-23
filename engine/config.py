@@ -237,9 +237,9 @@ REFUSALS: dict[str, str] = {
                        "trading window.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
-    "KLINE_FLOW_MISSING": "A kline a source reads (its warm-up's, or in the window) lacks its trade count, quote volume "
-                          "and taker buys: the market holds none for that contract's month and interval, or Binance "
-                          "answered none.",
+    "KLINE_FLOW_MISSING": "The market holds the trade count, quote volume and taker buys of none of the klines a source "
+                          "reads of a contract's period in a UTC month (its warm-up's, or in the window). Single klines "
+                          "without them are a limitation of the result.",
     "KLINE_FLOW_NOT_SERVED": "A strategy subscribed to klines' trades and taker buys (BinanceBar), or reads their "
                              "history (on_historical_data), in a run that does not stream them (no --kline-flow, or a "
                              "contract outside the run); it would see none.",

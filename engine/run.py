@@ -658,8 +658,8 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
-    TRADES_MISSING or METRICS_MISSING. With `kline_flow` (--kline-flow) every kline of a declared period it reads, its
-    history's too, holds its trades and taker buys: else KLINE_FLOW_MISSING."""
+    TRADES_MISSING or METRICS_MISSING. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
+    hold their trades and taker buys, or are listed as a limitation; none in a month is KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
@@ -678,7 +678,7 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
             raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
                                 f"{'; '.join(missing)}")
     if kline_flow:
-        require_flow(planned, strategy.warmup, window.end_ns)
+        limitations += require_flow(planned, strategy.warmup, window.end_ns)
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
@@ -698,7 +698,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
     observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
-    trading month of an active contract must hold exported metrics, with `kline_flow` (--kline-flow) every kline it reads its trades and taker buys; a recovery check's run is cut (`cuts`,
+    trading month of an active contract must hold exported metrics, with `kline_flow` (--kline-flow) its klines their trades and taker buys (require_flow); a recovery check's run is cut (`cuts`,
     engine.recovery). A held replay (`held`, engine.held) stays at each cut for the next one's (rows, window), which
     `following`(instruction) reads; its child ends the run there and returns. Returns (Replay, instances by coin,
     limitations)."""

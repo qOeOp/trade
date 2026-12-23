@@ -255,7 +255,9 @@ no data callback, so its `on_data` runs as the row is handed over.
 A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
 environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`
 exports them beside every kline (`data/binance_bars/`, counted in `counts.kline_flow`) and is passed on to the runner,
-which refuses `KLINE_FLOW_MISSING` when a kline the source reads, its warm-up's included, has none; it stays out of the
+which refuses `KLINE_FLOW_MISSING` when none of a contract's klines of a period in a UTC month has them, the warm-up's
+included. A single kline without them (on incident days Binance gives some with more taker buys than volume, which the
+market does not store) reaches the source alone, and the result's limitations list each by its open. The flag stays out of the
 effective configuration as `--metrics` does. A source subscribes after its bars, in all three modes:
 
 ```python
@@ -266,7 +268,7 @@ self.subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(bar_type)})
 `on_data` then gets Nautilus's own `BinanceBar` as `data.data` right after the kline's `on_bar` (closing together: the
 minute, the hour, the hour's, the four hours, theirs): the bar's values, `quote_volume`, `count`, `taker_buy_base_volume`
 (at the bar's size precision) and `taker_buy_quote_volume`, stamped as the bar. A source that defines
-`on_historical_data` gets each longer history's right after its `on_historical_bars`, one a bar. Unsubscribing the bar
+`on_historical_data` gets each longer history's right after its `on_historical_bars`, one for each bar that has one. Unsubscribing the bar
 ends them too. Without the flag, or for a contract outside the run, both are `KLINE_FLOW_NOT_SERVED`. Paper and Live
 always serve them: rc7's client sends one after every kline (`engine.boundary` holds the bar for it, at most a minute; then
 the bar goes alone, said on stderr) and the warm-up and a Paper recovery's back-fill take them from the kline rows they

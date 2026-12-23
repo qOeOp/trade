@@ -155,7 +155,7 @@ class Subscriptions:
 
     def _runner_flow(self, bar_type: str):
         """A kline's trades, quote volume and taker buys (engine.flow), of a longer kline this source has subscribed."""
-        identity, found = str(self.strategy_id), KLINE_BARS.fullmatch(bar_type)
+        identity, found = str(self.strategy_id), KLINE_BARS.fullmatch(bar_type)  # type: ignore[attr-defined]
         if found is None or found["period"] == "1-MINUTE" or bar_type not in klines_of(self)["bars"]:
             return self._runner_breach(OUTSIDE, f"{identity}: subscribe_data BinanceBar of {bar_type}; metadata bar_type "
                                                 "names a kline longer than a minute the source has subscribed with "

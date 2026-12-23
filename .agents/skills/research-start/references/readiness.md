@@ -66,8 +66,9 @@ not a substitute for the disposition.
   (`METRICS_MISSING`) and is a missing month in the disposition above. Missing days and rows and empty
   ratios are input facts. Report them by contract and month beside the ratio the source reads; months where that
   ratio is mostly empty are a gap on an input value the strategy reads (part 4 above).
-- A source that reads klines' taker buys, quote volume or trade count (`--kline-flow`) needs them for every kline it
-  reads: the replay refuses `KLINE_FLOW_MISSING` and names the contracts and periods, a gap in the disposition above.
+- A source that reads klines' taker buys, quote volume or trade count (`--kline-flow`) needs them for every month it
+  reads: the replay refuses `KLINE_FLOW_MISSING` and names the contracts, periods and months, a gap in the disposition
+  above. Single klines without them are listed in the result's limitations.
   `market_import_state` (`kinds`, `kline_flow`) says whether the service is still filling older months.
 - The market-import service imports without asking; the user authorized it. It keeps bars through
   the last closed day, and for its contracts the metrics daily and the aggTrades of each closed month

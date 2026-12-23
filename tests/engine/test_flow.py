@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+import shutil
 
 import numpy as np
 import pyarrow as pa
@@ -105,7 +106,7 @@ class FlowTests(unittest.TestCase):
         loaded = load_strategy(path, "FlowWatcher", hashlib.sha256(path.read_bytes()).hexdigest())
         window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
         rows = read_market(self.root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
-        finished, strategies, _ = run.replay(rows, window, loaded, read_universe(None, symbols), self.root,
+        finished, strategies, self.limits = run.replay(rows, window, loaded, read_universe(None, symbols), self.root,
                                              kline_flow=kline_flow)
         finished.engine.dispose()
         return {coin: strategy.seen for coin, strategy in strategies.items()}
@@ -151,16 +152,29 @@ class FlowTests(unittest.TestCase):
         caught = refused(self.replay, ["AAAUSDT"], source=quiet, error=Refusal)
         self.assertEqual(caught.code, "KLINE_FLOW_MISSING")  # asked for, and none exported
 
-    def test_a_kline_read_without_its_row_is_refused_and_one_before_the_history_is_not(self):
-        export(self.root / "market", "AAAUSDT", lacking=(START - 5 * 60 * MIN,))
-        self.replay(["AAAUSDT"])
-        for at in (START - 2 * 60 * MIN, START + 30 * 60 * MIN):
-            export(self.root / str(at), "AAAUSDT", lacking=(at,))
-            (self.root / "market").rename(self.root / f"done-{at}")
-            (self.root / str(at)).rename(self.root / "market")
-            caught = refused(self.replay, ["AAAUSDT"], error=Refusal)
-            self.assertEqual(caught.code, "KLINE_FLOW_MISSING")
-            self.assertIn("AAAUSDT 1-HOUR 1 from", str(caught))
+    def test_a_kline_without_its_row_comes_alone_and_is_listed_and_a_month_without_any_is_refused(self):
+        hour, days = 60 * MIN, DAYS * 24
+        for case, lacking, listed in (("before the history", (START - 5 * hour,), None),
+                                      ("one of each month", (START - 2 * hour, START + 30 * hour),
+                                       "AAAUSDT 1-HOUR 2025-12-31T22:00Z; AAAUSDT 1-HOUR 2026-01-02T06:00Z")):
+            with self.subTest(case):
+                shutil.rmtree(self.root / "market", ignore_errors=True)
+                export(self.root / "market", "AAAUSDT", lacking=lacking)
+                [seen] = self.replay(["AAAUSDT"]).values()
+                gone = {(at + hour - 1) * 10**6 for at in lacking}
+                hours = [(START - at * hour - 1) * 10**6 for at in (2, 1, 0)]
+                self.assertEqual(seen[:2], [("bars", hours), ("flows", [at for at in hours if at not in gone])])
+                self.assertEqual(sum("-1-HOUR-" in event[1] for event in seen if event[0] == "bar"), days)
+                self.assertEqual(sum("-1-HOUR-" in event[1] for event in seen if event[0] == "flow"), days - (listed is not None))
+                self.assertEqual([text.partition("(by open): ")[2] for text in self.limits if "taker buys" in text],
+                                 [listed] if listed else [])
+        for month, lacking in (("2025-12", range(START - 3 * hour, START, hour)), ("2026-01", range(START, END, hour))):
+            with self.subTest(month):
+                shutil.rmtree(self.root / "market")
+                export(self.root / "market", "AAAUSDT", lacking=lacking)
+                caught = refused(self.replay, ["AAAUSDT"], error=Refusal)
+                self.assertEqual(caught.code, "KLINE_FLOW_MISSING")
+                self.assertIn(f"AAAUSDT 1-HOUR {month}", str(caught))
 
     def test_a_subscription_names_a_longer_kline_the_source_has(self):
         export(self.root / "market", "AAAUSDT")

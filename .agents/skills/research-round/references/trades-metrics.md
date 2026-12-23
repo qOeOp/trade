@@ -25,7 +25,8 @@ that `WARMUP` declares. After `subscribe_bars(bar_type)` the source subscribes w
 `subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(bar_type)}))` and reads `data.data` in
 `on_data`, right after that kline's `on_bar`: `taker_buy_base_volume` and `taker_buy_quote_volume` (bought by
 takers; the rest of `volume` and `quote_volume` was sold by them), `quote_volume` and `count`. For the
-warm-up's klines define `on_historical_data(self, data)`: a list, one a bar, right after `on_historical_bars`.
+warm-up's klines define `on_historical_data(self, data)`: a list, right after `on_historical_bars`.
 Signal input only; Paper and Live serve the same rows. Reading them without the flag is
-`KLINE_FLOW_NOT_SERVED`; a kline the source reads without them is `KLINE_FLOW_MISSING`, naming contract, period
-and first kline.
+`KLINE_FLOW_NOT_SERVED`; a contract's period without any in a month is `KLINE_FLOW_MISSING`. A single kline may
+come without them: its `on_bar` runs and no row follows, so match rows to bars by `ts_event` and decide what the
+source does then; the result's limitations list them.

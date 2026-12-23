@@ -99,20 +99,27 @@ def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
         for row in rows for period in periods)
 
 
-def flow_missing(row: dict, declared, trade_start: int, end: int) -> list[str]:
-    """The declared periods whose klines from the first of the history a start at `trade_start` receives up to `end` lack
-    their trades and taker buys (engine.flow): each period named with how many and the first."""
+def flow_lacking(row: dict, declared, trade_start: int, end: int) -> tuple[list[str], list[str]]:
+    """Of the klines of the declared periods from the first of the history a start at `trade_start` receives up to `end`:
+    (the periods and UTC months no trades and taker buys (engine.flow) are held of, the klines without them in the other
+    months, each by its open). A kline alone in its month counts as one of the latter: Binance has some it gives no sound
+    values of (docs/plans/kline-taker-flow-20261224.zh.md)."""
     from datetime import UTC, datetime
-    found = []
+    months, klines = [], []
     for period, count in declared:
         if period == "1-MINUTE":
             continue
         kind, first = bar_type(row["instrument_id"], period), history_range(trade_start, period, count)[0]
-        lacking = sorted(set(bar_stamps(row, period, first, end - 1)) - set(flow.stamps(row, kind, first, end - 1)))
-        if lacking:
-            found.append(f"{row['symbol']} {period} {len(lacking)} from "
-                         f"{datetime.fromtimestamp(lacking[0] // 10**9, UTC):%Y-%m-%dT%H:%MZ}")
-    return found
+        held, read = set(flow.stamps(row, kind, first, end - 1)), dict[str, list[tuple[str, bool]]]()
+        for stamp in bar_stamps(row, period, first, end - 1):
+            opened = f"{datetime.fromtimestamp((stamp + MILLISECOND_NS - period_ns(period)) // 10**9, UTC):%Y-%m-%dT%H:%MZ}"
+            read.setdefault(opened[:7], []).append((opened, stamp in held))
+        for month, own in read.items():
+            if flow.unheld(len(own), sum(found for _, found in own)):
+                months.append(f"{row['symbol']} {period} {month}")
+            else:
+                klines += [f"{row['symbol']} {period} {opened}" for opened, found in own if not found]
+    return months, klines
 
 
 def bucket_start(at_ns: int, period: str) -> int:
