@@ -131,14 +131,18 @@ class TaskTests(unittest.TestCase):
 
     def test_a_history_test_is_one_task_among_others(self) -> None:
         """#5920: a line history's segments wait for room in the host's replay reservations (replay.room), as every
-        replay does. If this fails, one session's line history stalls every other session's tasks for hours."""
+        replay does. If this fails, one session's line history stalls every other session's tasks for hours.
+        #6181: a replay that runs may only be waiting there, so a task that takes no room needs none of the replays'
+        slots. If this fails, a finished replay's report cannot be read until a replay ends."""
         found = self.tasks(running=3)
         replay = found.submit(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"})[0]["task_id"]
         history = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
         later = found.submit(registry()["replay_reproduce"], {"trial_id": 2, "output": "out2"})[0]["task_id"]
-        self.until(lambda: [self.state(found, task_id)["state"] for task_id in (replay, history, later)]
-                   == ["running"] * 3)
-        for name in ("--trial-id=1", "--line=ema", "--trial-id=2"):
+        queued = found.submit(registry()["replay_reproduce"], {"trial_id": 3, "output": "out3"})[0]["task_id"]
+        read = found.submit(registry()["replay_report"], {"trial_id": 4})[0]["task_id"]
+        self.until(lambda: [self.state(found, task_id)["state"] for task_id in (replay, history, later, queued, read)]
+                   == ["running"] * 3 + ["queued", "running"])
+        for name in ("--trial-id=1", "--line=ema", "--trial-id=2", "--trial-id=3", "--trial-id=4"):
             self.release(name)
 
     def test_a_watch_takes_no_commands_slot(self) -> None:

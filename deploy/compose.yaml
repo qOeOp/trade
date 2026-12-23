@@ -139,12 +139,12 @@ services:
   mcp:
     <<: *product
     profiles: [mcp]
-    # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS) and six tasks (tasks.py RUNNING)
-    # at once, beside two temporary ledgers' Dolt servers (ledgers.py LIMIT); a replay's stages run in containers of
-    # their own. The cap keeps them from the memory of ledger and paper. Over it the kernel kills one process of the
-    # container, a command or a temporary ledger's Dolt server sooner than the service, which runs on and names each
-    # such kill, and each thread or process pids_limit refused, in its log once a command ends (tools.py); only when
-    # the service's own process is the one killed does the container restart.
+    # Its commands run in it: at most four tool calls (mcp_service/server.py CALLS), six replay tasks and six other
+    # tasks (tasks.py RUNNING) at once, beside two temporary ledgers' Dolt servers (ledgers.py LIMIT); a replay's
+    # stages run in containers of their own. The cap keeps them from the memory of ledger and paper. Over it the
+    # kernel kills one process of the container, a command or a temporary ledger's Dolt server sooner than the
+    # service, which runs on and names each such kill, and each thread or process pids_limit refused, in its log once
+    # a command ends (tools.py); only when the service's own process is the one killed does the container restart.
     mem_limit: ${TRADE_MCP_MEMORY:-4g}
     memswap_limit: ${TRADE_MCP_MEMORY:-4g}
     pids_limit: 512

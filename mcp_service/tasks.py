@@ -6,7 +6,8 @@ running end as the command line's own interrupt ends them (a replay seals its tr
 `stop` sends), so what they recorded is read from the ledger (`research runs`). Tasks run in submission order, at
 most RUNNING commands at once, a bound on this service's own processes: what bounds the replays' memory in the
 Docker engine is the host's replay reservations, in which each replay, a `line history`'s segments included, waits
-in its command for room, saying so in its progress (replay.room, #5920). A task
+in its command for room, saying so in its progress (replay.room, #5920); so those tasks (tools.ROOM) and the
+others are each counted and ordered among their own, and a report read starts beside six replays (#6181). A task
 of in-process work instead of a command (market.py's watch) starts at once and holds no slot. The entry's `task_hold`
 holds `line history` for the services' upgrade, which waits for every task to end (shared.locks.hold, #5898).
 """
@@ -32,8 +33,9 @@ from mcp_service import tools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
-# Commands running at once at most, each a process of this service, whose memory is capped (compose's mcp): the
-# replays' memory is the host's replay reservations' (replay.room). The width the 98 GiB engine gave before #5920.
+# Commands of each kind (tools.ROOM, the others) running at once at most, each a process of this service, whose
+# memory is capped (compose's mcp): the replays' memory is the host's replay reservations' (replay.room). The width
+# the 98 GiB engine gave before #5920.
 RUNNING = 6
 WAITING = 16  # tasks queued or running at most; another is refused TASK_LIMIT
 KEPT = 64  # tasks remembered at most; the oldest finished one is forgotten first
@@ -116,8 +118,8 @@ class Task:
 
 
 class Tasks:
-    """The tasks of one service: `workspace` and `service` as tools.call takes them; at most `running` commands run
-    at once."""
+    """The tasks of one service: `workspace` and `service` as tools.call takes them; at most `running` commands of
+    each kind run at once."""
 
     def __init__(self, workspace: Path, service: dict[str, str] | None = None, running: int = RUNNING) -> None:
         self.workspace, self.service, self.running = workspace, service, running
@@ -198,14 +200,18 @@ class Tasks:
             self._finish(task, answer, error)
 
     def _wait(self, task: Task) -> bool:
-        """Whether `task` got a slot: it is first in the queue and fewer than `running` commands run."""
+        """Whether `task` got a slot: of its kind it is first in the queue and fewer than `running` commands run."""
+        def kind(other: Task) -> bool:
+            return other.work is None and ((other.tool.noun, other.tool.verb) in tools.ROOM) == (
+                (task.tool.noun, task.tool.verb) in tools.ROOM)
+
         with self._lock:
             while True:
                 if task.cancelled:
                     return False
-                commands = sum(other.state == "running" and other.work is None for other in self._tasks.values())
-                if self._queue[0] is task and commands < self.running:
-                    self._queue.pop(0)
+                commands = sum(other.state == "running" and kind(other) for other in self._tasks.values())
+                if next(filter(kind, self._queue)) is task and commands < self.running:
+                    self._queue.remove(task)
                     task.state, task.started, task.since = "running", _now(), time.monotonic()
                     self._lock.notify_all()
                     return True
