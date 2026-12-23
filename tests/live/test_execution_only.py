@@ -226,7 +226,7 @@ class ExecutionOnlyTests(unittest.TestCase):
 
     def test_research_reads_are_refused_not_failed(self):
         # A13: the candidate, its history, evidence and Paper reads have nothing to read here.
-        listener = serve.listener(self.config, self.authority.file, binding=self.binding)
+        listener = serve.listener(self.config, self.authority.file, serve.Background(), binding=self.binding)
         server = listener.__enter__()
         self.addCleanup(listener.__exit__, None, None, None)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)

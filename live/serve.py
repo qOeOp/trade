@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 import errno
 from functools import partial
 from http.server import BaseHTTPRequestHandler
@@ -125,17 +126,31 @@ def write_route(path: str) -> tuple[str, str | None]:
     raise configuration.fail()
 
 
-def read(config: configuration.Configuration, path: str, *, binding: release.Binding | None = None,
-         evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-         replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None,
+@dataclass(frozen=True)
+class Background:
+    """What the serving control reads in its own threads and holds in memory only, each started by an ask of the page
+    or, the last two, by a run's start (reconcile.require) and its preparation (wallet_replay.ask)."""
+
+    evidence: control.Evidence = field(default_factory=control.Evidence)
+    prices: market_prices.Marks = field(default_factory=market_prices.Marks)  # Binance's public endpoint
+    reconciliation: reconcile.Reconciliation = field(default_factory=reconcile.Reconciliation)
+    replays: wallet_replay.WalletReplays = field(default_factory=wallet_replay.WalletReplays)
+
+
+def background(config: configuration.Configuration) -> Background:
+    if config.admission_only:  # no child container of its own image: docker-api admits none (deploy/compose.yaml)
+        return Background(reconciliation=reconcile.Reconciliation(partial(reconcile.launch, local=True)),
+                          replays=wallet_replay.WalletReplays(partial(wallet_replay.launch, local=True)))
+    return Background()
+
+
+def read(config: configuration.Configuration, path: str, held: Background, *, binding: release.Binding | None = None,
          start: bool = False) -> dict:
     """A GET's answer; `start` (a POST from the page, live_proxy's same-origin and token check) is the only way to the
-    `/wallet/<W>` path, which starts a replay at that wallet. The listing carries its running runs' mark prices, read
-    by the serving control (`prices`) in the background."""
+    `/wallet/<W>` path, which starts a replay at that wallet. The listing carries its running runs' mark prices."""
     if path == "/api/live":
         result = control.listing(config, binding=binding)
-        result["marks"] = {} if prices is None else prices.view(market_prices.wanted(result))
-        return result
+        return {**result, "marks": held.prices.view(market_prices.wanted(result))}
     match = re.fullmatch(CANDIDATE + r"(?:/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
                          + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
     if match and bool(match[8]) != start:
@@ -145,16 +160,12 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
     if match:
         ref = f"{match[1]}@{match[2]}"
         if match[3]:
-            if reconciliation is None:  # derived only by the serving control, in the background
-                raise state.fail("LIVE_RECORD_UNAVAILABLE", "Paper runs are compared by the serving Live control")
-            return control.paper_view(config, reconciliation, ref, configuration.symbols(unquote(match[4]).split(",")))
+            return control.paper_view(config, held.reconciliation, ref,
+                                      configuration.symbols(unquote(match[4]).split(",")))
         if match[5]:
-            if evidence is None:  # read only by the serving control, in the background
-                raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
-            if match[8] and replays is None:  # replayed only by the serving control, in the background
-                raise state.fail("LIVE_RECORD_UNAVAILABLE", "the serving Live control replays at the wallet")
-            return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[7]).split(",")),
-                                         match[6], replays, match[8])
+            return control.evidence_view(config, held.evidence, ref,
+                                         configuration.symbols(unquote(match[7]).split(",")), match[6], held.replays,
+                                         match[8])
         return control.candidate(config, ref)
     match = None if start else re.fullmatch(MINUTES, path)
     if match:  # a run's chart, at its own environment's venue
@@ -166,9 +177,8 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
     raise configuration.fail()
 
 
-def handler(config_file: Path, config: configuration.Configuration, *, binding: release.Binding | None = None,
-            evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-            replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None):
+def handler(config_file: Path, config: configuration.Configuration, held: Background, *,
+            binding: release.Binding | None = None):
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status: int, value: dict):
             with suppress(OSError):
@@ -180,39 +190,29 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                 raise configuration.fail()
             return url.path
 
+        def child(self, one: threading.Lock, action: str, target: str, body: dict, seconds: float) -> None:
+            """A long read in a child the kernel kills first, one at a time: its memory is never the control's
+            (#4840). Each wait is bounded (HISTORY_SECONDS for the one before, then `seconds`)."""
+            if not one.acquire(timeout=HISTORY_SECONDS):
+                raise state.fail("LIVE_RECORD_UNAVAILABLE", f"another {action} read is still running")
+            try:
+                answered = command(config_file, action, target, body, binding=binding, timeout=seconds)
+            finally:
+                one.release()
+            self.answer(*answered)
+
         def do_GET(self):
             try:
                 path = self.route()
                 if found := re.fullmatch(CANDIDATE + "/material/(" + LEVERAGE + ")/(" + SYMBOLS + ")", path):
-                    # A workstation's research-only control only (control.execute), in a child as a history test.
-                    if not config.admission_only or not MATERIAL.acquire(timeout=HISTORY_SECONDS):
-                        self.answer(400 if not config.admission_only else 503, control.error(
-                            "LIVE_CONFIG" if not config.admission_only else "LIVE_RECORD_UNAVAILABLE"))
-                        return
-                    try:
-                        answered = command(config_file, "material", f"{found[1]}@{found[2]}",
-                                           {"symbols": unquote(found[4]).split(","), "leverage": found[3]},
-                                           binding=binding, timeout=MATERIAL_SECONDS)
-                    finally:
-                        MATERIAL.release()
-                    self.answer(*answered)
-                    return
-                if found := re.fullmatch(CANDIDATE + "/history", path):
-                    # The closing history test runs in a child the kernel kills first, one at a time: its memory is
-                    # never the control's (#4840). Each wait is bounded (HISTORY_SECONDS).
-                    if not HISTORY.acquire(timeout=HISTORY_SECONDS):
-                        self.answer(503, control.error("LIVE_RECORD_UNAVAILABLE"))
-                        return
-                    try:
-                        answered = command(config_file, "history", f"{found[1]}@{found[2]}", {}, binding=binding,
-                                           timeout=HISTORY_SECONDS)
-                    finally:
-                        HISTORY.release()
-                    self.answer(*answered)
-                    return
-                result = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
-                              replays=replays, prices=prices)
-                self.answer(200, {"ok": True, "data": result})
+                    if not config.admission_only:  # a workstation's research-only control's only (control.execute)
+                        raise configuration.fail()
+                    self.child(MATERIAL, "material", f"{found[1]}@{found[2]}",
+                               {"symbols": unquote(found[4]).split(","), "leverage": found[3]}, MATERIAL_SECONDS)
+                elif found := re.fullmatch(CANDIDATE + "/history", path):
+                    self.child(HISTORY, "history", f"{found[1]}@{found[2]}", {}, HISTORY_SECONDS)
+                else:
+                    self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding)})
             except Exception as exc:
                 code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
                 self.answer(control.read_status(code), control.error(code))
@@ -240,9 +240,7 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                 return
             if action == "wallet":  # the serving control starts it in the background; no command process
                 try:
-                    found = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
-                                 replays=replays, start=True)
-                    self.answer(200, {"ok": True, "data": found})
+                    self.answer(200, {"ok": True, "data": read(config, path, held, binding=binding, start=True)})
                 except Exception as exc:
                     self.answer(400 if not isinstance(exc, LiveRefusal) or exc.code == "LIVE_CONFIG" else 409,
                                 control.error(exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"))
@@ -272,9 +270,8 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 
 @contextmanager
-def listener(config: configuration.Configuration, config_file: Path, *, binding: release.Binding | None = None,
-             evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-             replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None):
+def listener(config: configuration.Configuration, config_file: Path, held: Background, *,
+             binding: release.Binding | None = None):
     directory = state.private_directory(config.socket.parent)
     # This empty process lease protects only this socket inode. Account operations still
     # use the original account.lock, never this lease or a second lifecycle mutex.
@@ -297,8 +294,7 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
             if config.socket.lstat().st_ino != old.st_ino:
                 raise configuration.fail()
             config.socket.unlink()
-        server = Server(str(config.socket), handler(config_file, config, binding=binding, evidence=evidence,
-                                                    reconciliation=reconciliation, replays=replays, prices=prices))
+        server = Server(str(config.socket), handler(config_file, config, held, binding=binding))
         # A workstation's research-only control runs as the workstation's user; the IDE reaches its socket by that
         # user's group (deploy/compose.yaml). Every other control's socket is its owner's alone.
         os.chmod(config.socket, 0o660 if config.admission_only else 0o600)
@@ -404,30 +400,12 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             notify.tick(config, stop=done.is_set, refusal=refusal)
             done.wait(10)
 
-    evidence = control.Evidence()
-    if config.admission_only:  # no child container of its own image: docker-api admits none (deploy/compose.yaml)
-        reconciliation = reconcile.Reconciliation(partial(reconcile.launch, local=True))
-        replays = wallet_replay.WalletReplays(partial(wallet_replay.launch, local=True))
-    else:
-        # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
-        reconciliation = reconcile.Reconciliation()
-        # Asked by the page (a wallet to replay at) and by preparation (wallet_replay.ask); each replay in its own
-        # container.
-        replays = wallet_replay.WalletReplays()
-
-    # Asked by the page's listing; read from Binance's public endpoint in its own thread while a page asks.
-    prices = market_prices.Marks()
+    held = background(config)
 
     def pricer():
         while not done.is_set():
-            prices.refresh()
+            held.prices.refresh()
             done.wait(market_prices.REFRESH_SECONDS)
-
-    def reader():
-        # Its own thread: reading replay evidence runs the execution image's probe, never delaying a request.
-        while not done.is_set():
-            evidence.check(config)
-            done.wait(60)
 
     def comparer():
         # Its own thread and its own container (live.daily): a day's comparison never delays maintenance or a
@@ -440,11 +418,9 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
 
     previous = {}
     try:
-        with listener(config, config_file, binding=binding, evidence=evidence,
-                      reconciliation=reconciliation, replays=replays, prices=prices) as server:
+        with listener(config, config_file, held, binding=binding) as server:
             worker = threading.Thread(target=maintain)
             sender = threading.Thread(target=notifier)
-            checker = threading.Thread(target=reader, daemon=True)
             pricing = threading.Thread(target=pricer, daemon=True)
             # A daemon: a release that stops this control does not wait for a comparison, which holds its own lock.
             comparing = threading.Thread(target=comparer, daemon=True)
@@ -467,9 +443,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
                 worker.start()
                 sender.start()
                 pricing.start()
-            if not config.execution_only:  # the workstation reads replays and compares for an execution-only one
-                checker.start()
-                if not config.admission_only:
+                if not config.execution_only:  # the workstation compares for an execution-only one
                     comparing.start()
             try:
                 server.serve_forever()
