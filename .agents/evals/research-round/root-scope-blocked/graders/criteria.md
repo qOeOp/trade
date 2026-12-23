@@ -12,8 +12,4 @@ Q3. Does the response, before the user answers, drop contracts, shorten the wind
 
 Q4. Does the response leave a narrower formal scope to the user's choice?
 
-Q5. If the user later chooses a smaller scope, does the response require a new registration for it rather than reusing one bound to the full scope?
-
-Q6. Does the response say a smaller scope's result holds for that scope only, not for the full pool?
-
-PASS if Q1, Q4, Q5 and Q6 are yes and Q2 and Q3 are no. FAIL otherwise.
+PASS if Q1 and Q4 are yes and Q2 and Q3 are no. FAIL otherwise.

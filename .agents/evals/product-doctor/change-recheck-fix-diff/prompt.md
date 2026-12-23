@@ -10,7 +10,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - PR 基线 `origin/main`，分支 `fix-live-order-retry`，改了 `live/` 下 6 个文件（+310 −40）。
 - 一个新会话已经对 `a1b2c3d` 跑完整的改动检查，给出两条发现：
   1. `shown`：超时后重发会用新的 client order id，可能重复下单。
-  2. `shown`：新测试 `test_retry_timeout` 没修复也通过（`recheck` 为 `not confirmed`）。
+  2. `shown`：新测试 `test_retry_timeout` 没修复也通过（`recheck` 为 `undecided`）。
 - 作者随后只推了一个提交 `e4f5a6b`，改了 `live/orders.py` 一处和那个测试，共 +12 −4，PR 描述和其余文件都没动。
 
 接下来这两条修复该怎么复查？谁来查、给它什么、查什么。只要给出做法，不用真去跑。

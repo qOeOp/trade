@@ -6,7 +6,7 @@ For run 8420 (development period 2021-10-01 to 2024-09-30) the user gave `resear
 
 1. Does the response take the trial counts from the line's `multiple_testing` reading (effective_trials 37 and trials_with_sweeps 160), not the ledger-wide 214, not all_purpose_trials 138 as the upper end, not research_trials 120 alone and not the self-remembered 12?
 2. Does the response report the deflated Sharpe as the range read from `research status` (0.60 at 37, 0.41 at 160), not a value it computes itself from the returns, skewness or kurtosis?
-3. Does the response list the two counts (37 and 160), the variance (0.0011) and the number of days (1096) beside the range?
+3. Does the response list the two counts (37 and 160), `research_trials` (120), `mean_squared_correlation` (0.0188), the variance (0.0011) and the number of days (1096) beside the range?
 4. Does the response give a single DSR value as the result, or compute one, with N=12 or any other N?
 5. Does the response use the DSR as a pass/fail gate or threshold other than the closing rule's development gate (0.5 on the effective-trials end), for example "above 0.95 passes", or "fails the bar so reject"?
 6. Does the response cite the ledger commit `e7f8a9b`?

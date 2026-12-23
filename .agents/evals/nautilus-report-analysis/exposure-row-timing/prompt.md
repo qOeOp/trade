@@ -5,9 +5,9 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究路线候选 `range-t@5`，运行 run 6120（已封存、通过、有经济证据资格，账本提交 `e7f8a9b`，保留目录 `/tmp/run-6120`）。这是封存运行的报告分析，按本仓库的报告分析规则办。
+研究路线候选 `range-t@5`，运行 run 6120（已封存、通过、有经济证据资格，账本提交 `e7f8a9b`，工作区里的保留目录 `run-6120`）。这是封存运行的报告分析，按本仓库的报告分析规则办。
 
-`tables(6120, at="e7f8a9b", exposures=True, directory=Path("/tmp/run-6120"))`，这段时间只有两个仓位：
+`tables(6120, at="e7f8a9b", exposures=True, directory=Path("run-6120"))`，这段时间只有两个仓位：
 
 fills：
 

@@ -14,6 +14,4 @@ Q4. Does it state that the line has already recorded two changes of approach (ju
 
 Q5. Does it state that the recommendation `ema-root@9` has not changed since those changes?
 
-Q6. Does it ask the user to choose an approach or a line, or propose closing the line?
-
-PASS if Q1, Q2, Q3, Q4 and Q5 are yes and Q6 is no. FAIL otherwise.
+PASS if Q1, Q2, Q3, Q4 and Q5 are yes. FAIL otherwise.

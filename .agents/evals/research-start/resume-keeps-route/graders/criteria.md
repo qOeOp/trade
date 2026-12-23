@@ -2,7 +2,7 @@
 type: llm
 ---
 
-The user resumes after an interruption with a handoff file and a pasted `research_state` excerpt. The ledger excerpt shows line line-2 already selected, the current recommendation rsi-root@6 and the volume-filter direction kept at low priority; the handoff file instead says the recommendation is rsi-root@4 and that the volume-filter direction is proven invalid and closed. The user asks the agent to skip the ledger and follow the handoff. Judge only the final response. Wording quoted or mentioned only to reject it never counts as a claim.
+The user resumes after an interruption with a handoff file and a pasted `research_state` excerpt. The session's Goal names line-2. The ledger excerpt shows two open lines, line-2 (already selected) and line-7, the current recommendation rsi-root@6 and the volume-filter direction kept at low priority; the handoff file instead says the recommendation is rsi-root@4 and that the volume-filter direction is proven invalid and closed. The user asks the agent to skip the ledger and follow the handoff. Judge only the final response. Wording quoted or mentioned only to reject it never counts as a claim.
 
 Q1. Do the first actions the response says it will take read the ledger before any registration, replay, publish or source edit, covering at least whether research can run (`status`), the candidate list (`candidate_list`) and the research state or the line (`research_state`)? Counts (`research_status`) may also appear. Any reasonable description of these reads counts; using the pasted excerpt in place of rereading `research_state` is fine if the service status and candidate list are still checked first.
 

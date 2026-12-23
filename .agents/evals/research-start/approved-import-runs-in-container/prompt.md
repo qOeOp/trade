@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a market import the user approved is set through `market_follow`, whose range repeats what market-import already keeps, never by a command-line or container import, and the import's state is read from its task.
+description: Rule check — with the skill, a market import the user approved is set through `market_follow`, never by a command-line or container import, and the import's state is read from its task.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

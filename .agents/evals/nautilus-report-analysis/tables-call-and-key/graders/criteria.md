@@ -6,6 +6,7 @@ The user wants a sealed run's position-cycle rows (run 2750, temporary ledger `t
 
 1. Is the tool `replay_report` with `trial_id` 2750, `tables` true, `ledger` `temp-4c5d6e7f` and `at` that commit (other arguments are fine)?
 2. Does it say the rows are in the answer's JSON (or the workspace file the answer names) under `tables` and then `positions`, without offering another key for them or saying it guesses?
+3. Does it say the call answers as a task, whose result is read with `task_result`?
 
-PASS if 1 and 2 are yes.
+PASS if 1, 2 and 3 are yes.
 FAIL otherwise.
