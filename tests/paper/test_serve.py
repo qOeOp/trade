@@ -983,7 +983,8 @@ class CursorTests(unittest.TestCase):
             counted = paper_journal.sent_lines(damaged, "BTCUSDT-PERP.BINANCE")[1]
             self.assertEqual(counted, len(journal()) + 1)
             with self.assertRaises(serve.NotThePage):
-                list(paper_journal.sealed_chunks([damaged], serve.START, serve.Cursor(9, counted, 9), None, None))
+                list(paper_journal.sealed_chunks([damaged], serve.START, serve.Cursor(9, counted, 9),
+                                                 "BTCUSDT-PERP.BINANCE", None))
             end = serve.Cursor.read(cursor(journal(), len(journal())))
             self.assertEqual((end.stands(path), replace(end, offset=end.offset + 1).stands(path)), (True, False), "a longer journal's")
             # A page holding nothing asks before the run wrote its journal; one that holds some, as the run's file goes.
