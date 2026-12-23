@@ -165,7 +165,13 @@ class Gate:
                 "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"}))
             return
         launched = runs.run_dir(self.owner.profile, paper_id) / "out" / "launches.jsonl"
-        before = len(runs.launches(launched))
+        try:
+            before = len(runs.launches(launched))
+        except OSError as exc:  # this boundary's failure, never the pass's: it seals and stops the other runs too
+            keeper.hold(self.place(paper_id), self.noted(paper_id, {
+                "state": "failed", "boundary_ns": boundary, "at": time.time(), "failures": failures + 1,
+                "reason": f"the run's launches cannot be read: {type(exc).__name__}"}))
+            return
 
         def ended(output: Path, error: dict | None) -> dict:
             """What the comparison says of the boundary. It is taken only when the run did not resume meanwhile (a

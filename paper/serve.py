@@ -73,7 +73,7 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 CONTAINER_MARK = Path("/.dockerenv")
 START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
-# The comparison here of a sealed run of the remote execution host (Daemon.compare, remote).
+# The comparison here of a sealed run of the remote execution host (Requested.compare, remote).
 REMOTE_COMPARE = re.compile(rf"{PREFIX}/remote/runs/(\d+)/compare\Z")
 # A sealed run's records, read back by a workstation that compares it (paper.remote).
 RECORDS = re.compile(rf"{PREFIX}/runs/(\d+)/records(?:/(\d+)/(\d+))?\Z")

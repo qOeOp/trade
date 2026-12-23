@@ -296,6 +296,12 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((self.calls, found["state"], found["failures"]), ([], "failed", 1))
         self.assertIn(f"needs {NEED} MiB", found["reason"])
 
+    def test_unreadable_launches_fail_that_boundary_and_not_the_pass(self):
+        (self.root / "run" / "out" / "launches.jsonl").mkdir(parents=True)
+        self.check(D + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((self.calls, found["state"], found["failures"]), ([], "failed", 1))
+
     def test_a_paused_runs_memory_counts_as_taken(self):
         with mock.patch.object(parity.runs, "paused_runs", return_value={5}), \
                 mock.patch.object(parity.runs, "memory_state",
@@ -396,6 +402,9 @@ class Notice(unittest.TestCase):
         self.tick({"state": "failed", "failures": 2, "boundary": "2025-12-08T00:00:00Z"})
         self.assertEqual(len(self.sent), 1)
         self.assertIn("could not be compared with its replay 2 times", self.sent[0])
+        for state, failures in (("comparing", 2), ("failed", 3), ("comparing", 3)):  # an hourly retry is no recovery
+            self.tick({"state": state, "failures": failures, "boundary": "2025-12-08T00:00:00Z"})
+        self.assertEqual(len(self.sent), 1)
 
     def test_a_boundary_passed_waiting_for_memory_is_sent(self):
         self.tick({"state": "waiting", "failures": 0, "boundary": "2025-12-08T00:00:00Z"})

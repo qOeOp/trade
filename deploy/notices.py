@@ -190,7 +190,7 @@ class Notices:
                         "running; see the Paper page and the comparison.")
                 failures = parity.get("failures")
                 # Two failed tries in a row (hourly retries included), or a boundary passed waiting for memory.
-                if type(failures) is int and (parity.get("state") == "failed" and failures >= 2 or
+                if type(failures) is int and (parity.get("state") in ("failed", "comparing") and failures >= 2 or
                                               parity.get("state") == "waiting" and failures >= 1):
                     paper[f"paper:{paper_id}:parity-failed"] = (
                         f"Paper run {paper_id}{named} could not be compared with its replay {failures} times in a row "
