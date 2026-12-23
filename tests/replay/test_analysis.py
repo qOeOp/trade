@@ -32,7 +32,7 @@ class AnalysisTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.ledger = SimpleNamespace(service_root=self.root / "service")  # its lock directory holds the reservations
-        self.enterContext(seams.use(memory=lambda: (0, 0)))  # never Docker's own answer (replay.room)
+        self.enterContext(seams.use(memory=lambda _: (0, 0, 0)))  # never Docker's own answer (replay.room)
         (self.root / "probe.py").write_text("print('x')")
         (self.root / "in").mkdir()
         (self.root / "in" / "bars.csv").write_text("1")
@@ -82,10 +82,11 @@ class AnalysisTests(unittest.TestCase):
         """#6187: the analysis started a container at the stage limit with no reservation. If this fails, an analysis
         beside a full room puts the limits past the engine's memory, and the kernel kills a replay's stage."""
         reservations, limit = room.Reservations(self.ledger), container.STAGE_MEMORY_BYTES
-        other, held, waits = reservations.take(limit, lambda: (0, 0)), [], threading.Event()
+        other, held, waits = reservations.take(limit, lambda _: (0, 0, 0)), [], threading.Event()
 
         def run(command, stdout, stderr, timeout):
             held.append((reservations.held(), command[command.index("--memory") + 1]))
+            self.assertIn(f"{container.ROOM}={reservations.label}", command, "#6188: labelled as this place's")
             return 0
 
         class Progress(io.StringIO):
@@ -95,7 +96,7 @@ class AnalysisTests(unittest.TestCase):
                 return super().write(text)
         done = []
         with (patch.object(room, "POLL", 0.05), contextlib.redirect_stderr(Progress()),
-              seams.use(run=run, memory=lambda: (limit + room.MARGIN, 0))):  # an engine with room for one replay
+              seams.use(run=run, memory=lambda _: (limit + room.MARGIN, 0, 0))):  # an engine with room for one replay
             analysing = threading.Thread(target=lambda: done.append(analysis.analyze(
                 self.ledger, self.root / "probe.py", None, self.root / "waited", None, [])))
             analysing.start()

@@ -360,16 +360,16 @@ ANALYSIS_LIB = "/work/lib"  # the product's own packages the runtime image lacks
 
 
 def analysis_command(identity: dict, mounts: list[tuple[Path, str, bool]], argv: list[str], name: str,
-                     memory: int | None = None) -> list[str]:
+                     memory: int | None = None, room: str | None = None) -> list[str]:
     """An analysis container's command (runtime.analysis): the script /work/script.py of the read-only /work mount,
     run by the image's python with `argv`, importing the image's engine and the copied ANALYSIS_LIB; the stage checks
     and limits of `container_command` and exactly one writable mount, /reports; kept after it exits, as a stage is, so
-    its runner (replay.seams) reads a memory kill and removes it."""
+    its runner (replay.seams) reads a memory kill and removes it; the ROOM label `room` when it holds a reservation."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     if any(not isinstance(value, str) for value in argv):
         raise _invalid("every container argument must be a string")
-    head = _docker_run(identity, mounts, True, [*_named(name), "--network", "none", "--memory", size,
+    head = _docker_run(identity, mounts, True, [*_named(name, room), "--network", "none", "--memory", size,
                                                 "--memory-swap", size, "--env", f"PYTHONPATH={ANALYSIS_LIB}:{CODE_ROOT}",
                                                 *_cpus(STAGE_CPUS)])
     return [*head, "/work/script.py", *argv]

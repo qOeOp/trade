@@ -1,7 +1,7 @@
 """Room for replays in the Docker engine's memory (`replay.room`): the memory limits of the replays every process on
 this engine runs (#5662, #5920). A replay's stages run one after another, each limited to its replay's limit, so a replay
 holds a reservation of that limit while it runs: line history's segments (replay.history) and every other sealed
-replay (replay.entry.admitted: explorations, prechecks, research runs, reproductions) take theirs from the
+replay (replay.entry.admitted: explorations, prechecks, research runs, reproductions, analyses) take theirs from the
 same files, so several research sessions and line histories in one place never hold more than the engine's memory.
 
 A place is one lock directory (`folder`): the MCP service's, or a ledger service's for a checkout. An flock holds
