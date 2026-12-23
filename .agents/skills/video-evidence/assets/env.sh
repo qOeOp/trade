@@ -22,3 +22,12 @@ bundle() {
   [[ $1 =~ ^[a-z0-9]+-[A-Za-z0-9_-]{1,64}$ ]] || { echo "refused KEY (want <site>-<ID>, ID in [A-Za-z0-9_-]): $1" >&2; exit 1; }
   KEY=$1; W="$ROOT/work/$KEY"; B="$ROOT/bundles/$KEY"
 }
+# fail STAGE LINE COMMAND: keep LINE and COMMAND (scratch and home paths, query strings and URL fragments removed) as STAGE's FAILED
+# beside what the stage wrote, and stop. A stage a reviewer reruns in scratch (S under W) keeps it there.
+fail() {
+  case ${S:-} in "$W"/*) ;; *) S="$B/.stage-$1" ;; esac
+  mkdir -p "$S"
+  printf '%s\n%s\n' "$2" "$3" | tr -d '\r' | sed -E "s|$W/||g; s|$HOME|~|g; s/[?][^ ]*//g; s|(://[^ #]*)#[^ ]*|\1|g" > "$S/FAILED"
+  case $S in "$W"/*) ;; *) mv "$S" "$B/$1" ;; esac
+  echo "$1 failed: $2" >&2; exit 1
+}

@@ -363,3 +363,22 @@ class CheckBundleTests(unittest.TestCase):
                          ["https://USERINFO@cdn.example.org", "https://cdn.example.org:8443", "https://0x7f.1."])
         edit_json(probe, lambda d: d.update(extractor_key="Youtube"))  # the rule covers generic extractors only
         self.assertEqual(gate(probe).stdout, "")
+
+
+class StageFailureTests(unittest.TestCase):
+    def test_a_failed_stage_keeps_its_line_and_command_without_paths_or_queries(self):
+        """If this fails, a failed recipe leaves no FAILED file, or one the checker's leak scan refuses."""
+        env = (CHECKER.parent / "env.sh").read_text(encoding="utf-8")
+        body = env[env.index("fail() {"):]
+        with tempfile.TemporaryDirectory() as temp:
+            for stage, scratch, kept in (("media", "", "b/media"), ("asr", 'S="$W/rerun"; ', "w/rerun")):
+                with self.subTest(stage=stage):
+                    run = subprocess.run(["bash", "-c", f"""set -euo pipefail; T=$1; HOME=$T/home; W=$T/w; B=$T/b; mkdir -p "$W" "$B"
+{body}
+{scratch}fail {stage} "ERROR: [in#0] https://x.y/z?sig=K#t $HOME/a" "run $W/a.wav"; echo reached""", "_", temp],
+                                         capture_output=True, text=True)
+                    self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+                    self.assertEqual((Path(temp) / kept / "FAILED").read_text(),
+                                     "ERROR: [in#0] https://x.y/z ~/a\nrun a.wav\n")
+            self.assertFalse(list(Path(temp).glob("b/.stage*")))
+

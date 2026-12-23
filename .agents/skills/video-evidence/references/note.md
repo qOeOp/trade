@@ -3,8 +3,7 @@
 Write `note.md` in the bundle, in the language the user asked for (default: the user's language). A
 note reads the bundle; it is never evidence and the checker does not read it.
 
-- **Keep** entities, numbers with units, conditions, negations, exceptions and causal links. Do not
-  widen a conclusion. Mark an unclear name or number instead of guessing.
+- Mark an unclear name or number instead of guessing.
 - **Cite** every point with its segments, such as `[E012–E015]`, and never a span the checker flags.
 - **Images** are bundle PNGs or crops by relative path, such as `![t=05:12](frames/grid/frame_0053.png)`,
   placed in a chapter only when their time lies between the start of its first cited segment and the end of

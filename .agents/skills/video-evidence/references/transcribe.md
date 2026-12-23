@@ -3,8 +3,8 @@
 Engine: `mlx-whisper==0.4.3`, `mlx==0.32.3`, `mlx-metal==0.32.3` in a Python 3.12 venv at `$MLX_VENV`, model
 `mlx-community/whisper-large-v3-mlx` at a pinned revision; one MLX job at a time, about 10 times real time.
 The checker's `engine_pinned` and `argv_is_recipe` hold these pins and this argv: another engine or flag is a
-checker change. Without GPU access (a sandbox) mlx fails with `No Metal device available`: write that line and
-the command to `asr/FAILED` and ask the user to run the block outside. Setup (about 3 GB) needs the user, who
+checker change. Without GPU access (a sandbox) mlx fails with `No Metal device available`: ask the user to run
+the block outside. Setup (about 3 GB) needs the user, who
 may name an existing venv instead (`MLX_VENV`; the `versions.json` line below prints its pins):
 
     uv venv --python 3.12 "$MLX_VENV" && uv pip install --python "$MLX_VENV/bin/python" 'mlx-whisper==0.4.3' 'mlx==0.32.3' 'mlx-metal==0.32.3'
@@ -22,7 +22,7 @@ Detect the spoken language on two 30 s windows. If they disagree, or differ from
 named, stop and ask: a wrong `--language` makes Whisper write a fluent translation and exit 0. Rerun
 the block with the user's answer in `USER_LANGUAGE`; only that answer and the reviewer rerun set it.
 
-    rm -rf "$W"; mkdir -p "$W"; MEDIA=${MEDIA:-$ROOT/sha256}
+    rm -rf "$W"; mkdir -p "$W"; S=${S:-$B/.stage-asr}; MEDIA=${MEDIA:-$ROOT/sha256}
     for h in $(cut -c1-64 "$B/media/SHA256SUMS"); do f=$(ls "$MEDIA/$h".*)
       if ffprobe -v error "${FMT[@]}" -select_streams a -show_entries stream=index -of csv=p=0 "$f" | grep -q .; then AUDIO=$f; fi; done
     ffmpeg -nostdin -v error "${FMT[@]}" -i "$AUDIO" -vn -ac 1 -ar 16000 -c:a pcm_s16le "$W/audio.wav"
@@ -30,20 +30,20 @@ the block with the user's answer in `USER_LANGUAGE`; only that answer and the re
     for k in 1 2; do
       ffmpeg -nostdin -v error -ss "$(awk -v d="$DUR" -v k=$k 'BEGIN{printf "%.6f", d*k/3}')" -t 30 -i "$W/audio.wav" -c copy "$W/lang$k.wav"
       "$MLX_VENV/bin/mlx_whisper" "$W/lang$k.wav" --model "$MODEL" --task transcribe --temperature 0 \
-        --output-format json --output-dir "$W" --output-name "lang$k" --verbose False > /dev/null 2>&1
+        --output-format json --output-dir "$W" --output-name "lang$k" --verbose False > "$W/lang$k.log" 2>&1 || true
+      [ -s "$W/lang$k.json" ] || fail asr "$(grep -m1 -E '^Skipping|Error|No Metal' "$W/lang$k.log" || echo 'no error line')" "mlx_whisper lang$k.wav (Language)"
     done
     DETECTED=${USER_LANGUAGE:-$(jq -rs 'map(.language) | unique | if length == 1 then .[0] else error("windows disagree: \(.)") end' "$W"/lang[12].json)}
 
 ## Transcript
 
-    S=${S:-$B/.stage-asr}; mkdir "$S"
+    mkdir "$S"
     ARGV=("$MLX_VENV/bin/mlx_whisper" "$W/audio.wav" --model "$MODEL" --language "$DETECTED" --task transcribe
       --temperature 0 --condition-on-previous-text False --word-timestamps True
       --output-format json --output-dir "$S" --output-name transcript --verbose False)
     "${ARGV[@]}" > "$W/asr.stdout" 2> "$W/asr.stderr" || true
     if ! { test -s "$S/transcript.json" && ! grep -q '^Skipping' "$W/asr.stdout" && jq -e '.segments | length > 0' "$S/transcript.json" > /dev/null; }; then
-      { grep -h -m1 -E '^Skipping|Error' "$W/asr.stdout" "$W/asr.stderr"; echo "${ARGV[*]}"; } | sed -E "s|$W/||g; s|$HOME|~|g; s/[?][^ ]*//g" > "$S/FAILED"
-      [ "$S" != "$B/.stage-asr" ] || mv "$S" "$B/asr"; exit 1; fi   # a reviewer's failure stays in W
+      fail asr "$(grep -h -m1 -E '^Skipping|Error' "$W/asr.stdout" "$W/asr.stderr" || echo 'no error line')" "${ARGV[*]}"; fi
 
 The `if` is the success gate. `run.json` records the argv that ran and the hash of the samples the engine read:
 
