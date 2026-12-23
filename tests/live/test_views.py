@@ -1,5 +1,6 @@
 """Only retained synthetic facts reach the browser; polling performs no lifecycle action."""
 import json
+import os
 from unittest.mock import patch
 
 from live import host as host_runtime
@@ -81,7 +82,7 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(parsed.call_count, 1, "a run that never ends costs a request what it appended, not its length")
         views._READS.clear()
         whole = views._sample(path, "native", journal=True)
-        self.assertEqual((again.cursor, again.lines, again.data), (whole.cursor, whole.lines, whole.data))
+        self.assertEqual((again.lines, again.data), (whole.lines, whole.data))
         self.assertEqual(again.data[-1]["result"], "2")
         text = path.read_bytes()  # the same file rewritten where the last read ended: read from the start
         with path.open("r+b") as stream:
@@ -91,7 +92,8 @@ class LiveViewTests(LiveViewFixture):
             rewritten = views._sample(path, "native", journal=True)
         self.assertGreater(parsed.call_count, views.MAX_MINUTES)
         views._READS.clear()
-        self.assertEqual(rewritten.cursor, views._sample(path, "native", journal=True).cursor)
+        self.assertEqual(rewritten.data[-1]["result"], "4")
+        self.assertEqual(rewritten.data, views._sample(path, "native", journal=True).data)
 
     def test_a_running_runs_journal_is_read_only_by_the_kept_read(self):
         # The whole-journal reader (state.journal) of the host view cost a page read the run's length, not its growth.
@@ -127,8 +129,8 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(next(row for row in result["evidence"] if row["source"] == "native")["state"], "complete")
         self.assertEqual(result["minute_results"], [[str(minute * 60_000_000_000), str(minute)] for minute in (47, 48, 49)])
         self.assertEqual((result["brake"]["start"], result["brake"]["peak"]), ("100", "104"))
-        self.assertEqual(result["orders"][0]["event_ref"]["cursor"].rsplit(":", 1)[1], "1")  # its line in the journal
-        self.assertEqual(result["terminal"]["event_ref"]["cursor"].rsplit(":", 1)[1], "53")
+        self.assertEqual(result["orders"][0]["event_ref"], {"source": "native", "cursor": "1"})  # its line in the journal
+        self.assertEqual(result["terminal"], {"event": "clean_stop", "observed_ns": "61", "source_failed": None})
 
     def test_a_working_order_and_an_open_position_keep_their_facts_after_leaving_the_row_window(self):
         def order(client, event, **fields):
@@ -417,6 +419,45 @@ class LiveViewTests(LiveViewFixture):
         self.assertIsNone(result["account"])
         self.assertEqual(next(row for row in result["evidence"] if row["source"] == "account_observation")["state"], "changed")
 
+    def test_every_way_a_file_changes_after_its_read_began_is_seen_when_it_is_checked_again(self):
+        path = self.directory / "out" / "sample.json"
+        path.write_bytes(b'{"observed_ns":1}')
+
+        def rewritten():  # the same size, its modification time put back
+            before = path.stat()
+            while path.stat().st_ctime_ns == before.st_ctime_ns:
+                path.write_bytes(b'{"observed_ns":2}')
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        def replaced():
+            before, other = path.stat(), path.with_name("other")
+            other.write_bytes(path.read_bytes())
+            os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+            other.replace(path)
+
+        def linked():
+            path.rename(path.with_name("moved"))
+            path.symlink_to("moved")
+
+        for change in (rewritten, replaced, linked):
+            with self.subTest(change.__name__):
+                sample = views._sample(path, "native")
+                views._recheck(sample)
+                self.assertEqual(sample.status, "complete")
+                change()
+                views._recheck(sample)
+                self.assertEqual((sample.status, sample.data), ("changed", None))
+        journal, read = self.directory / "out" / "events.jsonl", views._journal
+
+        def appended(*args):
+            result = read(*args)
+            self.native("order")
+            return result
+        with patch.object(views, "_journal", side_effect=appended):
+            sample = views._sample(journal, "native", journal=True)
+        views._recheck(sample)
+        self.assertEqual(sample.status, "changed", "a row written while it was read")
+
     def test_observation_cannot_name_a_credential_or_follow_a_symlink(self):
         self.native("preflight", observation="../../credentials.json")
         result = views.run_view(self.root, self.run_id)
@@ -565,6 +606,10 @@ class LiveViewTests(LiveViewFixture):
         self.assertNotIn("SECRET", json.dumps(result))
         self.assertEqual(before, self.files())
         self.assertEqual(next(row for row in result["evidence"] if row["source"] == "stop_intent")["state"], "complete")
+
+    def test_a_stop_that_cannot_be_looked_up_is_unknown_never_absent(self):
+        with patch.object(views.Path, "lstat", autospec=True, side_effect=PermissionError):
+            self.assertEqual(views._stop_marker(self.directory / "out" / "STOP").status, "invalid")
 
     def test_stop_symlink_is_unknown_and_never_read(self):
         (self.directory / "out" / "STOP").symlink_to(self.credentials)

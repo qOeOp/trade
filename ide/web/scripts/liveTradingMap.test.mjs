@@ -6,12 +6,12 @@ const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveE
 const { HELD_NOTICE, HELD_COVERED_NOTICE, HELD_ORDERS_NOTICE, HELD_UNREADABLE_NOTICE, heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: [], packages: [] });
 const run = () => ({
   run_id: "run-fixture", source: { source_sha256: "actual", entry_class: "Actual" }, candidate: { strategy_id: "retest", revision: "1" },
-  runtime: { digest: "sha256:fixture", platform: "linux/amd64" }, symbols: null,
+  runtime: { digest: "sha256:fixture" }, symbols: null,
   config: { environment: "live", drawdown_brake: "0.150000000000000001", duration_seconds: "8100", leverage: "3" },
   host: { state: "running", mode: "run", account_owned: null, exit_code: null }, stop_requested: false,
-  terminal: { event: "clean_stop", observed_ns: "1000000000000000001", source_failed: true, event_ref: { source: "native", cursor: "n:1" } },
+  terminal: { event: "clean_stop", observed_ns: "1000000000000000001", source_failed: true },
   custody: { released: false, release_reason: null, archived: null }, account: null,
-  orders: null, positions: [], event_limit: 200, evidence: [{ source: "native", cursor: "n", observed_ns: null, read_ns: "1000000000000000002", complete: false, state: "invalid" }], complete: false,
+  orders: null, positions: [], evidence: [{ source: "native", observed_ns: null, read_ns: "1000000000000000002", complete: false, state: "invalid" }], complete: false,
 });
 
 test("the launch page's candidate keeps Live's read, or why there is none, and its evidence exactly", () => {

@@ -37,21 +37,22 @@ export type LiveCandidateDto = {
   outside: string[] | null;
 };
 type LiveEvidenceDto = {
-  source: string; cursor: string | null; observed_ns: string | null; read_ns: string; complete: boolean;
+  source: string; observed_ns: string | null; read_ns: string; complete: boolean;
   /** "cut": a journal whose final line is cut short (live/views.py Cut). */
   state: "complete" | "missing" | "invalid" | "cut" | "changed" | "unknown";
 };
 export type LiveEventRow = {
-  event_type: string; observed_ns: string | null; event_ref: { source: string; cursor: string };
+  event_type: string; observed_ns: string | null;
+  /** Its line in the run's journal (live/views.py): unique among the run's rows, and the same in every read. */
+  event_ref: { source: string; cursor: string };
   /** An order's state when the control read the journal, the same on each of its rows (live/views.py _entity): whether it
    *  has not ended, and the quantity its fills left. A control of another release may not say `open`. */
   open?: boolean; left?: string | null;
-  client_order_id?: string | null; venue_order_id?: string | null; position_id?: string | null;
-  instrument_id?: string | null; opening_order_id?: string | null; closing_order_id?: string | null; trade_id?: string | null;
+  client_order_id?: string | null; position_id?: string | null;
+  instrument_id?: string | null; trade_id?: string | null;
   quantity?: string | null; last_qty?: string | null; last_px?: string | null; price?: string | null; trigger_price?: string | null;
-  avg_px_open?: string | null; avg_px_close?: string | null; signed_qty?: string | null; peak_quantity?: string | null;
-  realized_return?: string | null; ts_event?: string | null; ts_init?: string | null; ts_opened?: string | null; ts_closed?: string | null;
-  order_side?: "BUY" | "SELL" | null; side?: "LONG" | "SHORT" | "FLAT" | null; order_type?: string | null; time_in_force?: string | null;
+  avg_px_open?: string | null; signed_qty?: string | null; ts_event?: string | null;
+  order_side?: "BUY" | "SELL" | null; side?: "LONG" | "SHORT" | "FLAT" | null; order_type?: string | null;
 };
 type Candidate = { strategy_id: string | null; revision: string | null };
 export type LiveReviewDto = {
@@ -60,19 +61,19 @@ export type LiveReviewDto = {
 };
 export type LiveRunDto = {
   run_id: string; source: { source_sha256: string | null; entry_class: string | null }; candidate: Candidate;
-  runtime: { digest: string | null; platform: "linux/amd64" | "linux/arm64" | null }; symbols: string[] | null;
+  runtime: { digest: string | null }; symbols: string[] | null;
   config: { environment: LiveEnvironment | null; drawdown_brake: string | null; duration_seconds: string | null; leverage: string | null };
   host: { state: string | null; mode: "preflight" | "run" | "reconcile" | null; account_owned: boolean | null; exit_code: number | null;
     /** A failed account check's refusal code, from its kept output (live/views.py _refusal); null when not known. */
     refusal: string | null };
   stop_requested: boolean | null;
-  terminal: { event: "clean_stop" | "reconciled_flat" | "venue_flat" | "reconcile_stopped" | "unresolved"; observed_ns: string | null; source_failed: boolean | null; event_ref: { source: string; cursor: string } } | null;
+  terminal: { event: "clean_stop" | "reconciled_flat" | "venue_flat" | "reconcile_stopped" | "unresolved"; observed_ns: string | null; source_failed: boolean | null } | null;
   custody: { released: boolean | null; release_reason: "never_armed" | "native_and_venue_flat" | "venue_flat" | null; archived: boolean | null };
   account: {
-    observation_ref: { source: string; cursor: string }; observed_ns: string | null; can_trade: boolean | null;
+    observed_ns: string | null; can_trade: boolean | null;
     hedge_mode: boolean | null; multi_assets: boolean | null; usdt_wallet: string | null; usdt_available: string | null; venue_flat: true | null;
   } | null;
-  orders: LiveEventRow[] | null; positions: LiveEventRow[] | null; event_limit: 200; evidence: LiveEvidenceDto[]; complete: boolean;
+  orders: LiveEventRow[] | null; positions: LiveEventRow[] | null; evidence: LiveEvidenceDto[]; complete: boolean;
   /** The equity the run armed with, its highest equity and the drawdown brake once it fired (engine/live_brake.py). */
   brake: { start: string | null; peak: string | null; fired: { equity: string | null; peak: string | null; drawdown: string | null; observed_ns: string | null } | null } | null;
   /** The run's result at each minute's first mark and when it stopped, [minute_ns, result] (live/views.py). */

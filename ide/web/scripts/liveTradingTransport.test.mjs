@@ -163,10 +163,10 @@ test("a home-read failure retains explicit stop and local maintenance for a know
   const h = await harness(new Map(), true);
   const retainedRun = {
     run_id: "run-a", source: { source_sha256: "source", entry_class: "Strategy" }, candidate: { strategy_id: "fixture", revision: "1" },
-    runtime: { digest: "sha256:fixture", platform: "linux/amd64" }, symbols: [],
+    runtime: { digest: "sha256:fixture" }, symbols: [],
     config: { environment: "live", drawdown_brake: "0.15", duration_seconds: "8100", leverage: "3" },
     host: { state: "running", mode: "run", account_owned: true, exit_code: null }, stop_requested: false, terminal: null,
-    custody: { released: false, release_reason: null, archived: false }, account: null, orders: null, positions: null, event_limit: 200, evidence: [], complete: false,
+    custody: { released: false, release_reason: null, archived: false }, account: null, orders: null, positions: null, evidence: [], complete: false,
   };
   h.handle(() => ok({ availability: "ready", write_enabled: true, write_reason: null, credentials: { live: [], demo: [] }, runs: [retainedRun],
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } }));

@@ -33,8 +33,7 @@ export function LiveEvidenceList({ evidence }: { evidence: readonly LiveEvidence
     <Section title="Observation sources" open={false}>
       {!evidence.length ? <p className="text-dense text-fg-faint">No evidence references received.</p> : <ul className="space-y-3">{evidence.map((item, index) => (
         <li key={`${item.source}:${index}`} className="space-y-1 text-small">
-          <p className="font-semibold">{item.source} · {item.complete === null ? "Completeness unknown" : item.complete ? "Complete at this cursor" : "Incomplete"}</p>
-          <p className="break-all text-fg-faint">Cursor · {item.cursor ?? "Unknown"}</p>
+          <p className="font-semibold">{item.source} · {item.complete === null ? "Completeness unknown" : item.complete ? "Complete" : "Incomplete"}</p>
           <p title={item.observedNs ? `${item.observedNs} ns` : undefined} className="break-all text-fg-faint">Observed · {dateTime(nsMilliseconds(item.observedNs), zone)}</p>
           {item.readNs && <p title={`${item.readNs} ns`} className="break-all text-fg-faint">Read · {dateTime(nsMilliseconds(item.readNs), zone)} · {item.state}</p>}
         </li>

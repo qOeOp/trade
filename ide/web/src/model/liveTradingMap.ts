@@ -133,7 +133,7 @@ export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto, marks?
       fact("Multi-asset mode", yesNo(account.multi_assets)), fact("USDT wallet", account.usdt_wallet), fact("USDT available", account.usdt_available),
       fact("Recorded venue-flat check", account.venue_flat === true ? "Flat at this observation" : null)] : [],
     ending: [fact("Stop requested", yesNo(run.stop_requested)), fact("Custody released", yesNo(run.custody.released)), fact("Release reason", run.custody.release_reason), fact("Archived", yesNo(run.custody.archived))],
-    evidence: run.evidence.map((item) => ({ source: item.source, cursor: item.cursor, observedNs: item.observed_ns, readNs: item.read_ns, complete: item.complete, state: item.state })),
+    evidence: run.evidence.map((item) => ({ source: item.source, observedNs: item.observed_ns, readNs: item.read_ns, complete: item.complete, state: item.state })),
     venue: account ? { canTrade: account.can_trade, hedgeMode: account.hedge_mode, multiAssets: account.multi_assets,
       wallet: account.usdt_wallet, available: account.usdt_available } : null,
     hostState: run.host.state, accountOwned: run.host.account_owned, heldNotice: open ? heldNotice(run.restarts ?? []) : null, heldAlert: open ? heldAlert(run.restarts ?? []) : null,
