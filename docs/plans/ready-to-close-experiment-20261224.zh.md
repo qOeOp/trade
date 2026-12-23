@@ -1,6 +1,6 @@
 # 研究线"到位"标准：规则 A 预注册实验（2026-12-24）
 
-状态：**预注册，尚无结果**。第 1–10 节在任何真实校准下的读数之前写定并推送，之后不改；结果另起一节。关联 [#6235](https://github.com/qOeOp/trade/issues/6235)、[#5352](https://github.com/qOeOp/trade/issues/5352)、[#5177](https://github.com/qOeOp/trade/issues/5177)。变更类别 S4（停线建议、网格何时跑）与 S3（停止规则），通过规则只用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）。只做实验：不改技能、产品代码、账本结构或关线门槛。
+状态：**INCONCLUSIVE（不定），不改**。校准关卡没过，两部分都没有运行比较，结果见第 11 节。第 1–10 节在任何真实校准下的读数之前写定并推送（提交 `9042bf15d`），之后不改。关联 [#6235](https://github.com/qOeOp/trade/issues/6235)、[#5352](https://github.com/qOeOp/trade/issues/5352)、[#5177](https://github.com/qOeOp/trade/issues/5177)。变更类别 S4（停线建议、网格何时跑）与 S3（停止规则），通过规则只用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A）。只做实验：不改技能、产品代码、账本结构或关线门槛。
 
 所有者原话（2026-12-24）：「你说说什么算到位 给个标准 不至于错过好的策略 也不至于局部大量调参浪费算力 造成close line的压力」；看过提议后：「开会话做实验，两个分开测」。另一个实验（关线检验是否只测少数推荐版本）由另一个会话独立做，两者不互相取数。
 
@@ -511,4 +511,134 @@ def replay(W, _):
 
 if __name__ == "__main__":
     cmd, W = sys.argv[1:3]; dict(recheck=recheck, refit=refit, compare=compare, replay=replay)[cmd](W, int(sys.argv[3]) if len(sys.argv) > 3 else 4, *sys.argv[4:])
+```
+
+## 11. 结果：INCONCLUSIVE，没有比较
+
+**停线（S）与网格只在最后跑（G）都是不定。** 校准关卡要求至少 50 个向量，重读留下 0 个，登记的一次重新拟合也留下 0 个。按第 3.1 节停下：没有算过任何 ΔU、ΔP，也没有提问太早、噪声推荐或关线段数的模拟读数。
+
+### 11.1 关卡
+
+**重读 552 个向量**：447 个再次通过原来的 13 项，18 项全中的 0 个。旧模拟器里最好者出现得太早、停滞太长、会被停下的线太多：
+
+| 读数 | 账本 | 552 个向量的模拟中位（10% / 50% / 90%） | 未中 | 拟合末尾 800 个粒子（10% / 50% / 90%） |
+|---|---|---|---|---|
+| `best_position` | 0.789 | 0.355 / 0.528 / 0.626 | 536 | 0.753 / 0.768 / 0.787 |
+| `raises` | 0.385 | 0.081 / 0.167 / 0.244 | 551 | 0.313 / 0.334 / 0.364 |
+| `late_gain` | 0.457 | 0.162 / 0.292 / 0.442 | 167 | 0.628 / 0.696 / 0.770 |
+| `longest_wait` | 0.311 | 0.491 / 0.586 / 0.737 | 552 | 0.334 / 0.352 / 0.367 |
+| `ready_lines` | 2 | 7 / 8 / 10 | 552 | 4 / 5 / 5 |
+
+**重新拟合一次**：每向量 100 份账本的搜索在第 45 代（最后一代）降到 1.0；换成 400 份后，最后阶段的 15 代从 1.5 降到 1.247，没到 1，按算法接受 0 个。停下时仍在下降，所以**不能说这个模型一定拟合不了**，只能说在登记的预算里没有拟合出来。
+
+**停在哪里**：
+- 最后的粒子已能复现最好者的位置，代价是线与线的开发期差别过大：`sd_dev` 模拟 0.673，账本 0.396，800 个里 621 个未中；后半程抬高也过多。
+- `ready_lines` 几乎都压在容差边上（800 个里 790 个的偏离恰为 1.0）：模型仍会停下 4–5 条线，账本是 2 条。
+- 若不管"没降到 1"，两次独立重读都全中的是 9 个不同向量，也远少于 50。这不改变判决。
+
+**事后核对，不作关卡**（`sibling_check.py`）：[#6236](https://github.com/qOeOp/trade/issues/6236) 的 549 个 15 项向量在这 18 项上也是 0 个全中。549 个都会停下太多线（中位 6 条，账本 2 条），523 个的停滞太长。它们不能拿来测停线规则。
+
+### 11.2 14 条账本线自己会停在哪里（描述，不是检验）
+
+不含整年收益条件（账本没有存），所以真实标准只会停得更少或更晚。
+
+| 规则 | 停下的线 | 省下的运行（共 531） |
+|---|---|---|
+| READY 10 / 0.1 与 10 / 0 | `pa-sweep-reclaim`（83 个里的第 80 个）、`liq-funding-dislocation`（72 个里的第 45 个） | 30（5.6%） |
+| READY 20 / 0.1 与 20 / 0 | `liq-funding-dislocation`（第 55 个） | 17（3.2%） |
+| STALL 10 / 0.1 | 5 条，其中 2 条恰在线尾 | 70（13.2%） |
+
+- READY 停下的两条线没有可见的损失：`pa-sweep-reclaim` 之后最好开发期夏普从 2.257 到 2.338，推荐候选的留出期夏普同为 1.10；`liq-funding-dislocation` 之后再没有抬高，停或不停都没有推荐。两条线不足以说明安全。
+- 今天的一次性提示在 14 条线上都来得很早（第 1–12 次改规则），之后最好开发期夏普每条都又升了（如 0.138 → 2.338）。这只是开发期读数，不说明后来的候选样本外更好。
+- 531 个运行里 350 个是改规则的第一个运行，其余 **181 个（34%）**是同一规则下的调参或网格。这是 G 能省的上限，不是估计：其中有些不是邻点网格，最后仍要查一次邻点。
+
+### 11.3 执行与登记不同之处
+
+- 重新拟合用 `refit_run.py`（登记之后写）：5 项新读数取自算 13 项时的同一批模拟账本，不再另模拟一批。3 个向量上核对：原 13 项逐位相同，5 项新读数只差抽样误差。目标、容差、代数、种子未改。
+- `ready_sim.py`、`euler_sim.py` 与登记时逐字节相同。没有运行 `compare` 的任何真实阶段。
+
+### 11.4 预测核对
+
+校准能留下 50 个以上向量：估六成，**没中**。其余预测（S 与 G 最可能 FAIL、READY 比 STALL 少损失 P）没有测到。
+
+### 11.5 不能说什么
+
+- 不能说这个标准好或坏，也不能说"先要有合格候选"（READY 与 STALL 之差）是否要紧。
+- 不能说 N、D 该取多少；账本重放看过之后，这 14 条线也不能再用来挑 N、D。
+- 条件 3（盘口回放）没有测，也没法用这些线测：v0.4–v0.8 的试验全部用 K 线回放。
+- 同一个 `euler_sim.py` 的早先结论，凡依赖线内先后次序的，都受本节关卡结果影响；不依赖次序的不因此失效。
+
+### 11.6 建议与下一次尝试
+
+**现在不改技能，也不采用任何 N、D。**
+
+1. **先请所有者定一件事**：规则 A 要求 U 严格提高。停线只会截短一条线，主要好处是省算力，即使 P 完全不损失也很难通过。"P 的损失在 0.02 以内且省下算力"能不能作为通过理由？这属于 M 类，#6236 停在同一个问题上。若不能，S 不值得再测。
+2. **优先测 G**：可省的上限（34%）比 S 在账本上省下的（5.6%）大得多。G 单独登记、单独设关卡，不必等 `ready_lines` 这类只与停线有关的读数；但它同样依赖最好者何时出现，`best_position` 与 `raises` 必须保留。
+3. **模型改一处结构**：让改规则的平均质量随线内次序缓慢提高，斜率由拟合定，允许为 0。现在的模型只能靠加大线间差别得到"后来更好"，这正是 `sd_dev` 卡住的地方；#6236 也看到账本里后来的规则留出期更好（斜率 0.898，模拟中位 0.616）。这个改动能否解决尚未试过。
+4. **搜索改一处**：`ready_lines` 是条数，偏离只能取几个值，按分位数降阈值时会卡住。改为每条线停或不停的比例，或给最后阶段更多代数，登记时写定。
+5. 仍不足 50 个向量时，才用第 9 节的账本重放；它只能描述，不能支持改规则。
+
+### 11.7 登记之后写的脚本
+
+#### refit_run.py
+
+SHA-256 `35112bf6ca5e36be8a61dd1324c36c513b82bfb9a576af94a0a3781c57f53fc5`
+
+```python
+"""The registered refit, one simulation per ledger: the five trajectory readings come from the same simulated ledgers as the thirteen.
+python refit_run.py W PROCS | python refit_run.py W check"""
+import json, sys, time, numpy as np, euler_sim as S, ready_sim as Q
+_sim = S.sim
+
+
+def misfit(job):
+    """ready_sim.misfit with the ledgers euler_sim.distance has just drawn (S.sim's returns are kept) instead of a second set."""
+    key, v, R = job; kept = []
+    def keep(*a, **k): x = _sim(*a, **k); kept.append((a[0], x)); return x
+    S.sim = keep
+    try: d, med = Q._distance(job)
+    finally: S.sim = _sim
+    if not np.isfinite(d).all(): return np.concatenate([d, np.full(len(Q.PATH), np.inf)]), None
+    tot = np.zeros((R, len(Q.PATH)))
+    for l, (read, oos, sk, xs) in kept:
+        dev = read[..., 0]; nb = dev.copy(); at = 0
+        for x in xs:
+            K = x.shape[1]
+            if K > 1: nb[:, at:at + K] = np.minimum(nb[:, at:at + K], dev[:, at:at + K][:, S.near(x[:1])[0]].min(2))
+            at += K
+        z = sk - sk.mean(2, keepdims=True); z = z / np.linalg.norm(z, axis=2, keepdims=True); eps = np.concatenate([[i] * len(e["x"]) for i, e in enumerate(l["episodes"])])
+        tot += Q.trajectory(dev, eps, Q.bare(dev, (z @ z.transpose(0, 2, 1)) ** 2, nb, eps))
+    tot /= len(kept); tot[:, -1] *= len(kept); lo, m, hi = np.quantile(tot, [.025, .5, .975], 0); o = np.array([Q.OBS[k] for k in Q.PATH])
+    e = np.where(o >= m, (o - m) / np.maximum(hi - m, 1e-9), (m - o) / np.maximum(m - lo, 1e-9)); return np.concatenate([d, e]), np.concatenate([med, m])
+
+
+if __name__ == "__main__":
+    W = sys.argv[1]
+    if sys.argv[2] == "check":
+        Q.start(W); A = np.load(f"{W}/data/fit.npz")["accepted"][:3]
+        for i, v in enumerate(A):
+            for f in (Q.misfit, misfit): t = time.process_time(); d, m = f(((i,), v, 400)); print(f.__module__, round(time.process_time() - t, 2), "s", np.round(m, 3).tolist())
+        t = time.process_time(); misfit(((9,), A[0], 100)); print("search vector", round(time.process_time() - t, 3), "s")
+    else: Q.misfit = misfit; Q.refit(W, int(sys.argv[2]))
+```
+
+#### sibling_check.py
+
+SHA-256 `e7c1abbec3e438826a41d1f32956a579664fa68e1ae3ae4dd907c8a1a7bae88c`
+
+```python
+"""Post hoc, no gate: do the 15-reading vectors of #6236 hold my 18 readings, and what stopped my refit?"""
+import sys, json, numpy as np, ready_sim as Q, refit_run as F, euler_sim as S
+from concurrent.futures import ProcessPoolExecutor
+if __name__ == "__main__":
+    W, src = sys.argv[1:3]; Q.start(W); names = S.GATED + Q.PATH; A = np.unique(np.load(src)["accepted"], axis=0)
+    with ProcessPoolExecutor(4, initializer=Q.start, initargs=(W,)) as ex: z = list(ex.map(F.misfit, [((901, i), v, S.R_LAST) for i, v in enumerate(A)], chunksize=5))
+    D = np.array([a for a, _ in z]); M = np.array([b if b is not None else np.full(18, np.nan) for _, b in z])
+    print("vectors", len(A), "all 18", int((D.max(1) <= 1).sum()), "best max misfit", D.max(1).min(), "readings missed per vector", np.bincount((D > 1).sum(1)))
+    for i, n in enumerate(names): print(f"{n:14s} obs {({**S.G['obs'], **Q.OBS})[n]:.3f} sim {np.nanquantile(M[:, i], [.1, .5, .9]).round(3)} missed {(D[:, i] > 1).sum()}")
+    f = np.load(f"{W}/out/fit.npz"); m = np.maximum(f["D"], f["D2"])
+    print("refit: max misfit q0/10/50/90", np.quantile(m.max(1), [0, .1, .5, .9]).round(3), "D<=1", (f["D"].max(1) <= 1).sum(), "D2<=1", (f["D2"].max(1) <= 1).sum(), "both", (m.max(1) <= 1).sum(), "distinct", len(np.unique(f["X"], axis=0)))
+    for i, n in enumerate(S.NAMES): print(n, np.quantile(f["X"][:, i], [.1, .5, .9]).round(3), "box", S.LO[i], S.HI[i])
+    for i, n in enumerate(names): print(n, "sim", np.quantile(f["Q"][:, i], [.1, .5, .9]).round(3))
+    json.dump(dict(D=D.tolist(), names=names), open(f"{W}/out/sibling_check.json", "w"))
 ```
