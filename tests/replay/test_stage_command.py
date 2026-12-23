@@ -326,14 +326,16 @@ class RealContainerTests(unittest.TestCase):
 
     def test_a_real_stage_stopped_from_another_thread_leaves_no_container(self):
         """#6070, on Docker itself: stopped before, while and after Docker creates the container."""
-        for wait in (0.0, 0.05, 0.2, 3.0):
+        for wait in (0.0, 0.05, 0.2, None):  # None: until Docker has it running, however loaded the host (#6194)
             with self.subTest(wait=wait), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as sink, \
                     ThreadPoolExecutor(1) as pool, seams.stopping() as stop:
                 name = f"replay-stop-test-{Path(folder).name}".lower()
                 command = self.command(Path(folder), name, "import time; time.sleep(120)")
                 stage = pool.submit(seams.run, command, sink, sink, None)
-                time.sleep(wait)
-                running = seams.state(name)[0] if wait == 3.0 else "running"
+                time.sleep(wait or 0)
+                running, deadline = "running" if wait is not None else "", time.monotonic() + 60
+                while running != "running" and time.monotonic() < deadline:
+                    running = seams.state(name)[0]
                 began = time.monotonic()
                 stop.ask()
                 self.assertEqual((running, type(stage.exception(60))), ("running", KeyboardInterrupt))
