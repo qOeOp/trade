@@ -298,7 +298,7 @@ class GenerationTests(unittest.TestCase):
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.controller = self.release.paper().host
         self.host.config = Config(state=self.host.state, research_origin=BASE)
-        self.host.docker = Mock()  # only the faked version() below reads it
+        self.host.docker = Mock(return_value="")  # the faked version() below, and names.in_place
         self.wanted = {"origin": BASE, "line": "v0.6", "research": 2, "paper": 1}
         self.where = {"remote": BASE, "tracked": ["main"], "line": "v0.5", "head": "h" * 32}
         for patched in (patch.object(generation, "version", side_effect=lambda *_: self.wanted),
@@ -355,6 +355,14 @@ class GenerationTests(unittest.TestCase):
         with patch.object(release, "running", return_value=B), patch.object(Release, "handoff", return_value=False), \
                 patch.object(Release, "follow"), patch.object(Release, "prune"), patch.object(Release, "settle"):
             fresh.tick()
+
+    def test_a_host_of_the_earlier_names_is_refused_before_anything_changes(self):
+        """#5928: its ledger is in a volume this control would not find, so it would start an empty one beside it."""
+        self.host.docker.side_effect = lambda *args, **_: "c1" if args[:2] == ("ps", "-aq") else ""
+        with patch.object(self.host, "prepare") as prepare, \
+                self.assertRaisesRegex(release.ReleaseRefusal, "compose project trade-ide's"):
+            self.settled_tick()
+        prepare.assert_not_called()
 
     def test_after_a_cutover_a_rollback_never_waits_for_the_previous_version_to_read_the_ledger(self):
         """The previous version cannot read a new generation's ledger: a failed release still rolls back (and marks the
@@ -442,7 +450,7 @@ class HostConditionTests(unittest.TestCase):
     def test_a_protected_container_that_restarts_during_the_release_waits_and_marks_nothing(self):
         def restarted(name=WEB + B):
             if name == WEB + B:  # not the previous Web's warm-up in the rollback
-                raise HostCondition("protected container changed during release: trade-ide-ledger-1",
+                raise HostCondition("protected container changed during release: atelier-ledger",
                                     "protected container changed")
 
         self.host.on_warm = restarted
@@ -606,15 +614,15 @@ class ProtectedTests(unittest.TestCase):
         return host
 
     def test_the_ledger_and_docker_api_are_protected_and_required(self):
-        services = ["trade-ide-ledger-1", "trade-ide-docker-api-1"]
+        services = ["atelier-ledger", "atelier-docker-api"]
         host = self.host(services)
         before = host.protected()
         self.assertEqual(sorted(before), sorted(services))
         host.ensure_protected(before)
-        with self.assertRaisesRegex(HostCondition, "changed during release: trade-ide-ledger-1"):  # restarted since
+        with self.assertRaisesRegex(HostCondition, "changed during release: atelier-ledger"):  # restarted since
             host.ensure_protected({**before, services[0]: {**before[services[0]], "restarts": 1}})
         with self.assertRaises(RuntimeError):  # the ledger and docker-api stay required
-            self.host(["trade-ide-docker-api-1"]).protected()
+            self.host(["atelier-docker-api"]).protected()
 
 
 class GenerationCheckTests(unittest.TestCase):
@@ -684,7 +692,7 @@ class PruneTests(unittest.TestCase):
 
     def test_leaves_names_it_does_not_manage(self):
         rows = {name: ["2026-11-01T00:00:00Z", False] for name in
-                [f"trade-release-retained-web-{'0' * 8}", "trade-ide-ide-1", "trade-header-probe", WEB + "not-a-revision"]}
+                [f"trade-release-retained-web-{'0' * 8}", "atelier-ide", "trade-header-probe", WEB + "not-a-revision"]}
         host = FakeDocker(rows, [], [])
         host.prune((WEB,), set(), set())
         self.assertEqual(host.removed(), [])
@@ -714,6 +722,7 @@ class PruneTests(unittest.TestCase):
             host = Mock(state=Path(directory))
             host.managed.return_value = []
             host.disk_route.return_value = WEB + A
+            host.docker.return_value = ""  # nothing of an earlier project
             github = Mock()
             github.choose.return_value = IMAGES
             with patch("deploy.release.running", return_value=A), patch.object(Release, "handoff", return_value=False), \
@@ -802,6 +811,7 @@ class PruneTests(unittest.TestCase):
             host.managed.return_value = []
             host.disk_route.return_value = WEB + A
             host.follower.return_value = None  # no compose service of the service image to move
+            host.docker.return_value = ""  # nothing of an earlier project
             github = Mock()
             github.approved.return_value = {"revision": A, "image": TARGET["image"], "service": TARGET["service"]}
             github.choose.return_value = None  # the running control's version is the admitted one
@@ -984,7 +994,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(route_name(route_config(WEB + A)), WEB + A)
         host = web_host.WebHost(Config())
         host.docker = Mock()
-        for name in ("trade-ide-paper-1", "trade-paper-runner", "trade-ide-ledger-1", WEB + "invalid"):
+        for name in ("atelier-paper", "trade-paper-runner", "atelier-ledger", WEB + "invalid"):
             with self.assertRaises(RuntimeError):
                 host.stop(name)
         host.docker.assert_not_called()
@@ -1031,7 +1041,7 @@ class SelectionTests(unittest.TestCase):
         host.docker, host.discard_failed = Mock(return_value=""), Mock()
         host.create(WEB + B, TARGET["image"])
         create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-        mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
+        mount = "--mount=type=volume,src=atelier-market-import,dst=/run/trade/market-import,readonly"
         self.assertIn(mount, create)
         self.assertIn("--market-import=/run/trade/market-import/market-import/status.json", create)
         self.assertIn("--execution-plane", create, "the release host's Web serves no research graph")
@@ -1459,10 +1469,10 @@ class DefinitionFollowTests(unittest.TestCase):
         self.host.services = {LEDGER: running(TARGET["service"], BEFORE, "ledger"),
                               MARKET_IMPORT: running(TARGET["service"], BEFORE, "market-import"),
                               DOCKER_API: running(PROXY, BEFORE, "docker-api"),
-                              "trade-ide-ide-router-1": running("caddy", BEFORE, "ide-router"),
-                              "trade-ide-paper-router-1": running("caddy", BEFORE, "paper-router"),
-                              "trade-ide-oauth2-1": running("oauth2-proxy", BEFORE, None),  # an older definition
-                              "trade-ide-edge-1": running("caddy", BEFORE, None)}
+                              "atelier-ide-router": running("caddy", BEFORE, "ide-router"),
+                              "atelier-paper-router": running("caddy", BEFORE, "paper-router"),
+                              "atelier-oauth2": running("oauth2-proxy", BEFORE, None),  # an older definition
+                              "atelier-edge": running("caddy", BEFORE, None)}
 
     def test_a_service_whose_definition_changed_is_recreated_under_the_same_conditions(self):
         seen = []
@@ -1477,9 +1487,9 @@ class DefinitionFollowTests(unittest.TestCase):
         self.assertEqual(self.host.recreated, [], "a service on the version's definition stays")
 
     def test_a_new_paper_router_is_paused_again_for_the_rest_of_the_move(self):
-        self.host.services["trade-ide-paper-router-1"]["hash"] = None
+        self.host.services["atelier-paper-router"]["hash"] = None
         self.host.services[LEDGER]["hash"] = None
-        router = "trade-ide-paper-router-1"
+        router = "atelier-paper-router"
         # A new router loads the unpaused route from disk.
         self.host.on_recreate[router] = lambda: setattr(self.controller, "live", self.controller.disk)
         seen = []
@@ -1529,7 +1539,7 @@ class DefinitionTests(unittest.TestCase):
             return "edge 1111\nmarket-import 2222\n" if "--hash" in args else json.dumps(project)
 
         def docker(*args, binary=False, **kwargs):
-            self.assertEqual(args[:2], ("cp", "trade-ide-market-import-1:/market"))
+            self.assertEqual(args[:2], ("cp", "atelier-market-import:/market"))
             archive = io.BytesIO()
             with tarfile.open(fileobj=archive, mode="w") as out:
                 data = held.encode()
@@ -1547,17 +1557,17 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(wanted["edge"], {"image": "caddy", "hash": "1111",
                                           "configs": {"/etc/caddy/Caddyfile": {"file": self.caddyfile}}})
         edge = {"image": "caddy", "hash": "1111", "mounts": {"/etc/caddy/Caddyfile": self.caddyfile}}
-        self.assertTrue(services.follows(host, "trade-ide-edge-1", edge, wanted["edge"]))
-        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "hash": "0000"}, wanted["edge"]))
+        self.assertTrue(services.follows(host, "atelier-edge", edge, wanted["edge"]))
+        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "hash": "0000"}, wanted["edge"]))
         changed = {"/etc/caddy/Caddyfile": self.controlled(B, ":443 {\n  respond 404\n}\n")}
-        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": changed}, wanted["edge"]))
+        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": changed}, wanted["edge"]))
         gone = {"/etc/caddy/Caddyfile": str(self.controls / C / "deploy/remote/Caddyfile")}
-        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": gone}, wanted["edge"]))
-        self.assertFalse(services.follows(host, "trade-ide-edge-1", {**edge, "mounts": {}}, wanted["edge"]))
+        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": gone}, wanted["edge"]))
+        self.assertFalse(services.follows(host, "atelier-edge", {**edge, "mounts": {}}, wanted["edge"]))
         market = {"image": TARGET["service"], "hash": "2222", "mounts": {}}
-        self.assertTrue(services.follows(host, "trade-ide-market-import-1", market, wanted["market-import"]))
+        self.assertTrue(services.follows(host, "atelier-market-import", market, wanted["market-import"]))
         stale = self.follow(self.MARKET.replace("/srv/trade", "/srv/other"))
-        self.assertFalse(services.follows(stale, "trade-ide-market-import-1", market, wanted["market-import"]))
+        self.assertFalse(services.follows(stale, "atelier-market-import", market, wanted["market-import"]))
 
     def test_an_unchanged_config_file_under_an_earlier_revision_is_followed(self):
         """#5529: each release copies its definition under its own control/<revision>/, so oauth2 and edge mount a
@@ -1567,7 +1577,7 @@ class DefinitionTests(unittest.TestCase):
         earlier = {"/etc/caddy/Caddyfile": self.controlled(B, Path(self.caddyfile).read_text())}
         self.assertNotEqual(earlier["/etc/caddy/Caddyfile"], self.caddyfile)
         edge = {"image": "caddy", "hash": "1111", "mounts": earlier}
-        self.assertTrue(services.follows(host, "trade-ide-edge-1", edge, wanted["edge"]))
+        self.assertTrue(services.follows(host, "atelier-edge", edge, wanted["edge"]))
 
 
 class ReaderDiagnosisTests(unittest.TestCase):
@@ -1740,7 +1750,7 @@ class RecreateTests(unittest.TestCase):
         with patch("deploy.release_host.subprocess.run", return_value=done) as run, \
                 patch("deploy.release_host.time.sleep"), \
                 patch.object(DockerHost, "inspect", return_value={"image": "caddy", "running": True, "restarts": 0}):
-            host.recreate("edge", "trade-ide-edge-1", "caddy", False, COMPOSE, self.ENV, pull=True)
+            host.recreate("edge", "atelier-edge", "caddy", False, COMPOSE, self.ENV, pull=True)
         command = run.call_args.args[0]
         self.assertEqual((command[command.index("--pull") + 1], command[-1]), ("missing", "edge"))
 
@@ -1802,7 +1812,7 @@ class DriftTests(unittest.TestCase):
         FollowTests.setUp(self)
         self.host.services = {LEDGER: running(TARGET["service"], BEFORE, "ledger"),
                               DOCKER_API: running(PROXY, BEFORE, "docker-api"),
-                              "trade-ide-edge-1": running("caddy", BEFORE, "edge")}
+                              "atelier-edge": running("caddy", BEFORE, "edge")}
 
     def drift(self):
         return services.drift(self.host, self.github)
@@ -1812,9 +1822,9 @@ class DriftTests(unittest.TestCase):
         self.assertEqual(self.host.definitions, [], "nothing recreated since the Web: nothing to compare")
 
     def test_a_service_the_release_no_longer_moves_is_named_once_per_version(self):
-        for name, image in ((DOCKER_API, OLD_PROXY), ("trade-ide-edge-1", "caddy")):
+        for name, image in ((DOCKER_API, OLD_PROXY), ("atelier-edge", "caddy")):
             with self.subTest(name=name):
-                service = name.removeprefix("trade-ide-").removesuffix("-1")
+                service = name.removeprefix("atelier-")
                 self.host.services[name] = running(image, BEFORE, None)
                 self.assertEqual(self.drift(), {}, "the next settled tick moves it (Release.follow)")
                 self.host.services[name]["created"] = moment(AFTER)  # a move undone, or the operator's recreate
@@ -1851,8 +1861,8 @@ class SettledHost:
         self.containers = {WEB + A: [True, A, image], PAPER + A: [True, A, service],
                            LIVE + A: [True, A, service], WEB + D: [False, D, image], LIVE + D: [False, D, service]}
         self.services = {}
-        for container in (LEDGER, MARKET_IMPORT, DOCKER_API, "trade-ide-edge-1"):
-            name = container.removeprefix("trade-ide-").removesuffix("-1")
+        for container in (LEDGER, MARKET_IMPORT, DOCKER_API, "atelier-edge"):
+            name = container.removeprefix("atelier-")
             self.services[container] = running(wanted()[name]["image"], BEFORE, name)
         self.routed, self.about = WEB + A, {"status": 200, "version": "0.5.0"}
         self.unlike = []  # DockerHost.installed: what install-release.sh installed unlike the version's copies
@@ -1940,7 +1950,7 @@ class SettledTests(unittest.TestCase):
             "Live control is stopped": lambda: self.host.containers[LIVE + A].__setitem__(0, False),
             "Live control is not routed": lambda: self.host.containers[LIVE + D].__setitem__(0, True),
             "edge differs from the version's definition":
-                lambda: self.host.services["trade-ide-edge-1"].__setitem__("hash", None),
+                lambda: self.host.services["atelier-edge"].__setitem__("hash", None),
             "ledger differs from the version's definition":
                 lambda: self.host.services[LEDGER].__setitem__("image", OLD_SERVICE),
         }

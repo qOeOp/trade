@@ -50,11 +50,11 @@ class HostBoundaryTests(unittest.TestCase):
 
     def test_a_follower_s_file_configs_are_read_from_its_bind_mounts(self):
         """Dropped, a changed Caddyfile or other file config never recreates its service."""
-        self.docker({("ps", "-a"): "trade-ide-edge-1\n", ("inspect",): json.dumps({
+        self.docker({("ps", "-a"): "atelier-edge\n", ("inspect",): json.dumps({
             "running": True, "image": "caddy", "created": "2026-12-01T00:00:00Z", "hash": "1",
             "mounts": [{"Type": "bind", "Source": "/etc/trade/Caddyfile", "Destination": "/etc/caddy/Caddyfile"},
                        {"Type": "volume", "Source": "/var/lib/docker/x", "Destination": "/data"}]})})
-        found = WebHost(Config(state=self.state)).follower("trade-ide-edge-1")
+        found = WebHost(Config(state=self.state)).follower("atelier-edge")
         assert found is not None
         self.assertEqual(found["mounts"], {"/etc/caddy/Caddyfile": "/etc/trade/Caddyfile"})
 

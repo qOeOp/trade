@@ -16,17 +16,15 @@ import subprocess
 import time
 import urllib.request
 
-from . import generation
+from . import generation, names
 from .durable import write_file
 from .images import env_line, write_env
+from .names import PROJECT, container
 from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, barrier_run, lifecycle_barrier, mismatch,
                          open_runs, profiles, quiet, read_only, runner_names, runtime_default, schema_check)
 from .release_host import LEDGER, answered
 
 
-PROJECT = "trade-ide"
-PAPER = f"{PROJECT}-paper-1"  # the Paper controller
-DOCKER_API = f"{PROJECT}-docker-api-1"  # its way to Docker
 SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api", "mcp")
 PROFILE = ("--profile", "mcp")  # mcp is off unless named (compose.yaml)
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
@@ -84,18 +82,18 @@ def runners(docker: Docker) -> list[str]:
     return [f"Paper runner {name}" for name in runner_names(docker)]
 
 
-def paper_busy(docker: Docker) -> list[str]:
+def paper_busy(docker: Docker, project: str = PROJECT) -> list[str]:
     """What a restart of paper or docker-api would interrupt: running Paper runners and a comparison in paper."""
     busy = runners(docker)
-    papers = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
+    papers = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
                     "--filter", "label=com.docker.compose.service=paper").split()
     busy += ["a Paper comparison" for container in papers if "paper compare" in docker("top", container, check=False)]
     return busy
 
 
-def services(docker: Docker) -> dict[str, dict]:
+def services(docker: Docker, project: str = PROJECT) -> dict[str, dict]:
     """The project's containers by service: state and compose config hash."""
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}").split()
+    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={project}").split()
     found = {}
     for item in docker.inspect("container", ids):
         labels = item["Config"]["Labels"] or {}
@@ -104,9 +102,9 @@ def services(docker: Docker) -> dict[str, dict]:
     return found
 
 
-def compose(env: Path, definition: Path) -> list[str]:
+def compose(env: Path, definition: Path, project: str = PROJECT) -> list[str]:
     """A compose command of the deployment, mcp's profile included."""
-    return ["compose", "-p", PROJECT, "--env-file", str(env.resolve()), "-f", str(definition.resolve()),
+    return ["compose", "-p", project, "--env-file", str(env.resolve()), "-f", str(definition.resolve()),
             *PROFILE]
 
 
@@ -172,25 +170,25 @@ def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> 
     return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
 
 
-def kept_running(docker: Docker, runtime: str) -> str | None:
+def kept_running(docker: Docker, runtime: str, project: str) -> str | None:
     """Why Paper's open runs cannot keep running through this update, or None. The owner, 2026-12-12 (#5290), 「同线内升
     级不停运行」: within this ledger's line (a cutover ends them instead), while new runs start on the runtime
     image `runtime` the running controller starts them on, and while no Paper operation is in progress (`in_progress`,
     which the release host's service moves ask too)."""
-    command = docker("inspect", "--format", "{{json .Config.Cmd}}", PAPER, check=False)
+    command = docker("inspect", "--format", "{{json .Config.Cmd}}", container("paper", project), check=False)
     if not command:
         return "there is no Paper controller to say which runtime image its runs start on"
     running = runtime_default(json.loads(command))
     if running != runtime:
         return f"new runs would start on runtime image {runtime}, not {running}"
-    return in_progress(docker)
+    return in_progress(docker, project)
 
 
 @contextmanager
-def settled(docker: Docker, reader: list[str]) -> Iterator[Callable[[], None]]:
+def settled(docker: Docker, reader: list[str], project: str) -> Iterator[Callable[[], None]]:
     """Hold the Paper lifecycle lock (`reader` is `profiles`): an operation admitted before has finished and none
     begins; what it yields checks the lock is still held. Without a Paper controller there is nothing to hold."""
-    image = docker("inspect", "--format", "{{.Config.Image}}", PAPER, check=False).strip()
+    image = docker("inspect", "--format", "{{.Config.Image}}", container("paper", project), check=False).strip()
     if not image:
         yield lambda: None
         return
@@ -199,9 +197,9 @@ def settled(docker: Docker, reader: list[str]) -> Iterator[Callable[[], None]]:
         yield held
 
 
-def settle(docker: Docker, reader: list[str]) -> None:
+def settle(docker: Docker, reader: list[str], project: str) -> None:
     """Take and release the Paper lifecycle lock, so what is listed afterwards shows every operation admitted before."""
-    with settled(docker, reader):
+    with settled(docker, reader, project):
         pass
     time.sleep(PAPER_LISTING_SECONDS)
 
@@ -212,15 +210,16 @@ def replays(docker: Docker) -> list[str]:
                                      "--filter", "name=replay-").split())
 
 
-def in_progress(docker: Docker, ends: bool = False) -> str | None:
+def in_progress(docker: Docker, project: str, ends: bool = False) -> str | None:
     """Which Paper operation the Paper controller has in progress (paper_host.quiet), or None; ask after
     `settle`. A controller that is not there, created or exited has none, and the move's `up` starts it again: one an
     interrupted move left so must not hold the next (#6015). One that restarts may be amid one: it is asked, and refuses
     by not answering. A run whose runner stopped is one, about to be resumed or sealed, unless the move `ends` runs:
     one that cannot resume stays so until its stop."""
-    if docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in DOWN:
+    paper = container("paper", project)
+    if docker("inspect", "--format", "{{.State.Status}}", paper, check=False).strip() in DOWN:
         return None
-    listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
+    listed = json.loads(docker("exec", paper, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
                                check=False) or "{}")
     if listed.get("status") != 200 or listed.get("runs") is not True:
         return f"the Paper controller did not list its runs ({answered(listed)})"
@@ -239,7 +238,10 @@ class Cutover:
     $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
     def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=None,
-                 sleep=time.sleep, clock=time.monotonic, agreed: Callable[[], bool] = lambda: False):
+                 sleep=time.sleep, clock=time.monotonic, agreed: Callable[[], bool] = lambda: False,
+                 project: str = PROJECT):
+        self.project = project  # names.in_place: the old ledger's, LEDGER being the new line's
+        self.ledger, self.paper = container("ledger", project), container("paper", project)
         self.docker, self.env, self.data, self.sha, self.service = docker, env, data, sha, service
         self.opener = opener or urllib.request.urlopen  # looked up now, so a patched urlopen reaches it
         self.sleep, self.clock = sleep, clock
@@ -281,13 +283,13 @@ class Cutover:
                 current = self.data / "deploy" / "current" / "compose.yaml"  # none before a first update
                 definition = current if current.exists() else Path(__file__).with_name("compose.yaml")
                 raise RuntimeError(f"the ledger has data ({self.data / 'dolt'}) but no container, so its line cannot "
-                                   f"be compared with the version's; start it (docker {' '.join(compose(self.env, definition))} "
+                                   f"be compared with the version's; start it (docker {' '.join(compose(self.env, definition, project=self.project))} "
                                    "up -d ledger) and update again")
             return {}, "first"  # a first start: there is nothing to compare
         if item["state"] != "running":
             raise RuntimeError("the ledger is not running, so its line cannot be compared with the version's; start "
-                               f"it (docker start {LEDGER}) and update again")
-        user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
+                               f"it (docker start {self.ledger}) and update again")
+        user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", self.ledger).strip()
         self.docker("pull", "--quiet", self.service)
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN")
         # Unnamed: the repository the ledger publishes to, or, with none, a ledger kept here (a first start leaves
@@ -296,7 +298,7 @@ class Cutover:
         self.wanted = generation.version(self.docker, self.service, base)
         found = {}
         for database in DATABASES:
-            result = self.docker.result(*schema_check(self.service, profiles(user, self.data), database))
+            result = self.docker.result(*schema_check(self.service, profiles(user, self.data, self.project), database))
             if result.returncode:
                 expected = mismatch(result.stderr)
                 if expected is None:
@@ -322,7 +324,7 @@ class Cutover:
 
     def where(self, user: str) -> dict:
         """Where the ledger publishes (ledger/publish.py where), read by the version's own code."""
-        result = self.docker.result(*read_only(profiles(user, self.data)), "--entrypoint", "python", self.service,
+        result = self.docker.result(*read_only(profiles(user, self.data, self.project)), "--entrypoint", "python", self.service,
                                     "-c", generation.WHERE)
         try:
             value = json.loads(result.stdout) if result.returncode == 0 else None
@@ -334,7 +336,7 @@ class Cutover:
 
     def publish(self) -> str | None:
         """Push what the ledger holds to its repository; the repository, or None when it failed."""
-        result = self.docker.result("exec", LEDGER, "python", "-m", "cli.main", "ledger", "publish", "--ledger",
+        result = self.docker.result("exec", self.ledger, "python", "-m", "cli.main", "ledger", "publish", "--ledger",
                                     "research")
         try:
             remote = json.loads(result.stdout).get("remote") if result.returncode == 0 else None
@@ -348,9 +350,9 @@ class Cutover:
 
     def healthy(self) -> None:
         """Start the stopped ledger container as it is and wait until its health check passes."""
-        self.docker("start", LEDGER)
+        self.docker("start", self.ledger)
         deadline = self.clock() + MOVE_SECONDS
-        while self.docker("inspect", "--format", "{{.State.Health.Status}}", LEDGER).strip() != "healthy":
+        while self.docker("inspect", "--format", "{{.State.Health.Status}}", self.ledger).strip() != "healthy":
             if self.clock() > deadline:
                 raise RuntimeError(f"the old ledger did not answer healthy within {MOVE_SECONDS} s of its start, so "
                                    "its Paper runs cannot be checked nor its last publish made before the cutover; look "
@@ -439,7 +441,7 @@ class Cutover:
             self.journal.parent.mkdir(parents=True, exist_ok=True)
             write_file(self.journal, json.dumps(journal) + "\n")
         except (OSError, RuntimeError):
-            self.docker("start", PAPER, check=False)  # without a journal the earlier line goes on
+            self.docker("start", self.paper, check=False)  # without a journal the earlier line goes on
             raise
         return journal
 
@@ -447,7 +449,7 @@ class Cutover:
         """The Paper runs the ledger holds without a seal, whatever their containers and the controller say, read by the
         running ledger's own code (its Paper database may be of an earlier schema than this version's). Refused while
         another ledger's runner runs, which this controller cannot stop."""
-        image = self.docker("inspect", "--format", "{{.Config.Image}}", LEDGER).strip()
+        image = self.docker("inspect", "--format", "{{.Config.Image}}", self.ledger).strip()
         found = json.loads(self.docker(*read_only(reader), "--entrypoint", "python", image, "-c", UNSEALED))
         if other := [name for name in runner_names(self.docker) if not name.startswith(found["prefix"])]:
             raise Refused("BUSY", f"not idle (another ledger's Paper runner {', '.join(other)}); prepare again once "
@@ -459,19 +461,19 @@ class Cutover:
         before the lock (False). Refused for a replay or a comparison, or a lock not taken or lost: it runs on."""
         stopped = False
         try:
-            with settled(self.docker, reader) as held:
+            with settled(self.docker, reader, self.project) as held:
                 if self.unsealed(reader) or runners(self.docker):
                     return False
-                if busy := paper_busy(self.docker) + replays(self.docker):
+                if busy := paper_busy(self.docker, self.project) + replays(self.docker):
                     raise RuntimeError(", ".join(busy))
                 stopped = True
-                self.docker("stop", PAPER)
+                self.docker("stop", self.paper)
                 held()
         except Refused:
             raise
         except RuntimeError as error:
             if stopped:
-                self.docker("start", PAPER)
+                self.docker("start", self.paper)
             raise Refused("BUSY", f"not idle ({error}); prepare again once they end; nothing was archived") from error
         return True
 
@@ -482,12 +484,12 @@ class Cutover:
         the Paper database the archive keeps), until the ledger holds none unsealed and no runner runs. Then the
         controller stops (paper_stopped): no run begins after the last look. Refused with nothing archived, the
         services going on, when a run does not seal in time."""
-        user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
-        reader = profiles(user, self.data)
+        user = self.docker("inspect", "--format", "{{.Config.User}}", self.ledger).strip()
+        reader = profiles(user, self.data, self.project)
         asked: dict[int, str] = {}
         deadline, why = self.clock() + MOVE_SECONDS, ""
         while True:
-            down = self.docker("inspect", "--format", "{{.State.Status}}", PAPER, check=False).strip() in DOWN
+            down = self.docker("inspect", "--format", "{{.State.Status}}", self.paper, check=False).strip() in DOWN
             runs, left = self.unsealed(reader), runners(self.docker)
             if not runs and not left:
                 if down or self.paper_stopped(reader):  # nothing can start a run
@@ -503,12 +505,12 @@ class Cutover:
                 raise Refused("PAPER_NOT_SEALED", f"Paper did not stop and seal {named} within {MOVE_SECONDS} s"
                                                   f"{f': {why}' if why else ''}. Nothing was archived and the services "
                                                   "still run the earlier version. The Paper page and the paper "
-                                                  f"service's log (docker logs {PAPER}) say why; prepare again once "
+                                                  f"service's log (docker logs {self.paper}) say why; prepare again once "
                                                   "the page shows it sealed")
             if down:  # with its way to Docker, which a stopped project has down too
-                self.docker("start", DOCKER_API, PAPER)
+                self.docker("start", container("docker-api", self.project), self.paper)
             try:
-                for run in open_runs(self.docker, PAPER):  # a stop being made answers as one; a refused one is asked again
+                for run in open_runs(self.docker, self.paper):  # a stop being made answers as one; a refused one is asked again
                     if run["id"] not in asked:
                         print(f"Ending Paper run {run['id']} ({run.get('candidate')}) of the old data generation",
                               flush=True)
@@ -521,14 +523,43 @@ class Cutover:
         if asked:
             print("The old generation's Paper runs are sealed", flush=True)
 
-    def run(self, journal: dict, base: list[str]) -> None:
-        """The cutover from the journal's step; every step can run again after an interruption."""
+    def retire(self) -> None:
+        """Remove what an EARLIER project (names.py) left, once the line's ledger runs: its stopped containers, its
+        networks and its volumes, by their fixed names. None of it holds what a start does not write again, and Dolt's
+        data is not among it. What another container still uses stays and is named, never forced."""
+        def volumes() -> list[str]:
+            held = self.docker("volume", "ls", "--format", "{{.Name}}").split()
+            return [name for key in names.EARLIER_VOLUMES if (name := names.volume(key, names.EARLIER)) in held]
+
+        def networks() -> list[str]:
+            held = self.docker("network", "ls", "--format", "{{.Name}}").split()
+            return [name for key in names.EARLIER_NETWORKS if (name := names.network(key, names.EARLIER)) in held]
+        left = self.docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={names.EARLIER}").split()
+        if left:
+            self.docker("rm", "--force", *left)
+        for name in volumes():
+            self.docker("volume", "rm", name, check=False)
+        # Every open Agent session's entry container joined `mcp`, whose one service is gone: it joins the new one.
+        mcp = names.network("mcp", names.EARLIER)
+        if mcp in networks():
+            for joined in self.docker("network", "inspect", "--format", "{{range $id, $_ := .Containers}}{{$id}} {{end}}",
+                                      mcp).split():
+                self.docker("network", "disconnect", "--force", mcp, joined, check=False)
+        for name in networks():
+            self.docker("network", "rm", name, check=False)
+        if used := [*volumes(), *networks()]:
+            print(f"Still used by another container, so not removed: {', '.join(used)}", flush=True)
+
+    def run(self, journal: dict, base: list[str], before: list[str] | None = None) -> None:
+        """The cutover from the journal's step; every step can run again after an interruption. `base` is the version's
+        compose command, `before` the same on the old ledger's project where that is another (names.EARLIER)."""
+        before = before or base
         archive = self.data / generation.ARCHIVE / journal["archive"]
         # A ledger kept here publishes nothing, and its archives are the only copy of its earlier lines. The journal
         # names its origin (pending() refused an env file that changed since); an older journal's is the env file's.
         local = journal.get("origin", read_env(self.env).get("TRADE_RESEARCH_ORIGIN")) == generation.LOCAL
         if journal["phase"] == "archiving":
-            state = services(self.docker).get("ledger", {}).get("state")
+            state = services(self.docker, self.project).get("ledger", {}).get("state")
             if state is not None:  # asked again: an interrupted cutover's services may have started since its journal
                 if state != "running":
                     self.healthy()
@@ -536,13 +567,14 @@ class Cutover:
             # Nothing else writes the ledger once the other services stop: publish what it holds then, since its new
             # line's first start replaces main with the new ledger. A ledger container that is gone was removed here
             # after that; one that stopped (here, or since an interruption) started again above.
-            self.docker(*base, "stop", *(service for service in SERVICES if service != "ledger"))
+            self.docker(*before, "stop", *(service for service in SERVICES if service != "ledger"))
             if state is not None and not local and self.publish() is None:
                 raise RuntimeError("the old ledger's publish after the other services stopped failed, so main may lack "
                                    "what it holds; fix the publish and update again (the cutover resumes here)")
-            self.docker(*base, "stop")
-            self.docker("rm", "--force", LEDGER, check=False)  # it holds the volume
-            generation.archive_data(self.docker, self.data, journal["archive"], self.service)
+            self.docker(*before, "stop")
+            self.docker("rm", "--force", self.ledger, check=False)  # it holds the volume
+            generation.archive_data(self.docker, self.data, journal["archive"], self.service,
+                                    source=names.volume("dolt-data", self.project))
             journal = {**journal, "phase": "archived"}
             write_file(self.journal, json.dumps(journal) + "\n")
             print(f"Archived the ledger's data in {archive}", flush=True)
@@ -557,6 +589,9 @@ class Cutover:
         if health not in ("", "healthy"):
             raise RuntimeError(f"the line's ledger is {health} after its wait, so its first start is not done; look at "
                                "its log and update again (the cutover resumes here)")
+        if self.project != PROJECT:  # interrupted from here on, the containers still say where the data is and that mcp
+            self.docker(*base, "create")  # is wanted (entry/docker_api.py services_home, main): the new before the old go
+        self.retire()
         market = self.data / "ledgers" / "market.json"
         if journal["market"] is not None and not market.exists():
             write_file(market, journal["market"])
@@ -566,3 +601,17 @@ class Cutover:
         print(f"New data generation started; old data in {archive}"
               + (f"; removed {'the market data of older archives' if kept else 'older archives'} {removed}"
                  if removed else ""), flush=True)
+
+
+EARLIER_REMEDY = ("move its running ledger on with a version of a later line; where its containers are gone, start them "
+                  "again with the version that made them first")
+
+
+def only_by_cutover(project: str, how: str) -> str | None:
+    """Why a move that is no cutover (`how`) may not touch a deployment named by an EARLIER project: the new project
+    would start beside it, on an empty ledger. None where it may."""
+    if project == PROJECT or how == "cutover":
+        return None
+    return (f"this engine holds compose project {project}'s containers or its ledger's volume "
+            f"{names.volume('dolt-data', project)}, which only a new line's data generation moves to {PROJECT}, and this "
+            "version starts none here")

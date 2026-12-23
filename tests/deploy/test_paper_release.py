@@ -156,7 +156,7 @@ class PaperReleaseTests(unittest.TestCase):
     def test_real_boundary_rejects_all_native_strategy_names(self):
         host = PaperHost(Config())
         host.docker = Mock()
-        for name in ("trade-paper-x-3-runner", "trade-paper-x-3-egress", "trade-ide-ledger-1"):
+        for name in ("trade-paper-x-3-runner", "trade-paper-x-3-egress", "atelier-ledger"):
             with self.assertRaises(RuntimeError):
                 host.stop(name)
         host.docker.assert_not_called()

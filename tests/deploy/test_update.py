@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
-from deploy import generation
+from deploy import generation, names, update
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
-from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Docker, Refused, clean,
+from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, UNSEALED, Cutover, Docker, Refused, clean,
                            paper_busy, read_env, removable, stale_replays)
 
 
@@ -66,22 +66,22 @@ class PaperTests(unittest.TestCase):
             return io.BytesIO(json.dumps(listing if request.data is None else {"state": "stopping"}).encode())
 
         def docker(*args):
-            self.assertEqual(args[:4], ("exec", PAPER, "python", "-c"))
+            self.assertEqual(args[:4], ("exec", names.container("paper"), "python", "-c"))
             output = io.StringIO()
             with patch("urllib.request.urlopen", urlopen), patch("sys.argv", ["-c", *args[5:]]), \
                     redirect_stdout(output):
                 exec(args[4], {})
             return output.getvalue()
 
-        self.assertEqual(open_runs(docker, PAPER), [{"id": 7, "candidate": "c7", "state": "running", "stop": 202},
+        self.assertEqual(open_runs(docker, names.container("paper")), [{"id": 7, "candidate": "c7", "state": "running", "stop": 202},
                                                     {"id": 8, "candidate": "c8", "state": "ended", "stop": 409}])
         self.assertEqual([(request.get_method(), request.full_url) for request in requests[1:]],
                          [("POST", "http://127.0.0.1:8767/api/paper/runs/7/stop"),
                           ("POST", "http://127.0.0.1:8767/api/paper/runs/8/stop")])
         self.assertEqual({request.get_header("Host") for request in requests}, {"paper:8767"})
         listing = {}  # a listing of another shape names only its error class
-        with self.assertRaisesRegex(RuntimeError, f"Paper controller {PAPER} did not list its runs \\(KeyError\\)"):
-            open_runs(docker, PAPER)
+        with self.assertRaisesRegex(RuntimeError, f"Paper controller {names.container("paper")} did not list its runs \\(KeyError\\)"):
+            open_runs(docker, names.container("paper"))
 
     def test_env_values_are_read_as_compose_reads_them(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -177,7 +177,7 @@ class Workstation(Fake):
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
-        if args[:2] == ("exec", PAPER) and CONTROLLER_STOP in args:
+        if args[:2] == ("exec", names.container("paper")) and CONTROLLER_STOP in args:
             runs = [{"id": paper_id, "candidate": f"c{paper_id}", "state": "running"} for paper_id in self.open]
             if self.paper != "running":
                 raise RuntimeError("docker exec failed: the container is not running")
@@ -187,9 +187,9 @@ class Workstation(Fake):
         if UNSEALED in args:
             return json.dumps({"runs": [{"id": paper_id, "candidate": f"c{paper_id}"} for paper_id in self.open],
                                "prefix": "trade-paper-"})
-        if args in (("stop", PAPER), ("start", PAPER), ("start", DOCKER_API, PAPER)):
+        if args[0] in ("stop", "start") and args[-1] == names.container("paper"):
             self.paper = "exited" if args[0] == "stop" else "running"
-        if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
+        if args == ("inspect", "--format", "{{.State.Status}}", names.container("paper")):
             return self.paper
         if args[0] == "ps" and "label=trade.runtime.contract" in args:
             return self.replays
@@ -283,8 +283,8 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("Ending Paper run 7 (c7) of the old data generation", output.getvalue())
         self.assertFalse(self.stopped(), "no other service stops before the journal")
         at = self.docker.calls.index
-        self.assertLess(at(("locked",)), at(("stop", PAPER)), "nothing starts a run from the last look on")
-        self.assertLess(at(("stop", PAPER)), at(("released",)))
+        self.assertLess(at(("locked",)), at(("stop", names.container("paper"))), "nothing starts a run from the last look on")
+        self.assertLess(at(("stop", names.container("paper"))), at(("released",)))
 
     def refused(self, code: str, text: str) -> None:
         with self.assertRaisesRegex(Refused, text) as refused, redirect_stdout(io.StringIO()):
@@ -331,7 +331,7 @@ class CutoverTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.cutover.begin({})
         self.assertEqual((self.docker.stops, self.docker.open), ([7], {}))
-        self.assertIn(("start", DOCKER_API, PAPER), self.docker.calls)
+        self.assertIn(("start", names.container("docker-api"), names.container("paper")), self.docker.calls)
 
     def test_no_run_ends_without_the_confirmation_and_one_taken_back_stops_the_move(self):
         self.cutover.assess(self.running)
@@ -414,7 +414,7 @@ class CutoverTests(unittest.TestCase):
         for definition in (Path(__file__).resolve().parents[2] / "deploy/compose.yaml", current):
             with self.assertRaisesRegex(RuntimeError, "has data .* but no container") as refused:
                 self.cutover.assess({"other": {"state": "running"}})
-            self.assertIn(f"docker compose -p trade-ide --env-file {self.env.resolve()} -f {definition.resolve()} "
+            self.assertIn(f"docker compose -p atelier --env-file {self.env.resolve()} -f {definition.resolve()} "
                           "--profile mcp up -d ledger", str(refused.exception))
             current.parent.mkdir(parents=True, exist_ok=True)
             current.write_text("services: {}\n")
@@ -445,7 +445,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("the old line's ledger stays in the archive", output.getvalue())
         self.assertEqual(self.hub.requests, [], "no repository is read")
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(output):
-            self.cutover.run(journal, ["compose", "-p", "trade-ide"])
+            self.cutover.run(journal, ["compose", "-p", "atelier"])
         self.assertNotIn(PUBLISH, self.docker.calls, "nothing is published, before or after the other services stop")
         archive = self.data / generation.ARCHIVE / journal["archive"]
         self.assertTrue((archive / "dolt/service.json").is_file())
@@ -473,7 +473,7 @@ class CutoverTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             journal = self.cutover.begin({})
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
-            self.cutover.run(journal, ["compose", "-p", "trade-ide"])
+            self.cutover.run(journal, ["compose", "-p", "atelier"])
         self.assertIn(PUBLISH, self.docker.calls, "with a repository it publishes as before")
         self.assertTrue((older / "dolt").is_dir(), "the archive made while local is kept")
         self.assertFalse((older / generation.MARKET).exists())
@@ -494,7 +494,7 @@ class CutoverTests(unittest.TestCase):
         resumed = self.cutover.pending()
         assert resumed is not None
         with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
-            self.cutover.run(resumed, ["compose", "-p", "trade-ide"])
+            self.cutover.run(resumed, ["compose", "-p", "atelier"])
         self.assertNotIn(PUBLISH, self.docker.calls)
         self.assertTrue((older / "dolt").is_dir(), "kept on resume too")
         prunes = [call for call in self.docker.calls if "prune" in call]
@@ -542,7 +542,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual({request.get_method() for request in self.hub.requests}, {"GET"})
         self.docker.calls.clear()
         with patch("deploy.update.services", return_value=self.running):
-            self.cutover.run(journal, ["compose", "-p", "trade-ide"])
+            self.cutover.run(journal, ["compose", "-p", "atelier"])
         archive = self.data / generation.ARCHIVE / journal["archive"]
         self.assertTrue((archive / "dolt/service.json").is_file())
         self.assertTrue((archive / generation.VOLUME_TGZ).is_file())
@@ -555,12 +555,77 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(self.cutover.journal.exists())
         ups = [call for call in self.docker.calls if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["ledger"], "the ledger alone, before market.json is back")
-        others = self.docker.calls.index(("compose", "-p", "trade-ide", "stop", "ide", "market-import", "paper",
+        others = self.docker.calls.index(("compose", "-p", "atelier", "stop", "ide", "market-import", "paper",
                                           "docker-api", "mcp"))
         self.assertLess(others, self.docker.calls.index(PUBLISH), "nothing else writes when it publishes last")
-        self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "trade-ide",
+        self.assertLess(self.docker.calls.index(PUBLISH), self.docker.calls.index(("compose", "-p", "atelier",
                                                                                    "stop")),
                         "the old ledger publishes before it stops")
+
+    def test_a_ledger_of_the_earlier_names_is_archived_and_its_leavings_go_once_the_new_one_runs(self):
+        """0.9 → 0.10 (#5928): interrupted anywhere, the next run ends it, and the old volume goes only archived."""
+        old, agent = names.volume("dolt-data", names.EARLIER), "trade-ide_trade-ide-agent"
+        renamed = {names.container(key, names.EARLIER): names.container(key) for key in ("ledger", "paper", "docker-api")}
+
+        class Earlier(Workstation):
+            broken = ""
+
+            def __call__(self, *args: str, check: bool = True) -> str:
+                if args[:2] == ("ps", "-aq"):
+                    return "c1 c2"
+                out = super().__call__(*(renamed.get(arg, arg) for arg in args), check=check)
+                self.calls[-1] = args
+                if (self.broken == "archive" and generation.ARCHIVER_SCRIPT in args) or (
+                        self.broken == "up" and "up" in args) or (
+                        self.broken == "volume rm" and args == ("volume", "rm", agent)):
+                    self.broken = ""
+                    raise RuntimeError("interrupted")  # once done, before what follows it
+                return out
+
+        now, before = ["compose", "-p", names.PROJECT], ["compose", "-p", names.EARLIER]
+        for broken in ("", "archive", "up", "volume rm"):
+            with self.subTest(interrupted=broken):
+                self.setUp()
+                docker = Earlier(self.data, self.volume)
+                docker.volumes = {old, agent, "someone-elses"}
+                cutover = Cutover(docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub, sleep=self.sleep,
+                                  clock=lambda: self.now, project=names.EARLIER, agreed=lambda: True)
+                docker.open = {7: 2}
+                cutover.assess(self.running)
+                with redirect_stdout(io.StringIO()):
+                    journal = cutover.begin({})
+                self.assertEqual((docker.stops[:1], docker.open), ([7], {}), "the old project's Paper sealed its run")
+                self.assertIn(("stop", names.container("paper", names.EARLIER)), docker.calls)
+                docker.calls.clear()
+                docker.broken = broken
+                with patch("deploy.update.services", return_value=self.running), redirect_stdout(io.StringIO()):
+                    if broken:
+                        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                            cutover.run(journal, now, before)
+                        resumed = cutover.pending()
+                        assert resumed is not None
+                        self.assertEqual(resumed["phase"], "archiving" if broken == "archive" else "archived")
+                        self.assertEqual(old in docker.volumes, broken == "archive", "it goes once archived")
+                        journal = resumed
+                    cutover.run(journal, now, before)
+                archive = self.data / generation.ARCHIVE / journal["archive"]
+                self.assertTrue((archive / generation.VOLUME_TGZ).is_file())
+                self.assertTrue((archive / "dolt/service.json").is_file())
+                self.assertEqual(docker.volumes, {"someone-elses"})
+                self.assertFalse(cutover.journal.exists())
+                stops = [call for call in docker.calls if "stop" in call]
+                self.assertTrue(all(call[:3] == tuple(before) for call in stops), "the old project's are stopped")
+                self.assertIn(("exec", names.container("ledger", names.EARLIER), *PUBLISH[2:]), docker.calls)
+                self.assertLess(docker.calls.index((*now, "up", "--detach", "--wait", "--wait-timeout", "1800", "ledger")),
+                                docker.calls.index((*now, "create")))
+                self.assertLess(docker.calls.index((*now, "create")), docker.calls.index(("rm", "--force", "c1", "c2")),
+                                "an entry finds the data directory by the mcp container, the old one or the new")
+
+    def test_only_a_cutover_touches_a_deployment_of_the_earlier_names(self):
+        for how in ("first", "same", "update"):
+            self.assertIn("compose project trade-ide's", update.only_by_cutover(names.EARLIER, how) or "")
+            self.assertIsNone(update.only_by_cutover(names.PROJECT, how))
+        self.assertIsNone(update.only_by_cutover(names.EARLIER, "cutover"))
 
     def test_a_failed_last_publish_stops_the_cutover_before_the_ledger_stops(self):
         self.cutover.assess(self.running)

@@ -332,7 +332,7 @@ class AdmissionTests(unittest.TestCase):
                        {"Names": "trade-paper-x-1-runner", "Labels": "trade.paper.role=runner,trade.paper.id=1"},
                        {"Names": "trade-live-r-runner",
                         "Labels": "trade.live.run=r,trade.live.role=runner,trade.live.since=5,trade.live.created=6"},
-                       {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
+                       {"Names": "atelier-ledger", "Labels": "com.docker.compose.service=ledger"})) + "\n",
                    "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
                    "inspect": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
         with mock.patch.object(runs, "_checked", side_effect=lambda *argv: answers[argv[0]]) as checked:

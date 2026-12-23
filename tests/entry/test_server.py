@@ -647,6 +647,9 @@ class EntryTests(unittest.TestCase):
         self.assertEqual((built.known, heard), (now, [1]))
 
 
+OURS = {docker_api.PROJECT: docker_api.PROJECTS[0]}  # the labels of a container or network of the services
+
+
 def docker(test: unittest.TestCase, routes: dict) -> tuple[str, list]:
     """A Docker API on a Unix socket answering `routes` ({path without its query: (status, body)}, else 404), so the
     entry's own requests and reads run; its path and what it was asked, [method, path, body]."""
@@ -679,30 +682,52 @@ def docker(test: unittest.TestCase, routes: dict) -> tuple[str, list]:
 
 class JoinTests(unittest.TestCase):
     def docker(self, status: int, body: str):
-        return docker(self, {"/networks/trade-ide_mcp/connect": (status, body)})
+        return docker(self, {"/networks/atelier-mcp/connect": (status, body)})
 
     def test_it_connects_this_container_to_the_services_network(self):
         path, seen = self.docker(200, "")
-        entry.join_network(path, "trade-ide_mcp", "abc123")
-        self.assertEqual(seen, [("POST", "/networks/trade-ide_mcp/connect", '{"Container": "abc123"}')])
+        entry.join_network(path, "atelier-mcp", "abc123")
+        self.assertEqual(seen, [("POST", "/networks/atelier-mcp/connect", '{"Container": "abc123"}')])
 
     def test_already_connected_is_fine_and_a_missing_network_is_not_ready(self):
-        path, _ = self.docker(403, '{"message":"endpoint with name x already exists in network trade-ide_mcp"}')
-        entry.join_network(path, "trade-ide_mcp", "abc123")
-        path, _ = self.docker(404, '{"message":"network trade-ide_mcp not found"}')
+        path, _ = self.docker(403, '{"message":"endpoint with name x already exists in network atelier-mcp"}')
+        entry.join_network(path, "atelier-mcp", "abc123")
+        path, _ = self.docker(404, '{"message":"network atelier-mcp not found"}')
         with self.assertRaises(entry.Refused) as raised:
-            entry.join_network(path, "trade-ide_mcp", "abc123")
+            entry.join_network(path, "atelier-mcp", "abc123")
         self.assertEqual(raised.exception.answer["code"], "SERVICES_NOT_READY")
 
     def test_a_container_docker_does_not_know_is_unreachable_not_unready(self):
         path, _ = self.docker(404, '{"message":"No such container: abc123"}')
         with self.assertRaises(entry.Refused) as raised:
-            entry.join_network(path, "trade-ide_mcp", "abc123")
+            entry.join_network(path, "atelier-mcp", "abc123")
         self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
+
+    def test_the_network_is_the_one_labelled_mcp_that_the_mcp_service_is_on_whatever_its_name(self):
+        def answers(containers):
+            def docker(path, method, url, body=None, seconds=0):
+                calls.append((method, url.split("?")[0]))
+                return 200, json.dumps({"/networks": [{"Name": "other-mcp", "Labels": {docker_api.PROJECT: "other"}},
+                                                      {"Name": "atelier-mcp", "Labels": OURS}],
+                                        "/containers/json": containers}.get(url.split("?")[0], ""))
+            return docker
+        calls: list = []
+        joined = {"atelier-default": {}, "other-mcp": {}, "atelier-mcp": {}}
+        listed = [{"Id": "m", "Labels": OURS, "State": "running", "Created": 1, "NetworkSettings": {"Networks": joined}}]
+        with mock.patch.object(docker_api, "_docker", answers(listed)):
+            entry.join_network("/s", None, "abc123")
+        self.assertEqual(calls[-1], ("POST", "/networks/atelier-mcp/connect"))
+        with mock.patch.object(docker_api, "_docker", answers([])), self.assertRaises(entry.Refused) as raised:
+            entry.join_network("/s", None, "abc123")
+        self.assertEqual(raised.exception.answer["code"], "SERVICES_NOT_READY")
+        path, _ = docker(self, {"/containers/json": (500, "{}"), "/networks": (200, "[]")})
+        with self.assertRaises(entry.Refused) as raised:
+            entry.join_network(path, None, "abc123")
+        self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE", "unread services are not none")
 
     def test_no_docker_connection_is_unreachable(self):
         with self.assertRaises(entry.Refused) as raised:
-            entry.join_network("/nonexistent/docker.sock", "trade-ide_mcp", "abc123")
+            entry.join_network("/nonexistent/docker.sock", "atelier-mcp", "abc123")
         self.assertEqual(raised.exception.answer["code"], "SERVICES_UNREACHABLE")
 
 
@@ -801,7 +826,8 @@ class SetupStartTests(unittest.TestCase):
                 return 204, ""
             if route == "/containers/create":
                 return creates.pop(0)
-            return {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
+            return {"/containers/json": (200, json.dumps([{"Id": "m1", "Labels": OURS, "State": "running", "Created": 1}])),
+                    "/containers/m1/json": (200, json.dumps(services)),
                     "/containers/self/json": (200, json.dumps(own)), "/images/create": (200, pulled),
                     f"/containers/{docker_api.SETUP}/json": (200, json.dumps(
                         {"Id": "old", "State": {"Status": held, "FinishedAt": finished},
@@ -813,11 +839,11 @@ class SetupStartTests(unittest.TestCase):
 
     def test_it_starts_the_releases_service_image_as_setup_as_the_data_owner(self):
         seen, gid = self.start()
-        self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][2:],
+        self.assertEqual([(method, url.split("?")[0]) for method, url, _ in seen][3:],
                          [("POST", "/images/create"), ("POST", "/containers/create"), ("POST", "/containers/c1/start")])
-        self.assertIn("fromImage=ghcr.io%2Fqoeop%2Ftrade-service&tag=sha256%3A" + "2" * 64, seen[2][1])
-        self.assertTrue(seen[3][1].endswith("?name=trade-setup"))
-        body = seen[3][2]
+        self.assertIn("fromImage=ghcr.io%2Fqoeop%2Ftrade-service&tag=sha256%3A" + "2" * 64, seen[3][1])
+        self.assertTrue(seen[4][1].endswith("?name=trade-setup"))
+        body = seen[4][2]
         self.assertEqual((body["Image"], body["User"], body["Entrypoint"]), (ENTRY["TRADE_SERVICE_IMAGE"], "501:20",
                                                                             ["python"]))
         self.assertEqual(body["Cmd"][:8], ["-m", "deploy.setup", "prepare", "--data", "/Users/u/trade", "--task",
@@ -831,8 +857,8 @@ class SetupStartTests(unittest.TestCase):
 
     def test_prepare_s_start_takes_the_home_it_is_given_and_stays_to_be_read(self):
         seen, _ = self.start(home=(Path("/Users/o/data"), "502:20"), kept=True, action="check")
-        self.assertNotIn(("GET", f"/containers/{docker_api.SERVICES_CONTAINER}/json"),
-                         [(method, url) for method, url, _ in seen], "no services to read it from")
+        self.assertFalse([url for _, url, _ in seen if url.startswith("/containers/json")],
+                         "no services to read it from")
         body = next(body for method, url, body in seen if url.startswith("/containers/create"))
         self.assertEqual((body["User"], body["Cmd"][2], body["Cmd"][4], body["Labels"]),
                          ("502:20", "check", "/Users/o/data", {docker_api.KIND: "check"}))
@@ -872,9 +898,20 @@ class SetupStartTests(unittest.TestCase):
 
 
 class DockerReadTests(unittest.TestCase):
+    # A move to another line in progress: both projects' containers are there. The running one answers, else the newest.
+    LISTED = [{"Id": "mcp-old", "State": "exited", "Created": 1}, {"Id": "mcp-new", "State": "created", "Created": 2},
+              {"Id": "ledger-old", "State": "running", "Created": 1}, {"Id": "ledger-new", "State": "created", "Created": 2},
+              {"Id": "ide-new", "State": "running", "Created": 2},
+              {"Id": "ide-of-another-product", "State": "running", "Created": 3, "project": "other"}]
+
     def read(self, routes: dict):
         def docker(path, method, url, body=None, seconds=docker_api.JOIN_SECONDS, raw=False):
             self.seen.append(url)
+            if url.startswith("/containers/json?"):
+                labels = json.loads(urllib.parse.parse_qs(url.split("?")[1])["filters"][0])["label"]
+                name = labels[0].removeprefix(f"{docker_api.SERVICE}=")
+                return 200, json.dumps([item | {"Labels": {docker_api.PROJECT: item.get("project", "atelier")}}
+                                        for item in self.LISTED if item["Id"].startswith(name)] if routes else [])
             return routes.get(url.split("?")[0], (404, b"" if raw else ""))
         self.seen: list = []
         with mock.patch.object(docker_api, "_docker", docker):
@@ -891,11 +928,11 @@ class DockerReadTests(unittest.TestCase):
         services = {"Config": {"User": "501:20", "Labels": {
             "com.docker.compose.project.environment_file": "/Users/u/trade/deploy/.env"}}}
         ide = {"HostConfig": {"PortBindings": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8800"}]}}}
-        found = self.read({f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services)),
-                           f"/containers/{docker_api.LEDGER_CONTAINER}/archive": (200, archive.getvalue()),
-                           f"/containers/{docker_api.IDE_CONTAINER}/json": (200, json.dumps(ide))})
+        found = self.read({"/containers/mcp-new/json": (200, json.dumps(services)),
+                           "/containers/ledger-old/archive": (200, archive.getvalue()),
+                           "/containers/ide-new/json": (200, json.dumps(ide))})
         self.assertEqual(found, (value, "8800"))
-        self.assertIn(urllib.parse.quote("/Users/u/trade/dolt/cutover-confirmed.json", safe=""), self.seen[1])
+        self.assertIn(urllib.parse.quote("/Users/u/trade/dolt/cutover-confirmed.json", safe=""), "".join(self.seen))
 
     def test_none_confirmed_and_the_default_port_where_nothing_can_be_read(self):
         self.assertEqual(self.read({}), (None, docker_api.IDE_PORT))
@@ -933,16 +970,22 @@ class EarlierHomeTests(unittest.TestCase):
     def test_a_stopped_deployment_names_its_directory_else_the_user_is_asked(self):
         services = {"Config": {"User": "501:20", "Cmd": ["-m", "mcp_service", "--workspace=/Users/u/trade/workspace"], "Labels": {
             "com.docker.compose.project.environment_file": "/Users/u/checkout/deploy/.env"}}}
-        self.assertIn("/Users/u/trade, owner 501:20", self.step(
-            {f"/containers/{docker_api.SERVICES_CONTAINER}/json": (200, json.dumps(services))}))
-        self.assertIn("installed on this computer before", self.step({}))
+        for project, named in (("atelier", True), ("trade-ide", True), ("someone-elses", False)):
+            with self.subTest(project):
+                listed = [{"Id": "m", "Labels": {docker_api.PROJECT: project}, "State": "exited", "Created": 1}]
+                self.assertIn("/Users/u/trade, owner 501:20" if named else "installed on this computer before", self.step(
+                    {"/containers/json": (200, json.dumps(listed)), "/containers/m/json": (200, json.dumps(services))}))
+        self.assertIn("installed on this computer before", self.step({"/containers/json": (200, "[]")}))
         compose = (Path(entry.__file__).parents[1] / "deploy/compose.yaml").read_text()
         self.assertIn('"--workspace=${TRADE_DATA}/workspace"', compose, "what names the directory above")
 
     def test_a_deployment_that_cannot_be_read_is_never_taken_for_none(self):
         """#6056: the user would be offered a new install beside the one Docker failed to show."""
-        answer = self.answer({f"/containers/{docker_api.SERVICES_CONTAINER}/json": (500, "{}")})
-        self.assertEqual(answer["code"], "SERVICES_UNREACHABLE")
+        listed = [{"Id": "m", "Labels": OURS, "State": "exited", "Created": 1}]
+        for routes in ({"/containers/json": (500, "{}")},
+                       {"/containers/json": (200, json.dumps(listed)), "/containers/m/json": (500, "{}")}):
+            with self.subTest(routes):
+                self.assertEqual(self.answer(routes)["code"], "SERVICES_UNREACHABLE")
 
 
 class SetupContainerTests(unittest.TestCase):

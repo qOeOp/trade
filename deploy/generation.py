@@ -48,6 +48,7 @@ import urllib.parse
 import urllib.request
 
 from .durable import durable_json, sync_directory
+from .names import volume
 from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, JOURNAL_REFUSED, LEDGER, MARKET_IMPORT, NOTICE_TEXT,
                            SERVICE_REF, VERSION, WEB, read_journal)
 from .refusals import ReleaseRefusal
@@ -56,7 +57,7 @@ from .services import Follow, images
 
 ARCHIVE = "archive"  # $TRADE_DATA/archive/
 ARCHIVE_NAME = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\Z")  # only these are ever pruned
-VOLUME = "trade-ide_trade-dolt-data"  # Dolt's data directory (deploy/compose.yaml trade-dolt-data)
+VOLUME = volume("dolt-data")  # Dolt's data directory (deploy/compose.yaml trade-dolt-data)
 VOLUME_TGZ = "trade-dolt-data.tgz"
 # What the ledger service leaves in $TRADE_DATA, each into its own archive folder. `dolt/paper` itself stays (Paper's
 # containers bind mount it), and so do the other folders: only what they hold moves.
@@ -92,7 +93,7 @@ WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.
 ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import files, "
                    "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE), "
                    "files.retired)")
-MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
+MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts the volume of Dolt's data
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
 LOCAL = "local"  # TRADE_RESEARCH_ORIGIN of a ledger kept on the user's computer, with no repository (ledger/service.py)
 
@@ -252,25 +253,26 @@ def contains(origin: str, line: str, head: str, opener=urllib.request.urlopen) -
     raise _unread(value)
 
 
-def archiver(data: Path, name: str, service: str, volume: bool, skip: str | None = None) -> list[str]:
+def archiver(data: Path, name: str, service: str, source: str | None, skip: str | None = None) -> list[str]:
     """`docker` arguments that archive the ledger service's data under `data` into archive `name`, with root's read
-    and write of any owner's files and nothing else, no network, from the version's own code. `volume`: VOLUME's files
-    too, but its database `skip`."""
+    and write of any owner's files and nothing else, no network, from the version's own code. `source`: that volume's
+    files too, but its database `skip`."""
     return ["run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
             "--security-opt", "no-new-privileges:true", "--mount", f"type=bind,src={data},dst={data}",
-            *(("--mount", f"type=volume,src={VOLUME},dst={MOUNTED},readonly") if volume else ()),
+            *(("--mount", f"type=volume,src={source},dst={MOUNTED},readonly") if source else ()),
             "--workdir", "/opt/trade", "--entrypoint", "python", service, "-c", ARCHIVER_SCRIPT, "archive",
-            str(data), name, *((MOUNTED, *((skip,) if skip else ())) if volume else ())]
+            str(data), name, *((MOUNTED, *((skip,) if skip else ())) if source else ())]
 
 
-def archive_data(docker, data: Path, name: str, service: str, skip: str | None = None, **options) -> str:
-    """Archive the ledger service's data under `data` into archive `name` (archiver, with VOLUME's files when it
-    exists), then remove VOLUME, which the archive's tgz holds; what the archive printed (MARKET when it took the market
+def archive_data(docker, data: Path, name: str, service: str, skip: str | None = None, source: str = VOLUME,
+                 **options) -> str:
+    """Archive the ledger service's data under `data` into archive `name` (archiver, with the files of volume
+    `source` when it exists), then remove it, which the archive's tgz holds; what the archive printed (MARKET when it took the market
     directory). `docker(*args, **options)` returns what the command printed."""
-    volume = VOLUME in docker("volume", "ls", "--format", "{{.Name}}").split()
-    printed = docker(*archiver(data, name, service, volume, skip), **options)
-    if volume:
-        docker("volume", "rm", VOLUME)
+    exists = source in docker("volume", "ls", "--format", "{{.Name}}").split()
+    printed = docker(*archiver(data, name, service, source if exists else None, skip), **options)
+    if exists:
+        docker("volume", "rm", source)
     return printed
 
 

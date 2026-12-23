@@ -63,7 +63,7 @@ DefiLlama's stablecoins, Coinbase, Binance spot, Kraken, Upbit and Deribit; it k
 and `npm run check` in `overview/`. Design:
 [`docs/plans/ide-market-overview.zh.md`](../docs/plans/ide-market-overview.zh.md).
 
-With `--market-import=FILE` (the status file `market follow` writes; in compose the `trade-market-import`
+With `--market-import=FILE` (the status file `market follow` writes; in compose the `atelier-market-import`
 volume, mounted read-only), `/api/market-import` answers that file as it is, read at each request, with
 `stale` when the round in progress, else the last one, began over 26 hours ago (`market.health.check()`'s
 rule); 503 without a readable status. The status bar then names the service's state (`Market: caught up`, `waiting`, `lagging`,

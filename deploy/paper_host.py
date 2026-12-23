@@ -8,7 +8,8 @@ import select
 import subprocess
 
 from .durable import durable_json
-from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, DockerHost,
+from .names import PROJECT, network, volume
+from .release_host import (DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, DockerHost,
                            RUNTIME_REF, answered, contained, limits, printed_refusal, proxy, revision,
                            router, until_ready, upstream)
 from .refusals import DockerFailure, ReaderFailure
@@ -52,8 +53,7 @@ except Exception as e:
 print(json.dumps(out))
 """
 PAPER = "trade-release-paper-"
-CONTROLLERS = "trade-ide_trade-paper-controller"
-# The databases a version reads on the host's ledger service, each by its profile in CONTROLLERS.
+# The databases a version reads on the host's ledger service, each by its profile in the paper-controller volume.
 DATABASES = ("research", "paper")
 # glibc arenas of the controller (compose.yaml's paper service alike): each request thread otherwise takes its own, up to
 # 8 per CPU, and keeps its peak; measured in the release image, a page's streams left 477 MiB instead of 134 (#4901).
@@ -178,12 +178,13 @@ def runtime_default(args: list[str]) -> str:
     return ref
 
 
-def profiles(user: str, data: Path) -> list[str]:
+def profiles(user: str, data: Path, project: str = PROJECT) -> list[str]:
     """`docker` arguments of a container run as `user` with Paper's profiles (the research reader among them)."""
-    return ["--user", user, *UNPRIVILEGED, "--network", BACKEND, "--env", "TRADE_DOLT_HOST=ledger",
+    controllers = volume("paper-controller", project)
+    return ["--user", user, *UNPRIVILEGED, "--network", network("default", project), "--env", "TRADE_DOLT_HOST=ledger",
             "--env", "TRADE_LEDGER_HOME=/run/trade/paper-profiles",
-            "--mount", f"type=volume,src={CONTROLLERS},dst=/run/trade/paper-profiles,readonly",
-            "--mount", f"type=volume,src={CONTROLLERS},dst={data / 'dolt'},readonly"]
+            "--mount", f"type=volume,src={controllers},dst=/run/trade/paper-profiles,readonly",
+            "--mount", f"type=volume,src={controllers},dst={data / 'dolt'},readonly"]
 
 
 def read_only(reader: list[str]) -> list[str]:

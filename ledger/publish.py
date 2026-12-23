@@ -304,7 +304,7 @@ def _push(cursor, profile: db.LedgerProfile, url: str, ref: str, force: bool = F
                          "ancestor of the local one; nothing was forced", missing=(url,)) from exc
         denied = " Its DoltHub account must be able to write this repository." if "PermissionDenied" in text else ""
         restart = (" If its DoltHub key was installed after the service started, the service reads it only at "
-                   "start: restart it (`docker compose -p trade-ide restart ledger`) and publish again." if _managed(profile) else
+                   "start: restart it (`docker compose -p atelier restart ledger`) and publish again." if _managed(profile) else
                    " The running service started before its DoltHub key was installed and reads it only at "
                    "start: restart it (`ledger service stop`, then `ledger service start`) and publish again."
                    if _key_after_start(profile) else "")

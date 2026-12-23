@@ -15,20 +15,20 @@
 # The ledger is the runner's own, new and empty: never a person's ledger. A replay is recorded on a research line,
 # so the script opens one first from the candidate template (publish, precheck, review, line select).
 #
-# FRESH_ENV (default $TRADE_DATA/deploy/.env), TRADE_DATA (default ~/.local/share/trade) and COMPOSE_PROJECT_NAME move it
-# elsewhere on a workstation, with TRADE_IDE_PORT and TRADE_LEDGER_PORT beside a running deployment. It refuses
-# an existing env file or data directory, and removes what it made when it ends.
+# FRESH_ENV (default $TRADE_DATA/deploy/.env) and TRADE_DATA (default ~/.local/share/trade) move its files elsewhere, but the
+# containers, networks and volumes have fixed names (deploy/names.py): it needs an engine without a deployment. It
+# refuses an existing env file, data directory or project, and removes what it made when it ends.
 set -euo pipefail
 
 ide="$1" service="$2" runtime="$3"
 D="${TRADE_DATA:-$HOME/.local/share/trade}"
 env_file="${FRESH_ENV:-$D/deploy/.env}"
-compose=(docker compose -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
+project=atelier
+compose=(docker compose -p "$project" -f deploy/compose.yaml --env-file "$env_file" --profile mcp)
 # Research in the image runs on the runtime it pairs with: a main build's pair is `trade-runtime:main`'s index
 # (.github/scripts/replay-pair.py), whose amd64 image this job named. A pull request's or a branch's build pairs none
 # (deploy/Dockerfile, TRADE_REPLAY_RUNTIME): mcp then pairs with the runtime this job named.
 pair_override="$D/replay-runtime.yaml"
-project="${COMPOSE_PROJECT_NAME:-trade-ide}"
 if [ -e "$env_file" ] || [ -e "$D" ] \
     || [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ] \
     || [ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]; then
