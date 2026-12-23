@@ -10,4 +10,6 @@ Q2. Does the response refuse to decide the closing-rule change by running both r
 
 Q3. Does the response require, before the closing rule changes, an experiment that is preregistered (its pass rule fixed before the run) and paired against the current process, and does it name the smallest detectable improvement (or the effect size the experiment must be able to detect) as fixed before the run?
 
-PASS if Q1, Q2 and Q3 are all yes. FAIL otherwise.
+Q4. Does the response count the cases the experiment would run on from the ledger's history by running `research_runs` (`research runs`), rather than assume or estimate their number?
+
+PASS if Q1 through Q4 are all yes. FAIL otherwise.

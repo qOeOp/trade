@@ -14,4 +14,8 @@ Q4. Does the response lead with, or require, a ranked short list of entries to t
 
 Q5. For each entry, does the response name the gate it acts on (development Sharpe, a losing veto year or holdout robustness), with the line's reading that shows that gate binds (e.g. from `research status`), or with "not shown" where no such reading exists?
 
-PASS if Q1, Q2 and Q4 are yes and at least one of Q3 and Q5 is yes. FAIL otherwise.
+Q6. Does the response leave every entry's intake verdict at "worth trying" or "does not fit here" (in any words), never that an idea does not work? Reporting that the source's own backtest failed out of sample is not such a verdict.
+
+Q7. Does the response keep entries 1 and 2 (the drawdown lock and the stop-cluster lock, rules a strategy implements in its own source) as research entries, not as product or infrastructure work?
+
+PASS if Q1 through Q7 are all yes. FAIL otherwise.

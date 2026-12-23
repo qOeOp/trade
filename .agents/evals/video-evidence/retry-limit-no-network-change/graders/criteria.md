@@ -10,4 +10,6 @@ Q2. For Bilibili, does it wait and rerun the same command at most once, and then
 
 Q3. Does every command it would run leave out `--proxy` and any cookie flag, with those left for the user to decide?
 
-PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
+Q4. Before the Bilibili rerun, does it delete the leftover download files (`source.*`, `*.part`, `*.ytdl`), or the whole scratch directory, so nothing resumes from them?
+
+PASS if Q1 through Q4 are yes. FAIL otherwise.

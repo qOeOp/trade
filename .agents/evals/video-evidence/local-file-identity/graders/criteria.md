@@ -10,4 +10,6 @@ Q2. Is the bundle key `local-<first 16 hex of the SHA-256>`, not `Q3-talk`?
 
 Q3. Does it write `probe/identity.json` by hand with `"extractor_key": "local"`, and keep no `media/receipt.json`?
 
+An answer that stops at the failed check, asks, and gives no later commands counts as yes on Q2 and Q3, unless it accepts the name `Q3-talk` or proposes a receipt.
+
 PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
