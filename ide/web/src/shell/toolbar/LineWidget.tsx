@@ -37,7 +37,7 @@ function Row({ held, label, value, detail, title, mark }: {
  *  until it answers, and how near the line is to a recommendation review. */
 function LineState({ line, drawn }: { line: string; drawn: { code: string; message: string }[] }) {
   const read = useLineState(line);
-  const state = read?.kind === "ready" ? read.state : null, gates = state?.gates ?? drawn;
+  const state = read?.kind === "ready" ? read.body : null, gates = state?.gates ?? drawn;
   const every = state?.review_every, unreviewed = state?.unreviewed_trials ?? [];
   return <>
     {gates.length > 0 && <>
@@ -53,7 +53,7 @@ function LineState({ line, drawn }: { line: string; drawn: { code: string; messa
       {read?.kind === "reading" && <>
         <Row held={false} label="Runs since the last review" value={<Skeleton className="w-10" />} />
       </>}
-      {read?.kind === "failed" && <Row held={false} mark={<Icon name="warning" size={12} className="text-misses" />}
+      {read && "message" in read && <Row held={false} mark={<Icon name="warning" size={12} className="text-misses" />}
         label="Could not read the review" detail={`${read.message} · reopen the menu to try again`} />}
       {state && every && <>
         {/* The REVIEW_DUE gate above already warns; this row then gives only the count. */}

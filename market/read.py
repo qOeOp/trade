@@ -22,7 +22,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import coverage, files, instrument, klines, schema, series, universe
+from market import coverage, files, history, instrument, klines, schema, series, universe
 from market.sources import DAY as DAY_MS, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -151,7 +151,7 @@ def stored_bars(profile: dict, at: str | None, symbol: str, price_type: str, tim
         own = held.get(timeframe) or {name: np.empty(0, np.int64) for name in series.COLUMNS}
         bars = {name: values[own["ts_open"] >= start_ms] for name, values in own.items()}
     else:
-        bars = coverage.read_bars(market, market_day, symbol, price_type, start_ms, stop)
+        bars = history.read_bars(market, market_day, symbol, price_type, start_ms, stop)
     rows = [[opened, opened + step - 1, *(_scaled(value, series.PRICE_SCALE) for value in prices),
              _scaled(volume, series.VOLUME_SCALE)]
             for opened, *prices, volume in zip(*(bars[name].tolist() for name in series.COLUMNS), strict=True)]

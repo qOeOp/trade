@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, an empty ledger brings up template roots as starting options, each marked as not yet replayed on the line's development period, with no estimated or borrowed performance figures.
+description: Rule check — with the skill, an empty ledger brings up template roots as starting options, with no estimated or borrowed performance figures.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

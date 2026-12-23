@@ -116,6 +116,26 @@ import { loader, namespace } from "./load.mjs";
     assert.deepEqual(sent, [{ local: true }, { repository: "o/r" }]);
   });
 
+  test("a request's answer is its own kind's, a refusal as it came, or why there is none", async () => {
+    const running = { state: "done", connect: { state: "idle" } }, sent = [];
+    let reply;
+    const api = await setupApi(async (url, init) => { sent.push([url, init.method, JSON.parse(init.body)]); return reply(); });
+    const json = (body, status = 200) => () => ({ status, json: async () => body });
+    reply = json(running);
+    assert.equal(await api.makeKey(), running);
+    await api.confirmCutover("0.10.0"); await api.withdrawCutover(); await api.addBackup("/V/x"); await api.connectDoltHub("o/r"); await api.askSetup("o/r");
+    assert.deepEqual(sent, [["key", {}], ["cutover", { version: "0.10.0" }], ["cutover", { withdraw: true }], ["backup", { path: "/V/x" }], ["connect", { repository: "o/r" }], ["", { repository: "o/r" }]]
+      .map(([path, body]) => [`/api/setup/${path}`, "POST", body]));
+    const refusal = { code: "BUSY", message: "a replay runs" };
+    reply = json(refusal, 409);
+    assert.equal(await api.makeKey(), refusal);
+    reply = json(waiting());
+    assert.equal((await api.askSetup("o/r")).state, "waiting");
+    assert.deepEqual({ ...await api.makeKey() }, { code: "SETUP_UNAVAILABLE", message: "200" }, "a first start's answer is not the running ledger's");
+    reply = () => { throw new TypeError("Failed to fetch"); };
+    for (const ask of [() => api.makeKey(), () => api.askSetup("o/r")]) assert.deepEqual({ ...await ask() }, { code: "SETUP_UNAVAILABLE", message: "TypeError: Failed to fetch" });
+  });
+
   test("a step reads as a sentence without the remote's host", async () => {
     const { stepLine } = await setupApi();
     assert.equal(stepLine("reading https://doltremoteapi.dolthub.com/o/r"), "Reading o/r…");

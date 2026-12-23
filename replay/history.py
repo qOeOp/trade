@@ -60,7 +60,7 @@ from registration import inputs as registration_inputs, seams as registration_se
 from replay import entry, reproduce, room, seams
 from report import history as report_history, measures
 from runtime import container
-from shared import clock, locks
+from shared import clock, locks, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -129,38 +129,6 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
         needs.append(reservation(len({symbol for _, symbol in held}), len(held),
                                  math.ceil(fills * max(1.0, longer)), given["include_metrics"]))
     return needs
-
-
-class _Stages:
-    """The stage containers this history test runs (replay.seams.run, wrapped): once `stop` is called, as on an
-    interrupt of the main thread, running ones are stopped and sealed as interrupted, as replay.entry._stage does
-    for its own thread, and no further one starts."""
-
-    def __init__(self, run: Callable):
-        self.inner, self.lock, self.stopped = run, threading.Lock(), False
-        self.running: set[str | None] = set()
-
-    def run(self, command: list[str], stdout, stderr, timeout: float | None) -> int:
-        name = command[command.index("--name") + 1] if "--name" in command else None
-        with self.lock:
-            if self.stopped:
-                raise KeyboardInterrupt
-            self.running.add(name)
-        try:
-            code = self.inner(command, stdout, stderr, timeout)
-        finally:
-            with self.lock:
-                self.running.discard(name)
-        if self.stopped:
-            raise KeyboardInterrupt
-        return code
-
-    def stop(self) -> None:
-        with self.lock:
-            self.stopped, names = True, list(self.running)
-        for name in names:
-            if name is not None:
-                seams.current.stop(name)
 
 
 def _span(window: dict) -> dict:
@@ -324,7 +292,7 @@ def _unchanged(item: dict, image: str, replaced: dict | None, export: str, effec
 
 
 def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
-             exports: _Exports, stages: _Stages, memory: int) -> dict:
+             exports: _Exports, stop: seams.Stop, memory: int) -> dict:
     """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
     stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it. Its lifecycle bundle is the one _lifecycle loads
     at `market_day`; the trial's input identity and runner arguments name that bundle."""
@@ -348,11 +316,14 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     selection = dict(recorded["selection"])
     key = _export_key(window, selection, bundle, flags)
     exported, own = None, False
+
+    def export_inputs() -> dict:
+        stop.check()  # a segment that waited for another's export, which the stop ended, makes none
+        return registration_inputs.market_inputs(market, market_day, _span(window), dict(selection), bundle, True,
+                                                 ledger, **flags)
     try:
-        exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
-            market, market_day, _span(window), dict(selection), bundle, True, ledger, **flags))
-        if stages.stopped:
-            raise KeyboardInterrupt
+        exported, own = exports.get(planned, key, export_inputs)
+        stop.check()
         export = exported["identity"]["export_content_sha256"]
         unchanged = _unchanged(item, item["image"], replaced, export, effective)
         if unchanged is not None:
@@ -472,7 +443,6 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
     ran = []
     if chosen:
         _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay", began)
-        stages = _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
         # Segments to start: in order, but those of one export key together from the first of them, so an export
         # is held while its segments run, not from the first participant's segment to the last one's.
@@ -489,8 +459,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
 
         def failed() -> bool:
             return any(slot is not None and slot.done() and _raised(slot) for slot in slots)
-        # SIGTERM out through the stop and the exports' removal, as SIGINT goes (entry._terminate_as_interrupt).
-        with (entry._terminate_as_interrupt(), contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
+        # SIGTERM out through the stop and the exports' removal, as SIGINT goes (seams.stopping).
+        with (seams.stopping() as stop, contextlib.ExitStack() as cleanup,
               ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
             cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
             cleanup.callback(lambda: [reservations.release(handle) for handle in reserved.values()])
@@ -503,6 +473,8 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         paused = True
                         _progress(f"the services' upgrade is pending: no other segment starts; {len(running)} "
                                   f"running finish, {len(queue)} queued are left for the next call", began)
+                    if ticket is not None and (paused or failed()):  # no other starts: its place holds nobody back
+                        ticket = waited = reservations.release(ticket)
                     while queue and not failed() and not paused:
                         handle = reservations.take(needs[queue[0]], memory or seams.current.memory, ticket)
                         if handle is None:
@@ -517,11 +489,11 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                             reservations.release(ticket)
                         index, waited, ticket = queue.pop(0), None, None
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
-                                              planned[index], exports, stages, needs[index])
+                                              planned[index], exports, stop, needs[index])
                         slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
                         reserved[attempt] = handle
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
-                    if not running and (waited is None or failed() or paused):
+                    if not running and waited is None:
                         break
                     if running:
                         ended = wait(running, timeout=HEARTBEAT if waited is None else room.POLL,
@@ -551,7 +523,9 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']} after "
                                   f"{_clock(since[index])}: {outcome} ({len(running)} running, {len(queue)} queued)", began)
             except BaseException:
-                stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
+                stop.ask()  # the pool's exit then waits for the running segments to seal as interrupted
+                while wait(running, timeout=1).not_done:  # an export among them would run on, or hang for good (#6151)
+                    pools.stop()
                 raise
         started = [(item, slot) for item, slot in zip(chosen, slots, strict=True) if slot is not None]
         for _, future in started:

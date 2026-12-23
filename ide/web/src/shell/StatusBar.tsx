@@ -32,7 +32,7 @@ const EXECUTION: Record<string, string> = { bars: "1m bars", quotes: "aggTrades 
 function backtestSource(l: Loaded | null, contract: boolean): { text: string; failed: boolean } {
   if (l?.kind === "absent") return { text: ` · ${l.message}`, failed: true };
   if (l?.kind !== "ready") return { text: "", failed: false };
-  const { image, execution, market } = l.b, digest = image?.replace(/^sha256:/, "");
+  const { image, execution, market } = l.body, digest = image?.replace(/^sha256:/, "");
   return { text: [contract ? " · 1d bars" : " · 1d series", digest && `image …${digest.slice(-6)}`, market && `market ${marketThrough(market)}`, execution && (EXECUTION[execution] ?? execution)]
     .filter(Boolean).join(" · "), failed: false };
 }
@@ -41,7 +41,7 @@ function backtestSource(l: Loaded | null, contract: boolean): { text: string; fa
 function StageSource({ className }: { className: string }) {
   const { stage, name } = useShown(), backtest = useBacktest();
   // The chart's view: the run's, else (a version with no paper run) a contract only while its backtest traded it.
-  const tab = useAtom(paperTab), chart = useRunData()?.view ?? (backtest?.kind === "ready" && backtest.b.cycles.some((c) => c.symbol === tab) ? tab : null);
+  const tab = useAtom(paperTab), chart = useRunData()?.view ?? (backtest?.kind === "ready" && backtest.body.cycles.some((c) => c.symbol === tab) ? tab : null);
   const tested = backtestSource(stage === "backtest" ? backtest : null, !!chart && chart !== "equity");
   return stage && <span className={className}>{name}{SOURCE[stage]}<span className={tested.failed ? "text-fail-fg" : ""}>{tested.text}</span></span>;
 }

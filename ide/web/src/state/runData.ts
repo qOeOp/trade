@@ -37,7 +37,7 @@ export const useRunData = () => useAtom(runData);
 export function useRunDriver(): void {
   const { run, chain, stage } = useShown();
   const tab = useAtom(paperTab);
-  const b = useBacktest(), tested = b?.kind === "ready" && b.b.cycles.some((c) => c.symbol === tab);
+  const b = useBacktest(), tested = b?.kind === "ready" && b.body.cycles.some((c) => c.symbol === tab);
   // The run's stream follows a contract of the run only: one the backtest alone traded has no paper bars.
   // A paper run opens on a contract: the one the listing says it holds, else (once its state says which) the one it
   // holds, else its first; so a page does not open its first contract's streams only to switch at once (#4910).

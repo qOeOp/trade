@@ -1,1 +1,0 @@
-- Fixed — research: an export's and the lifecycle halts scan's worker processes start with one thread per numeric library. On a host with many CPUs three tool calls at once met the MCP service's 512-process limit and `registration_add`, `replay_precheck` or `replay_reproduce` failed with `BrokenProcessPool`; exported Catalogs and receipts keep their bytes (#6054).

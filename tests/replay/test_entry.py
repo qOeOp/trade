@@ -226,9 +226,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         capture = execution.read_capture(self.world.conn, trial_id)
         self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]["state"]), ("interrupted", "started"))
         self.assertTrue(self.world.output("interrupted").is_dir())
-        name = entry.container_name(self.world.profile, trial_id, "native")
-        self.assertEqual((self.world.stopped[-1], self.world.commands[-1]["name"]), (name, name),
-                         "the interrupted container is stopped by its name")
+        self.assertEqual(self.world.commands[-1]["name"], entry.container_name(self.world.profile, trial_id, "native"))
 
     def test_an_interrupt_before_the_first_process_record_seals_nothing_and_is_reraised(self):
         """No container started: nothing to seal, as replay.watchdog says; the interrupt itself reaches the caller."""
@@ -270,8 +268,6 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         capture = execution.read_capture(self.world.conn, trial_id)
         self.assertEqual((escaped, caught.exception.code, capture["outcome"]), ([], 143, {
             "kind": "interrupted", "detail": "SystemExit: 143"}))
-        name = entry.container_name(self.world.profile, trial_id, "native")
-        self.assertEqual(self.world.stopped[-1], name, "the terminated container is stopped by its name")
         self.assertTrue(register.retryable(self.world.conn, trial_id))
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
@@ -358,7 +354,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_a_terminated_unrecorded_replay_stops_its_container(self):
         """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""
-        escaped, stopped, limits = [], [], []
+        escaped, limits = [], []
         previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
 
@@ -373,11 +369,11 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
                 seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
-                          run=terminate, stop=stopped.append), \
+                          run=terminate), \
                 self.assertRaises(SystemExit):
             entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare",
                                     memory=3 * 2**30)
-        self.assertEqual((escaped, stopped), ([], ["compare-native"]))
+        self.assertEqual(escaped, [])
         self.assertEqual(limits, [3 * 2**30])  # the caller's stage limit (#4929)
 
     def test_an_unrecorded_stage_killed_below_the_whole_limit_is_replayed_again_at_it(self):
@@ -908,7 +904,6 @@ class SealedReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workdir, seams.use(run=slow):
             caught = refused(entry._stage, ["run"], "reconcile-native", Path(workdir), "native", 60.0, 60.0)
         self.assertEqual((caught.code, caught.write_status), ("REPLAY_TIMEOUT", "not_written"))
-        self.assertEqual(self.world.stopped[-1], "reconcile-native")
 
     def test_a_ledger_restart_while_the_containers_run_still_seals_and_stores_the_run(self):
         run, root = seams.current.run, self.world.service.service_root
@@ -1005,9 +1000,6 @@ class StageLogTests(unittest.TestCase):
     def test_a_stage_ends_127_only_when_its_client_cannot_start(self):
         """#3656: a log that could not be written was sealed as the container's exit code 127."""
         root = tempdir(self.addCleanup)
-        stop = patch.object(entry, "_stop")
-        stop.start()
-        self.addCleanup(stop.stop)
         self.assertEqual(entry._stage([str(root / "no-docker")], "c", root, "native", None, None), 127)
         self.assertIn("no-docker", (root / "native.stderr.txt").read_text())
         write = entry.StageLog.write

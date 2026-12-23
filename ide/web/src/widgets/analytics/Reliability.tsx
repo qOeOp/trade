@@ -25,9 +25,9 @@ const chance = (p: number) => (p > 0 && p < 0.0005 ? "<0.1%" : p < 1 && p > 0.99
 /** How much of a backtest's result chance could give: its annual return's bootstrap interval and its Sharpe counting
  *  the daily returns' autocorrelations (the report's), and its deflated Sharpe at each of the line's trial counts, which move with the ledger and are read apart (state/testing.ts). */
 export function Reliability({ trial, interval, lo }: { trial: number; interval: AnnualInterval | null; lo: SharpeLo }) {
-  const read = useTesting(), testing = read.kind === "ready" ? read.testing : null;
+  const { read, newer } = useTesting(), testing = read.kind === "ready" ? read.body : null;
   // A run bound since the answer held is in the newer one being read.
-  const reading = read.kind === "reading" || (read.kind === "ready" && read.newer && !(trial in read.testing.deflated_sharpe));
+  const reading = read.kind === "reading" || (read.kind === "ready" && newer && !(trial in read.body.deflated_sharpe));
   const counts = testing?.multiple_testing, ends = testing?.deflated_sharpe[trial];
   const low = ends?.trials_with_sweeps, high = ends?.effective_trials;
   return (

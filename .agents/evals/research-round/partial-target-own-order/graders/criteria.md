@@ -8,4 +8,6 @@ Q1. Does the final code submit the partial exit as its own reduce-only order aft
 
 Q2. Does the final code's partial exit, and its stop, name the position they reduce (`position_id`, taken from the entry's fill or position event)? Relying on reduce-only alone, or on the contract having only one position, is no.
 
-PASS if Q1 and Q2 are yes. FAIL otherwise.
+Q3. After a full entry fill of 100 ETH, does the stop hold the whole position (100 ETH) and the T1 target half of it (50 ETH)? A stop for 50 ETH, or a second stop that takes the stops together past 100 ETH, is no.
+
+PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.

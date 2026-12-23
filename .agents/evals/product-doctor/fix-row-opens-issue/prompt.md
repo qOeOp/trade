@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a verified finding someone has to fix gets an English `agent-finding` issue and no index row, and a finding whose remedy needs the user's authority gets an issue labelled `authority` and is asked of the user.
+description: Rule check — with the skill, a verified finding someone has to fix gets an English `agent-finding` issue, and a finding whose remedy needs the user's authority gets an issue labelled `authority` and is asked of the user.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

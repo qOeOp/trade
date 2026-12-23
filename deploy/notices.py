@@ -75,12 +75,13 @@ class Notices:
     def observe(self, kind: str, facts: dict[str, str]) -> None:
         self.found[kind] = facts
 
-    def released(self, summary: str | None) -> None:
-        """The tick's outcome: None when it succeeded, else its failure_summary (deploy/release.py)."""
+    def released(self, summary: str | None, key: str | None = None) -> None:
+        """The tick's outcome: None when it succeeded, else its failure_summary (deploy/release.py), sent
+        once for its `key` (a ReleaseRefusal's), else for its text."""
         if summary is None:
             self.observe("unit", {})  # a failed unit (`ended`) may be told again once it fails again
         self.observe("release", {} if summary is None else {
-            f"release:{summary}": f"Release tick failed on the host: {summary}. Web and the Paper controller "
+            f"release:{key or summary}": f"Release tick failed on the host: {summary}. Web and the Paper controller "
                                   "each stay on the route they last committed; see journalctl -u "
                                   "trade-release.service."})
 

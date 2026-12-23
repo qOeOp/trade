@@ -527,7 +527,7 @@ def tick(host: WebHost, notices: Notices) -> bool:
         # A fetch that failed right after one that succeeded leaves the release kind unobserved: what was sent
         # stays sent and nothing new is sent. The next tick's failure is noticed.
         if not (isinstance(error, SourceUnreachable) and error.first):
-            notices.released(failure_summary(error))
+            notices.released(failure_summary(error), getattr(error, "key", None))
         raise
     finally:
         notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,

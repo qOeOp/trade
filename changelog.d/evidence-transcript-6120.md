@@ -1,1 +1,0 @@
-- Added — ledger: `evidence add` and `registration add --source` refuse a complete transcript with `MEDIA_NOT_KEPT`: subtitle files (`.srt`, `.vtt`, `.ass`) and JSON of the shape Whisper writes, under any file name. `registration add --source` now refuses video and audio files too. Keep them in the local bundle and store the quoted excerpts as `claims.json` or text (#6120).

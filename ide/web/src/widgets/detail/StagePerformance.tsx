@@ -96,7 +96,7 @@ function PerformanceSkeleton() {
  *  a skeleton of the group's cards stands in their place. None while the stage has nothing to show here. */
 export function StagePerformance() {
   const { stage, run, name } = useShown(), data = useRunData(), backtest = useBacktest(), reading = useStageReading();
-  const tested = stage === "backtest" && backtest?.kind === "ready" ? backtest.b : null;
+  const tested = stage === "backtest" && backtest?.kind === "ready" ? backtest.body : null;
   const paper = stage === "paper" && data && data.run.paper_id === run?.paper_id ? data : null;
   // A cycle still open at the window's end is not a closed trade: what its partial exits realized falls to Other, as
   // a paper run's still-open position's does (model/bridge.ts closedGross).

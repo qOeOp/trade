@@ -4,6 +4,7 @@ export the engine streams whole."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
 import json
@@ -25,6 +26,7 @@ import pyarrow.parquet as pq
 from market import (coverage, export, files, follow, history, importers, instrument, klines, lifecycle, quotes, read, schema,
                     series, sources, store, universe, writers)
 from shared.errors import Refusal
+from shared.refusals import refuse
 from registration import inputs
 from shared import clock
 from tests.market.directory import directory, forged, read as rows, seed
@@ -198,7 +200,7 @@ class ImportTests(unittest.TestCase):
             read_files.append(entry.relative)
             return source(market, entry)
         with patch.object(files, "file_source", reading), \
-                patch.object(coverage, "read_series", side_effect=AssertionError("a read per contract")):
+                patch.object(history, "read_series", side_effect=AssertionError("a read per contract")):
             found = coverage.diagnose_coverage(self.profile, None, symbols, "2025-01-15T00:00:00Z",
                                                "2025-03-20T00:00:00Z", None)
         self.assertEqual(sorted(read_files), ["bar/2025-01.parquet", "bar/2025-01.parquet", "bar/2025-02.parquet",
@@ -208,8 +210,8 @@ class ImportTests(unittest.TestCase):
         for facts in found["coverage"]:
             symbol = facts["symbol"]
             whole = coverage.coverage_facts(
-                at, symbol, start, end, coverage.read_bars(market, at, symbol, "LAST", start, end),
-                coverage.read_bars(market, at, symbol, "MARK", start, end),
+                at, symbol, start, end, history.read_bars(market, at, symbol, "LAST", start, end),
+                history.read_bars(market, at, symbol, "MARK", start, end),
                 coverage.read_funding(market, at, symbol, start, end), stored[symbol]["edges"],
                 [month for month, member in universe.months_of(market, at) if member == symbol])
             self.assertEqual({**{key: facts[key] for key in whole},
@@ -218,17 +220,19 @@ class ImportTests(unittest.TestCase):
                          [[], [[start, LISTED]], [[DELISTED, end]]])
 
     def test_coverage_of_a_market_day_folds_a_gap_over_a_month_start_and_one_sided_minutes(self):
-        low, high = day_ms(JAN), day_ms(FEB)
+        low, high, week = day_ms(JAN), day_ms(FEB), 7 * DAY
+        traded = [low, low + MINUTE + week, low + MINUTE + 2 * week, high - MINUTE, high + week, high + 2 * week]
         rows_ = [(symbol, kind, at) for symbol, kind, opens in (
             ("AUSDT", "LAST", [low, high - 2 * MINUTE, high + MINUTE, high + 2 * MINUTE]),
             ("AUSDT", "MARK", [low, high - MINUTE, high + MINUTE]), ("BUSDT", "MARK", [high]),
-            ("CUSDT", "LAST", [low - MINUTE])) for at in opens]
+            ("CUSDT", "LAST", [low - MINUTE]), ("EUSDT", "LAST", traded)) for at in opens]
 
         def batches(reversed_=False):
             for month in (low - MINUTE, low, high):
                 inside = [row for row in rows_ if clock.ms_day(row[2]).replace(day=1) == clock.ms_day(month).replace(day=1)]
-                yield pa.RecordBatch.from_pylist([{"symbol": symbol, "price_type": kind, "ts_open": at, "open": 1, "high": 1,
-                                                   "low": 1, "close": 1, "volume": int(at == low)}
+                yield pa.RecordBatch.from_pylist([{"symbol": symbol, "price_type": kind, "ts_open": at,
+                                                   "open": 6 if at < high else 4, "high": 12, "low": 12, "close": 12,
+                                                   "volume": int(at == low or symbol == "EUSDT")}
                                                   for symbol, kind, at in (inside[::-1] if reversed_ else inside)],
                                                  schema.BAR.schema)
         root = tempdir(self.addCleanup, prefix="market-coverage-")
@@ -253,6 +257,13 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(found["BUSDT"][1], {"LAST": (None, None), "MARK": (high, high)})
         self.assertEqual(found["CUSDT"][1], {"LAST": (low - MINUTE, low - MINUTE), "MARK": (None, None)})
         self.assertEqual(found["DUSDT"][0].facts()["last"]["gap_intervals_ms"], [[low, high + 3 * MINUTE]])
+        none = {"rows": 0, "gcd": 0, "gcd_start": 0, "halts": []}
+        self.assertEqual(history.contract_history(market, "2025-02-27", ["DUSDT", "BUSDT", "AUSDT"], high), {
+            "AUSDT": {"rows": 4, "gcd": 2, "gcd_start": 4, "edges": edges, "halts": [(low + MINUTE, None)]},
+            "BUSDT": {**none, "edges": found["BUSDT"][1]}, "DUSDT": {**none, "edges": found["DUSDT"][1]}})
+        self.assertEqual(history.trade_halts(market, "2025-02-27", ["CUSDT", "EUSDT"]), {"EUSDT": [
+            (low + MINUTE, low + MINUTE + week), (low + 2 * MINUTE + 2 * week, high - MINUTE), (high, high + week),
+            (high + 2 * week + MINUTE, None)]})  # a minute less than a week between two trades is none
         write(reversed_=True)  # no such file is written (files.write_file): the series of one are not single runs
         assert_refused(self, "SERIES_UNSORTED", coverage._bar_facts, market, "2025-02-27", ["AUSDT", "BUSDT"], low, high + MINUTE)
 
@@ -313,7 +324,7 @@ class ImportTests(unittest.TestCase):
         whole = read.stored_bars(self.profile, market_day, "BTCUSDT", "LAST", "1m", "2025-03-02T00:00:00Z",
                                  "2025-03-03T00:00:00Z", None)
         market = files.open_market(self.profile, "reader")
-        minutes_ = coverage.read_bars(market, market_day, "BTCUSDT", "LAST", day, day + DAY)
+        minutes_ = history.read_bars(market, market_day, "BTCUSDT", "LAST", day, day + DAY)
         daily = klines.stored(market, market_day, "BTCUSDT", day + DAY)["1d"]
         self.assertEqual(([row[0] for row in whole["bars"]["rows"]], whole["next_start"]),
                          (minutes_["ts_open"].tolist(), None))
@@ -369,12 +380,27 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (root / "market_day").iterdir()), ["key"], "no work directory is left")
         self.assertEqual([path.name for path in (root / "market_day" / "key").iterdir()], ["BTCUSDT"])
 
+    def test_an_export_whose_workers_were_killed_leaves_nothing_of_theirs(self):
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        class Killed(ThreadPoolExecutor):  # a killed worker runs no finally: it leaves its work directory
+            def map(self, job, jobs):
+                if job is not export.export_episode:
+                    return super().map(job, jobs)
+                for item in jobs:
+                    (Path(item["work"]) / "left" / "data").mkdir(parents=True)
+                raise refuse("WORKERS_LOST", "killed")
+        with patch.object(export.pools, "worker_pool", lambda workers, computes: Killed(workers)):
+            assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
+                           ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
+        self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
+
     def test_a_cached_export_reads_no_bar_file_and_one_missed_reads_each_once(self):
         start, end, day, scope = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR], ["CCCUSDT", "BTCUSDT"]
         root = tempdir(self.addCleanup, prefix="market-export-test-")
         done = export.export_catalogs(self.profile, day, scope, start, end, root=root)
         self.assertIsNotNone(done["receipts"]["CCCUSDT"]["pieces"][0]["episode"])
-        with patch.object(history, "trade_halts", side_effect=AssertionError("bars read on a cache hit")), \
+        with patch.object(history, "contract_history", side_effect=AssertionError("bars read on a cache hit")), \
                 patch.object(universe, "months_of", side_effect=AssertionError("members read on a cache hit")):
             again = export.export_catalogs(self.profile, day, scope, start, end, root=root)
             self.assertEqual((again["cached"], again["receipts"]), (2, done["receipts"]))
