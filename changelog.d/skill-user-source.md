@@ -1,0 +1,1 @@
+- Fixed — skills: research-round says itself that a complete strategy source the user gives during a line becomes a new root on a line the user chooses, not a change of the open line.
