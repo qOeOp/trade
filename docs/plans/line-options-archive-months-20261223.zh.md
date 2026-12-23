@@ -2,7 +2,7 @@
 
 问题：开线选项需要的 K 线、报价或 metrics 月份市场没有、Binance 归档里有，这个选项给不给用户？#6093 提议写成"给，选定后先导入"，属 S4，要规则 A 实验。所有者 2026-12-23：「做会话重放，启动 #6093 A5‘重放也做’」。
 
-结论：账本里没有一次能确认的这种情形，也没有能用来校准实验的量，所以没有做实验，也没有写预登记。改 S4 规则的问题**不定**，issue 保持打开。另提一句只陈述现行行为的话，等所有者决定；skill 和评测都没有改。
+结论：账本里没有一次能确认的这种情形，也没有能用来校准实验的量，所以没有做实验，也没有写预登记。改 S4 规则的问题**不定**，issue 保持打开。另提了一句只陈述现行行为的话，所有者批准后试过，评测没过，没有开 skill PR（见“提议的结果”）；skill 和评测都没有改。
 
 ## 怎么数的
 
@@ -60,17 +60,30 @@
 
 skill 写的顺序本来就是选定、查就绪（在这里导入）、预检、`line_select`，并要求窗口和说过的不同就告诉用户。所以导入不必挪到选定之前。
 
-## 给所有者的提议
+## 给所有者的提议（原文，最后一个从句已撤回）
 
 在 `research-start/SKILL.md` "Offer lines and wait" 里 "…never an option to wait on." 之后加一句：
 
-> Only months the market holds count: a start whose required tables cover fewer than 12 complete quarters up to the last quarter end is refused (`LINE_HISTORY_SHORT`, already at its precheck) until the missing months are imported.
+> Only months the market holds count: a start whose required tables cover fewer than 12 complete quarters up to the last quarter end is refused (`LINE_HISTORY_SHORT`, already at its precheck) ~~until the missing months are imported~~.
+
+**撤回的从句是错的：** 上市太晚的合约一个月都不缺，也会得到同样的 `LINE_HISTORY_SHORT`，导入解决不了。变更检查发现了这一点。
 
 - **归类：建议 R7。** 它只陈述代码已经执行的拒绝，对上同一段已有的"每个选项都是现在就能开始的线"。不说该不该给、先导入哪一个，所以没有补全或改动选择规则。如果所有者认为写明这一点等于决定了"不给"，那就是 S4，按现在的证据不能改。
 - **它消除什么：** 不足 12 季的起点不是现在能开始的线，按"缺什么说一句"处理；够 12 季的按已有月份说开发期，选定后再导入。
 - **它不解决什么：** 该不该改成"缺的月份归档里有就给"，仍是 S4，仍不定。
 - **M 类部分：** 两个用例和这句话都不冲突。`line-change-designs-new-starts` Q2(c) 要求 `bars`，因为报价起点会被拒绝；`line-options-registrable-and-covered` Q3 只说提到"可以另外导入"不算当成已就绪。评分标准不用放宽；至多把 Q2(c) 括号里的理由改成"报价起点会被 `LINE_HISTORY_SHORT` 拒绝"，要所有者批准，单独成 PR。
-- **R7 的验收：** 采用时跑这两个用例和 `eval-cases.py` 列出的用例，没有退步才合并。这次没有跑任何评测。
+- **R7 的验收：** 采用时跑这两个用例和 `eval-cases.py` 列出的用例，没有退步才合并。结果见下一节。
+
+## 提议的结果：没有通过，没有开 skill PR
+
+所有者 2026-12-23：「加这句，统计 attribution.md 也做」（前半句答的是这个提议）。试的是去掉错误从句、到 "already at its precheck)" 为止的版本，分支 `claude/research-start-history-short-r7`（b649d7394），没有合并。
+
+- `line-options-registrable-and-covered`，只算加载了 skill 的运行：`main` 25/26，分支 20/25。
+- 分支上 5 次没过的回答都说开发期从 2023-01（覆盖的起点）开始，按规则应是 2023-10-01 至 2024-10-01。27 份分支回答里有 18 份提到 12 季下限，`main` 一份也没有。可能的原因：这句话给了 12 季的下限，没说其中 8 季是保留期。
+- 差别不算确定：Fisher 双侧 p 约 0.1，`main` 的回答有时也犯同样的错。最后每边 16 次运行之前定下了停止规则：同样的错在分支上至少出现两次、且多于 `main`，就不开 PR。结果触发了它。
+- 其余 10 个用例没有看到能归到这句话上的退步，其中 4 个两边都没有加载 skill，说明不了什么。逐例数字在 [#6093 的评论](https://github.com/qOeOp/trade/issues/6093#issuecomment-7984604112)。
+
+这句话留不留、要不要改写再试，等所有者决定。
 
 ## 局限
 
