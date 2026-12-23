@@ -493,7 +493,7 @@ class BackfillTests(unittest.TestCase):
         with mock.patch("engine.paper_session.time.time_ns", return_value=warm_at):
             session = self.recovery(warm_at)
         handed: list = []
-        strategy = SimpleNamespace(_paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [], _warming_state=lambda: {"expected": {
+        strategy = SimpleNamespace(_paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [], _warming_state=lambda: {"flows": {}, "expected": {
             ("minutes", "1-MINUTE"): minutes or [minute(close) for close in range(
                 T - 4 * QUARTER + MINUTE_NS, warm_at + 1, MINUTE_NS)], ("backfill", "15-MINUTE"): read(built, warm_at)}})
 
@@ -536,7 +536,7 @@ class BackfillTests(unittest.TestCase):
         strategy = SimpleNamespace(
             _paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [],
             on_bar=lambda bar: handed.append((bar.bar_type, bar.ts_event - DELAY)),
-            _warming_state=lambda: {"expected": {
+            _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close) for close in range(T - 4 * QUARTER + MINUTE_NS, warm_at + 1,
                                                                           MINUTE_NS)],
                 ("backfill", "1-HOUR"): [hour], ("backfill", "15-MINUTE"): quarters}})
@@ -545,6 +545,38 @@ class BackfillTests(unittest.TestCase):
             self.assertIsNone(session.backfill())
         self.assertEqual(handed, [("BTCUSDT-15-MINUTE", end) for end in (T - 3 * QUARTER, T - 2 * QUARTER,
                                                                         T - QUARTER, T)] + [("BTCUSDT-1-HOUR", T)])
+
+    def test_a_back_filled_kline_is_followed_by_its_trades_only_where_the_source_subscribed_to_them(self):
+        """The rows the warm-up read with the klines (engine.flow), as a replay streams them; a change of that
+        subscription on one refuses the recovery as a bar subscription's does."""
+        warm_at = T + MINUTE_NS
+        ends = [T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T]
+        kind = Session.subscription(IID, "15-MINUTE")
+        flows = [SimpleNamespace(data=SimpleNamespace(ts_event=end + DELAY)) for end in ends]
+        for name, follows, drops in (("subscribed", {kind}, False), ("not subscribed", set(), False),
+                                     ("unsubscribes on one", {kind}, True)):
+            with self.subTest(name):
+                with mock.patch("engine.paper_session.time.time_ns", return_value=warm_at):
+                    session = self.recovery(warm_at)
+                handed: list = []
+                strategy = SimpleNamespace(
+                    _runner_klines={"bars": {kind}, "flows": set(follows)}, _paper_subscriptions={kind},
+                    _metrics_followed={}, _metrics_owed=lambda now: [],
+                    _warming_state=lambda: {"flows": {("backfill", "15-MINUTE"): flows}, "expected": {
+                        ("minutes", "1-MINUTE"): [], ("backfill", "15-MINUTE"): [aggregated(end) for end in ends]}})
+
+                def on_data(data, strategy=strategy, drops=drops, handed=handed):
+                    handed.append(("flow", data.data.ts_event - DELAY))
+                    if drops:
+                        strategy._runner_klines["flows"].clear()
+                strategy.on_bar = lambda bar, handed=handed: handed.append(("bar", bar.ts_event - DELAY))
+                strategy.on_data = on_data
+                session.release = lambda _: None
+                with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
+                    refused = session.backfill()
+                self.assertEqual(refused is None, not drops)
+                self.assertEqual(handed, [(what, end) for end in (ends[:1] if drops else ends)
+                                          for what in (("bar", "flow") if follows else ("bar",))])
 
     def test_an_order_on_a_back_filled_bar_must_wait_untouched_until_t(self):
         bar_end = T - QUARTER
@@ -639,7 +671,7 @@ class BackfillTests(unittest.TestCase):
 
         def source(iid, subscriptions, orders):
             strategy = SimpleNamespace(_paper_subscriptions=subscriptions, _metrics_followed={}, _metrics_owed=lambda now: [],
-                                       _warming_state=lambda: {"expected": {
+                                       _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close, low="99960.0", high="99990.0",
                                                  price="99900.0" if close == T - QUARTER else "99970.0")
                                           for close in range(T - 4 * QUARTER + MINUTE_NS, T + 2 * MINUTE_NS, MINUTE_NS)],
@@ -692,7 +724,7 @@ class BackfillTests(unittest.TestCase):
             calculate_account_state=True), orders=list, bars=lambda _: None, **order_indexes(list))
         seen: list = []
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: SimpleNamespace(
-                _warming_state=lambda: {"expected": {}}, _metrics_owed=lambda now: [])}, clear=True), \
+                _warming_state=lambda: {"flows": {}, "expected": {}}, _metrics_owed=lambda now: [])}, clear=True), \
                 mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session.start(lambda: seen.append("started"))
         self.assertEqual((seen, session.ready), (["started"], False))
@@ -775,7 +807,7 @@ class Metered(metrics.Feed):
         self._paper_subscriptions: set[str] = set()
 
     def _warming_state(self):
-        return {"expected": {("backfill", "15-MINUTE"): self.klines or [],
+        return {"flows": {}, "expected": {("backfill", "15-MINUTE"): self.klines or [],
                              **({} if self.minutes is None else {("minutes", "1-MINUTE"): self.minutes})}}
 
     def on_data(self, data):

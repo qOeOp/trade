@@ -15,7 +15,7 @@ from pathlib import Path
 
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import history, klines, warmup, warmup_venue
+from engine import flow, history, klines, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
 from engine.history import HOUR_NS, SECOND_NS, requests, utc
 from engine.warmup_venue import POOL, RETRY_NS, SETTLE_NS, start_at
@@ -141,20 +141,23 @@ def published_settlements(instrument_id, settled_ns: int, next_ns: int, at_ns: i
 
 def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
           get=klines.get_json, funding: int = 0, follow: bool = False,
-          since: dict[str, int] | None = None, base: str | None = None, prime: bool = False):
+          since: dict[str, int] | None = None, base: str | None = None, prime: bool = False,
+          flows: dict[tuple[str, str], list] | None = None):
     """Read the bars of every request at `at` from Binance's klines into `catalog`, each bar type once over the
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
     Binance lacks a declared history. `since`: see requests. `base`: the REST origin
-    (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again."""
+    (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again. `flows`: filled with
+    the trades and taker buys (engine.flow) of each longer history's and back-fill's klines, from the rows its bars are of."""
     since = since or {}
     planned = requests(at, declared, since)
     if prime:
         return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
     settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
-    written = {}
+    written, given = {}, dict[str, dict]()
     for period, (first, last) in spans(planned).items():
-        found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base)
+        found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base,
+                      given=given if flows is not None else None)
         if not found:
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance has no {period} kline in "
                                                  f"[{utc(first)}, {utc(last)}]")
@@ -172,6 +175,8 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(found)} of the {count} adjacent "
                                                  f"{period} bars that end at {utc(last)}")
         answers.append(found)
+        if flows is not None and role != "minutes" and period != "1-MINUTE":
+            flows[(role, period)] = [flow.of_kline(bar, given[period][bar.ts_event]) for bar in found]
     return answers, settled, following
 
 
@@ -185,16 +190,17 @@ def spans(planned) -> dict[str, tuple[int, int]]:
 
 
 def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tuple[int, int], proxy_url: str | None,
-          get=klines.get_json, base: str | None = None, keep: bool = False) -> list:
+          get=klines.get_json, base: str | None = None, keep: bool = False, given: dict[str, dict] | None = None) -> list:
     """engine.klines.bars of [first_open, last]: the rows the pre-read holds from first_open on, then the rest read
-    now, made bars together. `keep`: the pre-read holds them all afterwards."""
+    now, made bars together. `keep`: the pre-read holds them all afterwards. `given`: filled with the
+    period's rows by their bars' ts_event."""
     key = (base or klines.REST_BASE, str(instrument_id), period)
     held = PREREAD.get(key)
     last_open = klines.last_open(period, last)
     step = warmup.period_ns(period)
     made: list = []
     if held is None or held["first"] > first_open:
-        if not keep:
+        if not keep and given is None:
             return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
         found = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
     else:
@@ -205,6 +211,8 @@ def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tu
         start = max(first_open, held["last"] + step)
         if start <= last_open:
             found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    if given is not None:
+        given[period] = {int(row[6]) * klines.NS_PER_MS: row for row in found}
     made += klines.to_bars(instrument_id, period, found[len(made):], last, precisions)
     if keep:
         PREREAD[key] = {"first": first_open, "last": last_open, "rows": found, "bars": made, "precisions": precisions}

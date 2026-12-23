@@ -401,6 +401,7 @@ class Session:
         handed: list[tuple] = []
         if self.since:
             built: dict[tuple[str, str], list] = {}
+            flows: dict[tuple[str, str], dict] = {}  # (instrument ID, period) -> ts_event -> what follows its kline
             for iid, native in strategy_runtime.STRATEGIES.items():  # each instance read its own contract's klines
                 read = cast(Any, native)._warming_state()["expected"]
                 for period, first in self.since.items():
@@ -411,6 +412,8 @@ class Session:
                         return (f"the warm-up read {len(found)} of the {len(ends)} {iid} {period} klines "
                                 f"closing from {history.utc(ends[0])} to {history.utc(ends[-1])}")
                     built[(iid, period)] = found
+                    flows[(iid, period)] = {data.data.ts_event: data for data in
+                                            cast(Any, native)._warming_state()["flows"].get(("backfill", period), [])}
             # By time, then each contract's klines in the run's order of contracts, the shorter period first (as a replay
             # streams them: engine.run.market_events), each to its subscribers in that order. A fixed order: the live
             # stream has none for klines closing at the same instant (rc7 also breaks subscriber ties by a random
@@ -421,11 +424,16 @@ class Session:
                 for order, other in enumerate(contracts):
                     for period in self.since:
                         step = warmup.period_ns(period)
-                        if other == iid or self.subscription(other, period) in subscribed:
-                            handed += [(bar.ts_event, order, step, index, functools.partial(strategy.on_bar, bar), (
+                        kind = self.subscription(other, period)
+                        if other == iid or kind in subscribed:
+                            follows = flows[(other, period)] if kind in strategy_runtime.klines_of(strategy)["flows"] else {}
+                            handed += [(bar.ts_event, order, step, index, deliver, (
                                 f"back-filled {period} bar of the bucket ending at "
                                 f"{history.utc(self.bucket_end(bar))}", self.bucket_end(bar),
-                                minutes.get(("minutes", "1-MINUTE")) or [], iid)) for bar in built[(other, period)]]
+                                minutes.get(("minutes", "1-MINUTE")) or [], iid)) for bar in built[(other, period)]
+                                for deliver in (functools.partial(strategy.on_bar, bar),
+                                                *([functools.partial(cast(Any, strategy).on_data, follows[bar.ts_event])]
+                                                  if follows else []))]
         # A row is due at a bucket's end, after that bucket's kline (stamped 1 ms before it), as a replay streams them.
         # An order on it is checked against the receiver's back-fill minutes, which end at T.
         for index, (iid, strategy) in enumerate(strategy_runtime.STRATEGIES.items()):
@@ -444,7 +452,8 @@ class Session:
                     order = contracts.index(other) if other in contracts else len(contracts)
                     handed.append((due, order, 0, index, functools.partial(self.hand_row, source, state, ts_event, row), (
                         f"back-filled {other} metrics row due at {history.utc(due)}", due, minutes, iid)))
-        fixed = [(source, set(source._paper_subscriptions), dict(source._metrics_followed))
+        fixed = [(source, set(source._paper_subscriptions), dict(source._metrics_followed),
+                  set(strategy_runtime.klines_of(source)["flows"]))
                  for source in cast(Any, strategy_runtime.STRATEGIES).values()]
         for *_, deliver, handing in sorted(handed, key=lambda item: item[:4]):
             self.handing = handing
@@ -455,7 +464,8 @@ class Session:
             finally:
                 self.handing = None
             if self.refused or not all(source._paper_subscriptions == bars and source._metrics_followed.items()
-                                       <= rows.items() for source, bars, rows in fixed):
+                                       <= rows.items() and strategy_runtime.klines_of(source)["flows"] == flows_of
+                                       for source, bars, rows, flows_of in fixed):
                 return self.refused or f"a source changed its subscriptions on the {handing[0]}"
         return None
 

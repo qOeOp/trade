@@ -1,0 +1,175 @@
+"""A kline's trades, quote volume and taker buys (engine.flow) in a replay: right after their kline, to on_data, and a
+declared history's right after it, to on_historical_data; without --kline-flow, or with a row missing, a refusal."""
+import hashlib
+import json
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+from nautilus_trader.persistence import ParquetDataCatalog
+
+from engine import flow, run, strategy as strategy_runtime
+from engine.config import Refusal, parse_window, read_universe, utc_text
+from engine.load import load_strategy, read_market
+from market import kline_flow, lifecycle, writers
+from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract, quarters, series
+from tests.helpers import refused
+
+WATCHER = '''
+from nautilus_trader.model import BarType, DataType
+from nautilus_trader.trading import Strategy
+
+FOLLOW = ("1-HOUR", "4-HOUR")
+
+
+class FlowWatcher(Strategy):
+    WARMUP = {"1-MINUTE": 0, "15-MINUTE": 0, "1-HOUR": 3, "4-HOUR": 0}
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.seen = instrument_id, []
+
+    def on_start(self):
+        for period in self.WARMUP:
+            self.subscribe_bars(BarType.from_str(f"{self.iid}-{period}-LAST-EXTERNAL"))
+        for period in FOLLOW:
+            self.subscribe_data(DataType("BinanceBar", metadata={"bar_type": f"{self.iid}-{period}-LAST-EXTERNAL"}))
+
+    def on_historical_bars(self, bars):
+        self.seen.append(("bars", [bar.ts_event for bar in bars]))
+
+    def on_historical_data(self, data):
+        self.seen.append(("flows", [row.data.ts_event for row in data]))
+
+    def on_bar(self, bar):
+        self.seen.append(("bar", str(bar.bar_type), bar.ts_init, str(bar.close), str(bar.volume)))
+        if bar.ts_init >= DROP and "4-HOUR" in str(bar.bar_type):
+            self.unsubscribe_bars(bar.bar_type)
+
+    def on_data(self, data):
+        row = data.data
+        self.seen.append(("flow", str(row.bar_type), row.ts_init, str(row.close), str(row.volume), row.count,
+                          row.quote_volume, row.taker_buy_base_volume, row.taker_buy_quote_volume))
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+STEPS = {"15-MINUTE": 15, "1-HOUR": 60, "4-HOUR": 240}
+
+
+def rows_of(bars) -> pa.Table:
+    """kline_flow rows of `bars`: the taker buys a third of the volume, not on the size step."""
+    count = len(bars["ts_open"])
+    units = pa.array([Decimal("12.34567891")] * count)
+    return pa.table({"symbol": ["x"] * count, "interval": ["x"] * count, "ts_open": bars["ts_open"],
+                     "count": np.arange(count), "quote_volume": units,
+                     "taker_buy_volume": bars["volume"] // 3, "taker_buy_quote_volume": units},
+                    schema=kline_flow.schema.KLINE_FLOW.schema)
+
+
+def export(root: Path, symbol: str, lacking=()) -> None:
+    """The contract's export with --kline-flow, its klines from a day before the window; `lacking` 1-hour rows left out."""
+    every = np.arange(DAYS * 1440)
+    contract(root, symbol, every, [START + 8 * 3_600_000], seed=1)
+    iid, count = lifecycle.native_symbol(symbol, None), 0
+    earlier = series(1, np.arange(-1440, DAYS * 1440))
+    for period, minutes in STEPS.items():
+        bars, kind = quarters(earlier, minutes), f"{iid}-{period}-LAST-EXTERNAL"
+        if period != "15-MINUTE":  # contract wrote the window's
+            writers.write_bars(ParquetDataCatalog(str(root / symbol)), kind, bars, minutes * MIN, 2, 3)
+        rows = rows_of(bars)
+        if period == "1-HOUR":
+            rows = rows.filter(pa.array([at not in lacking for at in rows["ts_open"].to_pylist()]))
+        count += writers.write_kline_flow(root / symbol, kind, bars, rows, minutes * MIN, 2, 3)
+    path = root / symbol / "export.json"
+    receipt = json.loads(path.read_text())
+    receipt["pieces"][0]["counts"]["kline_flow"] = count
+    path.write_text(json.dumps(receipt))
+
+
+class FlowTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def replay(self, symbols, *, source=WATCHER, drop=END, kline_flow=True):
+        path = self.root / "watcher.py"
+        path.write_text(source.replace("DROP", str(drop * 10**6)))
+        loaded = load_strategy(path, "FlowWatcher", hashlib.sha256(path.read_bytes()).hexdigest())
+        window = parse_window(utc_text(START * 10**6), utc_text(START * 10**6), utc_text(END * 10**6))
+        rows = read_market(self.root / "market", symbols, "c" * 32, START * 10**6, END * 10**6)
+        finished, strategies, _ = run.replay(rows, window, loaded, read_universe(None, symbols), self.root,
+                                             kline_flow=kline_flow)
+        finished.engine.dispose()
+        return {coin: strategy.seen for coin, strategy in strategies.items()}
+
+    def test_each_kline_is_followed_by_its_trades_and_its_history_by_theirs(self):
+        symbols = ["AAAUSDT", "币安USDT"]
+        for symbol in symbols:
+            export(self.root / "market", symbol)
+        drop = START + DAY
+        for seen in self.replay(symbols, drop=drop).values():
+            hours = [(START - at * 60 * MIN - 1) * 10**6 for at in (2, 1, 0)]
+            self.assertEqual(seen[:2], [("bars", hours), ("flows", hours)])
+            of = {kind: [event for event in seen if event[0] == kind] for kind in ("bar", "flow")}
+            for period, count in (("1-HOUR", DAYS * 24), ("4-HOUR", 6)):  # the drop comes on the seventh's bar
+                rows = [event for event in of["flow"] if f"-{period}-" in event[1]]
+                self.assertEqual(len(rows), count)
+            self.assertEqual(sum("-4-HOUR-" in event[1] for event in of["bar"]), 7)
+            self.assertFalse([event for event in of["flow"] if "MINUTE" in event[1]])  # not subscribed
+            for index, event in enumerate(seen):
+                if event[0] == "flow":
+                    self.assertEqual(seen[index - 1][1:5], event[1:5])  # its own kline, just before it
+                    self.assertEqual(event[7], Decimal(event[4]).quantize(Decimal("0.001")) / 3 // Decimal("0.001")
+                                     * Decimal("0.001"))
+                    self.assertEqual((event[6], event[8]), (Decimal("12.34567891"),) * 2)
+            at = (START + 4 * 60 * MIN - 1) * 10**6
+            self.assertEqual([(event[0], event[1].split("-")[-3][0]) for event in seen[2:] if event[2] == at],
+                             [("bar", "M"), ("bar", "M"), ("bar", "H"), ("flow", "H"), ("bar", "H"), ("flow", "H")])
+
+    def test_without_the_flag_reading_them_is_refused_and_not_reading_them_changes_nothing(self):
+        contract(self.root / "market", "AAAUSDT", np.arange(DAYS * 1440), [START + 8 * 3_600_000], seed=1)
+        bars = quarters(series(1, np.arange(-1440, DAYS * 1440)), 60)
+        writers.write_bars(ParquetDataCatalog(str(self.root / "market" / "AAAUSDT")), "AAAUSDT-PERP.BINANCE-1-HOUR-LAST-EXTERNAL",
+                           bars, 60 * MIN, 2, 3)
+        plain = WATCHER.replace('"15-MINUTE": 0, ', "").replace(', "4-HOUR": 0', "")
+        for source in (plain.replace('FOLLOW = ("1-HOUR", "4-HOUR")', "FOLLOW = ()"),
+                       plain.replace("def on_historical_data", "def other").replace(', "4-HOUR")', ",)")):
+            with self.subTest(source=source[180:330]):
+                caught = refused(self.replay, ["AAAUSDT"], source=source, kline_flow=False, error=Refusal)
+                self.assertEqual(caught.code, "KLINE_FLOW_NOT_SERVED")
+        quiet = plain.replace("def on_historical_data", "def other").replace('FOLLOW = ("1-HOUR", "4-HOUR")', "FOLLOW = ()")
+        [seen] = self.replay(["AAAUSDT"], source=quiet, kline_flow=False).values()
+        self.assertEqual(sum(event[0] == "bar" and "HOUR" in event[1] for event in seen), DAYS * 24)
+        caught = refused(self.replay, ["AAAUSDT"], source=quiet, error=Refusal)
+        self.assertEqual(caught.code, "KLINE_FLOW_MISSING")  # asked for, and none exported
+
+    def test_a_kline_read_without_its_row_is_refused_and_one_before_the_history_is_not(self):
+        export(self.root / "market", "AAAUSDT", lacking=(START - 5 * 60 * MIN,))
+        self.replay(["AAAUSDT"])
+        for at in (START - 2 * 60 * MIN, START + 30 * 60 * MIN):
+            export(self.root / str(at), "AAAUSDT", lacking=(at,))
+            (self.root / "market").rename(self.root / f"done-{at}")
+            (self.root / str(at)).rename(self.root / "market")
+            caught = refused(self.replay, ["AAAUSDT"], error=Refusal)
+            self.assertEqual(caught.code, "KLINE_FLOW_MISSING")
+            self.assertIn("AAAUSDT 1-HOUR 1 from", str(caught))
+
+    def test_a_subscription_names_a_longer_kline_the_source_has(self):
+        export(self.root / "market", "AAAUSDT")
+        for period in ("1-MINUTE", "2-HOUR"):
+            caught = refused(self.replay, ["AAAUSDT"], source=WATCHER.replace('FOLLOW = ("1-HOUR"', f'FOLLOW = ("{period}"'),
+                             error=Refusal)
+            self.assertEqual(caught.code, strategy_runtime.OUTSIDE)
+        self.assertIn(flow.KIND, str(caught))
+
+
+if __name__ == "__main__":
+    unittest.main()

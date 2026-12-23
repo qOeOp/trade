@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import boundary, delisting, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
+from engine import boundary, delisting, flow, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
@@ -288,14 +288,15 @@ def _gated(name: str, method):
     return call
 
 
-def _handing(live: Session, bar, call):
+def _handing(live: Session, bar, call, follows=None):
     """`call`, a callback engine.boundary hands the source when it hands it (a close's later bars and the events due
     with them, or a minute's alert past every gate): nothing once a stop was asked for, nor a `bar` of the type a held
     entry was decided on (engine.live_connection.held_bar: a bar handed after the one that held it); a bar is decided
-    on as its own type, and anything else on no bar."""
+    on as its own type, what follows it (`follows`: engine.flow) as its kline's, and anything else on no bar."""
     if live.observe_stop_intent() or bar is not None and live_connection.held_bar(live, bar):
         return None
-    before, live.deciding = live.deciding, None if bar is None else bar.bar_type
+    decided = follows if bar is None else bar
+    before, live.deciding = live.deciding, None if decided is None else decided.bar_type
     try:
         return call()
     finally:
@@ -304,7 +305,8 @@ def _handing(live: Session, bar, call):
 
 def _handed(name: str, method):
     return lambda self, *args, **kwargs: _handing(self._live, args[0] if name == "on_bar" else None,
-                                                  lambda: method(self, *args, **kwargs))
+                                                  lambda: method(self, *args, **kwargs),
+                                                  args[0].data if name == "on_data" and flow.is_flow(args[0]) else None)
 
 
 def _ordered(guarded: dict) -> dict:

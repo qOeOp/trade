@@ -186,8 +186,10 @@ class Warming(history.Warming):
             # overlap, and the refused write would wait RETRY_NS
             if priming is not None:
                 priming.exception()
+            history_too, live_too = self._runner_reads_flow
+            wanted = {"flows": state["flows"]} if history_too or live_too and state["since"] else {}
             return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
-                                  funding=state["funding"], follow=state["follow"], since=state["since"])
+                                  funding=state["funding"], follow=state["follow"], since=state["since"], **wanted)
 
         state["read"] = read
         state["thread"] = POOL.submit(state["read"])

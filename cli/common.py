@@ -215,4 +215,9 @@ RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
   --metrics                                export the stored open interest and long/short ratios as custom
                                            data (engine.metrics_data_type, through subscribe_data), each row
                                            10 minutes after its create_time; a trading month without metrics is
-                                           METRICS_MISSING, and an image older than the option refuses it"""
+                                           METRICS_MISSING, and an image older than the option refuses it
+  --kline-flow                             export the trade count, quote volume and taker buys of the klines longer than a
+                                           minute as custom data, each right after its kline
+                                           (subscribe_data(DataType("BinanceBar", metadata={"bar_type": ...})) after
+                                           subscribe_bars; on_historical_data for the warm-up's); a kline a source reads
+                                           without them is KLINE_FLOW_MISSING"""

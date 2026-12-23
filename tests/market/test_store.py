@@ -1292,6 +1292,7 @@ class KlineTests(unittest.TestCase):
         self.minutes = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), day_ms(FEB))]
         self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", self.minutes)
         self.found.klines("monthly", "MARK", "BTCUSDT", "2025-01", minutes(day_ms(JAN), day_ms(FEB), mark=True))
+        self.found.funding_month("BTCUSDT", "2025-01", [(at + 3, "0.0001") for at in range(day_ms(JAN), day_ms(FEB), EIGHT_HOURS)])
         for interval, step in (("1d", DAY), ("1h", self.HOUR)):
             self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", native(self.minutes, step), interval)
         self.profile = directory(self.addCleanup)
@@ -1317,6 +1318,41 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(self.imported(["1h"])["rows"], 0)
         self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
                          {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
+
+    def test_export_gives_each_kline_its_trades_and_taker_buys_only_on_request(self):
+        """engine.flow reads them as Nautilus's own type, each beside its exported bar with that bar's values."""
+        from nautilus_trader.persistence import ParquetDataCatalog
+        from engine import flow as engine_flow
+        self.imported(["1h", "1d"])
+        low, high = (day_ms(JAN) + 2 * DAY) * 10**6, (day_ms(JAN) + 4 * DAY) * 10**6
+        cache = Path(self.cache)
+        given, plain = (export.export_catalogs(self.profile, None, ["BTCUSDT"], low, high, fresh=True, root=cache, workers=1,
+                                               include_quotes=False, **track) for track in ({"include_flow": True}, {}))
+        counts = given["receipts"]["BTCUSDT"]["pieces"][0]["counts"]
+        self.assertNotIn("kline_flow", plain["receipts"]["BTCUSDT"]["pieces"][0]["counts"])
+        self.assertFalse(list(Path(plain["root"]).rglob("binance_bars")))
+        path = Path(given["root"]) / "BTCUSDT"
+        row, total = {"catalog_path": str(path)}, 0
+        for period in ("1-HOUR", "1-DAY"):
+            kind = f"BTCUSDT-PERP.BINANCE-{period}-LAST-EXTERNAL"
+            bars = ParquetDataCatalog(str(path)).query_bars([kind])
+            found = engine_flow.history(row, kind, 0, 2**62)
+            total += len(found)
+            self.assertEqual([[str(getattr(item, name)) for name in ("bar_type", "volume", "ts_event", "ts_init")] for item in bars],
+                             [[str(getattr(item.data, name)) for name in ("bar_type", "volume", "ts_event", "ts_init")]
+                              for item in found])
+            for name in ("open", "high", "low", "close"):
+                self.assertEqual([getattr(item, name).as_decimal() for item in bars],
+                                 [getattr(item.data, name).as_decimal() for item in found])
+            stored = {at: rest for interval, at, *rest in self.flows() if interval == {"1-HOUR": "1h", "1-DAY": "1d"}[period]}
+            step = self.HOUR if period == "1-HOUR" else DAY
+            for item in found:
+                count, quote, taker, taker_quote = stored[item.data.ts_event // 10**6 + 1 - step]
+                self.assertEqual((item.data.count, Decimal(item.data.quote_volume), Decimal(item.data.taker_buy_quote_volume)),
+                                 (count, quote, taker_quote))
+                self.assertLess(abs(Decimal(taker) / 10000 - Decimal(str(item.data.taker_buy_base_volume))), Decimal("0.001"))
+            self.assertEqual(engine_flow.stamps(row, kind, 0, 2**62), [item.data.ts_event for item in found])
+        self.assertEqual((counts["kline_flow"], total > 48), (total, True))
 
     def test_a_kline_whose_price_differs_from_the_stored_minutes_is_rests_or_refused(self):
         wrong = native(self.minutes, DAY)

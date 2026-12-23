@@ -85,7 +85,7 @@ from engine.load import (
     terms_approximations,
     trading_end,
 )
-from engine import held as held_replay, history, recovery, warmup
+from engine import flow, held as held_replay, history, recovery, warmup
 from engine.strategy import Metrics, metrics_data_type
 
 
@@ -125,6 +125,7 @@ def execution_metadata(config) -> dict:
 
 OBSERVERS: list = []
 SHUTDOWN: list = []  # reasons of ShutdownSystem requests the sources made
+ROWS: dict[str, dict] = {}  # instrument ID -> the export row its instance's warm-up reads klines' taker buys from
 
 
 @dataclass
@@ -169,6 +170,14 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
         self._replay_input_start_ns = config.trade_start_ns
         strategy_runtime.STRATEGIES[config.instrument_id] = self  # type: ignore[assignment]  # self is a combined Strategy subclass
         self._runner_inputs = config  # what engine.recovery builds the instance again from
+
+    def _warming_flow(self, period: str, bar_type, first: int, last: int) -> list | None:
+        iid = str(bar_type.instrument_id)
+        if iid not in strategy_runtime.SERVED[flow.KIND]:
+            self._warming_stop("KLINE_FLOW_NOT_SERVED", f"{iid}: the source reads its warm-up klines' trades and taker buys "
+                                                        "(on_historical_data), which this run does not stream")
+            return None
+        return flow.history(ROWS[iid], bar_type, first, last)
 
     def shutdown_system(self, reason=None):
         SHUTDOWN.append(reason)  # the streamed run stops feeding, as BacktestNode does
@@ -393,7 +402,7 @@ STREAM_TYPES = ("MarkPriceUpdate", "QuoteTick", "TradeTick", "Metrics", "Funding
 RUN_ID = "r1-native-replay"
 SESSION_WINDOW_NS = 86_400 * 10**9  # a stream window is whole days
 SESSION_EVENTS = 2_000_000  # about the most input events of a window, held at once (~0.3 KB each at the peak)
-SLOTS = 16  # a stream type's order slots: one per bar period (engine.warmup.PERIODS)
+SLOTS = 32  # a stream type's order slots: two per bar period (engine.warmup.PERIODS), its bars and what follows each
 
 
 def _small_events(row: dict, kind: str) -> list:
@@ -436,7 +445,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
                   levels: list | None = None, held: bool = False):
     """Every input event of the replay in BacktestNode's order, streamed (see above); `start` and `end`
     bound the exported events' ts_init. A contract's bars of one ts_init come one-minute first, then Binance's klines of
-    the declared `periods`, the shorter first (Paper and Live hold a kline for its minute: engine.paper_session). Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
+    the declared `periods`, the shorter first, each followed by its trades and taker buys (engine.flow) where the receipt counts them
+    (--kline-flow; Paper and Live hold a kline for its minute: engine.boundary). Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
@@ -448,12 +458,12 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
     from operator import attrgetter
     import pyarrow.parquet as parquet
     bound = (start, end) if held else None
-    sources, small = [], []  # (order, native type, path, first, last, one-minute bar step or None, carried level)
+    sources, small = list[Any](), []  # (order, native type, path, first, last, one-minute bar step or None, carried level)
     for index, row in enumerate(rows):
         base, instrument_id = index * len(STREAM_TYPES), row["instrument_id"]
         bars = {}
         for rank, period in enumerate(sorted({f"{EXECUTION_BAR_MINUTES}-MINUTE", *periods}, key=warmup.period_ns)):
-            bars[warmup.bar_type(instrument_id, period)] = (base + STREAM_TYPES.index("Bar")) * SLOTS + rank
+            bars[warmup.bar_type(instrument_id, period)] = (base + STREAM_TYPES.index("Bar")) * SLOTS + 2 * rank
         kinds = [("Bar", NautilusDataType.Bar), ("MarkPriceUpdate", NautilusDataType.MarkPriceUpdate)]
         if quotes:
             kinds.append(("QuoteTick", NautilusDataType.QuoteTick))
@@ -474,6 +484,12 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
                         and kind == "Bar" else None
                     rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
                     sources.append((order, native, path, *bounds, step, carried, rate * (1 if step is None else 2)))
+        if "kline_flow" in row["counts"]:
+            for kind_of, order in bars.items():
+                for path in map(str, flow.files(row, kind_of) if order % SLOTS else ()):
+                    if (bounds := file_bounds(path)) is not None:
+                        rate = parquet.ParquetFile(path).metadata.num_rows / max(bounds[1] - bounds[0], MINUTE_NS)
+                        sources.append((order + 1, kind_of, path, *bounds, None, carried, rate))
         if "metrics" in row["counts"]:
             small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
         small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
@@ -498,6 +514,9 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
             # a kline before the window is a warm-up history's (engine.warmup.klines_held), never streamed
             low_at, high_at = (max(low, start), min(high, end)) if order % SLOTS else (low, high)
             if first >= high_at or last < low_at:
+                continue
+            if isinstance(native, BarType):  # what follows a kline: its own type's rows, wrapped for their subscribers
+                parts.append((order, flow.read(path, native, low_at, high_at - 1)))
                 continue
             events = ParquetDataCatalog(str(Path(path).parents[3])).query(  # this file only: an optimized query
                 native, files=[path], start=low_at, end=high_at - 1, optimize_file_loading=False)  # reads its directory
@@ -663,11 +682,12 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
 
 
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
-         metrics: bool) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
+         metrics: bool, kline_flow: bool = False) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
-    TRADES_MISSING or METRICS_MISSING."""
+    TRADES_MISSING or METRICS_MISSING. With `kline_flow` (--kline-flow) every kline of a declared period it reads, its
+    history's too, holds its trades and taker buys: else KLINE_FLOW_MISSING."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
@@ -685,6 +705,11 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
         if missing:
             raise Refusal(code, f"{chosen} but the export holds none in these UTC months of the trading window: "
                                 f"{'; '.join(missing)}")
+    missing = [text for row, trade_start in planned for text in warmup.flow_missing(
+        row, strategy.warmup, trade_start, trading_end(row["episode"], window.end_ns))] if kline_flow else []
+    if missing:
+        raise Refusal("KLINE_FLOW_MISSING", "--kline-flow is given but the export holds no trades and taker buys of these "
+                      f"klines: {'; '.join(missing[:20])}" + (f"; and {len(missing) - 20} more" if len(missing) > 20 else ""))
     inputs = [(row, StrategyInputs(
         instrument_id=str(row["instrument_id"]),
         trade_start_ns=trade_start,
@@ -698,18 +723,18 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
-           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, cuts=None, held=None,
-           following=None):
+           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, kline_flow: bool = False, cuts=None,
+           held=None, following=None):
     """engine.replay: one venue and engine of the `account` environment, each contract's one-minute bars, MARK
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
     observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
-    trading month of an active contract must hold exported metrics; a recovery check's run is cut (`cuts`,
+    trading month of an active contract must hold exported metrics, with `kline_flow` (--kline-flow) every kline it reads its trades and taker buys; a recovery check's run is cut (`cuts`,
     engine.recovery). A held replay (`held`, engine.held) stays at each cut for the next one's (rows, window), which
     `following`(instruction) reads; its child ends the run there and returns. Returns (Replay, instances by coin,
     limitations)."""
     quotes = account["execution"] == "quotes"
-    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics)
+    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics, kline_flow)
     # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
     trade_start_by_strategy = {given.strategy_id: given.trade_start_ns for _, given in inputs}
     engine = BacktestEngine(BacktestEngineConfig(
@@ -732,7 +757,10 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     OBSERVERS.clear()
     SHUTDOWN.clear()
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
-                                            for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"))})
+                                            for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"),
+                                                                (flow.KIND, "kline_flow"))})
+    ROWS.clear()
+    ROWS.update({str(row["instrument_id"]): row for row in rows})
     if any(period != "1-MINUTE" for period, _ in strategy.warmup):
         engine.add_actor(history.WarmupActor())
     for _, given in inputs:
@@ -759,13 +787,16 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         observer.abandon()
         code, subscriptions = found or ("SOURCE_SHUTDOWN", [f"the source called shutdown_system: {SHUTDOWN[0]!s:.1000}"])
         hint = {"TRADES_NOT_SERVED": ". Replay with --trade-ticks (quote environment) and subscribe through subscribe_data",
-                "METRICS_NOT_SERVED": ". Replay with --metrics and subscribe through subscribe_data"}.get(code, "")
+                "METRICS_NOT_SERVED": ". Replay with --metrics and subscribe through subscribe_data",
+                "KLINE_FLOW_NOT_SERVED": ". Replay with --kline-flow"}.get(code, "")
         raise Refusal(code, "; ".join(subscriptions[:5]) + (
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)
     result = engine.get_result()
-    skipped = () if quotes else ("quote",)
+    skipped = ("kline_flow",) if quotes else ("quote", "kline_flow")  # the export's, of periods not declared too
     expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped)
-                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
+                              for row in rows) + levels[0] + warmup.klines_held(rows, periods, window.start_ns, window.end_ns) + sum(
+                                  len(flow.stamps(row, warmup.bar_type(row["instrument_id"], period), window.start_ns, window.end_ns - 1))
+                                  for row in rows if "kline_flow" in row["counts"] for period in periods)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
                                              f"and its declared klines hold {expected_iterations}")
@@ -817,7 +848,8 @@ def main(argv: list[str] | None = None) -> None:
         held = held_replay.Held(config.held, config.output) if config.held is not None else None
         following = held_replay.Following(config, strategy, account, window, plan) if held is not None else None
         finished, strategies, limitations = replay(rows, window, strategy, universe, config.output, account,
-                                                   metrics=config.metrics, cuts=recovery.cuts(config.recovery_check),
+                                                   metrics=config.metrics, kline_flow=config.kline_flow,
+                                                   cuts=recovery.cuts(config.recovery_check),
                                                    held=held, following=following)
         output = config.output
         if held is not None:  # the child at a cut writes in the cut's directory; a parent the run ended, in its own

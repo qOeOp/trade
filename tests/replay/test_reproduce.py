@@ -311,8 +311,8 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         return {"runtime_contract": identity["runtime_contract"], "effective_config": effective.values,
                 "effective_config_sha256": effective.digest}
 
-    def checked(self, name, initial=None, maintenance=None, trades=False, metrics=False, balance=None):
-        argv = ["--trade-ticks"] * trades + ["--metrics"] * metrics + list(ARGV)
+    def checked(self, name, initial=None, maintenance=None, trades=False, metrics=False, balance=None, flow=False):
+        argv = ["--trade-ticks"] * trades + ["--metrics"] * metrics + ["--kline-flow"] * flow + list(ARGV)
         if balance is not None:
             argv += ["--starting-balance", balance]
         if initial is not None:
@@ -389,6 +389,18 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
                     self.assertEqual(exported.call_args.kwargs["include_metrics"], metrics)
                     runner = next(row for row in self.world.commands[first:] if row["module"] == "runner")
                     self.assertEqual("--metrics" in runner["argv"], metrics)
+                    self.assertTrue(rebuilt["fingerprints_match"])
+
+    def test_reproduction_exports_taker_buys_and_passes_them_on_only_when_the_original_receipt_counts_them(self):
+        with patch.object(self.world.market, "export_catalogs", wraps=self.world.market.export_catalogs) as exported:
+            for flow in (False, True):
+                with self.subTest(flow=flow):
+                    trial_id = self.checked(f"flow-{flow}", flow=flow)
+                    first = len(self.world.commands)
+                    rebuilt = self.reproduce(trial_id, f"flow-{flow}-rebuilt")
+                    self.assertEqual([call.kwargs["include_flow"] for call in exported.call_args_list[-2:]], [flow] * 2)
+                    runner = next(row for row in self.world.commands[first:] if row["module"] == "runner")
+                    self.assertEqual("--kline-flow" in runner["argv"], flow)
                     self.assertTrue(rebuilt["fingerprints_match"])
 
     def test_changed_input_with_the_same_result_is_a_reproduction_on_those_inputs(self):

@@ -20,7 +20,8 @@ source's on_start and on_historical_bars aside. At T the runner:
    bucket boundary of P (`since`, engine.paper_session.Session) ends it before the bucket its checkpoint was cut in, and
    engine.paper_session.Session.backfill hands the source Binance's klines of the buckets closed since;
 4. checks every response: the requested bars, ascending and adjacent, and (Paper and Live) exactly the bars written;
-5. hands each history to the source's on_historical_bars once and the funding settlements (a replay's from its export,
+5. hands each history to the source's on_historical_bars once, a longer kline's trades and taker buys (engine.flow) right
+   after it to its on_historical_data, if it has one, and the funding settlements (a replay's from its export,
    engine.warmup.funding_history) to its on_historical_funding_rates once; once every instance warming at T has
    warmed, it runs their on_start in the order they were set up (`_warming_begin`, `begin`), so no on_start runs
    before another's history has arrived, in replay, Paper and Live alike (#5323);
@@ -120,6 +121,7 @@ def release(state: dict) -> None:
     histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. A
     Paper recovery's back-fill reads (`requests`) stay for its back-fill (engine.paper_session.Session.backfill)."""
     state.update(received={}, delivered={}, settlements=None, thread=None,
+                 flows={key: rows for key, rows in state["flows"].items() if key[0] != "history"},
                  expected={key: bars for key, bars in state["expected"].items() if key[0] != "history"})
 
 
@@ -142,6 +144,8 @@ class Warming:
     _source_on_start: Any
     _source_on_historical_bars: Any
     _source_on_historical_funding_rates: Any
+    _source_on_historical_data: Any
+    _runner_reads_flow: tuple[bool, bool] = (False, False)  # engine.strategy.deferred_start
     _warming_settled: Any  # (Paper and Live) gives the source the settlement of T's hour (step 6)
 
     def _warming_setup(self, strategy_id, instrument_id, at: int, declared, funding: int = 0,
@@ -162,7 +166,7 @@ class Warming:
             "delivered": {}, "result": None, "thread": None, "priming": None, "primed": False, "requested": False, "done": False,
             "begun": False,
             "follow": fetch is not None and follows and at % HOUR_NS == 0, "subscribed": False, "following": [],
-            "reads": fetch is not None and reads, "since": dict(since or {})}
+            "reads": fetch is not None and reads, "since": dict(since or {}), "flows": {}}
 
     def _warming_state(self) -> dict:
         return STATES[str(Strategy.strategy_id.__get__(self, type(self)))]
@@ -224,9 +228,22 @@ class Warming:
         state["pending"].discard(key)
         state["delivered"][period] = list(received)
         self._source_on_historical_bars(list(received))
+        if self._runner_reads_flow[0] and period != "1-MINUTE":
+            rows = self._warming_flow(period, received[0].bar_type, received[0].ts_event, received[-1].ts_event)
+            if rows is None:  # stopped
+                return None
+            if [row.data.ts_event for row in rows] != [bar.ts_event for bar in received]:
+                return self._warming_stop("KLINE_FLOW_MISSING", f"{received[0].bar_type}: {len(rows)} of its warm-up's "
+                                          f"{count} klines have their trades and taker buys")
+            self._source_on_historical_data(rows)
         if not state["pending"]:
             self._warming_complete()
         return None
+
+    def _warming_flow(self, period: str, bar_type, first: int, last: int) -> list | None:
+        """The trades and taker buys (engine.flow) of a declared history's klines, which Paper and Live read with them; a
+        replay's come from its export (engine.run)."""
+        return self._warming_state()["flows"].get(("history", period), [])
 
     def _warming_complete(self) -> None:
         state = self._warming_state()

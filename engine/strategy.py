@@ -19,7 +19,7 @@ from nautilus_trader.adapters import binance
 from nautilus_trader.model import DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from engine import history, order_rules
+from engine import flow, history, order_rules
 from engine.config import Refusal, atomic
 from engine.load import LoadedStrategy
 
@@ -62,8 +62,9 @@ def metrics_data_type(instrument_id) -> DataType:
 # or at once (Live). Trades and metrics reach a strategy only as custom data (trade_data_type, metrics_data_type) of
 # a contract the run serves them for: in a replay, one whose export counts them (the entry's --trade-ticks or
 # --metrics); in Paper and Live, metrics of every contract of the run, read from REST (engine.metrics.Feed), and no
-# trades.
-NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED"}
+# trades. A kline's trades, quote volume and taker buys (engine.flow) follow their own kline: a source subscribes to them
+# after that kline, in a replay with --kline-flow and in Paper and Live always.
+NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED", flow.KIND: "KLINE_FLOW_NOT_SERVED"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar
@@ -90,11 +91,13 @@ def declare(source, warmup) -> None:
 
 
 def deferred_start(callbacks: dict) -> dict:
-    """`callbacks` (guarded_callbacks) with the source's on_start, on_historical_bars and on_historical_funding_rates
-    moved aside to _source_on_start, _source_on_historical_bars and _source_on_historical_funding_rates, for the
-    runner's own to call once its warm-up holds."""
+    """`callbacks` (guarded_callbacks) with the source's on_start, on_historical_bars, on_historical_funding_rates
+    and on_historical_data moved aside to _source_on_start and so on, for the
+    runner's own to call once its warm-up holds; _runner_reads_flow: whether the source has on_historical_data and
+    on_data."""
     moved = dict(callbacks)
-    for name in ("on_start", "on_historical_bars", "on_historical_funding_rates"):
+    moved["_runner_reads_flow"] = tuple(callable(callbacks.get(name)) for name in ("on_historical_data", "on_data"))
+    for name in ("on_start", "on_historical_bars", "on_historical_funding_rates", "on_historical_data"):
         moved["_source_" + name] = moved.pop(name, getattr(Strategy, name))
     return moved
 
@@ -105,6 +108,11 @@ def _refused(name: str):
                                    + ("; declare history in WARMUP" if name.startswith("request_") else ""))
     subscribe.__name__ = name
     return subscribe
+
+
+def klines_of(source) -> dict[str, set[str]]:
+    """The klines (`bars`) and the klines' trades and taker buys (`flows`) a source has subscribed, by bar type."""
+    return source.__dict__.setdefault("_runner_klines", {"bars": set(), "flows": set()})
 
 
 class Subscriptions:
@@ -119,11 +127,21 @@ class Subscriptions:
         if not contract_bar_type(bar_type, DECLARED.get(identity, frozenset())):
             return self._runner_breach(OUTSIDE, f"{identity}: subscribe_bars {bar_type}; bars are Binance's LAST "
                                                 "klines, 1-MINUTE or a period WARMUP declares, as -LAST-EXTERNAL")
+        klines_of(self)["bars"].add(str(bar_type))
         return super().subscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
+
+    def unsubscribe_bars(self, bar_type, *args, **kwargs):
+        """A kline's trades and taker buys end with it."""
+        klines_of(self)["bars"].discard(str(bar_type))
+        if str(bar_type) in klines_of(self)["flows"]:
+            self.unsubscribe_data(flow.data_type(bar_type))
+        return super().unsubscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
 
     def subscribe_data(self, data_type, *args, **kwargs):
         kind = data_type.type_name
-        # The Binance client's own types (BinanceBar with every kline, tickers): Paper and Live only, never a replay.
+        if kind == flow.KIND:
+            return self._subscribe_flow(str((data_type.metadata or {}).get("bar_type")))
+        # The Binance client's own types (tickers, liquidations): Paper and Live only, never a replay.
         if kind == MINUTE_LEVEL or hasattr(binance, kind):
             return self._runner_breach(OUTSIDE, f"{self.strategy_id}: subscribe_data {kind}; no run serves it")
         if kind in NOT_SERVED:
@@ -135,14 +153,33 @@ class Subscriptions:
                 return self._metrics_follow(served)
         return super().subscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
+    def _subscribe_flow(self, bar_type: str):
+        """A kline's trades, quote volume and taker buys (engine.flow), of a longer kline this source has subscribed."""
+        identity, found = str(Strategy.strategy_id.__get__(self, type(self))), KLINE_BARS.fullmatch(bar_type)
+        if found is None or found["period"] == "1-MINUTE" or bar_type not in klines_of(self)["bars"]:
+            return self._runner_breach(OUTSIDE, f"{identity}: subscribe_data BinanceBar of {bar_type}; metadata bar_type "
+                                                "names a kline longer than a minute the source has subscribed with "
+                                                "subscribe_bars")
+        if found["iid"] not in SERVED[flow.KIND]:
+            return self._runner_breach(NOT_SERVED[flow.KIND], f"{identity}: subscribe_data BinanceBar of {bar_type}, which "
+                                                              "this run does not stream")
+        klines_of(self)["flows"].add(bar_type)
+        return super().subscribe_data(flow.data_type(bar_type))  # type: ignore[misc]
+
     def unsubscribe_data(self, data_type, *args, **kwargs):
+        if data_type.type_name == flow.KIND:
+            bar_type = str((data_type.metadata or {}).get("bar_type"))
+            if bar_type not in klines_of(self)["flows"]:
+                return None
+            klines_of(self)["flows"].discard(bar_type)
+            return super().unsubscribe_data(flow.data_type(bar_type))  # type: ignore[misc]
         if data_type.type_name == "Metrics" and hasattr(self, "_metrics_unfollow"):
             return self._metrics_unfollow((data_type.metadata or {}).get("instrument_id"))
         return super().unsubscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def publish_data(self, data_type, *args, **kwargs):
-        if data_type.type_name == MINUTE_LEVEL:
-            return self._runner_breach(OUTSIDE, f"{self.strategy_id}: publish_data {MINUTE_LEVEL}, the runner's own")
+        if data_type.type_name in (MINUTE_LEVEL, flow.KIND):
+            return self._runner_breach(OUTSIDE, f"{self.strategy_id}: publish_data {data_type.type_name}, the runner's own")
         return super().publish_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def subscribe_trades(self, instrument_id, *args, **kwargs):

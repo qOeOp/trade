@@ -19,6 +19,7 @@ from decimal import Decimal
 
 from nautilus_trader.model import BarType, FundingRateUpdate, InstrumentId
 
+from engine import flow
 from engine.config import MINUTE_NS, Refusal, Window, utc_text
 
 PERIODS = {"1-MINUTE": 1, "3-MINUTE": 3, "5-MINUTE": 5, "15-MINUTE": 15, "30-MINUTE": 30, "1-HOUR": 60,
@@ -93,6 +94,22 @@ def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
     beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
     are warm-up histories only."""
     return sum(len(bar_stamps(row, period, start, end - 1)) for row in rows for period in periods)
+
+
+def flow_missing(row: dict, declared, trade_start: int, end: int) -> list[str]:
+    """The declared periods whose klines from the first of the history a start at `trade_start` receives up to `end` lack
+    their trades and taker buys (engine.flow): each period named with how many and the first."""
+    from datetime import UTC, datetime
+    found = []
+    for period, count in declared:
+        if period == "1-MINUTE":
+            continue
+        kind, first = bar_type(row["instrument_id"], period), history_range(trade_start, period, count)[0]
+        lacking = sorted(set(bar_stamps(row, period, first, end - 1)) - set(flow.stamps(row, kind, first, end - 1)))
+        if lacking:
+            found.append(f"{row['symbol']} {period} {len(lacking)} from "
+                         f"{datetime.fromtimestamp(lacking[0] // 10**9, UTC):%Y-%m-%dT%H:%MZ}")
+    return found
 
 
 def bucket_start(at_ns: int, period: str) -> int:

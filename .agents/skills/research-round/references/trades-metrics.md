@@ -1,4 +1,4 @@
-# Trades and metrics
+# Trades, metrics and klines' taker buys
 
 Trade-level inputs (trade imbalance, trade VWAP) need the runner argument `--trade-ticks`, only with
 `--execution quotes`, decided and passed like `--execution`; the pinned market day must hold trades for
@@ -18,3 +18,14 @@ and arrives at `ts_init`, 10 minutes after the archive's `create_time`, on a who
 input only. Paper and Live read the same rows from REST. A subscription the run does not serve (no
 flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios read in
 `replay_diagnostics`.
+
+A kline's taker buys, quote volume and trade count need the runner argument `--kline-flow`, in either
+execution environment, decided and passed like `--execution`. They exist for the periods longer than a minute
+that `WARMUP` declares. After `subscribe_bars(bar_type)` the source subscribes with
+`subscribe_data(DataType("BinanceBar", metadata={"bar_type": str(bar_type)}))` and reads `data.data` in
+`on_data`, right after that kline's `on_bar`: `taker_buy_base_volume` and `taker_buy_quote_volume` (bought by
+takers; the rest of `volume` and `quote_volume` was sold by them), `quote_volume` and `count`. For the
+warm-up's klines define `on_historical_data(self, data)`: a list, one a bar, right after `on_historical_bars`.
+Signal input only; Paper and Live serve the same rows. Reading them without the flag is
+`KLINE_FLOW_NOT_SERVED`; a kline the source reads without them is `KLINE_FLOW_MISSING`, naming contract, period
+and first kline.

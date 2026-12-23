@@ -32,7 +32,7 @@ import signal
 import sys
 import time
 from nautilus_trader.model import Venue
-from engine import strategy as strategy_runtime
+from engine import flow, strategy as strategy_runtime
 from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
@@ -295,7 +295,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             return 0
         require_account_mode(snapshot, manifest)
     # Metrics of the run's contracts come from REST (engine.metrics.Feed); trades are served nowhere in Live.
-    strategy_runtime.begin_run(args.output, {"Metrics": {str(contract(symbol)) for symbol in manifest["symbols"]}})
+    strategy_runtime.begin_run(args.output, dict.fromkeys(("Metrics", flow.KIND), {str(contract(symbol)) for symbol in manifest["symbols"]}))
     set_caps({str(contract(symbol)): terms.get(MARKET_CAP) for symbol, terms in manifest["market"]["terms"].items()})
     with Signals(lambda _: session.interrupt_requested.set()):
         cache = LiveCache(args.output, resume=args.mode == "reconcile" or resuming)

@@ -47,6 +47,8 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
                         "--maintenance-margin", account["maintenance_margin_rate"]]
     if given["include_metrics"]:  # the runner is given --metrics again
         runner_argv.append("--metrics")
+    if given["include_flow"]:
+        runner_argv.append("--kline-flow")
     runner_argv += ["--starting-balance", account["starting_balance_usdt"], "--leverage", account["default_leverage"]]
     return recorded, runner_argv, given
 

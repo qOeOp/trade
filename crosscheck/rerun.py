@@ -190,6 +190,16 @@ def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int, metrics
     return history.reservation(contracts, contracts * months, fills, metrics)
 
 
+# What Paper and Live serve every source, and a replay streams only when asked: the refusal of a source that reads it in a
+# replay without it, and the runner argument that asks.
+UNSERVED = {"METRICS_NOT_SERVED": "--metrics", "KLINE_FLOW_NOT_SERVED": "--kline-flow"}
+
+
+def unserved(refusals, argv: list[str]) -> str | None:
+    """The runner argument a replay refused with `refusals` (texts) needs besides `argv`."""
+    return next((flag for code, flag in UNSERVED.items() if flag not in argv and any(code in text for text in refusals)), None)
+
+
 def _refusals(output: Path) -> set[str]:
     """The codes of the runtime failures a replay directory recorded (engine.execution_failure)."""
     from ledger import problems
@@ -213,7 +223,7 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
-    metrics when the source subscribes to them. Its membership runs to the end of the month of the window's last
+    metrics and klines' taker buys when the source reads them (UNSERVED). Its membership runs to the end of the month of the window's last
     minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
     runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's). With
     `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held)."""
@@ -231,11 +241,11 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
     membership_end = month_end_ns(end - 1)
     found = replayed(argv, output, held)
-    if "METRICS_NOT_SERVED" in _refusals(Path(found["path"])):
-        # The source subscribes to metrics, which Paper and Live serve (engine.metrics) and a replay streams only with
-        # --metrics; neither run records whether it read them, so the refused replay says so.
-        found = replayed([*argv, "--metrics"], output.with_name(output.name + "-metrics"),
-                         None if held is None else held.with_name(held.name + "-metrics"))
+    while flag := unserved(_refusals(Path(found["path"])), argv):
+        # Neither run records whether its source reads what the flag streams, so the refused replay says so.
+        argv = [*argv, flag]
+        output, held = output.with_name(output.name + flag[1:]), None if held is None else held.with_name(held.name + flag[1:])
+        found = replayed(argv, output, held)
     reports = Path(found["path"]) / entry.REPORTS
     events_file = reports / "order_events.jsonl.gz"
     events = ([json.loads(raw) for raw in gzip.decompress(events_file.read_bytes()).splitlines()]

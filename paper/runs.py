@@ -355,6 +355,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
     from registration import seams
+    from crosscheck import rerun
     from replay import entry
     from shared import clock
     start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
@@ -367,10 +368,10 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     try:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
                                         f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
-        if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
-            # The source reads metrics, which Paper serves and a replay streams only with --metrics (crosscheck.rerun).
-            found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
-                                            scratch / "metrics", f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
+        while flag := rerun.unserved(map(str, found["problems"]), argv):
+            argv = [*argv, flag]
+            found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv,
+                                            scratch / flag[2:], f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         problems = found["problems"]
         # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
         diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]

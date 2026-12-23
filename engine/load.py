@@ -312,6 +312,8 @@ def read_market(market_root: Path, symbols: list[str], market_day: str, start_ns
                 counts["trade"] = piece["counts"]["trade"]
             if "metrics" in piece["counts"]:  # likewise (--metrics)
                 counts["metrics"] = piece["counts"]["metrics"]
+            if "kline_flow" in piece["counts"]:  # likewise (--kline-flow); its count is of every period and month exported
+                counts["kline_flow"] = piece["counts"]["kline_flow"]
             rows.append({"symbol": symbol, "coin": coin(symbol, index), "strategy_id": strategy_id(symbol, index),
                          "catalog_path": catalog_path, "receipt": receipt, "piece": piece,
                          "instrument": instruments[0], "instrument_id": instrument_id, "counts": counts,
@@ -456,7 +458,7 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
 
 
 DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick": "quotes", "TradeTick": "trades",
-                    "Metrics": "metrics"}
+                    "Metrics": "metrics", "BinanceBar": "binance_bars"}
 METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's metrics_rule (market.export)
 
 
