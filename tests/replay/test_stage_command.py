@@ -149,16 +149,18 @@ class MemoryLimitTests(unittest.TestCase):
         running, killed = (0, "false running 0", ""), (0, "false exited 137", "")
         cases = {"removed": (True, [running, gone], False, ""), "gone": (False, [none, none], False, ""),
                  "busy once": (True, [running, busy, running, gone], False, ""),
+                 "hung once": (True, [running, subprocess.TimeoutExpired("docker", 60), running, gone], False, ""),
                  "made late": (True, [none, none, none, none, running, gone], False, ""),
                  "never made": (True, [none, gone] * 3, False, ""),
                  "never removed": (False, [running, busy, killed, busy, killed, busy], False, "device or resource busy"),
                  "killed at its limit": (False, [killed, busy, killed, gone], True, "")}
         for name, (cut, answers, expected, said) in cases.items():
-            left, stderr = list(answers), io.StringIO()
+            docker = [answer if isinstance(answer, Exception) else subprocess.CompletedProcess([], *answer)
+                      for answer in answers]
+            stderr = io.StringIO()
             with (self.subTest(name), patch.object(seams, "REMOVE_AFTER", (0, 0)), contextlib.redirect_stderr(stderr),
-                  patch.object(seams.subprocess, "run", side_effect=lambda argv, **_: subprocess.CompletedProcess(
-                      argv, *left.pop(0)))):
-                self.assertEqual((seams._remove("n", cut), left), (expected, []))
+                  patch.object(seams.subprocess, "run", side_effect=docker) as run):
+                self.assertEqual((seams._remove("n", cut), run.call_count), (expected, len(answers)))
                 self.assertIn(said, stderr.getvalue())
                 self.assertEqual(bool(stderr.getvalue()), bool(said))
 
@@ -169,7 +171,7 @@ import json, os, signal, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from replay import entry, seams
 mode, number = sys.argv[1], getattr(signal, sys.argv[2])
-started, removed = [], []
+started, removed, cuts = [], [], []
 
 class Client(subprocess.Popen):
     def __init__(self, *args, **kwargs):
@@ -187,6 +189,7 @@ def remove(name, cut):  # a second signal while the container is removed, as `do
     os.kill(os.getpid(), number)
     time.sleep(0.3)
     removed.append(name)
+    cuts.append(cut)
     return False
 
 subprocess.Popen, seams._remove = Client, remove
@@ -216,7 +219,8 @@ try:  # reaped by _run: none is left to reap here
     reaped = False
 except ChildProcessError:
     reaped = True
-print(json.dumps({"started": len(started), "raised": raised, "removed": removed, "reaped": reaped, "seconds": time.monotonic() - began}))
+print(json.dumps({"started": len(started), "raised": raised, "removed": removed, "cuts": cuts, "reaped": reaped,
+                  "seconds": time.monotonic() - began}))
 """
 
 
@@ -241,6 +245,7 @@ class InterruptTests(unittest.TestCase):
                     found = self.stopped(mode, number)
                     self.assertEqual((found["raised"], found["removed"][-1:], found["reaped"]),
                                      (raised[number], ["replay-x-trial-1-native"], True))
+                    self.assertEqual(found["cuts"], [True], "its client was killed: a container made late is looked for")
                     self.assertLess(found["seconds"], 30)
 
     def test_a_signal_while_a_stage_is_removed_waits_for_the_removal_and_is_not_lost(self):
@@ -297,21 +302,23 @@ IMAGE = _runtime_image()
 
 
 @unittest.skipUnless(IMAGE, "needs Docker and a local ghcr.io/qoeop/trade-runtime image")
-class RealContainerMemoryLimitTests(unittest.TestCase):
-    def test_a_real_stage_over_a_low_limit_is_killed_at_it_and_removed(self):
+class RealContainerTests(unittest.TestCase):
+    def command(self, root: Path, name: str, workload: str) -> list[str]:
+        """The stage's own options and image, with `workload` instead of the module."""
         platform = subprocess.run(["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", IMAGE],
                                   capture_output=True, text=True, check=True).stdout.strip()
         identity = {**IDENTITY, "image_ref": IMAGE, "image_digest": IMAGE.split("@")[1], "platform": platform}
+        (root / "audit").mkdir()
+        command = seams.current.container_command(identity, [(root / "audit", "/reports", False)],
+                                                  LAYOUT["audit_module"], [], name)
+        return command[:command.index(IMAGE) + 1] + ["-c", workload]
+
+    def test_a_real_stage_over_a_low_limit_is_killed_at_it_and_removed(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(container, "STAGE_MEMORY", "64m"):
             root = Path(folder)
-            (root / "audit").mkdir()
             name = f"replay-memory-limit-test-{root.name}".lower()
-            command = seams.current.container_command(identity, [(root / "audit", "/reports", False)],
-                                                      LAYOUT["audit_module"],
-                                                      [], name)
+            command = self.command(root, name, "x = bytearray(512 << 20); x[::4096] = b'1' * len(x[::4096])")
             self.assertIn("64m", command)
-            # the stage's own options and image; a workload that holds 512 MiB instead of the module
-            command = command[:command.index(IMAGE) + 1] + ["-c", "x = bytearray(512 << 20); x[::4096] = b'1' * len(x[::4096])"]
             caught = refused(entry._stage, command, name, root, "audit", None, None, error=seams.MemoryLimit)
             self.assertEqual(caught.exit_code, 137)
             gone = subprocess.run(["docker", "inspect", name], capture_output=True, text=True)
@@ -319,16 +326,18 @@ class RealContainerMemoryLimitTests(unittest.TestCase):
 
     def test_a_real_stage_stopped_from_another_thread_leaves_no_container(self):
         """#6070, on Docker itself: stopped before, while and after Docker creates the container."""
-        for index, wait in enumerate((0.0, 0.05, 0.2, 1.0)):
-            name = f"replay-stop-test-{os.getpid()}-{index}"
-            command = ["docker", "run", "--name", name, "--network", "none", IMAGE, "-c", "import time; time.sleep(120)"]
-            with self.subTest(wait=wait), tempfile.TemporaryFile() as sink, ThreadPoolExecutor(1) as pool, \
-                    seams.stopping() as stop:
-                began, stage = time.monotonic(), pool.submit(seams.run, command, sink, sink, None)
+        for wait in (0.0, 0.05, 0.2, 3.0):
+            with self.subTest(wait=wait), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as sink, \
+                    ThreadPoolExecutor(1) as pool, seams.stopping() as stop:
+                name = f"replay-stop-test-{Path(folder).name}".lower()
+                command = self.command(Path(folder), name, "import time; time.sleep(120)")
+                stage = pool.submit(seams.run, command, sink, sink, None)
                 time.sleep(wait)
+                running = seams.state(name)[0] if wait == 3.0 else "running"
+                began = time.monotonic()
                 stop.ask()
-                self.assertIsInstance(stage.exception(60), KeyboardInterrupt)
-                self.assertLess(time.monotonic() - began, 60)
+                self.assertEqual((running, type(stage.exception(60))), ("running", KeyboardInterrupt))
+                self.assertLess(time.monotonic() - began, 30)
                 time.sleep(1)
                 left = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"name=^{name}$"],
                                       capture_output=True, text=True, check=True).stdout
