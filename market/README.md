@@ -472,6 +472,6 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   instead, a 259-contract pool export of 7 days at market day 2026-10-30 took 1065 s with 4 workers; read once per
   file, 80 s, byte for byte the same export (one contract: 21 s, 8 s). The same read keeps each contract's bars of
   the window in the export's work directory (`kept_series`), about the size of the export while it runs: read again
-  per contract, a 300-contract export of six months read 97.8 GB for 1,231 CPU-s; kept, 64.0 GB for 1,088. The export
+  per contract, a 199-contract export of six months read 97.8 GB for 1,231 CPU-s; kept, 64.0 GB for 1,088. The export
   cache key includes the exporter's source hash and the path, size and modification time of the files it reads.
 - Exports read a table's files row group by row group and write 250,000 rows per file.
