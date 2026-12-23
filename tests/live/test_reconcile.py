@@ -230,7 +230,6 @@ class CompareOneTests(unittest.TestCase):
         stack.enter_context(patch.object(reconcile.db, "connect"))
         stack.enter_context(patch("ledger.paper.paper_files"))
         stack.enter_context(patch("crosscheck.run_journal.JournalFile", side_effect=lambda _: self.journal))
-        self.held = unittest.mock.Mock(return_value=None)
 
     def compare(self, profile, market, at, paper_id, output):
         self.assertEqual((market, at), ({"name": "live", "holds": "market", "root": "/market"}, None), "the archive, never REST")
@@ -243,7 +242,7 @@ class CompareOneTests(unittest.TestCase):
 
     def run_one(self) -> dict:
         found = reconcile.compare_one(self.root, Path("/profiles/paper.json"), Path("/market"), 7,
-                                      compare=self.compare, held_since=self.held)
+                                      compare=self.compare)
         self.assertEqual(list((self.root / reconcile.TMP).iterdir()), [], "its working directory is removed")
         return found
 
@@ -258,7 +257,7 @@ class CompareOneTests(unittest.TestCase):
         self.assertEqual(self.run_one(), {"paper_id": 7, "market_day": None, "retry": False, "reason":
                                           "PAPER_COMPARE_EMPTY: the run stopped before its first bar closed"},
                          "no later comparison of a sealed run finds an interval")
-        self.held.return_value = 1
+        self.journal = [{"kind": "started", "recovery_declared": False}, {"kind": "resumed", "wall_ns": 1}]
         self.assertEqual(self.run_one(), {"paper_id": 7, "market_day": None, "retry": False,
                                           "reason": "the run was held after an interruption"})
 
