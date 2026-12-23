@@ -1,1 +1,0 @@
-- Changed — skills: an input check inside a research line (a coverage gap, zero-volume minutes, inferred quotes for a new use) goes from research-round straight to readiness.md, without loading research-start's entry (#6094).
