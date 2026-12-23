@@ -597,6 +597,16 @@ class ImportTests(unittest.TestCase):
         tail = [(type(event).__name__, getattr(event, "action", None) and event.action.name)
                 for event in list(run.market_events(rows, start, end))[-2:]]
         self.assertEqual(tail, [("InstrumentStatus", "CLOSE"), ("InstrumentClose", None)])
+        # Cached, a listed contract is kept by its own episodes: a set with it gives the same files, a later export
+        # of it alone under the same bundle exports nothing, and one without the bundle exports it anew.
+        cache = tempdir(self.addCleanup, prefix="market-export-test-")
+        both, alone, bare = (export.export_catalogs(self.profile, self.market_days[MAR], *scope, root=cache) for scope in (
+            (["CCCUSDT", "BTCUSDT"], start, end, episodes, files), (["CCCUSDT"], start, end, episodes, files),
+            (["CCCUSDT"], start, end)))
+        self.assertEqual([found["exported"] for found in (both, alone, bare)], [2, 0, 1])
+        self.assertEqual(*({path.relative_to(found["root"]).as_posix(): path.read_bytes()
+                            for path in (Path(found["root"]) / "CCCUSDT").rglob("*") if path.is_file()}
+                           for found in (done, alone)))
         relisted = {**body["episodes"][0], "instrument_id": "CCCUSDT-E2-PERP.BINANCE", "events": []}
         for wrong in ({**body, "market_day": self.market_days[FEB]},
                       {**body, "episodes": [{**body["episodes"][0], "sources": ["absent.txt"]}]},
