@@ -1,15 +1,15 @@
 # Earlier ledger generations
 
-Each earlier version line's ledger is the archive of that line (`v0.<minor>`, from 1.0
-`v<major>`), made when the next one began. Read each with SELECTs only, through `ledger_sql` with
-`line` the line's name (its own schema); `LINE_NOT_FETCHED` means the ledger has no archive of it,
-so name it unread in the judgment below. Besides the notice codes `readiness.md`'s lifecycle step takes, it informs hypotheses and is never a record, figure or source of this ledger. Read
+Each earlier version line (`v0.<minor>`, from 1.0 `v<major>`) left its ledger as an archive when the
+next one began. Read each with SELECTs only, through `ledger_sql` with
+`line` the version line's name (its own schema); `LINE_NOT_FETCHED` means the ledger has no archive of it,
+so name it unread in the judgment below. Besides the notice codes [lifecycle.md](lifecycle.md) takes, it informs hypotheses and is never a record, figure or source of this ledger. Read
 no more than below, and replay, recompute or `research_history` nothing of it.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line_select`'s description gives. Read an
-  old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
+  old research line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
   its research registrations' bodies and the judgments (`judgment`) created before its first
-  `history` trial. Never its `line_close` summary (`line_list` with `full`), history trials ending after
+  `history` trial. Never its `line_close` summary (`line_list` or `research_state` with `full`), history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
   What this session already saw counts as read.
 - **No fitting.** Carry per hypothesis its mechanism, contracts and inputs, its verdict as its
@@ -29,5 +29,5 @@ no more than below, and replay, recompute or `research_history` nothing of it.
   those trials), so `research_status` counts them.
 
 Before the line's first registration, write a priority judgment on it whose body begins `Earlier
-generations.`: lines and `ledger_commit` read, lines unread (`LINE_NOT_FETCHED`), old lines skipped and why, and by mechanism family,
+generations.`: version lines and `ledger_commit` read, those unread (`LINE_NOT_FETCHED`), old research lines skipped and why, and by mechanism family,
 per hypothesis its verdict and ids, decided ones marked. Later rounds read that judgment, not the lines.
