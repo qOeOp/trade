@@ -188,8 +188,7 @@ class Sending(Base):
         self.facts[0]["host"]["state"] = "unresolved"
         texts = self.tick(now).texts()
         self.assertEqual(texts[0], "Live run run-a (example): 450 fills from 2026-11-09 01:00:00 UTC to 2026-11-09 "
-                                   "01:07:29 UTC could not be told while sending to Telegram failed; this one message "
-                                   "stands for all of them.")
+                                   "01:07:29 UTC could not be told in time; this one message stands for all of them.")
         self.assertEqual(len(texts), 2)
         self.assertIn("is UNRESOLVED and needs attention now", texts[1])  # its own message, in the same pass
         self.assertEqual(set(self.record()), set(notify.FRESH))
@@ -236,13 +235,37 @@ class Sending(Base):
         self.facts = [run()]
         self.tick(DAY)
         now = self.outage(300)
-        memory = {key: dict(value) for key, value in notify._WAITING.items()}
-        left = list(notify._LEFT)
+        memory, left = dict(notify._WAITING), list(notify._LEFT)
         notify._WAITING.clear()  # a second control, started in the outage: it tells the shown ones
         self.assertIn(" 200 fills ", self.tick(now).texts()[0])
+        self.facts[0]["orders"] = [{"event_type": "OrderAccepted"}] * views.MAX_ROWS
+        self.tick(now + 10)  # their keys are dropped again: `done` reads as the first one left it
         notify._WAITING.update(memory)  # the first one again
         notify._LEFT[:] = left
-        self.assertEqual(self.tick(now + 10).texts(), [])
+        self.assertEqual(self.record()["done"], left[0])
+        self.assertEqual(self.tick(now + 20).texts(), [])
+
+    def test_a_test_message_in_an_outage_keeps_the_held_fills(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        notify.execute(self.config, "notify_test", {}, call=Telegram())
+        self.assertIn(" 300 fills ", self.tick(now).texts()[0])
+
+    def test_a_burst_queues_no_more_messages_than_the_shown_rows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        fills, texts, now = [fill(f"t{n}", DAY + HOUR + n) for n in range(600)], [], DAY + HOUR
+        for end in (200, 400, 600):
+            self.facts[0]["orders"] = fills[end - views.MAX_ROWS:end]
+            now += 10**10
+            texts += self.tick(now).texts()
+        for _ in range(views.MAX_ROWS // notify.MAX_PER_TICK + 1):
+            now += 10**10
+            texts += self.tick(now).texts()
+        self.assertEqual(self.tick(now + 10**10).calls, [])
+        together = [int(text.split(": ")[1].split()[0]) for text in texts if "stands for" in text]
+        self.assertEqual(sum(together) + len(texts) - len(together), 600)  # each told once
 
     def test_two_controls_never_both_send_and_a_held_lock_skips_the_tick(self):
         self.tick(DAY)

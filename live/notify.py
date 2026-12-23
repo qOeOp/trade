@@ -36,7 +36,7 @@ FRESH: dict = {"format": FORMAT, "done": [], "attempts": {}, "closed": [], "last
 BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refused message (4xx outside RETRIED) is dropped
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
-TOGETHER = 20  # more of a run's fills than this held back by failed sending are told in one message, not one by one
+TOGETHER = 20  # more of a run's fills than this held back (_hold) are told in one message, not one by one
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
@@ -285,19 +285,27 @@ def _fill_key(run: dict, row: dict) -> str:
     return f"{run['run_id']}:fill:{row.get('client_order_id')}:{row.get('trade_id')}:{row.get('ts_event')}"
 
 
-# Each run's fills not told yet, oldest first, as key -> its row and whether failed sending held it back. In this
-# process only: a fill that leaves the shown rows while sending fails is still told, unless the control restarts.
+# Each run's fills not told yet, oldest first, as key -> its row and whether it was held back (_hold). In this
+# process only: a fill that leaves the shown rows before it is told is still told, unless the control restarts.
 _WAITING: dict[str, dict[str, tuple[dict, bool]]] = {}
-_LEFT: list[str] = []  # `done` as this process last read or saved it: another one means another control has sent since
+_LEFT: list[list[str]] = []  # _progress of the record this process last read or saved
+
+
+def _progress(record: dict) -> list[list[str]]:
+    """What only a control's sending changes, never a settings command: told keys alone can read as before once those
+    of a long backlog have left the shown rows, but the message that waited no longer does."""
+    return [list(record["done"]), sorted(record["attempts"])]
 
 
 def _hold(facts: list[dict], done: set[str], failing: bool) -> None:
-    """Take each run's shown fills not told yet into _WAITING; `failing`: a message is waiting to be tried again."""
+    """Take each run's shown fills not told yet into _WAITING. Held back are those there while a message waits to be
+    tried again (`failing`), and those that have left the shown rows: no more than these wait to be told one by one."""
     for run in facts:
-        waiting = _WAITING.setdefault(run["run_id"], {})
-        for row in _shown_fills(run):
-            waiting.setdefault(_fill_key(run, row), (row, False))
-        _WAITING[run["run_id"]] = {key: (row, held or failing) for key, (row, held) in waiting.items() if key not in done}
+        shown, waiting = {_fill_key(run, row): row for row in _shown_fills(run)}, _WAITING.get(run["run_id"], {})
+        for key, row in shown.items():
+            waiting.setdefault(key, (row, False))
+        _WAITING[run["run_id"]] = {key: (row, held or failing or key not in shown)
+                                   for key, (row, held) in waiting.items() if key not in done}
 
 
 def _together(run_id: str) -> list[str]:
@@ -313,8 +321,8 @@ def _fill_messages(run: dict, name: str) -> list[tuple[str, str]]:
     if held:
         times = sorted(ns for key in held if (ns := _ns(rows[key].get("ts_event"))) is not None)
         period = f" from {utc(times[0])} to {utc(times[-1])}" if times else ""
-        result.append((held[0], f"{name}: {len(held)} fills{period} could not be told while sending to Telegram "
-                                "failed; this one message stands for all of them."))
+        result.append((held[0], f"{name}: {len(held)} fills{period} could not be told in time; this one message "
+                                "stands for all of them."))
         for key in held:
             del rows[key]
     result.extend((key, f"{name} fill: {row.get('order_side') or 'side unknown'} "
@@ -773,13 +781,13 @@ def tick(config: configuration.Configuration, *, call: Call = telegram, now: int
                 return  # another control sends this tick
             token, chat = _settings(directory)
             record = _load(directory)
-            if record["done"] != _LEFT:  # another control sent meanwhile: what it told is unknown, and never told twice
+            if _progress(record) != _LEFT:  # another control sent meanwhile: what it told is unknown, and never told twice
                 _WAITING.clear()
-            _LEFT[:] = record["done"]
+            _LEFT[:] = _progress(record)
 
             def save() -> None:
                 _save(directory, record)
-                _LEFT[:] = record["done"]
+                _LEFT[:] = _progress(record)
 
             facts = collect(config, set(record["closed"]))
             now = time.time_ns() if now is None else now
