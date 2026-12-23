@@ -1,0 +1,1 @@
+- Fixed — research: the research graph's worker processes also start with one thread per numeric library, as an export's do since #6054: on 16 CPUs its eight workers held 156 of the MCP service's 512 processes, now 20; the graph keeps its bytes.
