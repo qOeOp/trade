@@ -289,7 +289,7 @@ class LiveWebControlTests(unittest.TestCase):
 
         def inspect_runtime(*_):
             with state.existing(self.root, exclusive=True, blocking=False):
-                taken.append(True)
+                taken.append(threading.current_thread() is threading.main_thread())
             return {}
         with ExitStack() as stack:
             self.fake_research(stack, self.origin(), identity)
@@ -300,7 +300,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
             status, prepared = self.execute("prepare", None, body)
         self.assertEqual(status, 200, prepared)
-        self.assertGreaterEqual(len(taken), 2)  # each preparation; the serving control probes for its evidence too
+        self.assertEqual(taken.count(True), 2)  # each preparation; the control's background evidence read probes too
         self.assertTrue((state.directory(self.root, "unlocked") / "inputs" / "manifest.json").exists())
         self.assertEqual(list((self.root / "staging").iterdir()), [])
 
@@ -529,7 +529,7 @@ class LiveWebControlTests(unittest.TestCase):
                                      "wallet_replays": []})
             self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
                                                        ("ETHUSDT", "BTCUSDT"), "5"))
-            thread.assert_called_once()  # a new key starts its read now, not at the next background pass
+            thread.assert_called_once()  # a new key starts its read now
             # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
             with patch.object(evidence, "request", return_value={}) as asked:
                 serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
