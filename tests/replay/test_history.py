@@ -609,13 +609,11 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(entry.reserved(symbols, week, {**bars, "include_metrics": True}),
                          room.reservation(50, 50, 20_000, True), "its metrics for each contract month")
         year = {"start": clock.moment_ns(clock.utc("2025-11-01T00:00:00Z")), "end": week["end"]}
-        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 600, 150 * 600, False),
-                         "a longer first replay: 150 fills a contract month, more than any measured")
-        # (change check) 116 contracts over three years made 201,725 fills and held 9.15 GiB: three such first runs
-        # must not be admitted at once on a 16 GiB engine
-        three_years = {"start": clock.moment_ns(clock.utc("2023-11-01T00:00:00Z")), "end": week["end"]}
-        self.assertEqual(entry.reserved(symbols + [f"D{n}USDT" for n in range(66)], three_years, bars),
-                         STAGE_MEMORY_BYTES)
+        self.assertEqual(entry.reserved(symbols, year, bars), room.reservation(50, 600, 200 * 600, False),
+                         "a longer first replay: 200 fills a contract month, more than any measured (184)")
+        # (change check) a probe of 116 contracts over a year made 201,725 fills and held 9.15 GiB: three such first
+        # replays must not be admitted at once on a 16 GiB engine
+        self.assertEqual(entry.reserved(symbols + [f"D{n}USDT" for n in range(66)], year, bars), STAGE_MEMORY_BYTES)
         for track in ("include_quotes", "include_trades"):
             self.assertEqual(entry.reserved(symbols, week, {**bars, track: True}), STAGE_MEMORY_BYTES, track)
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

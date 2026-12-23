@@ -303,9 +303,10 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
 
 
 # The fills a replay is reserved for before a run counted them: MONTH_FILLS for each contract in each month of its
-# window, never fewer than ASSUMED_FILLS. The most measured is 136 a contract month (a probe built to trade every four
-# hours, #6179); the research lines' runs made up to 48 (116 contracts over three years, 201,725 fills).
-MONTH_FILLS = 150
+# window, never fewer than ASSUMED_FILLS. The most measured is 184 a contract month (a probe of 116 contracts over a
+# year, 201,725 fills in 1,095 contract months, docs/plans/history-width-20261205.zh.md); a research line's run made
+# at most 4 (4,325 in as many).
+MONTH_FILLS = 200
 ASSUMED_FILLS = 20_000
 
 

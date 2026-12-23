@@ -105,6 +105,21 @@ class ReproduceTests(unittest.TestCase):
         self.assertEqual(self.world.service.sql(self.world.profile, "SELECT COUNT(*) FROM run")[0][0], 4,
                          "a reproduction stores no run")
 
+    def test_a_run_whose_fingerprint_counts_no_fills_reproduces_at_the_whole_reservation(self):
+        """#6179: a reproduction reserves for the fills its run sealed. If this fails, one whose run counted none is
+        admitted as a small first replay, whatever it made."""
+        load = sealed_runs.load_run
+
+        def uncounted(conn, trial_id):
+            stored = load(conn, trial_id)
+            stored["run"]["fingerprints"] = {"positions": {"rows": 1, "sha256": "2" * 64}}
+            return stored
+        self.world.fingerprint = FINGERPRINT
+        with (patch.object(sealed_runs, "load_run", uncounted),
+              patch.object(entry, "admitted", wraps=entry.admitted) as admitted):
+            refused(self.reproduce, self.fingerprinted, "uncounted")  # its fingerprint is not the changed one
+        self.assertEqual(admitted.call_args.args[2], container.STAGE_MEMORY_BYTES)
+
     def test_a_different_or_absent_fingerprint_refuses_and_keeps_the_directory(self):
         cases = [(self.fingerprinted, {"fills": {"rows": 3}}, "changed"),
                  (self.fingerprinted, None, "stage-failed")]
