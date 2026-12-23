@@ -95,6 +95,17 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(rewritten.data[-1]["result"], "4")
         self.assertEqual(rewritten.data, views._sample(path, "native", journal=True).data)
 
+    def test_a_manifest_without_its_runtime_or_config_is_shown_invalid_with_what_it_does_say(self):
+        self.launch_record()
+        for name in ("runtime", "config"):
+            (self.directory / "inputs" / "manifest.json").write_bytes(
+                state.encode({key: value for key, value in self.manifest.items() if key != name}))
+            with patch.object(host_runtime, "docker", side_effect=self.docker_view(self.inspected(running=True), [])):
+                found = views.run_view(self.root, self.run_id)
+            self.assertEqual([row["state"] for row in found["evidence"] if row["source"] == "inputs"], ["invalid"], name)
+            self.assertEqual((found["host"]["state"], found["host"]["account_owned"]), (None, True))
+            self.assertEqual(found["candidate"]["strategy_id"], "example")
+
     def test_a_running_runs_journal_is_read_only_by_the_kept_read(self):
         # The whole-journal reader (state.journal) of the host view cost a page read the run's length, not its growth.
         self.launch_record()

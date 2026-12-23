@@ -63,17 +63,24 @@ def identified(root: Path, run_id: str) -> tuple[Path, dict]:
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
     if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
-        raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+        raise state.malformed()
     if manifest.get("run_id") != run_id:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the private manifest does not identify this run")
     if not isinstance(manifest.get("research_at"), str) or not db.COMMIT_HASH.fullmatch(manifest["research_at"]):
-        raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+        raise state.malformed()
     return directory, manifest
 
 
-def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
-    """identified, with the declared inputs whole and unchanged."""
+DIGESTS = ("source.source_sha256", "universe_sha256")
+RUNTIME = ("runtime.image_ref", "runtime.platform", "config.environment", "config.memory")  # what its containers are made of
+CHOSEN = ("candidate.strategy_id", "candidate.revision", "symbols")
+SHOWN = ("candidate", "source", "runtime.image_ref", "symbols")  # what its status tells
+
+
+def read_manifest(root: Path, run_id: str, *parts: str) -> tuple[Path, dict]:
+    """identified, with the declared inputs whole and unchanged, and the `parts` the caller reads (state.declared)."""
     directory, manifest = identified(root, run_id)
+    state.declared(manifest, *DIGESTS, *parts)
     for filename, digest in (("strategy.py", manifest["source"]["source_sha256"]),
                              ("universe.json", manifest["universe_sha256"])):
         path = directory / "inputs" / filename
@@ -131,7 +138,7 @@ def write_months_locked(root: Path, run_id: str, market_root: Path, now_ns: int)
     written file is never rewritten. Returns the months written."""
     from engine.membership import MONTHS
     from market import universe
-    directory, manifest = read_manifest(root, run_id)
+    directory, manifest = read_manifest(root, run_id, "market.market_day", "symbols")
     folder = directory / "inputs" / MONTHS
     written = sorted(path.stem for path in folder.glob("*.json")) if folder.is_dir() else []
     last = max([str(manifest["market"]["market_day"])[:7], *written])
@@ -240,6 +247,7 @@ def ownership_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
         return read_manifest(root, run_id)
     except LiveRefusal:
         directory, manifest = identified(root, run_id)
+        state.declared(manifest, *DIGESTS)  # without them no input can be called damaged: it never counts as over
         if not over(root, run_id, directory, manifest):
             raise
         return directory, manifest
@@ -342,7 +350,7 @@ def prepared_locked(root: Path, run_id: str, request_id: str, candidate: str, sy
     directory = state.directory(root, run_id)
     if not os.path.lexists(directory):
         return None
-    _, prior = read_manifest(root, run_id)
+    _, prior = read_manifest(root, run_id, *CHOSEN, "config")
     prepared = next((row for row in host_events(directory) if row["event"] == "prepared"), None)
     if prepared is None or prepared.get("request_id") != request_id:
         raise state.fail("LIVE_RUN_CONFLICT", "run-id was already prepared by another request")
@@ -514,12 +522,13 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     recycled, nothing new is launched: it may still be alive."""
     if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
-    directory, manifest = read_manifest(root, run_id)
+    directory, manifest = read_manifest(root, run_id, *RUNTIME, "credential_binding", *["evidence"] * (mode == "run"))
     if mode == "run" and not manifest["evidence"]:
         raise state.fail("LIVE_EVIDENCE_MISSING", EVIDENCE_MISSING)
     if mode == "run" and not any(row.get("mode") == "run" for row in host_events(directory)):
         if reconciled is None:  # live.reconcile.run_reconciled, asked at a first start only (#3894)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "a first start must ask for the Paper reconciliation")
+        state.declared(manifest, *CHOSEN)
         reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
@@ -664,6 +673,7 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
         result, exit_code = _outcome(root, run_id, directory, manifest, launch, release=False)
     if maintain and launch and result in ENDED and active_run(root) != run_id:
         _recycle(root, run_id, directory, result, launch)
+    state.declared(manifest, *SHOWN)
     return {"run_id": run_id, "state": result, "mode": launch["mode"] if launch else None,
             "account_owned": active_run(root) == run_id, "container": launch["container"] if launch else None,
             "candidate": manifest["candidate"], "source": manifest["source"],

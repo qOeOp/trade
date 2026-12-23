@@ -21,7 +21,7 @@ from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
-from live import authority, configuration, dossier, inventory, runs, state
+from live import authority, compare, configuration, dossier, inventory, release, runs, state
 from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
@@ -952,6 +952,91 @@ class LiveCustodyTests(LiveFixture):
         self.assertEqual(refused(lines, self.inspected(), error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
         manifest.unlink()
         self.assertEqual(refused(lines, self.inspected(), error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+
+    INCOMPLETE = {"no runtime": {"runtime": None}, "no config": {"config": None}, "a list for config": {"config": []},
+                  "no platform": {"runtime": {"image_ref": IDENTITY["image_ref"]}}, "no memory": {"config": {"environment": "live"}},
+                  "unreadable memory": {"config": {"environment": "live", "memory": "lots"}},
+                  "a list for memory": {"config": {"environment": "live", "memory": []}},
+                  "no candidate": {"candidate": None}, "no symbols": {"symbols": None}}
+
+    def without(self, changed):
+        """The manifest with `changed`; a None leaves its key out."""
+        kept = {key: value for key, value in (self.manifest | changed).items() if value is not None}
+        (self.directory / "inputs" / "manifest.json").write_bytes(state.encode(kept))
+
+    def test_a_manifest_without_what_a_command_reads_is_refused_as_a_malformed_one_and_the_run_still_stops(self):
+        """#6234: `live logs` and `live status` ended in a KeyError."""
+        self.launch_record()
+        state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
+        ended = self.inspected(running=False)
+        ended[("container", "runner")]["State"]["Status"] = "exited"
+        reads = {"logs": lambda: runs.logs(self.root, self.run_id), "status": lambda: runs.status(self.root, self.run_id),
+                 "maintain": lambda: maintain(self.root, self.run_id)}
+        for name, changed in self.INCOMPLETE.items():
+            self.without(changed)
+            for resources in (self.inspected(), ended):
+                with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])):
+                    for command, read in reads.items():
+                        if name in {"no candidate", "no symbols"} and (command == "logs" or resources is ended):
+                            continue  # the log and the proof of its end read neither
+                        with self.subTest(manifest=name, command=command):
+                            self.assertEqual(refused(read, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+                    self.assertEqual(release.idle_locked(self.root), "unavailable")
+            self.assertEqual(runs.active_run(self.root), self.run_id, "no slot is released on it")
+            self.assertEqual(runs.stop(self.root, self.run_id)["state"], "stop_requested")
+            (self.directory / "out" / "STOP").unlink()
+
+    def test_an_incomplete_manifest_of_a_run_over_hides_no_owner_unless_its_digests_are_missing(self):
+        digests = ({"universe_sha256": None}, {"source": {"entry_class": "Example"}})
+        def check(why):
+            for name, changed in self.INCOMPLETE.items():
+                self.without(changed)
+                with self.subTest(why, manifest=name):
+                    self.assertTrue(runs.ownership_manifest(self.root, self.run_id))
+            for changed in digests:
+                self.without(changed)
+                for read in (runs.read_manifest, runs.ownership_manifest):
+                    self.assertEqual(refused(read, self.root, self.run_id, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+        check("never started")
+        self.launch_record()
+        state.append(self.root / "account.jsonl", "released", self.run_id, reason="native_and_venue_flat")
+        check("released")
+        self.assertEqual(runs.status(self.root, self.run_id)["state"], "clean_stopped")
+
+    def test_each_other_command_refuses_a_manifest_without_what_it_reads(self):
+        whole = self.manifest
+        def start(mode):
+            return launch(self.root, self.run_id, self.credentials, mode, scope=self.scope)
+        def months():
+            return runs.write_months_locked(self.root, self.run_id, self.root / "market", 0)
+        def compared():
+            with patch.object(compare, "read_pack"), patch.object(compare, "segment", return_value=({"manifest": whole}, {})):
+                return compare.compare(self.root, self.run_id, {}, None, self.root / "compared")
+        for name, read, changed in (("start", lambda: start("run"), {"evidence": None}),
+                                    ("start", lambda: start("run"), {"credential_binding": None}),
+                                    ("a first start", lambda: start("run"), {"candidate": {"strategy_id": "example"}}),
+                                    ("preflight", lambda: start("preflight"), {"credential_binding": None}),
+                                    ("preflight", lambda: start("preflight"), {"runtime": None}),
+                                    ("reconcile", lambda: start("reconcile"), {"config": None}),
+                                    ("months", months, {"market": None}), ("compare", compared, {})):
+            self.without(changed)
+            with self.subTest(name, changed=changed):
+                self.assertEqual(refused(read, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+
+    def test_an_ended_holder_with_an_incomplete_manifest_gives_its_slot_to_the_next_start(self):
+        self.launch_record()
+        state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
+        self.second_run()
+        ended = self.inspected(running=False)
+        ended[("container", "runner")]["State"]["Status"] = "exited"
+        for changed in ({"candidate": None}, {"symbols": None}, {"config": {"memory": "2g"}}):
+            self.without(changed)
+            rows = (self.root / "account.jsonl").read_bytes()
+            with self.subTest(changed), patch.object(host_runtime, "docker", side_effect=self.docker_view(ended, [])):
+                self.assertNotEqual(refused(launch, self.root, "probe-two", self.credentials, "reconcile", scope=self.scope,
+                                            error=LiveRefusal).code, "LIVE_ACCOUNT_OWNED")
+            self.assertIsNone(runs.active_run(self.root))
+            (self.root / "account.jsonl").write_bytes(rows)
 
     def test_wrong_stopped_runner_mount_cannot_release_account(self):
         self.launch_record()
