@@ -449,8 +449,8 @@ act at once. `stop_reason` and `live logs` say what happened.
 Five states leave a run without its strategy or its control though it is not `unresolved`; each is told once by
 Telegram (`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
 they are); or a declared input (`inputs/strategy.py` or `universe.json`) is missing, unreadable or changed (the
-control neither starts it again nor reconciles it; it can be stopped, and once it has ended flat its slot is released;
-put the original file back, since until then no other run starts, `LIVE_CREDENTIAL_BUSY`). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
+control neither starts it again nor reconciles it; it can be stopped, and once it has ended flat its slot is released and
+other runs start again: put the original file back). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
 pass (the message names the refusal, such as `LIVE_KEY_UNVERIFIED` after the host's address changed); or it is up and
 trading but has written no minute result. Check the position and its stop at Binance first.
 

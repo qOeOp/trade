@@ -250,6 +250,81 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertTrue(all(row["credentials_path"] == str((self.root / "credentials" / "live" / f"{ref}.json").resolve())
                                 for row in launches))
 
+    def test_a_new_run_starts_beside_a_damaged_run_only_once_that_is_proven_over(self):
+        """#6176, by the page's own actions; only research, image and venue/host IO are fake."""
+        keys = {"environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"}
+        _, saved = self.execute("credential_save", None, {"request_id": "save-key-first", **keys})
+        ref = saved["data"]["credential_ref"]
+        source_hash = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        origin = {"strategy_id": "example", "revision": 1, "entry_class": "Example",
+                  "source": self.source.read_bytes(), "source_sha256": source_hash}
+        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
+                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        old = {"Running": True, "Status": "running", "ExitCode": 0}
+        numbers = iter(range(100))
+
+        def act(action, run_id):
+            confirmed = {"confirm_real_orders": source_hash} if action == "start" else {}
+            status, body = self.execute(action, run_id, {"request_id": f"{action}-request-{next(numbers)}", **confirmed})
+            return status, body.get("error", {}).get("code")
+
+        with ExitStack() as stack:
+            self.fake_research(stack, origin, identity)
+            stack.enter_context(patch.object(runs, "_network", return_value={"network": "fake-network"}))
+            stack.enter_context(patch.object(runs, "inspect_runner", side_effect=lambda root, run_id, *_: {
+                "Id": "c" * 64, "State": old if run_id == "old" else {"Running": True, "Status": "running"}}))
+            stack.enter_context(patch.object(host_runtime, "container_identity", return_value={"Id": "c" * 64}))
+            for name in ("_recycle", "_recycle_others"):
+                stack.enter_context(patch.object(runs, name))
+            stack.enter_context(patch.object(host_runtime, "checked", return_value="c" * 64))
+            stack.enter_context(patch.object(runs.key, "require_limits"))
+            for run_id in ("old", "new"):
+                status, body = self.execute("prepare", None, {
+                    "request_id": f"prepare-request-{run_id}", "run_id": run_id, "candidate": "example@1",
+                    "symbols": ["BTCUSDT"], "credential_ref": ref,
+                    "config": {**configuration.DEFAULTS, "duration_seconds": 8100}})
+                self.assertEqual(status, 200, body)
+            self.assertEqual(act("start", "old"), (202, None))
+            directory = state.directory(self.root, "old")
+            (directory / "inputs" / "strategy.py").unlink()
+
+            def held():
+                with state.existing(self.root, exclusive=True) as root:
+                    runs.maintain_locked(root, "old")
+                    with self.assertRaisesRegex(LiveRefusal, "LIVE_CREDENTIAL_BUSY"):
+                        control.credentials.remove_locked(root, "live", ref)
+                self.assertEqual(runs.active_run(self.root), "old")
+                self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
+                self.assertEqual(self.execute("credential_save", None, {
+                    "request_id": f"save-request-{next(numbers)}", **keys})[1]["error"]["code"], "LIVE_CREDENTIAL_BUSY")
+
+            journal = directory / "out" / "events.jsonl"
+            state.append(journal, "connecting", "old")
+            held()  # still running
+            old.update(Running=False, Status="exited")
+            held()  # exited, not flat
+            state.append(journal, "clean_stop", "old")
+            old["ExitCode"] = 137
+            held()  # flat, killed
+            old["ExitCode"] = 0
+            with state.existing(self.root, exclusive=True) as root:
+                self.assertEqual(runs.maintain_locked(root, "old")["state"], "clean_stopped")
+            for action in ("preflight", "start", "reconcile"):
+                self.assertEqual(act(action, "old")[1], "LIVE_IDENTITY_CHANGED")
+            lifecycle = directory / "lifecycle.jsonl"
+            whole = lifecycle.read_bytes()
+            lifecycle.write_bytes(b"{" + whole)
+            self.assertEqual(act("start", "new")[1], "LIVE_JOURNAL_UNAVAILABLE")  # its host events
+            lifecycle.write_bytes(whole)
+            manifest = directory / "inputs" / "manifest.json"
+            kept = manifest.read_bytes()
+            manifest.write_bytes(b"{")
+            self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
+            manifest.write_bytes(kept)
+            self.assertEqual(act("start", "new"), (202, None))
+            self.assertEqual(runs.active_run(self.root), "new")
+            self.assertEqual(runs.latest_launch(state.directory(self.root, "new"))["mode"], "run")
+
     def test_a_prepare_cut_short_is_redone_by_the_same_request_with_the_installed_market(self):
         _, saved = self.execute("credential_save", None, {
             "request_id": "save-again-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})

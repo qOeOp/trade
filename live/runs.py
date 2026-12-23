@@ -226,6 +226,13 @@ def settled_state(root: Path, run_id: str, launch: dict | None) -> str | None:
     return "venue_flat" if reason == "venue_flat" else None
 
 
+def over(root: Path, run_id: str, directory: Path, manifest: dict) -> bool:
+    """Whether the proof a release rests on (_release_if_resolved) shows the run over: a release after its latest
+    launch was written on it, or the run holds no slot and never armed. None of it reads the declared inputs."""
+    return (settled_state(root, run_id, latest_launch(directory)) is not None
+            or active_run(root) != run_id and _never_armed(root, run_id, directory, manifest))
+
+
 def _log_file(directory: Path, container: str) -> Path:
     return directory / "containers" / (container + ".log")
 
