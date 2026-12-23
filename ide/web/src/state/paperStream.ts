@@ -53,34 +53,15 @@ const showSpan = (from: number, to: number) => chartFocus.set({ from: Math.min(f
 export const pickTrade = (id: string, from: number, to: number) => { pickedTrade.set(id); showSpan(from, to); };
 
 let source: EventSource | null = null;
-type Closes = Stream["closes"];
-// What the page holds of the run shown beyond its lines: each contract's bars and every contract's closes,
-// as their streams last had them. They show at once when the chart switches back, and the stream then
-// sends only what came since (a resumed stream).
-let cached: { paperId: number | null; bars: Map<string, JournalLine[]>; closes: Closes } = { paperId: null, bars: new Map(), closes: {} };
-
-/** `whole`, a stream's first batch (all of it again), as `had` where it brings nothing more, else `had`
- *  and what follows it: an unchanged journal keeps its identity, so what reads it is not worked out
- *  again. Lines are append-only; `had` is used only while `whole` still holds its last line in place. */
-function again(had: JournalLine[], whole: JournalLine[]): JournalLine[] {
-  const n = had.length, same = (a?: JournalLine, b?: JournalLine) => !!a && !!b && a.kind === b.kind && a.wall_ns === b.wall_ns && a.ts_event === b.ts_event;
-  if (!n || whole.length < n || !same(whole[n - 1], had[n - 1])) return whole;
-  return whole.length === n ? had : [...had, ...whole.slice(n)];
-}
-
-// A resumed stream's first batch after what the page held when it asked (a reconnect may ask again with
-// what it held then, so what came since is dropped first): the lines after the first `n`; the bars after
-// `upTo` (ns, a double's precision either side); each contract's closes after its last.
-const linesAfter = (had: JournalLine[], n: number, more: JournalLine[]) => (had.length === n && !more.length ? had : [...had.slice(0, n), ...more]);
-function barsAfter(had: JournalLine[], upTo: number, more: JournalLine[]): JournalLine[] {
-  const kept = had.length && Number(had.at(-1)!.ts_event) > upTo ? had.filter((b) => Number(b.ts_event) <= upTo) : had;
-  const last = kept.length ? Number(kept.at(-1)!.ts_event) : -Infinity, fresh = more.filter((b) => Number(b.ts_event) > last);
-  return fresh.length ? [...kept, ...fresh] : kept;
-}
-const closesAfter = (had: Closes, more: Closes): Closes => ({ ...had, ...Object.fromEntries(Object.entries(more).map(([k, found]) => {
-  const last = had[k]?.at(-1)?.[0] ?? -Infinity;
-  return [k, [...(had[k] ?? []), ...found.filter(([t]) => t > last)]];
-})) });
+type View = { at: string; bars: JournalLine[]; closes: Stream["closes"] };
+// What the page holds of a run, by the journal positions its streams named (an event's id, paper/journal.py Cursor): the
+// lines up to `at`, and of each contract shown (null: the Account view) its bars, or every contract's closes, up to that
+// view's own `at`. They show at once when the chart switches back; a stream is asked for what follows them.
+type Held = { paperId: number | null; at: string; lines: JournalLine[]; views: Map<string | null, View> };
+const nothing = (paperId: number | null): Held => ({ paperId, at: "", lines: [], views: new Map() });
+const unseen: View = { at: "", bars: [], closes: {} };
+let held = nothing(null);
+const RETRY_MS = 3_000;  // a browser's own delay before it reconnects
 
 /** Follows `paperId` with the bars of `symbol` (null: none), replacing the previous stream. */
 export function follow(paperId: number | null, symbol: string | null): void {
@@ -89,75 +70,51 @@ export function follow(paperId: number | null, symbol: string | null): void {
   source?.close();
   source = null;
   if (paperId === null) { stream.set(null); return; }
-  // Lines of the same run carry over while another contract's stream starts, and its bars or the closes as
-  // they last were; the stream is asked for what came since.
+  // Another contract of the same run: what the page last read of the run stays while its stream starts.
   const kept = now?.paperId === paperId ? now : null;
-  if (cached.paperId !== paperId) cached = { paperId, bars: new Map(), closes: {} };
-  const lines = kept?.lines ?? [], bars = (symbol && cached.bars.get(symbol)) || [], held = symbol ? {} : cached.closes;
-  const lasts = Object.values(held).map((c) => c.at(-1)?.[0] ?? 0);
-  const upTo = symbol ? (bars.length ? Number(bars.at(-1)!.ts_event) : 0) : lasts.length ? Math.min(...lasts) : 0;
-  stream.set({ paperId, symbol, lines, bars, closes: held, state: kept?.state ?? null,
+  if (held.paperId !== paperId) held = nothing(paperId);
+  const { bars, closes } = held.views.get(symbol) ?? unseen;
+  stream.set({ paperId, symbol, lines: kept?.lines ?? held.lines, bars, closes, state: kept?.state ?? null,
                readings: kept?.readings ?? null, seal: kept?.seal ?? null, failures: kept?.failures ?? [], link: "connecting",
                loaded: kept?.loaded ?? false, answered: false });
-  const events = new EventSource(streamUrl(paperId, symbol, lines.length ? { lines: lines.length, last: lines.at(-1)!.wall_ns, bars: upTo } : null));
+  open(paperId, symbol);
+}
+
+function open(paperId: number, symbol: string | null): void {
+  const events = new EventSource(streamUrl(paperId, symbol, held.at, held.views.get(symbol)?.at));
   source = events;
-  let first = true, from: { lines: number; bars: number } | null = null;
-  // A first batch for a page that holds the run (a contract switch, a reconnect), resumed or whole again (a sealed
-  // run, another journal than the page's): its parts are kept here and taken in once all are here, so what is shown
-  // never shrinks to a first part meanwhile (#4659). A page holding nothing shows each part as it comes (#4609).
-  let pending: { lines: JournalLine[]; bars: JournalLine[]; closes: Closes } | null = null;
   const update = (f: (s: Stream) => Stream) => { const s = stream.get(); if (s && source === events) stream.set(f(s)); };
-  events.addEventListener("resumed", (event) => { from = JSON.parse((event as MessageEvent).data); });
-  events.addEventListener("lines", (event) => {
+  // The daemon says first whether the stream goes on from what the page holds. When it does not (another journal under the
+  // run's ID, or a daemon of another release, which knows no positions), the journal follows whole.
+  let begun = false, resumed = false, reached = "";
+  events.addEventListener("resumed", (event) => { resumed = JSON.parse((event as MessageEvent).data); begun = false; });
+  // What a stream sends is held once an event names a position it has not named before: a stream cut before that is asked
+  // again from the last one, and starts from what is held up to there.
+  const take = (event: Event, add: (s: Stream) => Partial<Stream>) => update((s) => {
+    if (!begun && !resumed) held = nothing(paperId);
+    const { bars, closes } = held.views.get(symbol) ?? unseen;
+    const from = begun ? s : { ...s, lines: held.lines, bars, closes, loaded: resumed && s.loaded }, next = { ...from, link: "open" as const, ...add(from) };
+    begun = true;
+    const { lastEventId } = event as MessageEvent;
+    if (lastEventId !== reached) {
+      reached = held.at = lastEventId;
+      held.lines = next.lines;
+      held.views.set(symbol, { at: reached, bars: next.bars, closes: next.closes });
+    }
+    return next;
+  });
+  // A batch that adds nothing to the lines or the bars keeps them as they were, so what is derived from them once per list
+  // (trades) is not again. A page holding nothing shows a first batch's parts as they come (#4609).
+  events.addEventListener("lines", (event) => take(event, (s) => {
     const lines = JSON.parse((event as MessageEvent).data) as JournalLine[];
     const bars = lines.filter((l) => l.kind === "bar"), rest = lines.filter((l) => l.kind !== "bar");
-    const held = first ? stream.get() : null;
-    if (held && (held.lines.length || held.bars.length || Object.keys(held.closes).length)) pending = { lines: [], bars: [], closes: {} };
-    if (pending) {
-      pending.lines = pending.lines.concat(rest);
-      pending.bars = pending.bars.concat(bars);
-      first = false;
-      update((s) => (s.link === "open" ? s : { ...s, link: "open" }));
-      return;
-    }
-    // A part of the first batch of a page holding nothing, or what is appended: added to what the page holds. A batch
-    // that adds nothing to either keeps it as it was, so what is derived from it once per list (trades) is not again.
-    update((s) => {
-      const next = { ...s, link: "open" as const, lines: rest.length ? [...s.lines, ...rest] : s.lines,
-                     bars: bars.length ? [...s.bars, ...bars] : s.bars };
-      if (symbol) cached.bars.set(symbol, next.bars);
-      return next;
-    });
-    first = false;
-  });
-  events.addEventListener("closes", (event) => {
-    const found = JSON.parse((event as MessageEvent).data) as Closes;
-    if (pending) {
-      for (const [k, pairs] of Object.entries(found)) pending.closes[k] = (pending.closes[k] ?? []).concat(pairs);
-      return;
-    }
-    // Like the lines: added to the closes the page holds.
-    update((s) => {
-      const closes = closesAfter(s.closes, found);
-      if (!symbol) cached.closes = closes;
-      return { ...s, closes };
-    });
-  });
-  // A first batch may come in parts (paper/serve.py first()): the run is loaded once all of them are here.
-  events.addEventListener("loaded", () => {
-    const whole = pending;
-    pending = null;
-    update((s) => {
-      if (!whole) return { ...s, loaded: true, answered: true };
-      const next = { ...s, link: "open" as const, loaded: true, answered: true,
-                     lines: from ? linesAfter(s.lines, from.lines, whole.lines) : again(s.lines, whole.lines),
-                     bars: from ? barsAfter(s.bars, from.bars, whole.bars) : again(s.bars, whole.bars),
-                     closes: symbol ? s.closes : from ? closesAfter(s.closes, whole.closes) : whole.closes };
-      if (symbol) cached.bars.set(symbol, next.bars);
-      else cached.closes = next.closes;
-      return next;
-    });
-  });
+    return { lines: rest.length ? [...s.lines, ...rest] : s.lines, bars: bars.length ? [...s.bars, ...bars] : s.bars };
+  }));
+  events.addEventListener("closes", (event) => take(event, (s) => {
+    const found = Object.entries(JSON.parse((event as MessageEvent).data) as Stream["closes"]);
+    return { closes: { ...s.closes, ...Object.fromEntries(found.map(([k, pairs]) => [k, [...(s.closes[k] ?? []), ...pairs]])) } };
+  }));
+  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true, answered: true })));
   events.addEventListener("state", (event) => update((s) => ({ ...s, state: JSON.parse((event as MessageEvent).data) })));
   events.addEventListener("failures", (event) => update((s) => ({ ...s, failures: JSON.parse((event as MessageEvent).data) })));
   // A stream's readings carry the equity path from `equity_from` on (paper/serve.py equity_tail): the rest is kept.
@@ -169,7 +126,12 @@ export function follow(paperId: number | null, symbol: string | null): void {
     update((s) => ({ ...s, seal: JSON.parse((event as MessageEvent).data) }));
     events.close();
   });
-  // A reconnected stream starts again: resumed from what the page held when it first asked, or whole.
-  events.onopen = () => { first = true; from = null; pending = null; };
-  events.onerror = () => update((s) => ({ ...s, link: "lost" }));
+  // A lost stream is opened again here, where the browser would have, since its URL names what the page holds by now; one
+  // refused (closed, readyState 2) is not, as the browser would not.
+  events.onerror = () => {
+    update((s) => ({ ...s, link: "lost" }));
+    if (events.readyState === 2) return;
+    events.close();
+    setTimeout(() => { if (source === events) open(paperId, symbol); }, RETRY_MS);
+  };
 }

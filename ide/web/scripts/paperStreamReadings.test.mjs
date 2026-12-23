@@ -56,52 +56,127 @@ test("a live frame keeps the lines it adds nothing to, and the bars likewise", a
   assert.equal(third.lines.length, 2);
 });
 
-test("#4659: a first batch in parts never shrinks what the page holds before all of it is here", async () => {
-  // A sealed run's contract switch (paper/serve.py sealed()) sends the whole journal again in parts, unannounced; a
-  // running run's stream that reconnects sends what came since the page first asked, `resumed`, in parts.
-  const opened = [];
+test("a switch, a switch back and a lost stream ask only for what the page lacks; a journal not resumed starts over", async () => {
+  const opened = [], timers = [];
   class EventSource {
-    constructor(url) { this.url = url; this.listeners = {}; opened.push(this); }
+    constructor(url) { this.url = url; this.listeners = {}; this.readyState = 1; opened.push(this); }
     addEventListener(name, f) { this.listeners[name] = f; }
-    close() {}
-    send(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
+    close() { this.readyState = 2; }
+    send(name, data, lastEventId = "") { this.listeners[name]({ data: JSON.stringify(data), lastEventId }); }
   }
   const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
-  const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource }), packages: [],
-    stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() }, "lib/paperApi": { streamUrl: () => "/stream" } } });
+  const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource, setTimeout: (f) => timers.push(f) }), packages: [],
+    stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() },
+             "lib/paperApi": { streamUrl: (_, symbol, at, barsAt) => `${symbol} at ${at} bars at ${barsAt}` } } });
   const bar = (symbol, t) => ({ kind: "bar", wall_ns: t, ts_event: t, instrument_id: `${symbol}-PERP.BINANCE` });
-  const run = [{ kind: "started", wall_ns: 1 }, { kind: "order", wall_ns: 3 }, { kind: "fill", wall_ns: 5 }];
+  const shown = () => { const { lines, bars, loaded, answered } = useStream(); return plain([lines.map((l) => l.wall_ns), bars.map((b) => b.ts_event), loaded, answered]); };
   follow(1, "ETHUSDT");
-  opened[0].send("lines", [run[0], bar("ETHUSDT", 2), run[1], bar("ETHUSDT", 4), run[2]]);
-  opened[0].send("loaded", {});
+  opened[0].send("lines", [{ kind: "started", wall_ns: 1 }, bar("ETHUSDT", 2)], "2");
+  assert.deepEqual(shown(), [[1], [2], false, false], "a page holding nothing shows each part as it comes (#4609)");
+  opened[0].send("loaded", {}, "2");
   follow(1, "BTCUSDT");
-  follow(1, "ETHUSDT");  // back: the page holds the run's lines and ETHUSDT's bars
-  const events = opened[2], held = useStream();
-  events.send("lines", [run[0], bar("ETHUSDT", 2)]);
-  events.send("lines", [run[1]]);
-  assert.equal(useStream().lines, held.lines, "a part does not replace the lines the page holds");
-  assert.equal(useStream().bars, held.bars);
-  assert.equal(useStream().answered, false);
-  events.send("lines", [bar("ETHUSDT", 4), run[2], { kind: "order", wall_ns: 7 }]);
-  events.send("loaded", {});
-  assert.deepEqual(plain(useStream().lines.map((l) => l.wall_ns)), [1, 3, 5, 7]);
-  assert.deepEqual(plain(useStream().bars.map((b) => b.ts_event)), [2, 4]);
-  assert.equal(useStream().answered, true);
+  opened[1].send("resumed", true);
+  opened[1].send("lines", [bar("BTCUSDT", 1)]);  // a part before the page's position names none
+  assert.deepEqual(shown(), [[1], [1], true, false]);
+  opened[1].onerror();
+  assert.equal(useStream().link, "lost");
+  assert.equal(opened[1].readyState, 2, "the browser does not open it again, with the URL it had");
+  timers.shift()();
+  opened[2].send("resumed", true);
+  opened[2].send("lines", [bar("BTCUSDT", 1), bar("BTCUSDT", 3), { kind: "order", wall_ns: 4 }], "4");
+  opened[2].send("loaded", {}, "4");
+  assert.deepEqual(shown(), [[1, 4], [1, 3], true, true]);
+  follow(1, "ETHUSDT");
+  assert.deepEqual(shown(), [[1, 4], [2], true, false], "back: its bars show at once");
+  follow(1, null);
+  opened[4].send("resumed", true);
+  opened[4].send("lines", []);
+  opened[4].send("closes", { ETHUSDT: [[2, 1]] }, "4");
+  opened[4].onerror();
+  timers.shift()();
+  assert.deepEqual(opened.map((e) => e.url), ["ETHUSDT at  bars at undefined", "BTCUSDT at 2 bars at undefined", "BTCUSDT at 2 bars at undefined",
+    "ETHUSDT at 4 bars at 2", "null at 4 bars at undefined", "null at 4 bars at 4"]);
+  opened[5].send("lines", [{ kind: "started", wall_ns: 7 }], "1");  // another journal, or a daemon that reads no position
+  assert.deepEqual([shown(), plain(useStream().closes)], [[[7], [], false, false], {}]);
+  opened[5].readyState = 2;  // refused, as when the run was deleted
+  opened[5].onerror();
+  assert.equal(timers.length, 0, "a refused stream is not asked again");
+  follow(2, "ETHUSDT");
+  assert.deepEqual([shown(), opened[6].url], [[[], [], false, false], "ETHUSDT at  bars at undefined"], "another run");
+});
 
-  follow(1, "BTCUSDT");  // a running run: the page asks for what came since it holds 4 lines and no BTCUSDT bar
-  const resumedStream = opened[3];
-  resumedStream.send("resumed", { lines: 4, bars: 0 });
-  resumedStream.send("lines", [bar("BTCUSDT", 2)]);
-  resumedStream.send("loaded", {});
-  resumedStream.send("lines", [bar("BTCUSDT", 8), { kind: "order", wall_ns: 9 }]);  // appended
-  const before = useStream();
-  resumedStream.onopen?.();  // it reconnects and asks again with what the page held when it first asked
-  resumedStream.send("resumed", { lines: 4, bars: 0 });
-  resumedStream.send("lines", [bar("BTCUSDT", 2)]);
-  assert.equal(useStream().lines, before.lines, "a part does not cut the lines back to what the page first held");
-  assert.equal(useStream().bars, before.bars);
-  resumedStream.send("lines", [bar("BTCUSDT", 8), { kind: "order", wall_ns: 9 }, { kind: "fill", wall_ns: 10 }]);
-  resumedStream.send("loaded", {});
-  assert.deepEqual(plain(useStream().lines.map((l) => l.wall_ns)), [1, 3, 5, 7, 9, 10]);
-  assert.deepEqual(plain(useStream().bars.map((b) => b.ts_event)), [2, 8]);
+// The page on a daemon that sends a journal as paper/serve.py does: `resumed` when it goes on from the page's positions
+// (here the count of lines), a batch's last event naming the position reached, the Account view's closes after its lines.
+// The sequences append, switch the contract, cut the stream after any event, leave the page, seal the run, and hand it to
+// a daemon that reads no position or to one that holds another journal. A clock of its own runs the page's timers.
+test("whatever happens to its streams, the page holds the journal's lines and bars once each", async () => {
+  const symbols = ["ETHUSDT", "BTCUSDT"], bar = (l) => l.kind === "bar", of = (l, symbol) => l.instrument_id.startsWith(symbol);
+  let seed = 1;
+  const under = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let run = 0; run < 300; run++) {
+    let journal = [], from = 0, wall = 0, sealed = false, positions = true, timers = [], symbol = null, now = null;
+    const write = (n) => { for (; n > 0; n--) journal.push(under(3) ? { kind: "bar", wall_ns: ++wall, ts_event: wall, close: `${wall}`,
+      instrument_id: `${symbols[under(2)]}-PERP.BINANCE` } : { kind: "order", wall_ns: ++wall }); };
+    class EventSource {
+      constructor(url) {
+        const [view, at, barsAt] = JSON.parse(url), count = (id) => (positions && id?.startsWith(`${from}:`) ? Number(id.split(":")[1]) : 0);
+        Object.assign(this, { listeners: {}, readyState: 0, id: "", view, sent: count(at), queue: [] });
+        now = this;
+        if (this.sent) this.queue.push(["resumed", true]);
+        else if (positions && sealed && at) {  // a capture tells whose positions they are once it is read that far
+          this.queue.push(["resumed", true]);
+          this.batch([{ kind: "bar", wall_ns: 0, ts_event: 0, close: "0", instrument_id: `${view ?? symbols[0]}-PERP.BINANCE` }]);
+          this.queue.push(["resumed", false]);
+        }
+        const earlier = journal.slice(count(barsAt), this.sent).filter(bar);
+        while (this.sent && earlier.length) this.batch(earlier.splice(0, 1 + under(4)));
+        this.rest();
+        this.queue.push(["loaded", {}], ...(sealed ? [["end", { status: "complete" }]] : []));
+      }
+      addEventListener(name, f) { this.listeners[name] = f; }
+      close() { this.readyState = 2; }
+      batch(lines, id = null) {
+        const closes = {};
+        if (!this.view) for (const l of lines.filter(bar)) (closes[l.instrument_id.split("-")[0]] ??= []).push([l.ts_event, Number(l.close)]);
+        const more = Object.keys(closes).length, name = positions ? id : null;
+        this.queue.push(["lines", lines.filter((l) => (bar(l) ? this.view && of(l, this.view) : true)), more ? null : name]);
+        if (more) this.queue.push(["closes", closes, name]);
+      }
+      rest() {
+        do {
+          const lines = journal.slice(this.sent, this.sent + 1 + under(5));
+          this.batch(lines, `${from}:${this.sent += lines.length}`);
+        } while (this.sent < journal.length);
+      }
+      deliver(n) {
+        for (; n > 0 && this.queue.length && this.readyState !== 2; n--) {
+          const [name, data, id] = this.queue.shift();
+          this.id = id ?? this.id;
+          this.listeners[name]({ data: JSON.stringify(data), lastEventId: this.id });
+        }
+      }
+    }
+    const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
+    const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource, setTimeout: (f) => timers.push(f) }), packages: [],
+      stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() }, "lib/paperApi": { streamUrl: (_, ...asked) => JSON.stringify(asked) } } });
+    const cut = () => { if (now.readyState !== 2) now.onerror(); }, wake = () => { for (const f of timers.splice(0)) f(); };
+    const steps = [
+      () => { if (!sealed) { write(1 + under(6)); if (now.readyState !== 2) now.rest(); } },
+      () => { symbol = [null, ...symbols][under(3)]; follow(1, symbol); },
+      () => { cut(); if (under(2)) wake(); },
+      () => { follow(null, null); follow(1, symbol); },
+      () => { cut(); positions = !positions; wake(); },
+      () => { if (!under(4)) { cut(); from = wall; journal = []; sealed = !under(2); write(under(9)); follow(null, null); follow(1, symbol); } },
+      () => { if (!sealed && !under(4)) { sealed = true; now.queue.push(["end", { status: "complete" }]); } },
+    ];
+    write(under(12));
+    follow(1, symbol);
+    for (let n = 0; n < 25; n++) { steps[under(steps.length)](); now.deliver(under(8)); }
+    wake();
+    now.deliver(Infinity);
+    const { lines, bars, closes, answered, seal } = useStream(), all = {};
+    if (!symbol) for (const l of journal.filter(bar)) (all[l.instrument_id.split("-")[0]] ??= []).push([l.ts_event, Number(l.close)]);
+    assert.deepEqual(plain({ lines, bars, closes, answered, sealed: !!seal }), { lines: journal.filter((l) => !bar(l)),
+      bars: symbol ? journal.filter((l) => bar(l) && of(l, symbol)) : [], closes: all, answered: true, sealed }, `sequence ${run}`);
+  }
 });
