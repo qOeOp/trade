@@ -1,5 +1,6 @@
 """A pool of worker processes that keep to one thread per native library and that an error or a stop ends at once
-(`pools.worker_pool`, `pools.stop`), and the refusal of what met the container's limits (`pools.coded`)."""
+(`pools.worker_pool`, `pools.stop`), the refusal of what met the container's limits (`pools.coded`) and the room the
+work of every process in the container takes from its memory limit (`pools.room`)."""
 
 from __future__ import annotations
 
@@ -7,11 +8,16 @@ from collections.abc import Iterator
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
 from contextlib import contextmanager
 import errno
+import fcntl
 import multiprocessing
 import os
 from pathlib import Path
+import sys
 import threading
+import time
+import uuid
 
+from shared import locks
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -43,6 +49,86 @@ def _met() -> tuple[int, int]:
     """How often this container's process limit refused a thread or process, and how many processes the kernel killed
     at its memory limit."""
     return _count("pids.events", "max"), _count("memory.events", "oom_kill")
+
+
+# The room of a container's memory (#6182). The MCP service runs four tool calls and six tasks in one container, each
+# a process that exports, scans or reads reports beside the others: each use holds what it measured to need, as a
+# replay holds its limit in the engine's memory (replay.room), and one that finds no room waits for it.
+ROOM = Path("/dev/shm/trade-room")  # the container's own, where an flock excludes; TRADE_LOCKS when set (room-*)
+HELD_MEMORY = 2**30  # the container's processes beside the work that holds room: the service, each command's own
+POLL = 2.0  # seconds between looks while a use waits for room
+
+
+def _live(folder: Path, pattern: str) -> dict[str, str]:
+    """The files of `pattern` whose holder runs, by name, with their text; one whose holder ended is removed."""
+    found = {}
+    for path in sorted(folder.glob(pattern)):
+        try:
+            with open(path) as reserved:
+                try:
+                    fcntl.flock(reserved.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    found[path.name] = reserved.read()
+                else:
+                    path.unlink(missing_ok=True)
+        except FileNotFoundError:  # released while listed
+            continue
+    return found
+
+
+def _held(path: Path, text: str = ""):
+    """`path`, new, flocked by this process and holding `text`: it goes with the process that holds it."""
+    handle = open(path, "w")  # noqa: SIM115 (held until its holder closes it)
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    handle.write(text)
+    handle.flush()
+    return handle
+
+
+@contextmanager
+def room(each: int, most: int, label: str) -> Iterator[int]:
+    """Holds room in this container's memory limit (cgroup memory.max) for up to `most` uses of `each` bytes, among
+    the uses every process in the container holds; gives how many it holds, at least one. The room is the limit less
+    what is held and HELD_MEMORY, or less what the container's processes hold now (memory.stat anon) when that is
+    more. While not one use fits and another holds room, it waits, saying so on stderr (a task's progress), in arrival
+    order; a use larger than the whole room runs alone. Without a limit (a workstation, a container without one)
+    nothing is held and `most` is given."""
+    try:
+        limit = int((CGROUP / "memory.max").read_text())
+    except (OSError, ValueError):  # "max", or no cgroup v2
+        yield most
+        return
+    folder, name, ticket, began = locks.directory(ROOM), uuid.uuid4().hex, None, time.monotonic()
+    try:
+        while True:
+            with open(folder / "room", "a") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                waiting = sorted(_live(folder, "room-wait-*"))
+                held = sum(int(text) for text in _live(folder, "room-held-*").values())
+                free = limit - max(held + HELD_MEMORY, _count("memory.stat", "anon"))
+                if (not waiting or ticket and waiting[0] == Path(ticket.name).name) and (free >= each or not held):
+                    count = max(1, min(most, free // each))
+                    handle = _held(folder / f"room-held-{name}", str(count * each))
+                    break
+            if ticket is None:
+                ticket = _held(folder / f"room-wait-{time.time_ns():020d}-{name}")
+                print(f"{label} waits for memory in this container ({each / 2**30:.2f} GiB needed, {held / 2**30:.2f} "
+                      f"GiB held of {limit / 2**30:g})", file=sys.stderr, flush=True)
+            time.sleep(POLL)
+    finally:
+        if ticket is not None:
+            _release(ticket)
+    if ticket is not None:
+        print(f"{label} starts after waiting {round(time.monotonic() - began)} s for memory", file=sys.stderr, flush=True)
+    try:
+        yield count
+    finally:
+        _release(handle)
+
+
+def _release(handle) -> None:
+    Path(handle.name).unlink(missing_ok=True)
+    handle.close()
 
 
 def _workers(pool: ProcessPoolExecutor) -> list:

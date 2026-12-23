@@ -31,7 +31,7 @@ import time
 
 from ledger import db, execution, lines, metrics, problems, strategies, trials
 from ledger.coverage import FORMAT as COVERAGE_FORMAT
-from shared import files, paths
+from shared import files, paths, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck as source_precheck, register
@@ -225,12 +225,27 @@ def audit_problems(workdir: Path, native_exit: int | None, audit_exit: int | Non
                                    paths.read_regular(workdir / problems.RUNTIME_ERRORS))
 
 
+# What reading a finished replay's reports holds in the process that ran it, which parses every row: 0.24, 1.44 and
+# 2.44 GiB for 62, 241 and 717 MB of reports (#6182).
+REPORT_MEMORY, REPORT_MEMORY_PER_BYTE = 2**28, 6
+
+
+@contextlib.contextmanager
+def _report_room(directory: Path) -> Iterator[None]:
+    """Room in this container's memory for one read of `directory`'s reports (shared.pools.room): it waits for the
+    exports and report reads of the service's other commands instead of meeting the limit beside them."""
+    held = sum(path.stat().st_size for path in (directory / REPORTS).glob("*") if path.is_file())
+    with pools.room(REPORT_MEMORY + REPORT_MEMORY_PER_BYTE * held, 1, "the report read"):
+        yield
+
+
 def _directory_report(directory: Path) -> dict:
     """report.directory_report: the sealed-run functions and criterion on an unsealed directory, marked
     unverified; a directory whose reports cannot be read reports why instead of refusing the replay."""
     from report import runs
     try:
-        return runs.directory_report(directory, account=False)
+        with _report_room(directory):
+            return runs.directory_report(directory, account=False)
     except Refusal as exc:
         return {"directory": str(directory), "exploration": True, "headline": None, "slices": None,
                 "availability": {"economic_evidence_available": False, "reasons": [f"{exc.code}: {exc.message}"],
@@ -243,7 +258,8 @@ def _technical_report(directory: Path) -> dict:
     refusing the replay (the problems list carries the failure)."""
     from report import runs
     try:
-        return runs.technical_directory_report(directory)
+        with _report_room(directory):
+            return runs.technical_directory_report(directory)
     except Refusal as exc:
         return {"directory": str(directory), "unreadable": f"{exc.code}: {exc.message}"}
 

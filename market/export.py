@@ -253,26 +253,21 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
-MEMORY_LIMIT = Path("/sys/fs/cgroup/memory.max")
 MOST_WORKERS = 4  # an export's processes at most (paper.compare: one for an in-run comparison)
-WORKER_MEMORY = 2**31  # a worker keeps what it read: up to 1.93 GiB on a 3-year window of a 298-contract pool (#5943)
-HELD_MEMORY = 2**30  # the MCP service and the export's own process beside them, 0.3 GiB measured
+# What one worker process holds at its peak, in its container's own unit (cgroup anon, #6178): an export's, which
+# keeps what it read, on a 3-year window of a 298-contract pool, and a halts scan's, which keeps one bar file's.
+WORKER_MEMORY = 3 * 2**29
+SCAN_MEMORY = 2**29
 
 
 def usable_workers() -> int:
-    """How many processes a pass over the market's month files runs (an export, the lifecycle's halts scan): at
-    most MOST_WORKERS, the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
-    --cpus`) and as many WORKER_MEMORY as its cgroup's memory limit holds beside HELD_MEMORY, at least one. Four were
-    OOM-killed in the MCP service's 4 GiB on a 3-year pool window, which now runs one (#5943)."""
+    """How many processes a pass over the market's month files runs at most (an export, the lifecycle's halts scan):
+    MOST_WORKERS and the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
+    --cpus`). How many of them its container's memory holds beside its other work is shared.pools.room's to say."""
     count = min(MOST_WORKERS, os.process_cpu_count() or 1)
     try:  # no cgroup v2 limit to read: a workstation's own process
         quota, period = CPU_LIMIT.read_text().split()
-        count = count if quota == "max" else min(count, max(1, int(quota) // int(period)))
-    except (OSError, ValueError):
-        pass
-    try:
-        limit = MEMORY_LIMIT.read_text().strip()
-        return count if limit == "max" else max(1, min(count, (int(limit) - HELD_MEMORY) // WORKER_MEMORY))
+        return count if quota == "max" else min(count, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
         return count
 
@@ -350,7 +345,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"], job["work"] = months[job["symbol"]], str(work)
-            with pools.worker_pool(workers or usable_workers(), computes=True) as pool:
+            with pools.room(WORKER_MEMORY, workers or usable_workers(), "the export") as count, \
+                    pools.worker_pool(count, computes=True) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

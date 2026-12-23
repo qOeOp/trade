@@ -164,8 +164,9 @@ class Market:
         from shared import pools
         market = self._open()
         symbols = sorted({symbol for _, symbol in universe.months_of(market, market_day)})
-        # An export's workers (#5943): a fixed four once ran out of the service's memory here (#5929).
-        with pools.worker_pool(export.usable_workers(), computes=True) as pool:
+        # As many of an export's workers as the container's memory holds (#5929, #6182).
+        with pools.room(export.SCAN_MEMORY, export.usable_workers(), "the halts scan") as count, \
+                pools.worker_pool(count, computes=True) as pool:
             return history.trade_halts(market, market_day, symbols, pool)
 
     def validate_lifecycle(self, body: dict, market_day: str, files: Mapping[str, bytes]) -> dict:
