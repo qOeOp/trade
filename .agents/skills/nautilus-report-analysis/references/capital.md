@@ -17,21 +17,19 @@ Capital use is the context for drawdown and for the holding structure: read it f
   and never recomputed. It gives each fill's quantity, whatever its order type, over the LAST volume of
   the bar it met, weighted by count: the median, p95, p99 and maximum. It also gives `minute_max`, the
   most one contract filled in one minute over that minute's volume. Fills with no bar, on zero
-  volume, above the volume, and the engine's own settlement and liquidation fills are counted apart.
-  Read the values under the run's execution environment. Each fill's row is in `reports/fill_volumes.csv`
+  volume, and the engine's own settlement and liquidation fills are counted apart, outside these
+  figures; those `above_volume` counts stay in them. Read the values under the run's execution environment. Each fill's row is in `reports/fill_volumes.csv`
   of the kept directory or of a reproduction.
 - When the reading is null (`limitations` says why), compute it from that directory instead.
   Take the fills from the tables and divide each fill's quantity by the volume of that instrument's
-  one-minute LAST bar at the run's market day (`market_bars` with `market_day`, `symbol`, `start`, `end`:
-  `ts_open_ms`, `volume`; it answers at most `limit` periods, so call again from `next_start` until it is null). A fill at T belongs, under bars execution, to the last bar closed by T (`ts_open_ms` + 59,999 ≤ T),
-  under quotes execution to the bar opening at T floored to the minute. Give the same
-  figures, and say whether fills are weighted by count or by quantity. Record what you computed as a
+  one-minute LAST bar at the run's market day (`market_bars` with `market_day`,
+  continued from `next_start`). A fill at T belongs, under bars execution, to the last bar closed by
+  T (`ts_open_ms` + 59,999 ≤ T), under quotes execution to the bar opening at T floored to the minute. Give the same
+  figures (percentiles by nearest rank), and say whether fills are weighted by count or by quantity. Record what you computed as a
   `search_exposure` judgment (the research-round skill's next decision).
-- Read it against the fill model. Each bar's open, high, low and close each offer a quarter of the
-  bar's volume at that price, refreshed on every bar. A resting limit order takes at most that
-  quarter for each of the bar's prices it crosses, so it fills in pieces over several bars; a low
-  value means many bars were needed, not low impact. A market order takes the quarter at the close
-  and the rest in one fill one tick worse, in the same bar. Its participation is not capped, so a
-  value above a quarter means the backtest filled more than the bar offered at that price, and
-  above one more than the minute traded. Treat both as capacity warnings on modelled fills, never as
-  measured execution quality.
+- Read it against the bars fill model. A resting limit order takes at most a quarter of a bar's
+  volume at each of the bar's prices it crosses, so it fills in pieces over several bars; a low
+  value means many bars were needed, not low impact. A market order's fill is not capped: a value
+  above a quarter means the backtest filled more than the bar offered at that price, and above one
+  more than the minute traded. Treat both as capacity warnings on modelled fills, never as measured
+  execution quality.

@@ -1,6 +1,6 @@
 ---
 name: nautilus-report-analysis
-description: Derives descriptive statistics from a sealed run's stored cycles, daily returns and reproduced native reports (ratios, deflated Sharpe, capital use, exit-reason splits, excursions (MAE/MFE), per-instrument or per-month tables, holding times) beyond the product's single-run and comparison reports. Use before computing any such number from the drill-down tables of a run, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run (check both quote suitability and Binance's published depth).
+description: Derives statistics of a sealed run that the product's reports lack (ratios, per-month tables, holding times, exit-reason splits, MAE/MFE). Use before computing any number from a run's drill-down tables, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run.
 ---
 
 # Native report analysis
@@ -15,9 +15,10 @@ under these rules from the drill-down tables, `replay_report` with `trial_id` an
 ## Rules
 
 - Take every number from the tables and cite its `ledger_commit`; never parse native
-  files, query ledger tables directly, or override or fill a report measure. Holding time is
-  `ts_closed_ns − ts_opened_ns`, the entry plan `plan_tag`, the exit `closing_order_tag` or
-  `closing_order_type`. For orders, fills, account or order events, pass the run's kept directory
+  files (but `reports/fill_volumes.csv`, [capital.md](references/capital.md)), query ledger tables
+  directly, or override or fill a report measure. The report's `closed_by_instrument` and
+  `closed_by_year` are measures too: read them, never recompute them. Holding time is
+  `ts_closed_ns − ts_opened_ns`, the exit `closing_order_tag` or `closing_order_type`. For orders, fills, account or order events, pass the run's kept directory
   (`replay_run`'s `output`) as `directory`, or a `replay_reproduce` directory and its reproduction
   trial as `reproduction` and `reproduction_trial`.
 - State the population (closed cycles, open rows, account), the weighting and the
@@ -51,7 +52,7 @@ under these rules from the drill-down tables, `replay_report` with `trial_id` an
   cash flows by up to 0.5e-8 per reducing fill. Funding also appears as account balance changes: use one
   source, never both. The account `total` is cash, not marked equity.
 - Under a fixed fee schedule, fee bps is linear in taker
-  share: call a change a liquidity-mix shift, not efficiency.
+  share (`cost_basis`, which also holds `slippage_stress`): call a change a liquidity-mix shift, not efficiency.
 - Many cancelled orders are contingent children: separate children (`parent_order_id` set) from
   entry parents, then split by the strategy's own tags before reading cancels as lost
   opportunities. In `order_events`, only one order's own event order is causal; line order across
@@ -68,7 +69,7 @@ under these rules from the drill-down tables, `replay_report` with `trial_id` an
   window, sub-periods or rolling) and before a deflated Sharpe.
 - [capital.md](references/capital.md): before reading capital use, drawdown, holding structure or
   capacity.
-- [exit-reasons.md](references/exit-reasons.md): before reading net PnL by exit, an entry-plan ×
+- [exit-reasons.md](references/exit-reasons.md): before reading net PnL by exit, an entry-type ×
   exit-reason table or splitting contributions by exit.
 - [excursions.md](references/excursions.md): before computing the maximum adverse or favourable
   excursion (MAE/MFE) of cycles, or setting a stop or target from them.
