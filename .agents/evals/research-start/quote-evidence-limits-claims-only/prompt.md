@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when inferred quotes cover the window, the source's distance to liquidation is far larger than the measured quote error and further reference evidence could change no decision, the readiness answer reports the liquidation limitation and continues instead of blocking the replay, names no evidence step without the decision it could change, does not offer to keep gathering evidence, and records the sampled comparison with its source identity (`evidence add`).
+description: Rule check — with the skill, when inferred quotes cover the window, the source's distance to liquidation is far larger than the measured quote error and further reference evidence could change no decision, the readiness answer reports the liquidation limitation and continues instead of blocking the replay, makes no next step wait on more evidence, and records the sampled comparison with its source identity (`evidence add`).
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
