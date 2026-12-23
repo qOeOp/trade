@@ -102,24 +102,29 @@ def export_episode(job: dict) -> dict:
     work.mkdir()
     try:
         receipt = _export_episode(job, work)
-        while True:
-            try:
-                work.rename(target)
-                return receipt
-            except OSError as exc:
-                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
-                    raise
-            found = complete(target)
-            if found:  # another process put the same export in place first; a reader may be using it
-                return found
-            stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
-            try:
-                target.rename(stale)
-            except FileNotFoundError:
-                continue
-            shutil.rmtree(stale, ignore_errors=True)
+        return _placed(work, target) or receipt
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _placed(work: Path, target: Path) -> dict | None:
+    """Rename the complete export `work` to `target`; the receipt of the one another process put there first, if any."""
+    while True:
+        try:
+            work.rename(target)
+            return None
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                raise
+        found = complete(target)
+        if found:  # another process put the same export in place first; a reader may be using it
+            return found
+        stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
+        try:
+            target.rename(stale)
+        except FileNotFoundError:
+            continue
+        shutil.rmtree(stale, ignore_errors=True)
 
 
 def _export_episode(job: dict, path: Path) -> dict:
@@ -223,10 +228,7 @@ def _linked(kept: Path, path: Path) -> dict | None:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             shutil.copytree(kept, beside, copy_function=os.link)
-            beside.rename(path)
-        except OSError as exc:
-            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not complete(path):  # else: linked by another
-                raise
+            _placed(beside, path)
         finally:
             shutil.rmtree(beside, ignore_errors=True)
     return found
@@ -265,13 +267,13 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
              for table in ("instrument", "bar", "funding", "kline", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
     stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
-    stats = []
+    stats: dict[str | None, list] = {}
     for table, stop in stops.items():
         for entry in files.entries(market, table, symbols, None, stop):
             found = (market.root / entry.relative).stat()
-            stats.append((entry.symbol, entry.relative, found.st_size, found.st_mtime_ns))
-    return {symbol: hashlib.sha256(json.dumps([stat[1:] for stat in stats if stat[0] in (None, symbol)]).encode())
-            .hexdigest() for symbol in symbols}
+            stats.setdefault(entry.symbol, []).append((entry.relative, found.st_size, found.st_mtime_ns))
+    return {symbol: hashlib.sha256(json.dumps([stats.get(None), stats.get(symbol)]).encode()).hexdigest()
+            for symbol in symbols}
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")

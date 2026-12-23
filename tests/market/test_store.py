@@ -417,6 +417,9 @@ class ImportTests(unittest.TestCase):
             one = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, end, root=root)
         self.assertEqual((one["cached"], one["root"] != pair["root"], held(one, "BTCUSDT")),
                          (1, True, held(pair, "BTCUSDT")))
+        (Path(pair["root"]) / "BTCUSDT" / "export.json").unlink()  # a partial folder in a window is replaced
+        self.assertEqual(held(export.export_catalogs(self.profile, day, ["CCCUSDT", "BTCUSDT"], start, end, root=root),
+                              "BTCUSDT"), held(one, "BTCUSDT"))
         read, batches = [], files.file_batches
 
         def reading(data, table, *args, **kwargs):
