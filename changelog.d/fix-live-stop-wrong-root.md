@@ -1,0 +1,1 @@
+- Fixed — live: `live stop` with a `--root` that does not hold the run is refused without creating the directory or its lock. A run whose `account.lock` is missing still stops (#6170).

@@ -400,6 +400,34 @@ class LiveCustodyTests(LiveFixture):
         self.assertTrue((self.directory / "out" / "STOP").exists())
         self.assertEqual(sum(row["event"] == "stop_requested" for row in runs.host_events(self.directory)), 1)
 
+    def test_a_stop_that_finds_no_run_writes_nothing(self):
+        parent = self.root.parent
+        (parent / "empty").mkdir(mode=0o700)
+        (parent / "linked").symlink_to(parent / "empty")
+        (self.root / "account.lock").unlink()
+
+        def files():
+            return sorted((str(path.relative_to(parent)), path.lstat().st_mtime_ns) for path in parent.rglob("*"))
+        before = files()
+        for root, run_id in ((parent / "absent" / "root", self.run_id), (parent / "empty", self.run_id),
+                             (parent / "linked", self.run_id), (self.root, "unknown")):
+            with self.subTest(root=root.name, run_id=run_id):
+                self.assertEqual(refused(runs.stop, root, run_id, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
+                self.assertEqual(files(), before)
+
+    def test_a_stop_through_a_linked_root_is_refused_and_writes_nothing(self):
+        linked = self.root.parent / "linked"
+        linked.symlink_to(self.root)
+        self.assertEqual(refused(runs.stop, linked, self.run_id, error=LiveRefusal).code, "LIVE_DIRECTORY")
+        self.assertFalse((self.directory / "out" / "STOP").exists())
+
+    def test_a_run_whose_account_lock_is_gone_still_stops(self):
+        self.launch_record()
+        (self.root / "account.lock").unlink()
+        self.assertEqual(runs.stop(self.root, self.run_id)["state"], "stop_requested")
+        self.assertTrue((self.directory / "out" / "STOP").exists())
+        self.assertTrue((self.root / "account.lock").exists())
+
     def test_key_change_and_source_change_are_refused_before_docker(self):
         self.credentials.write_text('{"api_key":"another-key","api_secret":"another-secret"}')
         with patch.object(host_runtime, "docker", side_effect=AssertionError("no Docker")):
