@@ -271,6 +271,9 @@ test("backtest market_exposure and period slices parse and render Alpha vs Beta 
   assert.match(flat, /text-fg-muted">0\.000%\/d</, "a daily return that rounds to zero prints unsigned, in the zero's colour");
   assert.match(periodsHtml, /Notional \(up \/ down mo\)/);
   assert.match(periodsHtml, /Scale \(level \/ timing\)/);
+  const none = Object.fromEntries(Object.entries(parsed.periods).map(([name, given]) => [name, Array.isArray(given) ? [] : null]));
+  assert.equal(renderToStaticMarkup(createElement(PeriodsAndRegimes, { p: none })).replace(/<[^>]*>/g, "|").replace(/\|+/g, "|"),
+    "|Periods and regimes|by market state and date|", "what the report does not give takes no heading and no row");
 });
 
 test("the readings' head moves the line index there, which is how a phone (no graph stream) keeps it current", async () => {
