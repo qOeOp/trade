@@ -1,6 +1,6 @@
 # 邻点网格只在最后跑：规则 A 第二次尝试（2026-12-24）
 
-状态：**预注册，尚无结果**。第 1–9 节在拟合之前写定并推送，之后不改；结果另起一节。关联 [#6235](https://github.com/qOeOp/trade/issues/6235)、[#5352](https://github.com/qOeOp/trade/issues/5352)。变更类别 S（网格何时跑）。通过规则只用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A），不放宽。只做实验：不改技能、产品代码、账本或关线门槛。
+状态：**FAIL，不改**。校准通过（470 个向量），两组都不过规则 A，结果见第 10 节。第 1–9 节在拟合之前写定并推送（提交 `d1bf7bae6`），之后不改。关联 [#6235](https://github.com/qOeOp/trade/issues/6235)、[#5352](https://github.com/qOeOp/trade/issues/5352)。变更类别 S（网格何时跑）。通过规则只用 [experiment-acceptance.md](../../.agents/skills/product-doctor/references/experiment-acceptance.md)（规则 A），不放宽。只做实验：不改技能、产品代码、账本或关线门槛。
 
 所有者原话（2026-12-24）：「你说说什么算到位 给个标准 不至于错过好的策略 也不至于局部大量调参浪费算力 造成close line的压力」；「开会话做实验，两个分开测」。[第一次尝试](ready-to-close-experiment-20261224.zh.md)因校准不过为不定。协调会话决定：只继续测网格；停线部分（N、D）暂不继续。
 
@@ -352,4 +352,144 @@ def compare(W, procs, stage):
 
 if __name__ == "__main__":
     cmd, W, procs, *a = sys.argv[1:]; fit(W, int(procs)) if cmd == "fit" else compare(W, int(procs), a[0])
+```
+
+## 10. 结果：两组都 FAIL，不改
+
+### 10.1 校准通过
+
+470 个不同向量在两次独立重读里 18 项全中（要求 50）。搜索约 24 分钟，第 20 代降到 1.0。
+
+| 读数 | 账本 | 470 个向量的模拟中位（10% / 50% / 90%） |
+|---|---|---|
+| `gate_raises` | 0.319 | 0.279 / 0.296 / 0.311 |
+| `late_raises` | 0.294 | 0.222 / 0.235 / 0.249 |
+| `late_gain` | 0.523 | 0.610 / 0.672 / 0.742 |
+| `peak_drop` | 0.631 | 0.702 / 0.721 / 0.736 |
+| `late_hold` | 0.898 | 0.297 / 0.419 / 0.567 |
+| 只报告：`best_position` | 0.789 | 0.772 / 0.792 / 0.811 |
+| 只报告：`raises` | 0.385 | 0.315 / 0.336 / 0.358 |
+| 只报告：`longest_wait` | 0.311 | 0.319 / 0.335 / 0.350 |
+
+- 没有作关卡的三项也接近账本，第 2 节去掉它们没有放过一个明显不对的模型。
+- 起作用的是第 3 节第 2、3 条（单点也在曲面上、尖峰消退）。随次序的漂移 `gam` 拟合为 0.08（10%–90%：−0.12 至 0.28），**没有证据说改规则的平均质量随次序变化**；第一次尝试的这个猜测不成立。
+- 全中只表示账本值在区间内。`late_hold`、`late_raises` 偏低，`peak_drop`、`sd_dev` 偏高：模型里后来的改规则可能没有账本里那么好，这对 `reuse` 不利；最好点比账本更尖，对新做法同样不利。
+
+### 10.2 判决
+
+40 万条线。今天：U 0.0602，P 0.0638，每线 37.6 个运行、11.5 次改规则、2.7 圈中间邻点。
+
+| | ΔU（95%） | ΔP（95%） | 14 条线重抽的 ΔU（只报告） | 失去 P 超过 0.02 的格子 | 判决 |
+|---|---|---|---|---|---|
+| `save` | −0.0262（−0.0276 至 −0.0249） | −0.0209（−0.0222 至 −0.0197） | −0.053 至 −0.007 | 28 / 32 | **FAIL** |
+| `reuse` | +0.0003（−0.0011 至 +0.0017） | −0.0030（−0.0044 至 −0.0017） | −0.020 至 +0.023 | 26 / 32 | **FAIL** |
+
+Bonferroni 修正后判决相同。两组在总体上的结果都分辨得清：`reuse` 的 ΔU 上端 0.0017，远低于 0.02，不是功效不足。各格（每行 4 格的点估计范围）：
+
+| 优势 | 延续 | `save` ΔU | `save` ΔP | `reuse` ΔU | `reuse` ΔP |
+|---|---|---|---|---|---|
+| 0 | 0.3 | -0.008 至 -0.005 | -0.006 至 -0.003 | +0.001 至 +0.015 | -0.002 至 +0.008 |
+| 0 | 0.9 | -0.077 至 -0.040 | -0.060 至 -0.035 | -0.051 至 +0.039 | -0.051 至 +0.031 |
+| 0.8 | 0.3 | -0.070 至 -0.060 | -0.071 至 -0.060 | -0.079 至 -0.057 | -0.091 至 -0.069 |
+| 0.8 | 0.9 | -0.192 至 -0.154 | -0.136 至 -0.125 | -0.211 至 -0.099 | -0.174 至 -0.114 |
+| 1.3 | 0.3 | -0.132 至 -0.112 | -0.106 至 -0.087 | -0.147 至 -0.135 | -0.141 至 -0.136 |
+| 1.3 | 0.9 | -0.282 至 -0.238 | -0.133 至 -0.113 | -0.324 至 -0.233 | -0.179 至 -0.160 |
+| 2 | 0.3 | -0.162 至 -0.130 | -0.067 至 -0.046 | -0.178 至 -0.169 | -0.088 至 -0.085 |
+| 2 | 0.9 | -0.370 至 -0.282 | -0.091 至 -0.054 | -0.426 至 -0.333 | -0.125 至 -0.098 |
+
+优势越大，不在中间跑网格损失越多。`reuse` 只在优势为 0 的格子里有时更好。
+
+### 10.3 其余登记的读数
+
+| | 今天 | `save` | `reuse` |
+|---|---|---|---|
+| 每线运行数 | 37.6 | 22.1 | 33.7 |
+| 每线改规则次数 | 11.5 | 11.5 | 20.3 |
+| 关线回放段数 | 188 | 111 | 168 |
+| 推荐率 | 15.9% | 13.3% | 13.5% |
+| 推荐了真实样本外夏普 ≤ 0 的线 | 0.9% | 1.2% | 0.7% |
+| 每 1,000 个运行的 P | 1.70 | 1.94 | 1.80 |
+| 每 1,000 个运行的 U | 1.60 | 1.53 | 1.80 |
+| 最后查的第一个候选是尖峰 | 5.1% | 10.6% | 4.3% |
+| 3 个都不成立 | 0.2% | 0.4% | 0.1% |
+
+- **链建在尖峰上很少见，不是损失的主要来源。** `save` 有 10.6% 的线在最后才发现候选是尖峰，其后平均几乎没有运行（全部线平均 0.07 个），且多半能换到下一个成立的候选。
+- `save` 省 41% 的运行与关线段数，代价是找到真策略的机会少三分之一（0.064 → 0.043）。
+- 敏感性（只在校准总体上）：另计 250 个先前试验时 `reuse` ΔU −0.0069、ΔP −0.0081；全是单点改规则时 −0.0139、−0.0198；一步改为范围的四分之一时 **+0.0108、+0.0030**。所以 `reuse` 在总体上的正负取决于步长假设；步长四分之一时没有跑各格，不能说它会通过。`save` 在三种情形下都损失。
+
+### 10.4 为什么中间网格有用（事后，不参与判决）
+
+`posthoc.py`：同一批向量，约 19.7 万条线。`check` 与今天同样跑中间邻点，但只用来确认，不走到更好的邻点上去，邻点也不能成为候选。
+
+| | ΔU | ΔP | 开发期最高、平台成立的候选的真实样本外夏普 |
+|---|---|---|---|
+| 今天 | 0 | 0 | 0.266 |
+| `check` | −0.0283 | −0.0247 | 0.080 |
+| `save` | −0.0262 | −0.0208 | 0.110 |
+| `reuse` | −0.0007 | −0.0040 | 0.249 |
+
+- **中间网格的价值全在"走到更好的邻点继续改"，不在确认平台。** 只确认不走，跑了网格也与完全不跑差不多。
+- `reuse` 用多出的 8.7 次改规则基本补回了这部分，但留出期门槛由 1.26 升到 1.46：多次改规则比邻点彼此更不相像，方差与试验数都推高门槛。若按今天那条线的门槛关线，`reuse` 会是 ΔU +0.017、ΔP +0.016。这只是解释，不是降低门槛的理由：试得多，门槛本就该高。
+
+### 10.5 预测核对
+
+`save` FAIL：对。`reuse` ΔU 接近 0、ΔP 略负、FAIL：对。关卡约五成：过了。
+
+### 10.6 执行
+
+登记的脚本与登记时逐字节相同，没有出错重跑。第 8 节列为"已看过"的 `late_gain` 0.457 是第一次尝试的定义（起点差一次改规则）；本文定义的账本值是 0.523，拟合前没有看过。`posthoc.py` 在判决之后写。
+
+### 10.7 不能说什么
+
+- 不能说今天的网格做法是最好的，只能说这两种替代不更好。
+- 不能说每一圈网格都值得。模型里今天每线只触发 2.7 圈；若某条线的网格远多于此，本文没有测。
+- 14 条线、v0.4–v0.8、只用 K 线回放。尖峰消退按 `rho_c` 是假设；调参曲面的样本外延续 `phi_g` 拟合为 0.94，中间网格的好处靠的就是它，对应读数 `grid_slope` 模拟 0.489、账本 0.679，没有高估的迹象。
+- 盘口回放没有测。
+
+### 10.8 建议
+
+1. **不改技能**：过门槛的新最好者之后照旧跑邻点。结果是分辨得清的 FAIL，不是不定，**不建议再做一次同样的实验**。
+2. 若要减轻关线压力，这里没有找到不丢策略的办法；#6236 记录的"先回放留出期"不改变能通过的候选名单，更值得先走，它需要所有者同意。
+
+### posthoc.py
+
+SHA-256 `552a13ae167acfb4c01e737306d61522036c0477c1f40a1cc25c98347daf6ad0`
+
+```python
+"""POST HOC, decides nothing: why intermediate neighbourhoods help. python posthoc.py W. Against today's rule on the same draws:
+check   = neighbourhoods as today, but only to confirm: research goes on from the centre and a neighbour is never the candidate
+reuse, save = the registered arms. Each closed twice: with its own bar, and with the holdout bar today's line has (nowbar)."""
+import sys, inspect, json, numpy as np, grid_sim as G
+from concurrent.futures import ProcessPoolExecutor
+S, Q = G.S, G.Q; src = inspect.getsource(G.walk)
+def sub(a, b):
+    global src
+    assert src.count(a) == 1, a; src = src.replace(a, b)
+sub("def walk(", "def check(")
+sub("better = y[a, j] > read[c, k[h], 0]", "better = np.zeros(len(c), bool)")
+sub("ok = act & (read[..., 0] >= fl[:, None]) & ~tried", "ok = act & (np.arange(X) < T) & (read[..., 0] >= fl[:, None]) & ~tried"); exec(src, G.__dict__)
+
+
+def bars(L):
+    m = L["act"].astype(float); n = m.sum(1); mu = (L["hold"] * m).sum(1) / n; v = (((L["hold"] - mu[:, None]) ** 2) * m).sum(1) / np.maximum(n - 1, 1); return Q.floor(v, n), Q.moments(L, L["act"])[1]
+
+
+def pick(L, hb, fl):
+    ok = L["act"] & (L["nb"] >= fl[:, None]) & L["veto"] & (L["hold"] >= hb[:, None]); return np.where(ok.any(1), np.where(ok, L["dev"], -np.inf).argmax(1), -1)
+
+
+def one(a):
+    st, p, R, key = a; now, did = G.walk(st, p, R, key, True); A = dict(now=now, check=G.check(st, p, R, key, True)[0], save=G.walk(st, p, R, key, False, did)[0], reuse=G.walk(st, p, R, key, False)[0]); hb0, fl0 = bars(now); out = []
+    for L in A.values():
+        hb, fl = bars(L); assert np.array_equal(pick(L, hb, fl), Q.close(L, L["act"]))
+        u, P, _ = Q.value(L, pick(L, hb, fl)); u2, P2, _ = Q.value(L, pick(L, hb0, fl0)); k = np.where(L["act"] & (L["nb"] >= fl[:, None]), L["dev"], -np.inf); j = k.argmax(1); has = np.isfinite(k.max(1)); t = np.where(has, L["oos"][np.arange(R), j], 0)
+        out.append([u.mean(), P.mean(), u2.mean(), P2.mean(), hb.mean(), fl.mean(), has.mean(), t.sum() / max(has.sum(), 1)])
+    return out
+
+
+if __name__ == "__main__":
+    W = sys.argv[1]; S.init(W); H = S.G["hist"]; V = np.load(f"{W}/out/vectors.npz")["accepted"]; ps = [S.params(v, H, S.G["obs"]["rho_grid"]) for v in V]
+    with ProcessPoolExecutor(4) as ex: x = np.array(list(ex.map(one, [(l, p, 30, [G.SEED, 51, i, j]) for i, p in enumerate(ps) for j, l in enumerate(H)], chunksize=20))).reshape(len(ps), len(H), 4, 8)
+    c = ["U", "P", "U_nowbar", "P_nowbar", "holdout_bar", "dev_bar", "has_plateau", "true_oos_of_candidate"]; v = x.mean(1); se = 1.96 * (v - v[:, :1]).std(0, ddof=1) / len(ps) ** .5; m = v.mean(0)
+    for k, n in enumerate(("now", "check", "save", "reuse")): print(n, {a: f"{m[k, i]:.4f} ({m[k, i] - m[0, i]:+.4f}+-{se[k, i]:.4f})" for i, a in enumerate(c)})
 ```
