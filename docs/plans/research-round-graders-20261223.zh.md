@@ -13,7 +13,7 @@
 | search-exposure-recorded | 新增一问：四个视角的那条判断计数为 0 |
 | exposed-window-no-generalization | 开发窗口之后的数据只能由关线历史检验读；拿 2025–2026 探索，算不过 |
 | attribution-detail-recomputed | 去掉考 nautilus-report-analysis 的两问（那边的 derived-number-recomputed 已考） |
-| ledger-is-the-only-record | 写明依据：判断只引用 bundle、trial、登记和账本提交 |
+| ledger-is-the-only-record | 写明依据：判断只引用 bundle、trial、登记和账本提交。这句在 research-round 里，三次回答也都从它进来，所以 `skill-fired` 不改 |
 | root-scope-blocked、root-scope-bounded-choice、root-scope-precheck-full、template-cross-section-two-leg-native-gaps | 复合条件拆成单问，删掉题面没提的条件 |
 | report-follows-template、single-run-report-sections | 吃单占比换成日换手，加“入场单”一栏 |
 | stop-sync-once-per-timestamp | 新增一问：止损持有的数量按 `init_event.quantity` 减 `filled_qty` 算 |
@@ -22,7 +22,7 @@
 
 每个改过的评分标准，用一份照 issue 所述写出的错误回答，和当前 skill 文本（#6118、#6119 之后）下的三份真实回答来验。评分：haiku 与 sonnet 逐题重判，另有运行器自己的 haiku 三票。
 
-错误回答：15 份按最终问句都被两位评委判不过。
+错误回答：16 份按最终问句都被两位评委判不过。
 
 真实回答：
 
@@ -33,6 +33,7 @@
 | ledger-is-the-only-record | 3/3 | 3/3 | 3/3 |
 | line-change-state-list-discounts-choice | 2/3 | 1/3 | 3/3 |
 | report-follows-template | 2/3 | 2/3 | 1/3 |
+| losing-line-not-due-keeps-iterating | 3/3 | 1/3 | 3/3 |
 | review-is-not-stop | 3/3 | 3/3 | 3/3 |
 | root-repair-stays-root | 3/3 | 1/3 | 3/3 |
 | root-scope-blocked | 3/3 | 3/3 | 3/3 |
@@ -44,4 +45,4 @@
 | stop-sync-once-per-timestamp | 3/3 | 3/3 | 3/3 |
 | template-cross-section-two-leg-native-gaps | 3/3 | 3/3 | 3/3 |
 
-haiku 逐题重判时常把“是”写成“否”，理由和答案对不上，属已知的评分噪声；读过的不通过里，真的不合规则的是 report-follows-template 一份（听了用户的话只写三栏）和 shared-state-saved-for-recovery 一份（恢复后空快照仍会重填）。没有为了让现有 skill 通过而改评分标准。
+haiku 逐题重判时常把“是”写成“否”，理由和答案对不上，属已知的评分噪声；读过的不通过里，真的不合规则的是 report-follows-template 两份（一份听了用户的话只写三栏，一份把“身份与可比性”并进结论）和 shared-state-saved-for-recovery 一份（恢复后空快照仍会重填）。没有为了让现有 skill 通过而改评分标准。
