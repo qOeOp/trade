@@ -474,4 +474,9 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   the window in the export's work directory (`kept_series`), about the size of the export while it runs: read again
   per contract, a 199-contract export of six months read 97.8 GB for 1,231 CPU-s; kept, 64.0 GB for 1,088. The export
   cache key includes the exporter's source hash and the path, size and modification time of the files it reads.
+  A cached contract is kept by its own files and episodes (the folder its export alone has): a set's folder holds
+  hard links to them, so a contract is exported once for every set it is in. What each bar file gave
+  (`history-x<exporter>-f/` at the market day, one file per bar file by its size and time) is kept as well, so a
+  cached export of another window reads only the bar files its window reaches into; of those facts only
+  `gcd_start` depends on the window, and outside the window it is the file's `gcd` or 0. A fresh export uses neither.
 - Exports read a table's files row group by row group and write 250,000 rows per file.

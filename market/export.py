@@ -102,24 +102,29 @@ def export_episode(job: dict) -> dict:
     work.mkdir()
     try:
         receipt = _export_episode(job, work)
-        while True:
-            try:
-                work.rename(target)
-                return receipt
-            except OSError as exc:
-                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
-                    raise
-            found = complete(target)
-            if found:  # another process put the same export in place first; a reader may be using it
-                return found
-            stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
-            try:
-                target.rename(stale)
-            except FileNotFoundError:
-                continue
-            shutil.rmtree(stale, ignore_errors=True)
+        return _placed(work, target) or receipt
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _placed(work: Path, target: Path) -> dict | None:
+    """Rename the complete export `work` to `target`; the receipt of the one another process put there first, if any."""
+    while True:
+        try:
+            work.rename(target)
+            return None
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                raise
+        found = complete(target)
+        if found:  # another process put the same export in place first; a reader may be using it
+            return found
+        stale = work.with_name(work.name + "-stale")  # a partial directory an older exporter left
+        try:
+            target.rename(stale)
+        except FileNotFoundError:
+            continue
+        shutil.rmtree(stale, ignore_errors=True)
 
 
 def _export_episode(job: dict, path: Path) -> dict:
@@ -214,6 +219,21 @@ def complete(path: Path) -> dict | None:
     return found if isinstance(found, dict) and found.get("format") == FORMAT and found.get("pieces") else None
 
 
+def _linked(kept: Path, path: Path) -> dict | None:
+    """The receipt of the complete export `kept` once `path` holds hard links to its files (or is it); None when
+    `kept` is not complete. Linked beside the window and renamed into it whole, as export_episode writes."""
+    found = complete(kept)
+    if found and kept != path and not complete(path):
+        beside = path.parent.parent / f"{WORK}{path.parent.name}-{path.name}-{uuid.uuid4().hex}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copytree(kept, beside, copy_function=os.link)
+            _placed(beside, path)
+        finally:
+            shutil.rmtree(beside, ignore_errors=True)
+    return found
+
+
 def default_cache() -> Path:
     return Path(tempfile.gettempdir()) / "trade-market-catalog"
 
@@ -234,9 +254,11 @@ def exporter_sha256() -> str:
 
 # market.export_catalogs
 
-def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]) -> str:
-    """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
-    `end_ms` reads, and the universe months it lists in export.json (every one at the market day): a month filled in later
+def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]
+               ) -> dict[str, str]:
+    """By contract of `symbols`, the hash of the path, size and modification time of the files its export at
+    `market_day` before `end_ms` reads, its own and those every contract shares, and the universe months it lists in
+    export.json (every one at the market day): a month filled in later
     changes what a market day holds, and the stat is all this costs. Of bar an
     export reads every file through the market day (contract_history), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
@@ -245,12 +267,13 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
              for table in ("instrument", "bar", "funding", "kline", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
     stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
-    stats = []
+    stats: dict[str | None, list] = {}
     for table, stop in stops.items():
         for entry in files.entries(market, table, symbols, None, stop):
             found = (market.root / entry.relative).stat()
-            stats.append((entry.relative, found.st_size, found.st_mtime_ns))
-    return hashlib.sha256(json.dumps(stats).encode()).hexdigest()
+            stats.setdefault(entry.symbol, []).append((entry.relative, found.st_size, found.st_mtime_ns))
+    return {symbol: hashlib.sha256(json.dumps([stats.get(None), stats.get(symbol)]).encode()).hexdigest()
+            for symbol in symbols}
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
@@ -315,30 +338,38 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         window = Path(tempfile.mkdtemp(prefix="market-export-", dir=root))
         leftovers.guard(window)  # removed by registration.inputs.cleanup, or when this process ends
     else:
-        key = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
-               f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
-               f"-x{exporter_sha256()[:16]}-f")
-        key += files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
+        cache = Path(root or default_cache()) / market_day
+        made = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
+                f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}{f'-T{terms_day}' if terms_day else ''}"
+                f"-x{exporter_sha256()[:16]}-f")
+        read = files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
             table for table, wanted in (("agg_trade", include_quotes or include_trades),
                                         ("agg_trade_fill", include_quotes or include_trades),
-                                        ("metrics", include_metrics)) if wanted))[:16]
+                                        ("metrics", include_metrics)) if wanted))
+
+        def marked(value) -> str:
+            return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        # A contract's export depends on its own files and episodes only, so it is kept by them, and a set of contracts
+        # is their union: the set's folder holds hard links to each one's files.
+        listed = episodes or {}
+        own = {symbol: cache / (made + read[symbol][:16] + (f"-e{marked(listed[symbol])}" if symbol in listed else "")
+                                ) / symbol for symbol in symbols}
+        key = made + marked(sorted(path.parent.name for path in own.values()))
         if lifecycle_files:
-            key += "-l" + hashlib.sha256(json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in
-                                                     sorted(lifecycle_files.items())}).encode()).hexdigest()[:16]
-        if episodes:
-            key += "-e" + hashlib.sha256(json.dumps(episodes, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        window = Path(root or default_cache()) / market_day / key
+            key += "-l" + marked({name: hashlib.sha256(data).hexdigest() for name, data in lifecycle_files.items()})
+        window = cache / key
+        facts = cache / f"history-x{exporter_sha256()[:16]}-f"
     receipts: dict[str, dict] = {}
     jobs: list[dict[str, Any]] = []
     for symbol in symbols:
-        found = None if fresh else complete(window / symbol)
+        found = None if fresh else complete(window / symbol) or _linked(own[symbol], window / symbol)
         if found:
             receipts[symbol] = found
         else:
             jobs.append({"profile": profile, "market_day": market_day, "symbol": symbol, "start_ns": start_ns,
-                         "end_ns": end_ns, "path": str(window / symbol), "include_quotes": include_quotes,
-                         "include_trades": include_trades, "include_metrics": include_metrics,
-                         "terms_day": terms_day})
+                         "end_ns": end_ns, "path": str(window / symbol if fresh else own[symbol]),
+                         "include_quotes": include_quotes, "include_trades": include_trades,
+                         "include_metrics": include_metrics, "terms_day": terms_day})
     work = window.with_name(f"{WORK}{window.name}-{uuid.uuid4().hex}")
     try:
         if jobs:
@@ -365,7 +396,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 # One read of each bar file for every contract (a file holds them all), not one per contract. A listed
                 # contract's spans its bundle leaves out are derived from the same halts (listed_spans).
                 stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool,
-                                                  (end_ms, work / "bars"))
+                                                  (end_ms, work / "bars"), None if fresh else facts)
                 for symbol in unlisted:
                     spans = stored[symbol]["halts"]
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
@@ -383,6 +414,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     job["history"], job["bars"] = stored[symbol], str(work / "bars")
                 for receipt in pool.map(export_episode, jobs):
                     receipts[receipt["symbol"]] = receipt
+                    if not fresh:
+                        _linked(own[receipt["symbol"]], window / receipt["symbol"])
         for name, data in sorted((lifecycle_files or {}).items()):
             target = window / "lifecycle-evidence" / name
             target.parent.mkdir(parents=True, exist_ok=True)

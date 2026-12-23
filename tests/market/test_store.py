@@ -401,8 +401,37 @@ class ImportTests(unittest.TestCase):
             os.environ.pop("TRADE_LOCKS", None)
             assert_refused(self, "WORKERS_LOST", export.export_catalogs, self.profile, self.market_days[MAR],
                            ["BTCUSDT"], ns(MAR), ns(date(2025, 3, 2)), root=root)
-        self.assertEqual([path for path in root.rglob("*") if path.is_dir() and path.parent != root], [])
+        self.assertEqual([path.name for path in root.rglob("*") if path.is_dir() and path.parent != root],
+                         [f"history-x{export.exporter_sha256()[:16]}-f"])  # what its bar files gave is kept
         self.assertEqual((given, list(cgroup.glob("room-*"))), ([2], []))
+
+    def test_a_contract_is_exported_once_for_every_set_and_another_window_reads_only_its_own_bar_files(self):
+        start, end, day = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR]
+        root = tempdir(self.addCleanup, prefix="market-export-test-")
+
+        def held(done: dict, symbol: str) -> dict:
+            return {path.relative_to(done["root"]).as_posix(): path.read_bytes()
+                    for path in (Path(done["root"]) / symbol).rglob("*") if path.is_file()}
+        pair = export.export_catalogs(self.profile, day, ["CCCUSDT", "BTCUSDT"], start, end, root=root)
+        with patch.object(history, "contract_history", side_effect=AssertionError("exported again in another set")):
+            one = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, end, root=root)
+        self.assertEqual((one["cached"], one["root"] != pair["root"], held(one, "BTCUSDT")),
+                         (1, True, held(pair, "BTCUSDT")))
+        (Path(pair["root"]) / "BTCUSDT" / "export.json").unlink()  # a partial folder in a window is replaced
+        self.assertEqual(held(export.export_catalogs(self.profile, day, ["CCCUSDT", "BTCUSDT"], start, end, root=root),
+                              "BTCUSDT"), held(one, "BTCUSDT"))
+        read, batches = [], files.file_batches
+
+        def reading(data, table, *args, **kwargs):
+            read.append(table)
+            return batches(data, table, *args, **kwargs)
+        with patch.object(files, "file_batches", reading), \
+                patch.object(export.pools, "worker_pool", lambda workers, computes: ThreadPoolExecutor(workers)):
+            moved = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, ns(date(2025, 2, 10)), root=root)
+        fresh = export.export_catalogs(self.profile, day, ["BTCUSDT"], start, ns(date(2025, 2, 10)), fresh=True,
+                                       root=root / "fresh")
+        self.assertEqual((read.count(schema.BAR), moved["receipts"], held(moved, "BTCUSDT")),
+                         (1, fresh["receipts"], held(fresh, "BTCUSDT")))  # February's file; the others' facts are kept
 
     def test_a_cached_export_reads_no_bar_file_and_one_missed_reads_each_once(self):
         start, end, day, scope = ns(FEB), ns(date(2025, 2, 15)), self.market_days[MAR], ["CCCUSDT", "BTCUSDT"]
@@ -571,6 +600,16 @@ class ImportTests(unittest.TestCase):
         tail = [(type(event).__name__, getattr(event, "action", None) and event.action.name)
                 for event in list(run.market_events(rows, start, end))[-2:]]
         self.assertEqual(tail, [("InstrumentStatus", "CLOSE"), ("InstrumentClose", None)])
+        # Cached, a listed contract is kept by its own episodes: a set with it gives the same files, a later export
+        # of it alone under the same bundle exports nothing, and one without the bundle exports it anew.
+        cache = tempdir(self.addCleanup, prefix="market-export-test-")
+        both, alone, bare = (export.export_catalogs(self.profile, self.market_days[MAR], *scope, root=cache) for scope in (
+            (["CCCUSDT", "BTCUSDT"], start, end, episodes, files), (["CCCUSDT"], start, end, episodes, files),
+            (["CCCUSDT"], start, end)))
+        self.assertEqual([found["exported"] for found in (both, alone, bare)], [2, 0, 1])
+        self.assertEqual(*({path.relative_to(found["root"]).as_posix(): path.read_bytes()
+                            for path in (Path(found["root"]) / "CCCUSDT").rglob("*") if path.is_file()}
+                           for found in (done, alone)))
         relisted = {**body["episodes"][0], "instrument_id": "CCCUSDT-E2-PERP.BINANCE", "events": []}
         for wrong in ({**body, "market_day": self.market_days[FEB]},
                       {**body, "episodes": [{**body["episodes"][0], "sources": ["absent.txt"]}]},
