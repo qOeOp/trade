@@ -42,7 +42,7 @@ recorded a second time.
 | C | a clause in both descriptions | failed: c1 6/8, then 5/8 |
 | D | own first paragraph, naming the steps after the choice | loaded 7 to 8 of 8, but Q2 c2 5/8 and c3 2/8, and `line_select` planned again on an open line; dropped |
 | E | own first paragraph, "In a new session, load `research-start` first" | failed: c2 4/8 |
-| F | own first paragraph, "Before anything else in a new session, load `research-start`" | loads (47 of 48 on c1, c2, c3, c7), but failed Q1 on the pasted option: 9/16 against 12 |
+| F | own first paragraph, "Before anything else in a new session, load `research-start`" | loaded 63 of 64 on c1, c2, c3 and c7, but failed Q1 on the pasted option: 9/16 against 12 |
 | **G** | F and one clause: a new line is recorded with `line_select` before its first registration, an open one already is | passed every bar; taken |
 
 F's miss has a cause in the text: research-round's body and stage table start at registration and never name `line_select`; only
