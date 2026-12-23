@@ -315,21 +315,45 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
             ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/audit.json"])
 
 
+def _terminated(exc: BaseException) -> bool:
+    """Whether `exc` is the KeyboardInterrupt a SIGTERM raised inside _terminate_as_interrupt."""
+    return type(exc) is KeyboardInterrupt and getattr(exc, "signal", None) == signal.SIGTERM
+
+
 @contextlib.contextmanager
 def _terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM raises SystemExit(143) as SIGINT raises KeyboardInterrupt, so the stop and the seal run (#4219); the
-    caller's handler is restored after. Only the main thread can own a signal: elsewhere the caller's stays."""
+    """SIGTERM ends the block as SIGINT does, so the stop and the seal run (#4219), and leaves it as SystemExit(143);
+    the caller's handlers are restored after. Inside, both raise KeyboardInterrupt, on which Popen.__exit__ waits for
+    its child only briefly, where after any other exception it waits without a limit, on a lock that a signal can
+    leave held (#6065). Only the first signal raises: later ones, here or in a block this one encloses, are ignored
+    until the outermost block ends, so a second one cannot cut short the stop the first began. Only the main thread
+    can own a signal: elsewhere the caller's stay."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
+    numbers = (signal.SIGTERM,) + (() if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else (signal.SIGINT,))
+    previous = {number: signal.getsignal(number) for number in numbers}  # an ignored SIGINT stays ignored
+    outer = getattr(previous[signal.SIGTERM], "stopping", None)
+    stopping: list[int] = [] if outer is None else outer
 
-    def terminate(signum, frame):
-        raise SystemExit(128 + signum)
-    previous = signal.signal(signal.SIGTERM, terminate)
+    def interrupt(signum, frame):
+        if not stopping:
+            stopping.append(signum)
+            raised = KeyboardInterrupt()
+            raised.signal = signum  # type: ignore[attr-defined]
+            raise raised
+    interrupt.stopping = stopping  # type: ignore[attr-defined]
+    for number in numbers:
+        signal.signal(number, interrupt)
     try:
         yield
+    except KeyboardInterrupt as exc:
+        if outer is None and _terminated(exc):
+            raise SystemExit(128 + signal.SIGTERM) from None
+        raise
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 @contextlib.contextmanager
@@ -428,7 +452,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         except BaseException as exc:
             failed = True
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
-            detail = f"{exc.code}: {exc.message}" if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
+            detail = (f"{exc.code}: {exc.message}" if isinstance(exc, Refusal)
+                      else f"SystemExit: {128 + signal.SIGTERM}" if _terminated(exc)  # as it leaves the block
+                      else f"{type(exc).__name__}: {exc}")
             outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
             raise
         finally:

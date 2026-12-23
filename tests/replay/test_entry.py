@@ -268,7 +268,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
             self.explore("terminated")
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
         capture = execution.read_capture(self.world.conn, trial_id)
-        self.assertEqual((escaped, caught.exception.code, capture["outcome"]["kind"]), ([], 143, "interrupted"))
+        self.assertEqual((escaped, caught.exception.code, capture["outcome"]), ([], 143, {
+            "kind": "interrupted", "detail": "SystemExit: 143"}))
         name = entry.container_name(self.world.profile, trial_id, "native")
         self.assertEqual(self.world.stopped[-1], name, "the terminated container is stopped by its name")
         self.assertTrue(register.retryable(self.world.conn, trial_id))

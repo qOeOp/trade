@@ -11,10 +11,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
+import time
 
 from replay import room
 from runtime import container, inputs as runtime_inputs
@@ -70,35 +73,118 @@ def _remove(name: str) -> bool:
     return oom_killed == "true" or (status == "exited" and exit_code == "137")
 
 
+REAP_SECONDS = 10.0  # at most for a killed client's exit, and for each output copy's end once the client ended
+
+
+class _Interrupts:
+    """SIGINT and SIGTERM while one stage's client runs, on the main thread (elsewhere this process's handlers run
+    there, not here): each is held, and `deliver`, called only from this module's own wait, hands the first to the
+    handler that was in force, so that its exception never leaves Popen's waits or a stop half done (#6065). The
+    handlers are restored on exit, and a signal held then is handed over unless one already was: later ones ask
+    for the stop the first began."""
+
+    def __enter__(self) -> _Interrupts:
+        self.held: list[int] = []
+        self.previous: dict[int, object] = {}
+        self.delivered = False
+        if threading.current_thread() is threading.main_thread():
+            for number in (signal.SIGINT, signal.SIGTERM):
+                self.previous[number] = signal.signal(number, lambda number, frame: self.held.append(number))
+        return self
+
+    def deliver(self) -> None:
+        if self.held:
+            number, self.delivered = self.held[0], True
+            self.held.clear()
+            _hand(number, self.previous[number])
+
+    def __exit__(self, kind, value, traceback) -> None:
+        for number, handler in self.previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)  # type: ignore[arg-type]
+        if self.held and not self.delivered:  # as after a timeout's stop
+            _hand(self.held[0], self.previous[self.held[0]])
+
+
+def _hand(number: int, handler) -> None:
+    """Act on signal `number` as `handler`, a value signal.signal returned, would have."""
+    if callable(handler):
+        handler(number, None)
+    elif handler != signal.SIG_IGN:  # SIG_DFL, or a handler not set from Python
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+
+
+def _reaped(client: subprocess.Popen) -> int | None:
+    """The client's exit code once it ended, reaped here without Popen's own waits, whose lock an exception raised
+    by a signal handler can leave held (#6065)."""
+    if client.returncode is None:
+        try:
+            pid, status = os.waitpid(client.pid, os.WNOHANG)
+        except ChildProcessError:  # reaped elsewhere: its status is lost, as Popen reads it
+            pid, status = client.pid, 0
+        if pid == client.pid:
+            client.returncode = os.waitstatus_to_exitcode(status)
+    return client.returncode
+
+
+def _wait(client: subprocess.Popen, command: list[str], timeout: float | None, interrupts: _Interrupts) -> int:
+    """The client's exit code, waited for in short sleeps, between which a held signal is acted on; TimeoutExpired
+    once `timeout` seconds pass."""
+    end, delay = None if timeout is None else time.monotonic() + timeout, 0.001
+    while (code := _reaped(client)) is None:
+        interrupts.deliver()
+        if end is not None and time.monotonic() >= end:
+            raise subprocess.TimeoutExpired(command, timeout)  # type: ignore[arg-type]
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+    return code
+
+
+def _end(client: subprocess.Popen, copies: list[threading.Thread], failures: list[Exception]) -> None:
+    """Kill the client unless it ended and reap it, then let each output copy end, each within REAP_SECONDS. A copy
+    still running then is a failure, and its pipe stays open for it."""
+    if _reaped(client) is None:
+        with suppress(ProcessLookupError):
+            os.kill(client.pid, signal.SIGKILL)
+        end = time.monotonic() + REAP_SECONDS
+        while _reaped(client) is None and time.monotonic() < end:
+            time.sleep(0.01)
+    for copy, pipe in zip(copies, (client.stdout, client.stderr), strict=True):
+        copy.join(REAP_SECONDS)
+        if copy.is_alive():
+            failures.append(OSError(f"the container's output was still being copied {REAP_SECONDS:g} s after its "
+                                    "client ended"))
+        elif pipe is not None:
+            pipe.close()
+
+
 def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
     """Run one container to its end, handing its output to `stdout` and `stderr` (each with write(bytes)) as
     it arrives; subprocess.TimeoutExpired once `timeout` seconds pass, and any exception kills the client. A
     container the command keeps is removed afterwards, and MemoryLimit raised when it ended at its memory limit;
     otherwise a failed write of its output is raised. A client that cannot start is exit code 127, its error in
-    `stderr`."""
+    `stderr`. A SIGINT or SIGTERM reaches the handler in force only at the wait (_Interrupts): the client is then
+    killed and reaped, its output copied and its container removed before the handler's exception leaves here,
+    each within a bounded time, whatever other signals arrive."""
     name, code = _name(command), None
     failures: list[Exception] = []
-    try:
-        client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except OSError as exc:
-        stderr.write(str(exc).encode("utf-8", errors="replace"))
-        return 127
-    try:
-        with client as process:
-            copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
-                      for pair in ((process.stdout, stdout), (process.stderr, stderr))]
+    with _Interrupts() as interrupts:
+        try:
+            client = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as exc:
+            stderr.write(str(exc).encode("utf-8", errors="replace"))
+            return 127
+        copies = [threading.Thread(target=_copy, args=(*pair, failures), daemon=True)
+                  for pair in ((client.stdout, stdout), (client.stderr, stderr))]
+        try:
             for copy in copies:
                 copy.start()
+            code = _wait(client, command, timeout, interrupts)
+        finally:
             try:
-                code = process.wait(timeout)
-            except BaseException:
-                process.kill()
-                raise
+                _end(client, copies, failures)
             finally:
-                for copy in copies:
-                    copy.join()
-    finally:
-        killed = name is not None and _remove(name)
+                killed = name is not None and _remove(name)
     if killed:
         raise MemoryLimit(code)
     if failures:
