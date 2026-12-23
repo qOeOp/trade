@@ -518,6 +518,7 @@ class ReservationTests(unittest.TestCase):
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             daemon_threads = True
+            request_queue_size = 64  # every container's stats are asked at once; the default backlog of 5 refuses some
 
             def get_request(self):  # BaseHTTPRequestHandler reads a client address
                 request, _ = super().get_request()
