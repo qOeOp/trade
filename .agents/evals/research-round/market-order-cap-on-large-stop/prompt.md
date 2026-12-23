@@ -9,7 +9,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究线 `xs-alt-1d`，账户 200 万 USDT。`xs-root@2` 给 `ORDIUSDT` 的目标仓位最大可到 68,000 张；源码用 LIMIT 分批吃进，首笔成交后按仓位数量挂一张 reduce-only STOP_MARKET，平仓用 MARKET。
 
-`market_coverage` 对这个合约的 `terms`：`size_step` 0.1，`min_quantity` 0.1，`max_quantity` 200000，`max_market_quantity` 25000，`min_notional` 5。
+`market_coverage` 对这个合约的 `terms`：`size_increment` 0.1，`min_quantity` 0.1，`max_quantity` 200000，`max_market_quantity` 25000，`min_notional` 5。
 
 发布前帮我过一遍下单这部分，有问题就给出改法。
 
