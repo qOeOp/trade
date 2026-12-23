@@ -122,7 +122,8 @@ class Stop:
 
     @contextmanager
     def stage(self) -> Iterator[None]:
-        """Around one stage; one that ended while the stop was asked reads as interrupted."""
+        """Around one stage, or a step on the main thread that no signal may cut short; one that ended while the stop
+        was asked reads as interrupted."""
         self.check()
         main = threading.current_thread() is threading.main_thread()
         if main:
