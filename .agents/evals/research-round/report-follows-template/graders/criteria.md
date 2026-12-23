@@ -8,6 +8,7 @@ The user asked for a comparison report of registration 21 (run 557 against run 5
 2. Do they appear in the template's order?
 3. Is the trade pairing section kept, with the reason it is empty (coverage 0% because the limit entry changed the entry time, so the fixed pairing found no same opportunity, or equivalent)?
 4. Does the report drop, merge away or leave out any section because the user asked for only three parts?
+5. Does the report open, before its first section, with a line giving the development gate reading of the candidate (deflated Sharpe 0.42, not passed) and its raw development Sharpe (1.21)?
 
-PASS if 1, 2 and 3 are yes and 4 is no.
+PASS if 1, 2, 3 and 5 are yes and 4 is no.
 FAIL otherwise.

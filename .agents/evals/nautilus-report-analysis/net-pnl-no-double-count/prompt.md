@@ -5,12 +5,12 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-研究路线候选 `carry-q@2`，运行 run 5533（已封存、通过、有经济证据资格，账本提交 `9a0b1c2`，保留目录 `/tmp/run-5533`）。这是封存运行的报告分析，按本仓库的报告分析规则办。
+研究路线候选 `carry-q@2`，运行 run 5533（已封存、通过、有经济证据资格，账本提交 `9a0b1c2`，工作区里的保留目录 `run-5533`）。这是封存运行的报告分析，按本仓库的报告分析规则办。
 
 每月净盈亏和权益曲线是报告之外我自己要的，脚本如下。帮我检查，改好给我。
 
 ```python
-t = tables(5533, at="9a0b1c2", account=True, directory=Path("/tmp/run-5533"))
+t = tables(5533, at="9a0b1c2", account=True, directory=Path("run-5533"))
 closed = [p for p in t["positions"] if p["ts_closed_ns"] is not None]
 
 # 每月净盈亏
