@@ -179,6 +179,10 @@ class LiveViewTests(LiveViewFixture):
         with patch.object(views, "MAX_MINUTES", 3), patch.object(views, "MAX_ROWS", 3):
             views._READS.clear()
             result = views.run_view(self.root, self.run_id)
+        self.assertEqual({row["client_order_id"]: row["open"] for row in result["orders"]},
+                         {"stop": True, "limit": True, "o4": False, "o5": False}, "one filled in part has not ended")
+        self.assertEqual({row.get("left") for row in result["orders"] if row["client_order_id"] == "limit"}, {"0.001"})
+        self.assertFalse(any("left" in row for row in result["orders"] if row["client_order_id"] != "limit"))
         self.assertEqual([(row.get("client_order_id"), row["event_type"]) for row in result["orders"]],
                          [("stop", "OrderInitialized"), ("stop", "OrderAccepted"), ("limit", "OrderInitialized"),
                           ("limit", "OrderFilled"), ("o4", "OrderCanceled"),
@@ -202,52 +206,66 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(result["daily_fills"], {"1970-01-01": 3, "1970-01-02": 2})
         self.assertEqual(again["daily_fills"], {"1970-01-01": 3, "1970-01-02": 3})
 
-    def test_the_entry_gate_keeps_the_closing_its_latest_reopening_follows(self):
-        # #5001: the reopening is told only after a closing that was; held entries can outnumber the last rows.
-        self.native("entries_opened", reasons=[])
+    def test_an_order_is_open_as_the_journal_leaves_it_now_on_the_rows_an_earlier_read_kept(self):
+        def order(event, **fields):
+            self.native("order", native={"type": event, "client_order_id": "stop", **fields})
+            return [(row["open"], row.get("left")) for row in views.run_view(self.root, self.run_id)["orders"]]
+        order("OrderInitialized", order_side="SELL", order_type="STOP_MARKET", trigger_price="3000", quantity="0.003")
+        self.assertEqual(order("OrderAccepted"), [(True, None)] * 2)
+        self.assertEqual(order("OrderFilled", last_qty="0.001"), [(True, "0.002")] * 3)
+        self.assertEqual(order("OrderUpdated", quantity="0.0010001"), [(True, "0.0000001")] * 4)
+        self.assertEqual(order("OrderFilled", last_qty="0.0000001"), [(False, None)] * 5)
+
+    def gate(self):
+        with patch.object(views, "MAX_ROWS", 3), patch.object(views, "MAX_MINUTES", 3):
+            return views.run_view(self.root, self.run_id)
+
+    def test_a_closing_for_the_rest_of_the_run_is_kept_beyond_any_number_of_reconnects(self):
+        self.native("entries_closed", reason="disconnected")
+        self.native("entries_opened", reasons=["disconnected"])
+        self.native("entries_closed", reason="account_mode")
+        for _ in range(3):  # each read goes on from the last
+            for _ in range(5):
+                self.native("entries_closed", reason="disconnected")
+                self.native("entry_held", reasons=["account_mode", "disconnected"])
+            self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
+                             [("entries_closed", ["disconnected"]), ("entries_opened", ["disconnected"]),
+                              ("entries_closed", ["account_mode"])]
+                             + [("entries_closed", ["disconnected"])] * 3)
+
+    def test_a_reopening_keeps_the_closing_it_answers_and_the_closings_after_it(self):
+        # #4363, #5001: a reopening is told only after a closing that was, however many reconnects are between them.
+        self.native("entries_closed", reason="unverified")
         self.native("entries_held", reasons=["unverified"])
         for _ in range(5):
-            self.native("entry_held", reasons=["unverified"])
+            self.native("entries_closed", reason="disconnected")
         self.native("entries_opened", reasons=["unverified"])
-        with patch.object(views, "MAX_ROWS", 3):
-            result = views.run_view(self.root, self.run_id)
-        self.assertEqual([row["event"] for row in result["gate"]],
-                         ["entries_held", "entry_held", "entry_held", "entries_opened"])
         from live import notify
-        self.assertIn("entries are open", notify._gate_messages(result, "run")[-1][1])
+        self.assertIn("entries are open", notify._gate_messages(self.gate(), "run")[-1][1])
+        self.native("entries_closed", reason="bars_missing")
+        self.assertEqual([(row["event"], row["reasons"]) for row in self.gate()["gate"]],
+                         [("entries_closed", ["unverified"]), ("entries_held", ["unverified"]),
+                          ("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]),
+                          ("entries_closed", ["bars_missing"])])
+        self.native("entries_opened", reasons=["bars_missing"])
+        self.assertEqual([row["event"] for row in self.gate()["gate"]], ["entries_opened", "entries_closed", "entries_opened"])
 
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
         self.native("entries_checking", reasons=["unverified"])
         self.native("entries_opened", reasons=["unverified", "SECRET"])
         self.native("comparison", agreed=True)
+        self.native("connection_lost", socket="BINANCE wss://fstream.binance.com/ws", seconds=60)
         self.native("orphan_orders", orders=["O-7"], seconds=600)
         self.native("entries_closed", reason="contract_status", status="SETTLING")
         self.native("entries_closed", reason="contract_status", status="SECRET status")
         result = views.run_view(self.root, self.run_id)
         self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
-                         [("entries_closed", ["disconnected"]), ("entries_checking", ["unverified"]),
-                          ("entries_opened", ["unverified"]), ("orphan_orders", []),
+                         [("entries_closed", ["disconnected"]), ("entries_opened", ["unverified"]), ("connection_lost", []),
+                          ("orphan_orders", []),
                           ("entries_closed", ["contract_status"]), ("entries_closed", ["contract_status"])])
-        self.assertEqual(result["gate"][0]["socket"], "BINANCE wss://fstream.binance.com/ws")
         self.assertEqual([row["status"] for row in result["gate"][-2:]], ["SETTLING", None])
         self.assertNotIn("SECRET", json.dumps(result))
-
-    def test_the_entry_gate_keeps_its_closing_beyond_the_last_rows(self):
-        self.native("entries_closed", reason="disconnected")
-        self.native("entries_opened", reasons=["disconnected"])
-        self.native("entries_closed", reason="unverified")
-        self.native("rewarming")
-        self.native("entries_closed", reason="bars_missing")
-        for _ in range(4):
-            self.native("entry_held", reasons=["bars_missing"])
-        with patch.object(views, "MAX_ROWS", 3):
-            result = views.run_view(self.root, self.run_id)
-        self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
-                         [("entries_closed", ["disconnected"]), ("entries_opened", ["disconnected"]),
-                          ("entries_closed", ["bars_missing"]),
-                          ("entry_held", ["bars_missing"]), ("entry_held", ["bars_missing"]),
-                          ("entry_held", ["bars_missing"])], "a closing before the latest start no longer counts")
 
     def test_the_brake_and_key_checks_show_known_values_only(self):
         self.native("equity_peak", equity="104.5", observed_ns=1)
@@ -336,11 +354,14 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(next(row for row in result["evidence"] if row["source"] == "native")["state"], "missing")
 
     def test_partial_fill_is_only_an_event_and_never_a_filled_order_or_position(self):
+        self.native("order", native={"type": "OrderSubmitted", "client_order_id": "entry-1"})
+        self.native("order", native={"type": "OrderAccepted", "client_order_id": "entry-1"})
         self.native("order", native={"type": "OrderFilled", "client_order_id": "entry-1", "order_side": "BUY",
                                      "last_qty": "0.001", "last_px": "70000.00", "quantity": "0.003",
                                      "status": "FILLED", "ts_event": 123})
         result = views.run_view(self.root, self.run_id)
-        order = result["orders"][0]
+        self.assertEqual([row["open"] for row in result["orders"]], [True] * 3)  # 0.001 of 0.003
+        order = result["orders"][-1]
         self.assertEqual(order["event_type"], "OrderFilled")
         self.assertEqual(order["last_qty"], "0.001")
         self.assertNotIn("status", order)

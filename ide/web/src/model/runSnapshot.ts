@@ -15,7 +15,9 @@ import type { LiveRun } from "./liveTrading";
 
 /** A held position; `stops` are the triggers of the working orders protecting it, nearest the mark first (none, or not known: empty). */
 export type Held = { key: string; symbol: string; long: boolean; qty: number; entry: number | null; mark: number | null; pnl: number | null; stops: number[] };
-export type Working = { key: string; symbol: string; buy: boolean | null; qty: number | null; type: string; trigger: number | null; price: number | null; reduceOnly: boolean };
+export type Working = { key: string; symbol: string; buy: boolean | null; qty: number | null; type: string; trigger: number | null; price: number | null; reduceOnly: boolean;
+  /** Whether it still works is not known (liveWorking): shown, and never counted as protecting a position. */
+  unknown?: true };
 export type Fill = { ms: number; symbol: string; buy: boolean | null; qty: number | null; px: number | null };
 /** A Live run's money: the equity it armed with, now, the result; its highest equity, how far below it equity is now
  *  and was at worst, how far the brake lets it fall and the equity it stops at (engine/live_brake.py). */
@@ -23,7 +25,6 @@ export type Money = { start: number; equity: number | null; result: number | nul
   deepest: number; room: number | null; stopsAt: number | null };
 type LiveStatus = { word: string; tone: "meets" | "misses" | "fail" | "masked" };
 
-const ENDED = new Set(["OrderFilled", "OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"]);
 const ms = (ns: string | number | null | undefined) => (ns == null || ns === "" ? NaN : Number(ns) / 1e6);
 const at = (row: LiveEventRow) => ms(row.ts_event ?? row.observed_ns);
 const num = (v: string | null | undefined) => (v == null ? null : amount(v));
@@ -67,7 +68,7 @@ export function marked(held: readonly Held[], marks: Readonly<Record<string, num
 }
 
 /** Whether a working order protects a held position: a trigger on the other side of its contract. */
-export const protects = (o: Working, held: readonly Held[]) => o.trigger !== null && held.some((h) => h.symbol === o.symbol && o.buy === !h.long);
+export const protects = (o: Working, held: readonly Held[]) => !o.unknown && o.trigger !== null && held.some((h) => h.symbol === o.symbol && o.buy === !h.long);
 /** The triggers of every working order protecting a held position, nearest its mark (else its entry) first. */
 const stopsFor = (h: Held, working: readonly Working[]) => {
   const from = h.mark ?? h.entry ?? 0;
@@ -77,16 +78,26 @@ const stopsFor = (h: Held, working: readonly Working[]) => {
 /** How far a stop's trigger is from the mark, as a share of the mark. */
 export const away = (trigger: number | null, mark: number | null) => (trigger === null || mark === null || !mark ? null : Math.abs(trigger - mark) / mark);
 
-/** The orders whose latest native event has not ended them. Each fact comes from the order's latest event that
- *  carries it: Nautilus's OrderSubmitted and OrderAccepted carry only ids and times, and OrderUpdated the amended
- *  quantity, price and trigger (live/views.py leaves a key out when the native event has none). None once the run
- *  ended: as its positions, its orders are gone at Binance, though a cancelled stop may still read accepted. */
+/** Whether an order still works, as the control says (`open`, live/views.py); undefined when it is not known. A control of
+ *  another release may not say: then only an event that ends any order, or a fill of all of it, tells it has ended, and
+ *  one filled in part may still work. */
+function works(r: LiveEventRow): boolean | undefined {
+  if (r.open != null) return r.open;
+  if (r.event_type !== "OrderFilled") return !["OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"].includes(r.event_type);
+  return (num(r.last_qty) ?? 0) < (num(r.quantity) ?? 0) ? undefined : false;
+}
+
+/** The orders that have not ended, or may not have, each with the quantity its fills left. Every other fact comes from
+ *  the order's latest event that carries it: Nautilus's OrderSubmitted and OrderAccepted carry only ids and times, and
+ *  OrderUpdated the amended quantity, price and trigger (live/views.py leaves a key out when the native event has none).
+ *  None once the run ended: as its positions, its orders are gone at Binance, though a cancelled stop may still read accepted. */
 export function liveWorking(run: LiveRun): Working[] {
   if (run.ended) return [];
-  return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => ENDED.has(r.event_type) ? [] : [{
+  return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => works(r) === false ? [] : [{
     key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
-    qty: num(r.quantity), type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(r.trigger_price), price: num(r.price),
-    reduceOnly: false,
+    qty: num(r.left ?? r.quantity), trigger: num(r.trigger_price), price: num(r.price),
+    type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " ") + (works(r) ? "" : " (may have filled)"),
+    reduceOnly: false, ...works(r) ? {} : { unknown: true as const },
   }]);
 }
 

@@ -43,6 +43,9 @@ type LiveEvidenceDto = {
 };
 export type LiveEventRow = {
   event_type: string; observed_ns: string | null; event_ref: { source: string; cursor: string };
+  /** An order's state when the control read the journal, the same on each of its rows (live/views.py _entity): whether it
+   *  has not ended, and the quantity its fills left. A control of another release may not say `open`. */
+  open?: boolean; left?: string | null;
   client_order_id?: string | null; venue_order_id?: string | null; position_id?: string | null;
   instrument_id?: string | null; opening_order_id?: string | null; closing_order_id?: string | null; trade_id?: string | null;
   quantity?: string | null; last_qty?: string | null; last_px?: string | null; price?: string | null; trigger_price?: string | null;
@@ -80,7 +83,7 @@ export type LiveRunDto = {
     uncovered?: { symbol: string | null; side: string | null; position: string | null; stops: string | null }[];
     entries?: number; entries_kept?: boolean; unreadable?: boolean }[] | null;
   /** The entry gate's events (live/views.py _gate): when entries closed, why, and when they reopened. */
-  gate: { event: string; observed_ns: string; reasons: string[]; socket: string | null; status: string | null }[] | null;
+  gate: { event: string; observed_ns: string; reasons: string[]; status: string | null }[] | null;
   /** The control's hourly checks of the run's key that failed, and a pass after one (live/views.py _key_checks). */
   key_checks: { event: "key_check_failed" | "key_check_passed"; code: string | null; observed_ns: string }[] | null;
   /** The control's latest daily comparison with a replay (live/daily.py). */

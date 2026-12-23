@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import deque
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -38,8 +38,8 @@ ORDER_EVENTS = frozenset({"OrderInitialized", "OrderDenied", "OrderEmulated", "O
                          "OrderPendingUpdate", "OrderPendingCancel", "OrderModifyRejected", "OrderCancelRejected",
                          "OrderUpdated", "OrderFilled"})
 POSITION_EVENTS = frozenset({"PositionOpened", "PositionChanged", "PositionClosed"})
-# What ends an order or position for the views (runSnapshot.ts), and the facts they show of one not ended.
-ENDED = frozenset({"OrderFilled", "OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied", "PositionClosed"})
+# What ends an order or position, beside a fill that completes its order (_entity), and the facts shown of one not ended.
+ENDED = frozenset({"OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied", "PositionClosed"})
 SHOWN = ("instrument_id", "order_side", "order_type", "quantity", "price", "trigger_price", "time_in_force")
 OBSERVATION_PREFIXES = {"preflight": ("preflight",), "started": ("connected-account",),
                         "reconciled": ("connected-account",), "held": ("connected-account",), "entry_verified": ("entry-account",),
@@ -90,6 +90,7 @@ class _Sample:
     observed_ns: str | None
     read_ns: str
     lines: tuple[int, ...] = ()  # a journal's kept rows' line numbers
+    standing: dict[int, str | None] = field(default_factory=dict)  # those among them that still hold (_standing)
     fills: dict | None = None  # a journal's fills per UTC day (_journal)
 
     def evidence(self):
@@ -104,13 +105,13 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
         if any(parent.is_symlink() for parent in (path.parent, path.parent.parent)):
             raise ValueError
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        digest, lines, fills = hashlib.sha256(), (), None
+        digest, lines, standing, fills = hashlib.sha256(), (), {}, None
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
             if not stat.S_ISREG(before.st_mode) or (not journal and before.st_size > MAX_BYTES):
                 raise ValueError
             if journal:
-                size, digest, kept, fills = _journal(path, stream, before)
+                size, digest, kept, standing, fills = _journal(path, stream, before)
                 lines, data = tuple(index for index, _ in kept), [row for _, row in kept]
             else:
                 raw = stream.read(MAX_BYTES + 1)
@@ -130,7 +131,7 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
             if not isinstance(data, dict):
                 raise ValueError
             observed = _integer(data.get("observed_ns"))
-        return _Sample(path, source, data, cursor, "complete", observed, read_ns, lines, fills)
+        return _Sample(path, source, data, cursor, "complete", observed, read_ns, lines, standing, fills)
     except FileNotFoundError:
         return _Sample(path, source, None, None, "missing", None, read_ns)
     except Cut:
@@ -152,6 +153,7 @@ class _Read:
     latest: dict
     entities: dict  # each order or position not ended yet: its latest row and the latest carrying each SHOWN fact,
     # and an order's quantity filled so far
+    closings: tuple[dict, dict]  # why entries were closed before their latest reopening, and since it (_closing)
     fills: dict  # fills per UTC day of their ts_event, each counted once, in the whole journal
 
 
@@ -162,12 +164,12 @@ READS_KEPT = 16  # journals whose reads are kept: a few runs' lifecycle and nati
 
 
 def _journal(path: Path, stream, info):
-    """Read a journal a row at a time, checking every row, and keep each run's and event's first row (an order's or
-    position's rows: those of each one not ended, _entity) and its latest MAX_MINUTES rows, as (line, row) in journal
-    order: every projection below reads only those, so a run that never ends is read whole without holding its whole
-    journal. A journal only grows: a read goes on from the last one of the same file when the bytes before where that
-    one stopped are unchanged, else from the start, so a request costs what was appended since, not the run's length.
-    Returns (size, digest, kept, fills per UTC day)."""
+    """Read a journal a row at a time, checking every row, and keep as (line, row) in journal order each run's and
+    event's first row and its latest MAX_MINUTES rows (of an order or position its latest MAX_ROWS), and whatever its
+    age what still holds (_standing): every projection below reads only those, so a run that never ends is read whole
+    without holding its whole journal. A journal only grows: a read goes on from the last one of the same file when
+    the bytes before where that one stopped are unchanged, else from the start, so a request costs what was appended
+    since, not the run's length. Returns (size, digest, kept, what still holds, fills per UTC day)."""
     with _READS_LOCK:
         last = _READS.get(path)
     read = None
@@ -175,11 +177,12 @@ def _journal(path: Path, stream, info):
         stream.seek(last.size - len(last.tail))
         if stream.read(len(last.tail)) == last.tail:
             read = _Read(last.identity, last.size, last.digest.copy(), last.tail, last.number, list(last.kept),
-                         {key: deque(queue, maxlen=MAX_MINUTES) for key, queue in last.latest.items()},
-                         {key: {**facts, "": dict(facts[""])} for key, facts in last.entities.items()}, dict(last.fills))
+                         {key: queue.copy() for key, queue in last.latest.items()},
+                         {key: {**facts, "": dict(facts[""])} for key, facts in last.entities.items()},
+                         (last.closings[0], dict(last.closings[1])), dict(last.fills))
     if read is None:
         stream.seek(0)
-        read = _Read((info.st_dev, info.st_ino), 0, hashlib.sha256(), b"", 0, [], {}, {}, {})
+        read = _Read((info.st_dev, info.st_ino), 0, hashlib.sha256(), b"", 0, [], {}, {}, ({}, {}), {})
     tail = read.tail
     for line in iter(lambda: stream.readline(MAX_BYTES + 1), b""):
         row = _row(line)
@@ -189,12 +192,13 @@ def _journal(path: Path, stream, info):
             # An order's or position's own rows, never a first row of all of them: one ended long ago would read
             # as still working once its end left the latest rows.
             _entity(read, row)
-            read.latest.setdefault(key, deque(maxlen=MAX_MINUTES)).append((read.number, row))
+            read.latest.setdefault(key, deque(maxlen=MAX_ROWS)).append((read.number, row))
         elif key in read.latest:
             read.latest[key].append((read.number, row))
         else:
             read.latest[key] = deque(maxlen=MAX_MINUTES)
             read.kept.append((read.number, row))
+        _closing(read, row)
         read.number += 1
         read.size += len(line)
         tail = (tail + line)[-_TAIL:]
@@ -204,17 +208,18 @@ def _journal(path: Path, stream, info):
         _READS[path] = read
         while len(_READS) > READS_KEPT:  # the least recently read journal goes first
             del _READS[next(iter(_READS))]
-    kept = {number: row for number, row in read.kept + [item for queue in read.latest.values() for item in queue]
-            + [item for entity in read.entities.values() for item in entity[""].values()]}
-    return read.size, read.digest.copy(), sorted(kept.items(), key=lambda item: item[0]), dict(read.fills)
+    rows, standing = _standing(read)
+    kept = dict(read.kept + [item for queue in read.latest.values() for item in queue]) | rows
+    return read.size, read.digest.copy(), sorted(kept.items()), standing, dict(read.fills)
 
 
 OWNERS = {"order": "client_order_id", "position": "position_id"}
 
 
 def _entity(read: _Read, row: dict) -> None:
-    """Keep, beyond the latest rows, each order or position not ended: its latest row and the latest carrying each
-    fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none; and count fills."""
+    """Keep each order or position not ended: its latest row and the latest carrying each fact it shows (OrderSubmitted
+    and OrderAccepted carry no side or type), or a stop reads as none; and count fills. A fill ends an order only once
+    its fills reach its quantity, or without both quantities: a limit order filled in part still works at Binance."""
     native = row.get("native")
     if not isinstance(native, dict):
         return
@@ -229,23 +234,50 @@ def _entity(read: _Read, row: dict) -> None:
     for fact in ("", *SHOWN):
         if fact == "" or fact in native:
             entity[""][fact] = (read.number, row)
-    if _ended(native.get("type"), entity, _number(native.get("last_qty")),
-              _number(entity[""].get("quantity", (0, {}))[1].get("native", {}).get("quantity"))):
+    ended = native.get("type") in ENDED
+    if native.get("type") == "OrderFilled":
+        filled = _number(native.get("last_qty"))
+        entity["filled"] += filled or 0
+        left = _left(entity)
+        ended = filled is None or left is None or left <= 0
+    if ended:
         read.entities.pop(key, None)
+
+
+def _left(entity: dict) -> Decimal | None:
+    """What an order's fills leave of its quantity; None when its quantity is not known."""
+    quantity = _number(entity[""].get("quantity", (0, {}))[1].get("native", {}).get("quantity"))
+    return None if quantity is None else quantity - entity["filled"]
+
+
+CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held"})
+
+
+def _closing(read: _Read, row: dict) -> None:
+    """Keep why entries are closed: since they last reopened, each event's and reason's latest row. The engine names a
+    reason that holds for the rest of the run once, and each reconnect after it closes and names its own. The closings
+    before the latest reopening are kept with it: it is told only after one that was (live.notify._gate_messages)."""
+    if row["event"] == "entries_opened":
+        read.closings = {**read.closings[1], "entries_opened": (read.number, row)}, {}
+    elif row["event"] in CLOSINGS:
+        read.closings[1][row["event"], str(row.get("reason"))] = (read.number, row)
+
+
+def _standing(read: _Read) -> tuple[dict[int, dict], dict[int, str | None]]:
+    """The rows by line of what still holds, whatever its age: each order and position not ended (_entity) and the
+    entry gate (_closing); and by the same lines the quantity left of an order filled in part."""
+    rows = {number: row for closings in read.closings for number, row in closings.values()}
+    standing: dict[int, str | None] = dict.fromkeys(rows)
+    for entity in read.entities.values():
+        left = _left(entity) if entity["filled"] else None
+        rows |= dict(entity[""].values())
+        standing |= dict.fromkeys(dict(entity[""].values()), None if left is None else format(left, "f"))
+    return rows, standing
 
 
 def _number(value) -> Decimal | None:
     parsed = _decimal(value)
     return Decimal(parsed) if parsed is not None else None
-
-
-def _ended(event_type, entity: dict, last_qty: Decimal | None, quantity: Decimal | None) -> bool:
-    """Whether an order's or position's latest event ends it. A fill ends an order only once its fills reach its
-    quantity: a limit order filled in part still works at Binance. Without both quantities a fill ends it."""
-    if event_type != "OrderFilled":
-        return event_type in ENDED
-    entity["filled"] += last_qty or 0
-    return last_qty is None or quantity is None or entity["filled"] >= quantity
 
 
 class Cut(ValueError):
@@ -363,9 +395,8 @@ def _native_rows(rows, sample: _Sample, kind: str):
         return None
     allowed = ORDER_EVENTS if kind == "order" else POSITION_EVENTS
     owner = "client_order_id" if kind == "order" else "position_id"
-    latest: dict[str, dict[str, int]] = {}
-    ended: dict[str, bool] = {}
-    filled: dict[str, dict] = {}
+    working = {row["native"][owner]: sample.standing[line] for line, row in zip(sample.lines, rows, strict=True)
+               if line in sample.standing and row["event"] == kind}
     result = []
     for index, row in enumerate(rows):
         native = row.get("native")
@@ -394,17 +425,12 @@ def _native_rows(rows, sample: _Sample, kind: str):
                 item[key] = _enum(native[key], choices)
         # A fill event is a fill, not proof that the entire order is FILLED. These
         # are event rows; never sum fills or synthesize current order/position state.
+        if kind == "order":  # whether the order has not ended now, over the whole journal (_entity)
+            item["open"] = item.get(owner) in working
+            if working.get(item.get(owner)) is not None:
+                item["left"] = working[item[owner]]
         result.append(item)
-        if item.get(owner) is not None:
-            found = latest.setdefault(item[owner], {})
-            found.update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
-            quantity = result[found["quantity"]].get("quantity") if "quantity" in found else None
-            ended[item[owner]] = _ended(item["event_type"], filled.setdefault(item[owner], {"filled": Decimal(0)}),
-                                        _number(item.get("last_qty")), _number(quantity))
-    # A run never ends: an order or position not ended keeps, beyond the last rows, its latest row and the latest
-    # carrying each fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none.
-    kept = {i for name, found in latest.items() if not ended[name] for i in found.values()}
-    return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i in kept]
+    return result
 
 
 def _minute_results(rows):
@@ -417,41 +443,27 @@ def _minute_results(rows):
             if row.get("event") == "minute_result" and (minute := _integer(row.get("minute_ns"))) is not None][-MAX_MINUTES:]
 
 
-GATE_EVENTS = frozenset({"entries_closed", "entries_checking", "entries_opened", "entries_held", "connection_lost",
-                         "connection_renewed", "entry_held", "entry_released", "entry_refused", "orphan_orders"})
-# A process ending or starting again (the IDE's liveTradingMap PROCESS_ENDS): the gate starts anew after it.
-PROCESS_STARTS = frozenset({"interrupted", "rewarming", "resuming"})
-CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held"})
+# What the page and the notices read of the gate: when entries closed, why, and when they reopened. What it did to each
+# entry (entry_held and the like) is live.compare's.
+GATE_EVENTS = CLOSINGS | {"entries_opened", "orphan_orders"}
 # Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
 # none withdrawn).
 GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}
 
 
-def _gate(rows):
-    """The entry gate's events (engine.live_connection): when entries closed, why, and when they reopened."""
+def _gate(rows, sample: _Sample):
+    """The entry gate's events (engine.live_connection): the latest, and those that still say why entries are closed."""
     if rows is None:
         return None
-    result, start = [], 0
-    for row in rows:
-        if row.get("event") in PROCESS_STARTS:
-            start = len(result)
+    result = []
+    for line, row in zip(sample.lines, rows, strict=True):
         if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
-        result.append({"event": row["event"], "observed_ns": str(row["observed_ns"]),
-                       "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
-                       "socket": _text(row.get("socket"), re.compile(r"[A-Za-z0-9_.:/ -]{1,200}\Z")),
-                       "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))})
-    # Entries held or refused while the gate stays closed can outnumber the last rows; the gate's state keeps, beyond
-    # them, its latest reopening and each closing since it and since the process last started (the engine writes one
-    # per new reason, and a start opens the gate anew), or it reads as open.
-    # The closings before the latest reopening, since the one before it, are kept too: that reopening is told only
-    # after a closing that was (live.notify._gate_messages).
-    openings = [i for i, item in enumerate(result) if item["event"] == "entries_opened"]
-    opened, before = (openings[-1], openings[-2] if len(openings) > 1 else -1) if openings else (-1, -1)
-    return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i == opened
-            or (i > opened and i >= start and item["event"] in ("entries_closed", "connection_lost"))
-            or (before < i < opened and item["event"] in CLOSINGS)]
+        result.append((line, {"event": row["event"], "observed_ns": str(row["observed_ns"]),
+                              "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
+                              "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))}))
+    return [item for i, (line, item) in enumerate(result) if i >= len(result) - MAX_ROWS or line in sample.standing]
 
 
 def _held_verdict(row) -> dict:
@@ -661,7 +673,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                   "daily_fills": samples["native"].fills if native is not None else None,
                   "positions": _native_rows(native, samples["native"], "position"),
                   "minute_results": _minute_results(native),
-                  "gate": _gate(native),
+                  "gate": _gate(native, samples["native"]),
                   "restarts": _restarts(native, lifecycle),
                   "brake": _brake(native),
                   "key_checks": _key_checks(lifecycle),
