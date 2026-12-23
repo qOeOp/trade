@@ -69,3 +69,14 @@ Present text only, haiku and sonnet, 10 answers per model and list: 40 answers, 
   lies wholly above 0, and the interval for the share of the 10 engine-side ideas not put in A does not reach 5 points worse.
 - **Otherwise:** if the interval of the drop reaches 5 points, inconclusive; if not, no improvement of that size exists. In
   both cases the text stays.
+
+## Result of step 1 (2026-12-23)
+
+| Model | Strategy-side rules in C | Engine-side ideas in A | Wrong | No letter |
+|---|---|---|---|---|
+| haiku | 114 of 120 | 94 of 100 | 1 | 11 |
+| sonnet | 120 of 120 | 100 of 100 | 0 | 0 |
+
+Two of 40 answers count as wrong, both haiku's. One put nautilus_trader's `max_notional_per_order`, an engine limit, in C. The
+other named the right bin for all 11 ideas in its reasons but left out the list of letters the program reads. So no
+strategy-side rule went to a wrong bin. The rule above still sends haiku to step 2, and it is run as written.
