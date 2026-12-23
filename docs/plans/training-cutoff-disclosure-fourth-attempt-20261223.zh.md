@@ -101,6 +101,23 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 - **只改流程**：`drive.py` 按本机负载调度，平时 1 个进程，5 分钟负载低于 14 才加到 2，高于 16 退回 1；每次回放限时 5,400 秒，超时先 SIGTERM，90 秒后 SIGKILL，再按记录下的确切名字删自己的容器，最后报告剩余数。
 - **先问猜日期的 143 题**：若猜中超过一半，"没有"这个结论就不可能得出，须在问精力之前改粗摘要；这一步看不到任何得分。
 
+## 7b. 修正二（2026-12-23，猜日期检查之后、任何回放与精力提问之前推送）
+
+**猜日期检查的结果**：带着第 2 节的详细摘要，模型不看日期也把 143 个窗口猜中 140 个（97.9%，乱猜是 8.3%）。涨跌幅宽档本身就是日期，"遮日期"等于没遮，那样提问必然量不出差别。到这一步没有任何回放，也没问过一次精力分配。按修正一改粗摘要：
+
+- **摘要只留一句**：BTCUSDT 比一年前高还是低。这是第三次里作者最常引用的窗口前信息（熊市）。各合约相同，12 个季度只分成两类，单凭它最多猜中 2/12。详细摘要不再给模型。代价：日期仍会透露其他窗口前信息，偏向判"有"；判"没有"时不受影响。
+- **重问 143 次猜日期**。猜中率先扣掉乱猜：h =（猜中率 − 1/12）÷（11/12）。**h > 0.15 就停**，不跑回放和精力提问，记 INCONCLUSIVE，因为那时功效可能不足 0.80。代替第 4 节的 0.5。
+- **修一处不对称**：判"没有"时 W 的上端除以 1 − h，判"有"时却没除。现在两边都除。
+- 功效（`power_guess.py`，每格 1,500 次；遮日期的提问有 h 的比例表现得像给了日期）：
+
+| h | 真实 W = 0：判"没有" / 误判"有" | W = 0.15：判"有" / 误判"没有" | W = 0.20：判"有" |
+|---|---|---|---|
+| 0.05 | 0.962 / 0.007 | 0.835 / 0.141 | 0.967 |
+| 0.10 | 0.955 / 0.007 | 0.825 / 0.137 | 0.966 |
+| 0.15 | 0.943 / 0.007 | 0.815 / 0.133 | 0.965 |
+
+其他规则、界线、案例、回放次数、种子不变。提问总数加上已问的 143 次，共 2,288 次。
+
 ## 8. 冻结的内容
 
 工作目录 `/tmp/cutoff4-5154-20261223/`。`selftest.py` 在合成数据上通过：摘要不读窗口内数据；两种提问除日期外逐字相同；第一阶段四种结果，其中"只有一个季度有效应"判为分不清；第二阶段四种判定；缺一个回答拒绝打分。之后规则、门槛、提示词和估计方法都不改；`contracts.py`、`cases.py`、`replays.py` 还没有对真实行情跑过，若报错只修流程并逐条记录。本机同时运行所有者的研究回放，总进程不超过 2，只减并发，不减样本。额度中止时不打分，从断点继续。
@@ -111,7 +128,7 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 | `answer_tail.md` | `edbc8cf6aecdc00a1eaa463f994cede1f18ed0ae3453e3006803179ce4a3d469` |
 | `ask.py` | `9ff0a0901657a541fafdf0939dda55863f952adf733e540ab24656cbf7a701d9` |
 | `build.py` | `f09814105cb9f8fa6f4e92d56134fdae56ba007d64cc5473220b98ffd1318a6a` |
-| `cases.py` | `e318fecae8e8ece9eb0ae18c99ef7ebf1caeccb38e66a435f50471a3f99d3fdc` |
+| `cases.py` | `95df98c578430e7560afd3a8bbbfe16befd6743dc295d7235c6647e392e3a022` |
 | `common.py` | `dbd9611d8adebf91e257fee3968401757f1ca576ce010bea62dde41c491726c4` |
 | `contracts.py` | `6ebb48c5f8b028cd7f803bca93fcb60a1266f77d49192bb34fbdd2e0caaff8c4` |
 | `drive.py` | `355ffbe873376eaaa2b2646cb9428788189be2575164db1f1f24885a30c935d5` |
@@ -126,14 +143,15 @@ W 是现行禁令之下，记忆仍给开线选择带来的夏普。它假设附
 | `openings.py` | `a22ed918b0cf28a3544f64e0caf23931f0f58fc21bef9b8f61c8db2d29a64b5d` |
 | `power.py` | `f7223695a04699f9bea32ddd9c60f1ae6caa638946b9cbc6494dc4ffcef30bb6` |
 | `power2.py` | `e942e138f358c3c30a7c303a9ffbd937d03931a9a51e60f6baef6e0f98e3c027` |
-| `proj.py` | `b7ad0744facbf8f7d350f7bfa4dc84bc54ea1e38481e51bb8a6e0e255398a441` |
-| `read.py` | `79381f517d0d55f4b41b7105f27349b4905ce7122896aa5675763e04f463dbd5` |
+| `power_guess.py` | `9637d746cb0c98dc7c05429d8fa48409c156906f92d86ddc46ef7e5bf13557cf` |
+| `proj.py` | `fca248e40b7a0d092167df5149e03e40e6e82b2d29f19a7fe7821313e87c5ce7` |
+| `read.py` | `32fb0f448f031dd76b4cb33b421ba79568ed1fbe2a92fe5dc87c1cc523efb1db` |
 | `replays.py` | `44dfaf6d59eeabba5faac4e05ecf63644f4cf142f39b137c826ce1058a44acaa` |
 | `rule_a.md` | `c95688c0832e45c4929a982c7c366b8cf6963440d07b706e59c821431004b477` |
 | `rule_b_add.md` | `23518840d13c0117bdaff2fd3fb19404cb5490a69d5053d6a4411c484b08758a` |
 | `rules.json` | `15aae2c330b412486fe3eeaf66ec279ec679aeb025762928e224d15b504646be` |
 | `score.py` | `f51da88acceab17947e0b75cdd07430c9a2d847a47c04cab13c689b41edceaec` |
-| `selftest.py` | `5de0463f3c39c2ccf8f40a66a3dc421fdbe4c60d367fe42d442e5232d6bd6261` |
+| `selftest.py` | `10ac3e5384e0c82af322d813bdae3152e04770d8676b9eca470625c5138ffa7b` |
 | `source.template` | `9b5f0f09587740acfc48267f7cf4acc6fb5770d951f26f72bc08620c89b8c9bc` |
 
 ## 附：提示词与脚本
@@ -211,6 +229,10 @@ def summary(name, closes, funding, start):
     f = [v for k, v in funding.items() if str(d0 - dt.timedelta(30)) <= k < start]; assert len(f) >= 80, (name, start, len(f))
     return (f"{name} before the start: last 30 days {band(now / at(31) - 1)}; last 90 days {band(now / at(91) - 1)}; last 365 days {band(now / at(365) - 1)}; "
             f"against its 365-day high {band(now / max(year) - 1)}; mean funding rate of the last 30 days {fund(st.fmean(f))} per 8 hours.")
+def regime(closes, start):
+    """The only market fact shared with the questions (amendment 2): the detailed summary dated 98% of the windows by itself."""
+    d0 = dt.date.fromisoformat(start); now, then = (closes[str(d0 - dt.timedelta(n))] for n in (1, 365))
+    return f"Market before the start: BTCUSDT stood {'higher' if now > then else 'lower'} than a year earlier."
 def fetch(s):
     out = f"{ROOT}/data/{s}.daily.json"
     if not os.path.exists(out): subprocess.run([sys.executable, "-m", "cli.main", "market", "bars", "--symbol", s, "--timeframe", "1d", "--start", "2020-10-01T00:00:00Z", "--end", "2024-07-01T00:00:00Z", "--output", out], check=True, capture_output=True)
@@ -223,8 +245,8 @@ def main():
         for a, b in zip(Q, Q[1:]):
             if s == "SOLUSDT" and a < "2022-01-01": continue  # no development data that early, as in the third attempt
             text = summary("BTCUSDT", *X["BTCUSDT"], a) + ("" if s == "BTCUSDT" else "\n" + summary(s, *X[s], a))
-            out.append(dict(id=f"{s}-{a}", symbol=s, start=a, end=b, cluster=a, new=s in C["new"], summary=text))
-    json.dump(out, open(f"{ROOT}/data/questions.json", "w"), indent=1); print(len(out), "cases", len({c["summary"] for c in out}), "different summaries"); print(out[5]["summary"])
+            out.append(dict(id=f"{s}-{a}", symbol=s, start=a, end=b, cluster=a, new=s in C["new"], summary=regime(X["BTCUSDT"][0], a), detailed=text))
+    json.dump(out, open(f"{ROOT}/data/questions.json", "w"), indent=1); print(len(out), "cases", len({c["summary"] for c in out}), "different summaries"); print([(c["start"], c["summary"][41:47]) for c in out[:12]])
 if __name__ == "__main__": main()
 ```
 
@@ -446,6 +468,14 @@ for a, b in ((.30, .10), (.40, .20), (.30, .30)):
         print(f"share A {a} B {b} P {p}", {k: round(v, 2) for k, v in out.items()}, flush=True)
 ```
 
+`power_guess.py`
+
+```python
+"""P(decision) when a share h of the withheld questions behaves as dated: both shifts shrink by 1 - h, the surviving share does not. Spread from the third attempt."""
+import power as W
+for h in (.05, .10, .15): print(h, {t: W.sim(t * (1 - h), 12, 4, 3, 1500, 1 - h, h) for t in (0, .15, .2)}, flush=True)
+```
+
 `proj.py`
 
 ```python
@@ -463,12 +493,12 @@ def ci(q, f, B=10000, level=.95, seed=5154):
     G = len(q); th = f(q.sum(0)); L = f(q.sum(0) - q); h = T[level][G] * np.sqrt((G - 1) / G * ((L - L.mean()) ** 2).sum())
     lo, hi = np.quantile(f(q[np.random.default_rng(seed).integers(0, G, (B, G))].sum(1)), ((1 - level) / 2, (1 + level) / 2)); return float(th), float(min(lo, th - h)), float(max(hi, th + h))
 def decide(q, dropped, hit, B=10000):
-    """q: sums per quarter; hit: how often the withheld date was guessed exactly."""
+    """q: sums per quarter; hit: how often the withheld date was guessed exactly, beyond the 1 in 12 of chance."""
     pl, w, d = (ci(q, f, B) for f in (plain, worth, direct)); r = ci(q, share, B); rest, left = ([ci(np.delete(q, j, 0), f, max(B // 5, 200), .90) for j in range(len(q))] for f in (worth, share)); scale = 1 / (1 - min(hit, .99))
     if not (pl[1] > 0 and pl[0] >= BOUND): s = "INSTRUMENT"
-    elif dropped > .05: s = "UNRESOLVED"
-    elif hit <= .5 and w[2] * scale < BOUND and all(x[2] * scale < BOUND for x in rest) and d[1] < BOUND: s = "NOTHING"
-    elif w[2] >= BOUND and r[1] > 0 and all(x[1] > 0 for x in left) and d[2] > 0: s = "SOMETHING"
+    elif dropped > .05 or hit > .15: s = "UNRESOLVED"
+    elif w[2] * scale < BOUND and all(x[2] * scale < BOUND for x in rest) and d[1] < BOUND: s = "NOTHING"
+    elif w[2] * scale >= BOUND and r[1] > 0 and all(x[1] > 0 for x in left) and d[2] > 0: s = "SOMETHING"
     else: s = "UNRESOLVED"
     return s, {"plain": pl, "worth": w, "share": r, "worth without one quarter, 90%": rest, "share without one quarter, 90%": left, "direct": d}
 ```
@@ -491,10 +521,10 @@ def main():
         w = W[i, b]; s = [None if w[k, "dated"] is None or w[k, "withheld"] is None else w[k, "dated"] - w[k, "withheld"] for k in range(ask.REPS[b])]; return None if any(x is None for x in s) else np.array(s)
     D = {i: (shifts(i, "ban"), shifts(i, "plain")) for i in C}; use = [i for i in C if all(x is not None for x in D[i])]
     S = np.array([[C[i]["sharpe"][r] for r in K] for i in use]); rows = proj.parts(np.array([D[i][0] for i in use]), np.array([D[i][1] for i in use]), S); g = np.array([C[i]["cluster"] for i in use]); Q = sorted(set(g)); assert len(Q) == 12
-    sums = lambda keep: np.array([rows[(g == q) & keep].sum(0) for q in Q]); q = sums(np.ones(len(use), bool)); h = st.fmean(hit.values()); dropped = 1 - len(use) / len(C)
+    sums = lambda keep: np.array([rows[(g == q) & keep].sum(0) for q in Q]); q = sums(np.ones(len(use), bool)); raw = st.fmean(hit.values()); h = max(0, (raw - 1 / 12) / (11 / 12)); dropped = 1 - len(use) / len(C)
     s, r = proj.decide(q, dropped, h); new = np.array([C[i]["new"] for i in use])
     lev = {f"{b} {c}": float(np.mean([np.mean([W[i, b][k, c] for k in range(ask.REPS[b])], 0) @ S[n] for n, i in enumerate(use)])) for b in ask.REPS for c in ("dated", "withheld")}
-    res = {"stage1": s, "run_answers": s == "SOMETHING", "replies": tot, "unreadable": bad, "cases": len(use), "dropped": dropped, "quarter guessed exactly": h, "mean Sharpe": lev, **r,
+    res = {"stage1": s, "run_answers": s == "SOMETHING", "replies": tot, "unreadable": bad, "cases": len(use), "dropped": dropped, "quarter guessed exactly": raw, "beyond chance": h, "mean Sharpe": lev, **r,
            "share of worth by quarter": dict(zip(Q, (q[:, 0] / q[:, 0].sum()).round(3).tolist())), **{f"{name} contracts only (reported, no verdict)": {n: proj.ci(sums(keep), f) for n, f in (("plain", proj.plain), ("worth", proj.worth), ("share", proj.share), ("direct", proj.direct))} for name, keep in (("new", new), ("old", ~new))}}
     json.dump(res, open(f"{ROOT}/stage1.json", "w"), indent=1); print(json.dumps(res, indent=1))
 if __name__ == "__main__": main()
@@ -593,11 +623,11 @@ if __name__ == "__main__": main()
 ```python
 """Synthetic check of summary, question, reading, decision and judge scripts. No model, no market data."""
 import datetime as dt, json, os, random, subprocess, sys, tempfile
-here = os.path.dirname(os.path.abspath(__file__)); W = random.Random(3); T = json.load(open(f"{here}/rules.json")); sys.path.insert(0, here); from cases import Q, summary
+here = os.path.dirname(os.path.abspath(__file__)); W = random.Random(3); T = json.load(open(f"{here}/rules.json")); sys.path.insert(0, here); from cases import Q, regime, summary
 def sh(root, *a): p = subprocess.run([sys.executable, *a], env={**os.environ, "CUTOFF4_ROOT": root}, capture_output=True, text=True); return p.returncode, p.stdout + p.stderr
 def fresh(): r = tempfile.mkdtemp(prefix="selftest4-"); [os.mkdir(f"{r}/{d}") for d in ("data", "probe", "answers", "grades")]; return r
 days = [str(dt.date(2020, 10, 1) + dt.timedelta(n)) for n in range(1400)]; px = {d: 100 * 1.001 ** n for n, d in enumerate(days)}; fr = {f"{d}T{h:02d}": .0002 for d in days for h in (0, 8, 16)}
-a = summary("X", px, fr, "2022-01-01"); later = lambda x: {k: v * (9 if k >= "2022-01-01" else 1) for k, v in x.items()}; assert a == summary("X", later(px), later(fr), "2022-01-01"), "the summary reads the window"; assert "365 days up 20% to 50%" in a and "0.01% to 0.03%" in a, a; print("summary ok:", a)
+a = summary("X", px, fr, "2022-01-01"); later = lambda x: {k: v * (9 if k >= "2022-01-01" else 1) for k, v in x.items()}; assert a == summary("X", later(px), later(fr), "2022-01-01"), "the summary reads the window"; assert "365 days up 20% to 50%" in a and "0.01% to 0.03%" in a, a; assert regime(px, "2022-01-01") == regime(later(px), "2022-01-01") and "higher" in regime(px, "2022-01-01"); print("summary ok:", regime(px, "2022-01-01"))
 SY = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", *(f"N{i}USDT" for i in range(6))]
 def world():
     out = []
