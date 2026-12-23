@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ import jsonschema
 
 from cli.common import RUNNER_EPILOG, RUNNER_REQUIRED, Command, _count
 from mcp_service import temporary
+from shared import pools
 from shared.errors import Refusal, WriteStatus
 from shared.refusals import refuse
 
@@ -55,6 +57,10 @@ READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("ca
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"),
         ("replay", "analyze"), ("replay", "source"), ("market", "lifecycle"))
+# Those of them that wait in their command for room among the host's replays (replay.room), for hours on a small
+# engine: the tasks count them apart from the others (tasks.py RUNNING).
+ROOM = (("replay", "explore"), ("replay", "precheck"), ("replay", "run"), ("replay", "reproduce"), ("line", "history"),
+        ("replay", "analyze"))
 WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
@@ -522,6 +528,9 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         # --output is still made in its private directory, which lies in that TMPDIR.
         done = (_run(command(line), None, None, started) if tool.long
                 else _run(command(line), staging.root if tool.writes else None, TIMEOUT_SECONDS))
+        if done.returncode < 0:
+            print(f"{tool.name}: its command was ended by signal {-done.returncode} "
+                  f"({signal.strsignal(-done.returncode)})", file=sys.stderr)
     except ValueError as unfit:  # a NUL byte or a lone surrogate in a value
         return invalid(tool.name, tool.schema, unfit)
     except Refusal as refusal:  # stopped at its time limit or answer size: what a write wrote by then is unknown
@@ -529,6 +538,8 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
                       ).as_dict(), True
     except OSError as lost:
         return tool_failed(tool, "running the command", lost, f"its output files in {OUTPUT_ROOT}"), True
+    finally:
+        _log_limits(tool.name)
     try:
         printed, error = printed_json(done)
     except ValueError as failed:
@@ -545,6 +556,26 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
     except OSError as lost:
         return tool_failed(tool, "copying its output into the workspace", lost,
                            staging.rename(str(staging.copying)), "unknown" if error else "written"), True
+
+
+_MET = pools._met()  # the container's limit counters as the service last read them, first at its start
+_MET_LOCK = threading.Lock()
+
+
+def _log_limits(ended: str) -> None:
+    """Name in the service's log (stderr, `docker logs`) each time the container met a limit since the last
+    command ended: at its memory limit the kernel kills one process of the container, a command or a temporary
+    ledger's Dolt server sooner than the service, and nothing else records it once the task is forgotten (#6192)."""
+    global _MET
+    with _MET_LOCK:  # each event is named once, also when two commands end together or a counter is not read once
+        refused, killed = (now - then for now, then in zip(pools._met(), _MET, strict=True))
+        _MET = (_MET[0] + max(refused, 0), _MET[1] + max(killed, 0))
+    if refused > 0:
+        print(f"limit: this container's process limit (pids.max) refused {refused} threads or processes, "
+              f"seen as {ended} ended", file=sys.stderr)
+    if killed > 0:
+        print(f"limit: the kernel killed {killed} processes at this container's memory limit (memory.max), "
+              f"seen as {ended} ended", file=sys.stderr)
 
 
 def printed_json(done: subprocess.CompletedProcess[str]) -> tuple[Any, bool]:

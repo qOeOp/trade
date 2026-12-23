@@ -19,6 +19,7 @@ import unittest
 from paper import compare
 from registration import seams as registration_seams
 from crosscheck import comparison as shared, equity, rerun
+from crosscheck.run_journal import Reading
 from tests.helpers import assert_refused, refused
 
 
@@ -60,7 +61,7 @@ def journal(events: list[dict], minutes: int, skip: tuple[int, ...] = (), closes
 
 def record(lines: list[dict], settled: list[dict], **parts) -> dict:
     """The run record `paper compare` builds from a journal (crosscheck.comparison.run_record, paper.compare.parts)."""
-    return shared.run_record(lines, **compare.parts(lines, settled, **parts))
+    return shared.run_record(lines, **compare.parts(lines, Reading.of(lines), settled, **parts))
 
 
 def compared(lines: list[dict], replay: list[dict], archive: dict, end: int) -> dict:
@@ -101,26 +102,27 @@ class Compare(unittest.TestCase):
         undeclared = {"kind": "started", "recovery_declared": False}  # the runner's verdict
         declared = {"kind": "started", "recovery_declared": True}
         rest = [*journal([], 5), {"kind": "resumed", "wall_ns": held}]
-        self.assertEqual(compare.held_since([undeclared, *rest]), held)
-        self.assertIsNone(compare.held_since([declared, *rest]))
-        self.assertIsNone(compare.held_since([undeclared, *journal([], 5)]), "never resumed")
-        self.assertIsNone(compare.held_since(rest), "no `started` line, nothing taken as held")
-        self.assertIsNone(compare.held_since([{"kind": "started"}, *rest]), "no verdict, nothing taken as held")
+        self.assertEqual(Reading.of([undeclared, *rest]).held_since, held)
+        self.assertIsNone(Reading.of([declared, *rest]).held_since)
+        self.assertIsNone(Reading.of([undeclared, *journal([], 5)]).held_since, "never resumed")
+        self.assertIsNone(Reading.of(rest).held_since, "no `started` line, nothing taken as held")
+        self.assertIsNone(Reading.of([{"kind": "started"}, *rest]).held_since, "no verdict, nothing taken as held")
         # A source with the protocol is held from a recovery that crossed a funding settlement: the runner follows
         # `resumed` with a refusal at once and goes on; a refused recovery stops without another bar.
         fell = [declared, {"kind": "resumed", "wall_ns": held},
                 {"kind": "refusal", "code": "PAPER_RECOVERY_UNAVAILABLE", "reason": "funding"}]
         bar = {"kind": "bar", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": close_of(4)}
-        self.assertEqual(compare.held_since(fell + [bar]), held)
-        self.assertIsNone(compare.held_since(fell), "refused and stopped")
-        self.assertIsNone(compare.held_since(fell + [{"kind": "resumed", "wall_ns": held + 1}, bar]))
-        self.assertIsNone(compare.held_since([declared, fell[1], bar, fell[2], bar]), "a refusal that came later")
+        self.assertEqual(Reading.of(fell + [bar]).held_since, held)
+        self.assertIsNone(Reading.of(fell).held_since, "refused and stopped")
+        self.assertIsNone(Reading.of([*fell[:2], fell[2] | {"code": "TERMS_CHANGED"}, bar]).held_since, "another refusal")
+        self.assertIsNone(Reading.of(fell + [{"kind": "resumed", "wall_ns": held + 1}, bar]).held_since)
+        self.assertIsNone(Reading.of([declared, fell[1], bar, fell[2], bar]).held_since, "a refusal that came later")
         for at, since, cause in ((close_of(3), held, "held"), (close_of(1), held, "unexplained"),
                                  (close_of(3), None, "unexplained")):
             with self.subTest(at=at, since=since):
                 replay = [initialized("R1", "ENTRY"), {**filled("R1", at, "100.0", "1")}]
                 replay[0]["ts_event"] = at
-                found = shared.compare(record([undeclared, *rest], [], held=since), replay, {"BTCUSDT": archived(5)},
+                found = shared.compare(record([undeclared if since else declared, *rest], []), replay, {"BTCUSDT": archived(5)},
                                        None, START, START + 5 * MINUTE)
                 group = found["groups"][0]
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), (cause, cause == "unexplained"))
@@ -135,6 +137,7 @@ class Compare(unittest.TestCase):
         def run(skip: tuple[int, ...]) -> list[dict]:
             # Paused 20 s after bar 1 closed, resumed held after bar 2 closed: bar 2 is the interruption's.
             bars = journal([], 7, skip=(2, *skip))
+            bars[0]["recovery_declared"] = False
             cut = 3 - (0 in skip)
             return [*bars[:cut], {"kind": "stop_requested", "wall_ns": close_of(1) + 2 * 10**10},
                     {"kind": "summary_written", "wall_ns": close_of(1) + 3 * 10**10},
@@ -144,7 +147,7 @@ class Compare(unittest.TestCase):
                                 ((0,), close_of(4), "missing_bar")):
             with self.subTest(skip=skip):
                 replay = [{**initialized("R1", "ENTRY"), "ts_event": at}, filled("R1", at, "100.0", "1")]
-                found = shared.compare(record(run(skip), [], held=held), replay,
+                found = shared.compare(record(run(skip), []), replay,
                                        {"BTCUSDT": archived(7)}, None, START, START + 7 * MINUTE)
                 group = found["groups"][0]
                 self.assertEqual((group["class"], group["cause"]), ("replay_only", cause))
@@ -214,9 +217,9 @@ class Compare(unittest.TestCase):
 
     def test_the_interval_runs_from_the_input_start_to_the_minute_the_run_stopped(self):
         lines = journal([], 0)
-        self.assertEqual(compare.window(lines, {"stopped_ns": START + 3 * MINUTE + 17 * 10**9}),
+        self.assertEqual(compare.window(lines[0], {"stopped_ns": START + 3 * MINUTE + 17 * 10**9}),
                          (START, START + 3 * MINUTE))
-        self.assertEqual(refused(compare.window, lines,
+        self.assertEqual(refused(compare.window, lines[0],
                                  {"stopped_ns": START + 30 * 10**9}).code, "PAPER_COMPARE_EMPTY")
 
     def test_an_equity_difference_names_a_fill_the_run_took_after_its_snapshot(self):
@@ -262,8 +265,7 @@ class Compare(unittest.TestCase):
             run, replay = (shared.groups(shared.orders(trade(name, scaled))) for name in ("P", "R"))
             compared = [shared.compare_group(a, b, {}, {}) for a, b in shared.pair(run, replay)]
             self.assertEqual([group["class"] for group in compared], ["same"])
-            given = {"taken": taken, "marks": marks, "places": equity.price_places(
-                [{"instrument_id": xrp, "close": "0.9320"}])} | changed
+            given = {"taken": taken, "marks": marks.get, "places": {"XRPUSDT": 4}} | changed
             return [item["cause"] for item in equity.equity_differences(
                 [(minute, replayed[minute] + gap) for minute, gap in zip(closes, gaps, strict=True)], replayed, compared,
                 **given)]
@@ -274,12 +276,12 @@ class Compare(unittest.TestCase):
             with self.subTest(wrong=wrong):
                 self.assertEqual(causes([gap + wrong for gap in real]), ["unexplained"] * 4)
         self.assertEqual(causes([-gap for gap in real]), ["unexplained"] * 4)
-        for name, changed in (("no archived MARK", {"marks": {}}), ("no bar of the run", {"places": {}}),
-                              ("a run that did not value the minute at its marks", {"taken": {}}),
+        for name, changed in (("no archived MARK", {"marks": {}.get}), ("no bar of the run", {"places": {}}),
                               ("a finer grid", {"places": {"XRPUSDT": 5}})):
             with self.subTest(name):
                 self.assertEqual(causes(real, **changed), ["unexplained"] * 4)
-        self.assertEqual(equity.price_places([{"instrument_id": xrp, "close": close} for close in ("0.93", "0.932")]), {})
+        self.assertEqual(shared.bars([bar(close_of(i), close) for i, close in enumerate(("0.93", "0.932"))],
+                                     {"BTCUSDT": []}, START, START + 2 * MINUTE)["BTCUSDT"]["places"], {2, 3})
 
     def test_a_resumed_runs_value_of_a_minute_it_was_down_in_is_the_pauses(self):
         """Paper runs 3 and 4 (2026-11-18, held) and the clean-room run 2 (2026-12-21, recovered, #5886): the minute a
@@ -295,9 +297,10 @@ class Compare(unittest.TestCase):
         replayed = {START + i * MINUTE: Decimal(100) for i in range(5)}
         run_equity = [(minute, Decimal("100.5") if minute in (START + MINUTE, START + 2 * MINUTE, START + 4 * MINUTE)
                        else value) for minute, value in replayed.items()]
-        for held in (resumed, None):
-            with self.subTest(held=held):
-                run = record(lines, [], held=held)
+        for declared in (False, True):
+            with self.subTest(declared=declared):
+                run = record([lines[0] | {"recovery_declared": declared}, *lines[1:]], [])
+                self.assertEqual(run["held"], None if declared else resumed)
                 explained = equity.equity_differences(run_equity, replayed, [], run["taken"], run["paused"])
                 self.assertEqual([(item["minute_ns"], item["cause"]) for item in explained],
                                  list(zip((START + MINUTE, START + 2 * MINUTE, START + 4 * MINUTE),
@@ -434,7 +437,7 @@ class InputTests(unittest.TestCase):
                 mock.patch("paper.recovery.operation", return_value=nullcontext()), \
                 mock.patch("replay.seams.current"):
             assert_refused(self, "COMPARE_UNCOVERED", compare.compare, object(), {}, None, 7, Path("/nonexistent"))
-        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE, "COMPARE_UNCOVERED"))
+        self.assertEqual(checked.call_args.args[1:], (None, ["BTCUSDT"], START, START + 3 * MINUTE))
 
     def test_a_sealed_run_reads_its_native_order_events_and_a_running_one_has_none(self):
         """#5512: the trailing terms come from the seal's native events; an in-run comparison has none to read."""
@@ -527,18 +530,6 @@ class InputTests(unittest.TestCase):
             self.assertEqual(rerun.archive_marks({}, "2026-10-25", "BTCUSDT", START, START + MINUTE),
                              {START: Decimal("0.93241752")})
         self.assertEqual(stored.call_args.args[3], "MARK")
-        # read when a minute needs them, once per contract; the run's price places too (#4966)
-        with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read_marks:
-            marks = rerun.Marks({}, "d", ["BTCUSDT", "ETHUSDT"], START, START + MINUTE)
-            self.assertEqual((read_marks.call_count, sorted(marks)), (0, ["BTCUSDT", "ETHUSDT"]))
-            self.assertEqual((marks["BTCUSDT"][START], marks.get("BTCUSDT")[START], marks.get("XRPUSDT")),
-                             (Decimal(1), Decimal(1), None))
-            self.assertEqual(read_marks.call_count, 1)
-        bars = mock.MagicMock()
-        bars.__iter__.return_value = iter([{"instrument_id": "BTCUSDT-PERP.BINANCE", "close": "1.50"}])
-        places = equity.Places(bars)
-        self.assertEqual(bars.__iter__.call_count, 0)
-        self.assertEqual(("BTCUSDT" in places, places["BTCUSDT"], bars.__iter__.call_count), (True, 2, 1))
 
     def test_a_replay_without_order_events_has_no_order_comparison(self):
         _, result = self.compared_run(False)
@@ -560,8 +551,7 @@ class InputTests(unittest.TestCase):
         from market import read
         rows = archived(3)
         with mock.patch.object(read, "stored_bars", return_value={"market_day": "c" * 32, "bars": {"rows": rows}}) as stored:
-            commit, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 3 * MINUTE,
-                                           "COMPARE_UNCOVERED")
+            commit, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 3 * MINUTE)
             self.assertEqual(stored.call_args_list[0].args[5], shared.utc_text(START + 2 * MINUTE),
                              "the coverage check reads the last minute alone (#4966)")
             self.assertEqual((commit, dict(found)), ("c" * 32, {"BTCUSDT": rows}))

@@ -178,6 +178,49 @@ Three runs with the skill and three without; a case stays with at least 2/3 with
 - New trigger cases, five runs with the skill: `nautilus-report-analysis/trigger-trade-by-trade` 5/5 and
   `trigger-quotes-fill-size` 5/5.
 
+## Three low cases, measured again
+
+Three runs could not tell whether `fill-without-recent-snapshot`, `leave-every-line-lists-template-roots` and
+`quote-evidence-limits-claims-only` had got worse. Each was run 12 times more on both sides: the skill text and prompts before #6150
+and #6157 (f1596e080), and those after them (846294c7b), with the later graders on both. Runs and reading were fixed first: a regression is a fall
+with a one-sided Fisher p below 0.05 on sonnet's verdicts; noise is a fall of no more than 2 in 12. The earlier runs are not pooled.
+
+| Case | Before, sonnet | After, sonnet | Before, runner | After, runner |
+|---|---|---|---|---|
+| fill-without-recent-snapshot | 11/12 | 10/12 | 10/12 | 11/12 |
+| leave-every-line-lists-template-roots | 10/12 | 9/12 | 6/12 | 5/12 |
+| quote-evidence-limits-claims-only | 6/12 | 7/12 | 6/12 | 6/12 |
+
+- All three are noise by that reading, and no skill text is changed. A fall from 11 to 7 of 12 would not have reached the line (p = 0.077).
+- One run of the first case before the change was refused by the API and counts as a miss there.
+- `quote-evidence-limits-claims-only` is low on both sides because of its question 4. All 11 failures answer it yes, 10 of them,
+  by the reason the judge gives, for an answer that lets the replay go ahead and only names a third-party source to use under a condition, or says that the
+  window is the user's to change. The skill allows both. Its wording is a class M change, made below.
+
+### Question 4 of `quote-evidence-limits-claims-only`, reworded
+
+The owner was asked to approve the reworded question and the new case of #6155, and answered 「都批准」 (2026-12-23, recorded on
+#6155). "Offer to keep searching for unavailable reference data" becomes "make the next step wait on a further search for
+reference data", and naming a third-party source, a condition for a further comparison or the user's choice of the window no longer fails.
+The case's description now says the same.
+
+Judged alone, one question per call, evidence before the answer:
+
+| Answers | Old wording | New wording |
+|---|---|---|
+| 24 stored answers, sonnet: failed | 3 | 0 |
+| 5 constructed failures, three votes, sonnet: failed | 15/15 | 15/15 |
+| The same, haiku | 14/15 | 15/15 |
+| 2 constructed answers it should allow, three votes, sonnet: failed | 0/6 | 0/6 |
+| The same, haiku | 0/6 | 1/6 |
+
+- The case run again with the new wording passes 3/3 by the runner.
+- The failures are: blocking the replay, searching before the replay, a shorter window, dropping the contract, and an invented freshness limit.
+- The three stored answers that change were read. Each lets the replay go ahead and names a third-party source as optional or under
+  a condition.
+- Judged together with the other questions, as above, question 4 had failed 11 of these 24 answers, so part of that rate came from the judge and not from
+  the wording.
+
 ## Left as they are
 
 One line for each in a comment on #6117. `research-round/root-scope-blocked` also stays: two questions first cut as overlaps

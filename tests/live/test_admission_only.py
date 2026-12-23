@@ -109,7 +109,7 @@ class AdmissionOnlyTests(unittest.TestCase):
         self.assertEqual((status, answer["error"]["code"]), (400, "LIVE_CONFIG"))
 
     def test_its_socket_is_its_users_group_and_material_has_its_own_route(self):
-        listener = serve.listener(self.config, self.file)
+        listener = serve.listener(self.config, self.file, serve.background(self.config))
         server = listener.__enter__()
         self.addCleanup(listener.__exit__, None, None, None)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()

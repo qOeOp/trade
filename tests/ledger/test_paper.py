@@ -120,6 +120,7 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(sealed([1, 2, 3, 5, 6, 7, 8, 9, 10, 10]), 1)  # one gap between received bars; a repeat is one
         self.assertEqual(sealed(range(1, 11), symbols=("BTCUSDT", "ETHUSDT")), 10)  # ETHUSDT never got a bar
         self.assertEqual(sealed(range(1, 11)), 0)
+        self.assertEqual(sealed([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]), 1, "a bar closing after the last due one fills no gap")
         off_grid = [line("bar", START + m * MINUTE + 30 * 10**9, instrument_id="BTCUSDT-PERP.BINANCE",
                          ts_event=START + m * MINUTE + 30 * 10**9) for m in (1, 2)]
         lines = [line("started", START, source_sha256=SOURCE, symbols=["BTCUSDT", "ETHUSDT"], input_start_ns=START)]
@@ -129,6 +130,39 @@ class ReadingTests(unittest.TestCase):
         found = run_journal.readings(ROW, lines, 0, summary(stopped_ns=START + 10 * MINUTE + 3 * 10**9,
                                                             positions_at_stop=[]), 0, b"")
         self.assertEqual(found["missing_bars"], 1, "a contract's off-grid bars never offset another's missing one")
+
+    def test_a_late_bar_is_judged_by_its_receipt_and_its_send_time_alone(self):
+        """A bar line may come before its close's kline_events or after it, hours apart, more than once, and with either
+        time before the close: the host's clock or Binance's may be off. Each repeat of a bar counts."""
+        iid, close, second = "BTCUSDT-PERP.BINANCE", START + MINUTE - 10**6, 10**9
+        bar = lambda at: line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + at)  # noqa: E731
+        sent = lambda at: kline(0, iid, close, close + at)  # noqa: E731
+        for name, lines, late in (
+                ("sent before the close", [sent(-second), bar(second), bar(second + 1)], 1),
+                ("the same, the bar first", [bar(second), bar(second + 1), sent(-second)], 1),
+                ("received before the close", [bar(-180 * second), sent(-182 * second), bar(-180 * second + 1)], 1),
+                ("a repeat on each side", [bar(0), bar(3 * second), bar(4 * second), sent(0), bar(5 * second)], 3),
+                ("the first send time stands", [bar(3 * second), sent(second), sent(0), bar(3 * second)], 0),
+                ("never sent", [bar(3 * second), bar(9 * second)], 0),
+                ("no receipt", [line("bar", 0, instrument_id=iid, ts_event=close), sent(0), bar(3 * second)], 1),
+                ("25 days late", [bar(25 * 86400 * second), sent(0)], 1)):
+            with self.subTest(name):
+                self.assertEqual(run_journal.Reading.of(lines).closes.late, late)
+
+    def test_bars_that_never_get_a_send_time_are_kept_in_a_few_bytes_each(self):
+        """With the side connection down no bar of a pool gets its E: a month of 209 contracts is 9M of them."""
+        closes, count = run_journal.Closes(), 10 * 1440
+        tracemalloc.start()
+        try:
+            for minute in range(count):
+                close = START + minute * MINUTE
+                closes.bar("BTCUSDT-PERP.BINANCE", close, close + 10**8)
+            held = tracemalloc.get_traced_memory()[0]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(held, 8 * count)
+        self.assertEqual(closes.came("BTCUSDT-PERP.BINANCE", START, START + count * MINUTE), count - 1)
+        self.assertEqual(closes.came("BTCUSDT-PERP.BINANCE", START - 1, START), 1, "none of a later day's")
 
     def test_a_settlement_held_without_a_mark_is_unknown_not_free(self):
         lines = [item if item["kind"] != "funding_settlement" else {**item, "mark": None} for item in journal()]
@@ -472,8 +506,7 @@ class ReadingTests(unittest.TestCase):
             (out / "events.jsonl").write_bytes(data)
             tracemalloc.start()
             try:
-                with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 1024), \
-                        mock.patch.object(run_journal, "LATE_CLOSES", 5000):
+                with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 1024):
                     files = run_journal.capture(ROW, out, Path(root, "egress.log"), None, 0)
                 peak = tracemalloc.get_traced_memory()[1]
             finally:

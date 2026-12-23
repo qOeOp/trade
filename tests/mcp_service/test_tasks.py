@@ -8,12 +8,16 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
+import urllib.request
 
 import anyio
 import mcp
@@ -127,14 +131,18 @@ class TaskTests(unittest.TestCase):
 
     def test_a_history_test_is_one_task_among_others(self) -> None:
         """#5920: a line history's segments wait for room in the host's replay reservations (replay.room), as every
-        replay does. If this fails, one session's line history stalls every other session's tasks for hours."""
+        replay does. If this fails, one session's line history stalls every other session's tasks for hours.
+        #6181: a replay that runs may only be waiting there, so a task that takes no room needs none of the replays'
+        slots. If this fails, a finished replay's report cannot be read until a replay ends."""
         found = self.tasks(running=3)
         replay = found.submit(registry()["replay_reproduce"], {"trial_id": 1, "output": "out"})[0]["task_id"]
         history = found.submit(registry()["line_history"], {"line": "ema"})[0]["task_id"]
         later = found.submit(registry()["replay_reproduce"], {"trial_id": 2, "output": "out2"})[0]["task_id"]
-        self.until(lambda: [self.state(found, task_id)["state"] for task_id in (replay, history, later)]
-                   == ["running"] * 3)
-        for name in ("--trial-id=1", "--line=ema", "--trial-id=2"):
+        queued = found.submit(registry()["replay_reproduce"], {"trial_id": 3, "output": "out3"})[0]["task_id"]
+        read = found.submit(registry()["replay_report"], {"trial_id": 4})[0]["task_id"]
+        self.until(lambda: [self.state(found, task_id)["state"] for task_id in (replay, history, later, queued, read)]
+                   == ["running"] * 3 + ["queued", "running"])
+        for name in ("--trial-id=1", "--line=ema", "--trial-id=2", "--trial-id=3", "--trial-id=4"):
             self.release(name)
 
     def test_a_watch_takes_no_commands_slot(self) -> None:
@@ -220,6 +228,86 @@ class TaskTests(unittest.TestCase):
                                               {"trial_id": index + 1, "output": f"o{index}"})[1])
             answer, error = found.submit(registry()["replay_reproduce"], {"trial_id": 3, "output": "o3"})
         self.assertEqual((answer["code"], error), ("TASK_LIMIT", True))
+
+
+# The service as `python -m mcp_service` starts it, its commands the stand-in below: it says it started, and on
+# SIGTERM takes a second to seal, as a replay does, and says so.
+SERVICE = """
+import sys
+from mcp_service import server, tools
+tools.command = lambda line: [sys.executable, "-c", sys.argv[3], sys.argv[1]]
+raise SystemExit(server.main(["--port", sys.argv[2], "--workspace", sys.argv[1]]))
+"""
+SEALING = """
+import os, pathlib, signal, sys, time
+home = pathlib.Path(sys.argv[1])
+def interrupted(*_):
+    time.sleep(1)
+    (home / "sealed").touch()
+    sys.exit(143)
+signal.signal(signal.SIGTERM, interrupted)
+(home / "started").write_text(str(os.getpid()))
+while True:
+    time.sleep(0.05)
+"""
+
+
+class ServiceStopTests(unittest.TestCase):
+    def test_sigterm_stops_the_tasks_and_a_waiting_read_does_not_hold_it_back(self) -> None:
+        """#6191: SIGTERM is what `docker stop`, compose and a host restart send. If this fails, the service ends
+        without a signal to its commands, so a replay runs on alone and its trial keeps no capture, or a client
+        waiting in task_result spends the stop's grace period."""
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        service = subprocess.Popen([sys.executable, "-c", SERVICE, home.name, str(port), SEALING],
+                                   cwd=Path(__file__).parents[2], env={**os.environ, "TMPDIR": home.name})
+        self.addCleanup(service.wait)
+        self.addCleanup(service.kill)
+
+        def call(tool: str, arguments: dict, answers: list) -> None:
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": tool, "arguments": arguments}}).encode()
+            request = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", body, {
+                "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                answers.append(json.loads(answer.read())["result"]["structuredContent"])
+
+        def until(condition) -> None:
+            deadline = time.monotonic() + 60
+            while not condition():
+                self.assertIsNone(service.poll(), "the service ended")
+                self.assertLess(time.monotonic(), deadline, "timed out")
+                time.sleep(0.05)
+
+        def serves() -> bool:
+            with socket.socket() as probe:
+                return probe.connect_ex(("127.0.0.1", port)) == 0
+
+        until(serves)
+        submitted, read = [], []
+        call("line_history", {"line": "ema"}, submitted)
+        started = Path(home.name) / "started"
+        until(started.exists)
+        self.addCleanup(lambda: os.kill(int(started.read_text()), signal.SIGKILL) if not sealed.exists() else None)
+        sealed = Path(home.name) / "sealed"
+        reader = threading.Thread(target=call, args=("task_result", {"task_id": submitted[0]["task_id"],
+                                                                     "wait_seconds": tasks.WAIT_SECONDS}, read))
+        reader.start()
+        time.sleep(1)  # the read is waiting in the service
+        began = time.monotonic()
+        service.send_signal(signal.SIGTERM)
+        time.sleep(0.3)
+        if service.poll() is None:  # a second one, as two stops that overlap send, while the command still seals
+            service.send_signal(signal.SIGTERM)
+        code = service.wait(60)
+        self.assertTrue(sealed.exists(), "the command was not sent SIGTERM and waited for")
+        self.assertLess(time.monotonic() - began, 15, "the stop waited for the read")
+        self.assertEqual(code, 0)
+        reader.join(10)
+        self.assertEqual(read[0]["code"], "TASK_RUNNING")
 
 
 class ServerTaskTests(unittest.TestCase):

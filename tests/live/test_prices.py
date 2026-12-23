@@ -56,12 +56,11 @@ class MarksTests(unittest.TestCase):
         self.assertEqual(len(self.reads), reads, "the page stopped asking: reads stop")
 
     def test_the_listing_carries_the_marks_of_its_runs(self):
-        found = listing(("live", "running", ["BTCUSDT"]))
+        found, held = listing(("live", "running", ["BTCUSDT"])), serve.Background(prices=self.marks)
         with patch("live.control.listing", lambda config, binding=None: dict(found)):
-            self.assertEqual(serve.read(None, "/api/live")["marks"], {}, "no serving control: no marks")
-            serve.read(None, "/api/live", prices=self.marks)
+            serve.read(None, "/api/live", held)
             self.marks.refresh()
-            self.assertEqual(serve.read(None, "/api/live", prices=self.marks)["marks"],
+            self.assertEqual(serve.read(None, "/api/live", held)["marks"],
                              {"live": {"BTCUSDT": {"mark": "75000.1", "observed_ns": "7"}}})
 
     def test_a_chart_window_is_read_page_by_page_at_its_own_venue_and_bounded(self):

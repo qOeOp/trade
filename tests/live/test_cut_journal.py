@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import notify, release, runs, state, views
+from live import compare, daily, notify, release, runs, state, views
 from tests.helpers import refused
 from tests.live.authority_fixture import launch, maintain
 from tests.live.test_runs import LiveFixture
@@ -31,9 +31,9 @@ class CutJournalTests(LiveFixture):
         with self.journal.open("ab") as stream:
             stream.write(cut)
 
-    def ended(self, code):
+    def ended(self, code, running=False):
         return patch.object(runs, "inspect_runner", return_value={"State": {
-            "Running": False, "Status": "exited", "ExitCode": code}})
+            "Running": running, "Status": "running" if running else "exited", "ExitCode": code}})
 
     def reconcile(self):
         with patch.object(runs.host_runtime, "checked", return_value="a" * 64), \
@@ -115,11 +115,32 @@ class CutJournalTests(LiveFixture):
         self.started(cut=CUT + b"\n")
         with self.ended(137):
             self.assertEqual(refused(maintain, self.root, self.run_id, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
+        with self.ended(0, running=True):  # its page and Telegram say its records cannot be read
+            self.assertEqual(runs.status(self.root, self.run_id)["state"], "running")
+        self.assertEqual(refused(compare.read_pack, self.directory, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         self.assertEqual(refused(state.set_cut_aside, self.journal, {}, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
         for path in (self.directory / "lifecycle.jsonl", self.root / "account.jsonl"):
             with path.open("ab") as stream:
                 stream.write(CUT)
             self.assertEqual(refused(state.events, path, error=LiveRefusal).code, "LIVE_JOURNAL_UNAVAILABLE")
+
+    def test_a_running_run_s_damaged_journal_fails_its_day_by_name(self):
+        day, now = 86400 * 10**9, 20000 * 86400 * 10**9
+        self.launch_record()
+        state.append(self.journal, "preflight", self.run_id, mode="run")
+        state.append(self.journal, "warmup", self.run_id, at_ns=now - 2 * day)
+        state.append(self.journal, "minute_result", self.run_id, minute_ns=now - day, result="1")
+        with self.ended(0, running=True):
+            self.assertEqual(list(daily.needed(self.root, now)), [self.run_id])
+            with self.journal.open("ab") as stream:
+                stream.write(CUT + b"\n")
+            self.assertEqual(list(daily.needed(self.root, now)), [self.run_id])
+            for at, on, failures in ((now, "2024-10-03", 1), (now + day, "2024-10-04", 2)):
+                record = daily.compare_run(self.root, {}, self.run_id, at, self.root / "none")
+                self.assertEqual((record["state"], record["code"], record["day"], record["failures"]),
+                                 ("failed", "LIVE_JOURNAL_UNAVAILABLE", on, failures))
+                daily._write(self.root, self.run_id, record)
+                self.assertEqual(daily.needed(self.root, at), {}, "once a day")
 
     def test_a_control_s_append_that_fails_partway_leaves_whole_lines(self):
         self.launch_record()

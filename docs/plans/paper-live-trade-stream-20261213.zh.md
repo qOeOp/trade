@@ -275,7 +275,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
   估计：209 个合约断线 10 秒约 8 000 条、每个合约至少一次请求，约 4 200 权重，约两分钟补完；期间其他合约照常。
 - **补不到**（超过约 1.5 天，REST `-4166`）：重放跨不过这样的缺口，Paper 停止并拒绝 `TRADES_UNRECOVERABLE`（新拒绝码，
   不是存储字段）。运行中的进程只会在连续断线 1.5 天以上时遇到。
-- **重启恢复**：Paper 恢复把日志截回 checkpoint（`engine/paper_checkpoint.py`），从 F2 的 `[a, T]` 用 REST 续接，推断状态
+- **重启恢复**：Paper 恢复只接受与 checkpoint 一致的日志并往后追加（`engine/paper_checkpoint.py`），从 F2 的 `[a, T]` 用 REST 续接，推断状态
   按冷启动的办法重建，但从 F2 的 id 往前读（不是从当前往前），这样续接点的报价与回放相同。停机期间的成交怎样进 Sandbox（里面有恢复出来的挂单），照今天恢复对补回 K 线的处理（
   `engine/paper_session.py` 约 391-430 行）做，对账按已有的 `segment` 切分；P2 写清并用回环测试锁住。
 - **安静的合约**：长时间没成交不是缺口；跳号只在下一笔到达时发现，那时先补齐再处理这一笔。

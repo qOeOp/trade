@@ -126,6 +126,7 @@ class Sending(Base):
         notify.execute(self.config, "notify_save", {"bot_token": TOKEN}, call=Telegram([private_update(42)]))
         self.facts = []
         notify._TROUBLES.clear()
+        notify._WAITING.clear()
         self.unwatched = patch.object(notify, "watch")  # the runs of most tests write no minutes for hours
         self.unwatched.start()
         self.addCleanup(patch.stopall)
@@ -169,6 +170,158 @@ class Sending(Base):
         self.assertNotIn(notify._fill_key(self.facts[0], self.facts[0]["orders"][0]), self.record()["done"])
         self.assertEqual(len(texts), 2 * notify.MAX_PER_TICK)
         self.assertFalse(any("SELL" in text for text in texts))  # the fill past the shown rows is not sent again
+
+    def outage(self, count, start=DAY + HOUR):
+        """`count` fills, 50 a pass with only the last 200 shown, while every send fails; the time after it."""
+        fills = [fill(f"t{n}", start + n * 10**9) for n in range(count)]
+        now = start
+        for end in range(50, count + 50, 50):
+            now += notify.MAX_BACKOFF_NS
+            self.facts[0]["orders"] = fills[:end][-views.MAX_ROWS:]
+            self.assertEqual(len(self.tick(now, Telegram(failures=[notify.Failure("network")])).calls), 1)
+        return now + notify.MAX_BACKOFF_NS
+
+    def test_fills_that_left_the_shown_rows_in_an_outage_are_told_once_in_one_message_with_what_follows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(450)
+        self.facts[0]["host"]["state"] = "unresolved"
+        texts = self.tick(now).texts()
+        self.assertIn("is UNRESOLVED and needs attention now", texts[0])  # its own message, before the fills
+        self.assertEqual(texts[1], "Live run run-a (example): 450 fills from 2026-11-09 01:00:00 UTC to 2026-11-09 "
+                                   "01:07:29 UTC could not be told in time; this one message stands for all of them.")
+        self.assertEqual(len(texts), 2)
+        self.assertEqual(set(self.record()), set(notify.FRESH))
+        self.assertEqual(self.record()["attempts"], {})
+        self.facts[0]["orders"] = self.facts[0]["orders"][1:] + [fill("later", now)]
+        self.assertEqual(self.tick(now + 10).texts(),
+                         ["Live run run-a (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."])
+        self.assertEqual(self.tick(now + 20).calls, [])
+
+    def test_a_few_fills_held_back_are_told_one_by_one_even_past_the_shown_rows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        first = [fill(f"t{n}", DAY + HOUR + n, side="SELL") for n in range(notify.TOGETHER)]
+        self.facts[0]["orders"] = first
+        self.tick(DAY + HOUR, Telegram(failures=[notify.Failure("network")]))
+        self.facts[0]["orders"] = [{"event_type": "OrderAccepted"}] * views.MAX_ROWS
+        texts, now = [], DAY + HOUR + notify.BACKOFF_NS
+        for _ in range(5):
+            texts += self.tick(now).texts()
+            now += 10**10
+        self.assertEqual(texts, ["Live run run-a (example) fill: SELL 0.001 BTCUSDT-PERP.BINANCE at 75000."] * len(first))
+
+    def test_an_alert_waits_for_no_fill_and_the_end_and_the_summary_follow_the_fills(self):
+        self.facts = [run(), run("run-b")]
+        self.tick(DAY + 23 * HOUR)
+        now, texts = DAY + 23 * HOUR + 10**10, []
+        self.facts[0].update(orders=[fill(f"t{n}", now + n) for n in range(notify.TOGETHER)],
+                             daily_fills={"2026-11-09": notify.TOGETHER})
+        self.tick(now, Telegram(failures=[notify.Failure("network")]))  # the first fill waits to be tried again
+        self.facts[0]["host"]["state"] = "clean_stopped"
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": str(now), "text": "has NO STOP."}]
+        self.assertEqual(self.tick(now + 1).texts(), ["Live run run-b (example) has NO STOP."])
+        self.assertIn(f"run-b:restart:held_uncovered:{now}", self.record()["done"])
+        for second in range(6):
+            texts += self.tick(DAY + 24 * HOUR + second * 10**10).texts()
+        self.assertEqual([" fill: " in text for text in texts], [True] * notify.TOGETHER + [False] * 2)
+        self.assertIn("run-a (example) ended: stopped flat", texts[-2])
+        self.assertIn(f"Fills: {notify.TOGETHER}", texts[-1])
+
+    def test_a_control_restarted_between_an_alert_and_the_waiting_fills_tells_each_once(self):
+        self.facts = [run(), run("run-b")]
+        self.tick(DAY)
+        now = DAY + HOUR
+        self.facts[0]["orders"] = [fill(f"t{n}", now + n) for n in range(notify.TOGETHER)]
+        self.tick(now, Telegram(failures=[notify.Failure("network")]))
+        self.facts[1]["restarts"] = [{"event": "held_uncovered", "observed_ns": str(now), "text": "has NO STOP."}]
+        texts = self.tick(now + 1).texts()  # the alert alone: the first fill waits to be tried again
+        self.assertEqual(texts, ["Live run run-b (example) has NO STOP."])
+        for memory in (notify._WAITING, notify._LEFT, notify._UNSAVED, notify._TROUBLES):
+            memory.clear()  # a new process
+        texts = []
+        for second in range(1, 8):
+            texts += self.tick(now + second * notify.BACKOFF_NS).texts()
+        self.assertEqual(texts, ["Live run run-a (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."] * notify.TOGETHER)
+
+    def test_alerts_told_late_keep_their_order_and_say_when_they_were_and_that_the_run_ended(self):
+        self.facts = [run(), run("run-b"), run("run-c")]
+        self.tick(DAY)
+        at, now = DAY + HOUR, DAY + 2 * HOUR
+        bare = {"event": "held_uncovered", "text": "has NO STOP."}
+        self.facts[0].update(
+            restarts=[{**bare, "observed_ns": str(at)},
+                      {"event": "held_covered", "observed_ns": str(at + 1), "text": "has its stop back."},
+                      {**bare, "observed_ns": str(now)}],
+            gate=[{"event": "connection_lost", "observed_ns": str(at)}, {"event": "entries_opened", "observed_ns": str(now)}],
+            key_checks=[{"event": "key_check_failed", "code": "X", "observed_ns": str(at)}])
+        self.facts[2].update(host={"state": "clean_stopped", "mode": "run", "exit_code": 0},
+                             restarts=[{**bare, "observed_ns": str(at)}], orders=[fill("t1", at)])
+        self.facts[1]["restarts"] = [{"event": "restart_limited", "observed_ns": str(at)}]
+        texts = [text for second in range(3) for text in self.tick(now + second * 10**10).texts()]
+        late = "Told late, this was at 2026-11-09 01:00:00 UTC: "
+        said = [("connection has been down", True), ("entries are open", False), ("run-a (example) has NO STOP", True),
+                ("has its stop back", True), ("run-a (example) has NO STOP", False), ("failed the periodic", True),
+                ("no longer started", True), ("run-c (example) has NO STOP. The run has since ended: stopped flat.", True),
+                ("run-c (example) fill:", False), ("run-c (example) ended: stopped flat.", False)]
+        self.assertEqual([(part in text, text.startswith(late)) for (part, _), text in zip(said, texts, strict=True)],
+                         [(True, dated) for _, dated in said])
+
+    def test_a_message_for_many_fills_is_tried_again_or_dropped_as_one(self):
+        for status, dropped in ((502, 0), (400, 1)):
+            with self.subTest(status=status):
+                self.facts = [run(f"run-{status}")]
+                self.tick(DAY)
+                now = self.outage(300, start=DAY + HOUR + status * 10**9 * 60)
+                self.tick(now, Telegram(failures=[notify.Failure("http", status)]))
+                texts = self.tick(now + notify.MAX_BACKOFF_NS).texts()
+                self.assertEqual(len(texts), 1 - dropped)
+                self.assertEqual(notify.view(self.root)["dropped"], dropped)
+
+    def test_an_unsaved_message_for_many_fills_is_not_sent_again(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        with patch.object(notify.state, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(len(self.tick(now).texts()), 1)
+            self.assertEqual(self.tick(now + 10).texts(), [])
+        self.assertEqual(self.tick(now + 20).texts(), [])
+
+    def test_fills_another_control_may_have_told_are_not_told_from_memory(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        memory, left = dict(notify._WAITING), list(notify._LEFT)
+        notify._WAITING.clear()  # a second control, started in the outage: it tells the shown ones
+        self.assertIn(" 200 fills ", self.tick(now).texts()[0])
+        self.facts[0]["orders"] = [{"event_type": "OrderAccepted"}] * views.MAX_ROWS
+        self.tick(now + 10)  # their keys are dropped again: `done` reads as the first one left it
+        notify._WAITING.update(memory)  # the first one again
+        notify._LEFT[:] = left
+        self.assertEqual(self.record()["done"], left[0])
+        self.assertEqual(self.tick(now + 20).texts(), [])
+
+    def test_a_test_message_in_an_outage_keeps_the_held_fills(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        now = self.outage(300)
+        notify.execute(self.config, "notify_test", {}, call=Telegram())
+        self.assertIn(" 300 fills ", self.tick(now).texts()[0])
+
+    def test_a_burst_queues_no_more_messages_than_the_shown_rows(self):
+        self.facts = [run()]
+        self.tick(DAY)
+        fills, texts, now = [fill(f"t{n}", DAY + HOUR + n) for n in range(600)], [], DAY + HOUR
+        for end in (200, 400, 600):
+            self.facts[0]["orders"] = fills[end - views.MAX_ROWS:end]
+            now += 10**10
+            texts += self.tick(now).texts()
+        for _ in range(views.MAX_ROWS // notify.MAX_PER_TICK + 1):
+            now += 10**10
+            texts += self.tick(now).texts()
+        self.assertEqual(self.tick(now + 10**10).calls, [])
+        together = [int(text.split(": ")[1].split()[0]) for text in texts if "stands for" in text]
+        self.assertEqual(sum(together) + len(texts) - len(together), 600)  # each told once
 
     def test_two_controls_never_both_send_and_a_held_lock_skips_the_tick(self):
         self.tick(DAY)
@@ -302,9 +455,9 @@ class Sending(Base):
                           host={"state": "clean_stopped", "mode": "run", "exit_code": 1}, custody={"archived": True}),
                       run("run-b", "unresolved", terminal={"observed_ns": "9"})]
         texts = self.tick(DAY + 10).texts()
-        self.assertEqual(texts[0], "Live run run-a (example) ended: stopped flat. Stop reason: drawdown. Result: -1.5 USDT. "
+        self.assertEqual(texts[1], "Live run run-a (example) ended: stopped flat. Stop reason: drawdown. Result: -1.5 USDT. "
                                    "Needs attention: exit code 1.")
-        self.assertIn("run-b (example) is UNRESOLVED and needs attention now", texts[1])
+        self.assertIn("run-b (example) is UNRESOLVED and needs attention now", texts[0])
         self.assertEqual(self.record()["closed"], ["run-a"])
         self.assertEqual(self.record()["done"], ["@daily:2026-11-09", "run-b:unresolved:run"])
         self.assertEqual(self.tick(DAY + 20).calls, [])
@@ -378,7 +531,7 @@ class Sending(Base):
 
     def test_an_interruption_each_start_again_and_the_restart_limit_are_noticed(self):
         restarts = [{"event": "interrupted", "observed_ns": "1", "held": None},
-                    {"event": "resuming", "observed_ns": "2", "held": True},
+                    {"event": "resuming", "observed_ns": "2", "held": True, "text": views.HELD_TEXT},
                     {"event": "venue_flat_while_held", "observed_ns": "3", "held": None},
                     {"event": "resuming", "observed_ns": "4", "held": False},
                     {"event": "held_flat", "observed_ns": "5", "held": None},
@@ -388,7 +541,7 @@ class Sending(Base):
         self.assertEqual(len(texts), 6)  # held_flat only ends a start; venue_flat_while_held already said so
         self.assertIn("interrupted without closing", texts[0])
         self.assertIn("The strategy no longer manages its exits and opens nothing", texts[1])
-        self.assertIn("the next message says what the check found", texts[1])
+        self.assertIn("what the check finds is said here next", texts[1])
         self.assertNotIn("protected", texts[1])  # no claim before the check (20261114-24)
         self.assertIn("close the position at Binance", texts[1])
         keys = [key for key, _ in notify.messages(run(restarts=restarts)) if ":restart:" in key]
@@ -409,6 +562,8 @@ class Sending(Base):
                  ("not-restarted", run(state_="interrupted"), "has not started again for over ten minutes (LIVE_KEY_UNVERIFIED)"),
                  ("unseen", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held),
                   "could not be looked up in Docker"),
+                 ("inputs", run(state_=None, evidence=[{"source": "host", "state": "unknown"}], custody=held,
+                                inputs_damaged=True), "one of its declared inputs"),
                  ("quiet", run(minute_results=quiet), "no minute result"), ("quiet", run(), "no minute result"))
         for kind, fact, said in cases:
             with self.subTest(kind=kind, fact=fact["host"]):
@@ -422,7 +577,7 @@ class Sending(Base):
                     call = Telegram()
                     notify.tick(self.config, call=call, now=start + at * minute, refusal=lambda _: "LIVE_KEY_UNVERIFIED")
                     sent += [(at, text) for text in call.texts() if "started." not in text]
-                self.assertEqual([at for at, _ in sent], [1 if kind == "unreadable" else 10])
+                self.assertEqual([at for at, _ in sent], [1 if kind in ("unreadable", "inputs") else 10])
                 self.assertIn(said, sent[0][1])
 
     def test_a_passing_trouble_and_a_run_the_control_or_user_already_ended_are_not_told(self):
@@ -447,14 +602,15 @@ class Sending(Base):
         bare = {"symbol": "BTCUSDT", "side": "LONG", "position": "0.002", "stops": "0"}
 
         def verdict(ns, event="held_uncovered", **fields):
-            return {"event": event, "observed_ns": ns, "held": None, "holding": 1, "uncovered": [], "entries": 0,
-                    "entries_kept": False, "unreadable": False, **fields}
+            row = {"event": event, "observed_ns": ns, "held": None, "holding": 1, "uncovered": [], "entries": 0,
+                   "entries_kept": False, "unreadable": False, **fields}
+            return {**row, "text": views.held_text(row)}
 
-        restarts = [{"event": "resuming", "observed_ns": "1", "held": True},
+        restarts = [{"event": "resuming", "observed_ns": "1", "held": True, "text": views.HELD_TEXT},
                     verdict("2", uncovered=[bare]), verdict("3", "held_covered"),
                     verdict("4", entries=2), verdict("5", entries=2, entries_kept=True),
                     verdict("6", uncovered=[bare], entries=1), verdict("7", unreadable=True, holding=None),
-                    verdict("8", "held_covered", holding=0)]
+                    verdict("8", "held_covered", holding=0), verdict("9")]
         sent = [(key, text) for key, text in notify.messages(run(restarts=restarts)) if ":restart:" in key]
         self.assertEqual([key for key, _ in sent], ["run-a:restart:resuming:1"] + [
             f"run-a:restart:{row['event']}:{row['observed_ns']}" for row in restarts[1:]])
@@ -467,6 +623,11 @@ class Sending(Base):
         self.assertIn("now. It also has 1 inherited entry order(s) working", texts[5])
         self.assertIn("cannot verify that its positions have stops", texts[6])
         self.assertIn("holds no position, but orders are still open at Binance", texts[7])
+        self.assertIn("cannot verify that its positions have stops", texts[8], "a check that names nothing is no pass")
+        for text in (texts[1], texts[4], texts[6]):
+            self.assertIn("at Binance now", text)
+        for text in (texts[0], texts[2], texts[7]):
+            self.assertIn("The run trades again by itself once the account is flat", text)
         for text in (texts[2], texts[3], texts[4], texts[6], texts[7]):
             self.assertNotIn("NO STOP", text)
 
@@ -540,6 +701,35 @@ class Sending(Base):
 
 
 class Collecting(LiveViewFixture):
+    def test_damaged_declared_inputs_are_told_as_such_until_the_account_is_free(self):
+        config, path = SimpleNamespace(root=self.root), self.directory / "inputs" / "strategy.py"
+        whole = path.read_bytes()
+
+        def damaged():
+            return notify.collect(config, set())[0]["inputs_damaged"]
+
+        path.write_bytes(b"changed")
+        self.assertFalse(damaged())  # prepared only: it holds no account
+        self.assertIsNone(notify._trouble(notify.collect(config, set())[0], 0, None))
+        notify.state.append(self.root / "account.jsonl", "reserved", self.run_id)
+        self.assertTrue(damaged())
+        path.unlink()
+        self.assertTrue(damaged())
+        path.write_bytes(whole)
+        self.assertFalse(damaged())
+        path.unlink()
+        manifest = self.directory / "inputs" / "manifest.json"
+        kept = manifest.read_bytes()
+        manifest.write_bytes(b"{")
+        self.assertFalse(damaged())  # told as the damaged manifest
+        partial = json.loads(kept)
+        del partial["source"]
+        manifest.write_text(json.dumps(partial))
+        self.assertFalse(damaged())  # and never an error that keeps the other runs from being told
+        manifest.write_bytes(kept)
+        notify.state.append(self.root / "account.jsonl", "released", self.run_id, reason="never_armed")
+        self.assertFalse(damaged())
+
     def test_collect_reads_the_browser_safe_view_with_a_safe_stop_reason_and_the_manifest_candidate(self):
         self.native("order", native={"type": "OrderFilled", "client_order_id": "cid-1", "trade_id": "t1",
                                      "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": 1794000000000000001,

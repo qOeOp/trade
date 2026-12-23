@@ -10,6 +10,7 @@ It is ordinary source text, loaded and checked by the product like any reviewed 
   7  enter long with a resting GTD limit buy 1% below the close, expiring on the first whole second at least 605
      seconds after the source's clock
   8  command 2, its stop a STOP_LIMIT with the limit 1% below its trigger
+  9  close half: command 3 for 0.001 of the position, its stop left as it is
 Every closed kline (with the cached instrument's price increment), order event and denial is printed to standard output as `probe <kind> <detail>` for the test to read.
 """
 
@@ -54,9 +55,10 @@ class Probe(Strategy):
                                                    Price.from_str(str((close * Decimal("1.01")).quantize(Decimal("0.1")))),
                                                    time_in_force=TimeInForce.GTD, expire_time=bar.ts_event + 900 * 10**9)
             self.submit_order(order)
-        elif code == 3:
+        elif code in (3, 9):
             for position in self.cache.positions_open(instrument_id=self.iid, strategy_id=self.strategy_id):
-                order = self.order_factory.limit(self.iid, OrderSide.SELL, position.quantity,
+                quantity = position.quantity if code == 3 else Quantity.from_str("0.001")
+                order = self.order_factory.limit(self.iid, OrderSide.SELL, quantity,
                                                  Price.from_str(str((close * Decimal("0.999")).quantize(Decimal("0.1")))),
                                                  reduce_only=True)
                 self.submit_order(order, position_id=position.id)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from decimal import Decimal, ROUND_HALF_DOWN, ROUND_HALF_EVEN
+import functools
 import gzip
 import hashlib
 import json
@@ -123,8 +124,8 @@ class Archive(Mapping[str, list]):
         return len(self.symbols)
 
 
-def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int, code: str) -> tuple[str, Archive]:
-    """(market day, each contract's archived one-minute bars in [start, end) as an Archive); `code` when the market does
+def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int) -> tuple[str, Archive]:
+    """(market day, each contract's archived one-minute bars in [start, end) as an Archive); COMPARE_UNCOVERED when the market does
     not hold them all yet. A contract's last minute shows it holds them: the Archive reads the rest when asked (#4966)."""
     from market import read
     market_day = None
@@ -137,22 +138,11 @@ def archive(market: dict, at: str | None, symbols: list[str], start: int, end: i
             rows = read.stored_bars(market, market_day, symbol, "LAST", "1m", utc_text(start), utc_text(end), None,
                                     funding=False)["bars"]["rows"]  # where they stop, for the refusal
             month = utc_text(end - 1)[:7]
-            raise refuse(code, f"market day {market_day} holds {symbol}'s minutes only to "
-                               f"{utc_text(rows[-1][1] * MILLISECOND_NS) if rows else 'nothing'} of "
-                               f"the run's [{utc_text(start)}, {utc_text(end)})", missing=(f"market import --month {month}",))
+            raise refuse("COMPARE_UNCOVERED",
+                         f"market day {market_day} holds {symbol}'s minutes only to "
+                         f"{utc_text(rows[-1][1] * MILLISECOND_NS) if rows else 'nothing'} of "
+                         f"the run's [{utc_text(start)}, {utc_text(end)})", missing=(f"market import --month {month}",))
     return market_day, Archive(market, market_day, symbols, start, end)  # type: ignore[arg-type,return-value]
-
-
-class Marks(Archive):
-    """archive_marks of each contract, read once when first asked for: only a minute equity_differences cannot explain
-    otherwise reads them (#4966)."""
-
-    def __getitem__(self, symbol: str) -> dict[int, Decimal]:  # type: ignore[override]
-        if symbol not in self.__dict__:
-            if symbol not in self.symbols:
-                raise KeyError(symbol)
-            self.__dict__[symbol] = archive_marks(self.market, self.market_day, symbol, self.start, self.end)
-        return self.__dict__[symbol]
 
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
@@ -256,16 +246,16 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
 def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Mapping[str, list[list]], source: bytes,
                        entry_class: str, image_ref: str, symbols: list[str], start: int, end: int, leverage: str,
                        starting_balance: str, output: Path, name: str,
-                       timeout: float | None, existing: bool = False,
-                       terms_day: str | None = None, held: Path | None = None) -> tuple[Path, dict, dict]:
+                       timeout: float | None, terms_day: str, existing: bool = False,
+                       held: Path | None = None) -> tuple[Path, dict, dict]:
     """(the new temporary directory, the replay's status, the comparison): the run's source replayed into
     `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, window and the
     run's fills (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
-    `market_day` (or those of `terms_day`, the run's own, which the replay then trades on: live.compare), the warm-up
+    `terms_day` (the run's own, which the replay trades on), the warm-up
     and metrics the archive gives and the fees the market assumes. `held`: as `replay`'s."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
-    replay_terms = {symbol: instrument.terms(opened, terms_day or market_day, symbol) for symbol in symbols}
+    replay_terms = {symbol: instrument.terms(opened, terms_day, symbol) for symbol in symbols}
     received = run.get("warmup") or {}
     archived_warmup = {symbol: archive_warmup(market, market_day, symbol, start,
                                               received.get(instrument_id(symbol), {}), replay_terms[symbol])
@@ -277,8 +267,6 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                                           firsts.get(symbol_of(row["instrument_id"]), end))
     archived_metrics = {symbol: archive_metrics(opened, market_day, symbol, first, end)
                         for symbol, first in firsts.items()}
-    # A run that says when it took each minute's value (Paper, Live) has its equity checked against archived marks.
-    archived_marks = Marks(market, market_day, symbols, start, end) if run.get("taken") else None
     if not existing:  # a preliminary comparison made its directory for its market (crosscheck.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
@@ -288,8 +276,9 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory,
                                        terms_day, held=held)
+    marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
-                                     archived_metrics=archived_metrics, archived_marks=archived_marks,
+                                     archived_metrics=archived_metrics, archived_marks=marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 

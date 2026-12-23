@@ -21,7 +21,7 @@ export type LaunchRow = {
   reason: string | null; // why it fails or waits, and who can change that; or a note on a passing or shown value
 };
 export type LiveFact = { label: string; value: string | null; format?: "nanoseconds" | "since"; attention?: boolean };
-export type LiveEvidence = { source: string; cursor: string | null; observedNs: string | null; complete: boolean | null; readNs?: string; state?: string };
+export type LiveEvidence = { source: string; observedNs: string | null; complete: boolean | null; readNs?: string; state?: string };
 /** Replay evidence of a candidate on chosen contracts, read ahead of preparation. */
 /** Whether a sealed Paper run of the source on the contracts matches its replay, as the serving Live control last
  *  compared (live/reconcile.py): checking until it knows, failed when the comparison or the read failed (said in reasons),

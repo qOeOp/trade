@@ -21,7 +21,7 @@ from tests.ledger.dolt import IDENTITY, january
 from tests.replay import world
 
 
-def _command(identity, mounts, module, argv, name, memory=None):
+def _command(identity, mounts, module, argv, name, memory=None, room=None):
     scenario = json.loads(os.environ.get("CLI_STANDIN_SCENARIO") or "{}")
     return world.stand_in(mounts, module, argv, name, scenario, world.DEFAULT_FINGERPRINT)[1]
 
@@ -35,7 +35,7 @@ def main() -> int:
                                 require_ci_build=lambda identity, inspection: world.BUILD_REVISION,
                                 checkout=lambda: checkout), january(), \
             replay_seams.use(container_command=_command, stop=lambda name: None,
-                             inputs=lambda identity, host, stage: host, memory=lambda: (0, 0)):
+                             inputs=lambda identity, host, stage: host, memory=lambda _: (0, 0, 0)):
         return cli.main(sys.argv[1:])
 
 

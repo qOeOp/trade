@@ -3,15 +3,15 @@ import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
 const { liveRunPresentation, liveHomePresentation, liveSourcePresentation, liveEvidencePresentation } = await namespace("model/liveTradingMap.ts", { sources: ["model/liveLaunchText", "model/liveHeld"], packages: [] });
-const { HELD_NOTICE, HELD_COVERED_NOTICE, HELD_ORDERS_NOTICE, HELD_UNREADABLE_NOTICE, heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: [], packages: [] });
+const { heldGap, heldGapText, heldGapLine } = await namespace("model/liveHeld.ts", { sources: [], packages: [] });
 const run = () => ({
   run_id: "run-fixture", source: { source_sha256: "actual", entry_class: "Actual" }, candidate: { strategy_id: "retest", revision: "1" },
-  runtime: { digest: "sha256:fixture", platform: "linux/amd64" }, symbols: null,
+  runtime: { digest: "sha256:fixture" }, symbols: null,
   config: { environment: "live", drawdown_brake: "0.150000000000000001", duration_seconds: "8100", leverage: "3" },
   host: { state: "running", mode: "run", account_owned: null, exit_code: null }, stop_requested: false,
-  terminal: { event: "clean_stop", observed_ns: "1000000000000000001", source_failed: true, event_ref: { source: "native", cursor: "n:1" } },
+  terminal: { event: "clean_stop", observed_ns: "1000000000000000001", source_failed: true },
   custody: { released: false, release_reason: null, archived: null }, account: null,
-  orders: null, positions: [], event_limit: 200, evidence: [{ source: "native", cursor: "n", observed_ns: null, read_ns: "1000000000000000002", complete: false, state: "invalid" }], complete: false,
+  orders: null, positions: [], evidence: [{ source: "native", observed_ns: null, read_ns: "1000000000000000002", complete: false, state: "invalid" }], complete: false,
 });
 
 test("the launch page's candidate keeps Live's read, or why there is none, and its evidence exactly", () => {
@@ -147,24 +147,18 @@ test("notification status maps without any secret", () => {
 
 test("a start holding around an inherited position says so until a later start or the account flat", () => {
   const held = (restarts, state = "running") => liveRunPresentation({ ...run(), host: { ...run().host, state }, restarts }).heldNotice;
-  const resuming = (ns, isHeld) => ({ event: "resuming", observed_ns: ns, held: isHeld });
-  assert.equal(held([resuming("1", true)]), HELD_NOTICE);
-  assert.match(HELD_NOTICE, /The strategy no longer manages its exits and opens nothing/);
-  assert.doesNotMatch(HELD_NOTICE, /protected/, "no claim before the check (20261114-24)");
-  // The start's latest check of the stops at Binance decides what the notice says.
-  const verdict = (ns, event, fields = {}) => ({ event, observed_ns: ns, held: null, holding: 1, uncovered: [], entries: 0, entries_kept: false, unreadable: false, ...fields });
-  const bare = { symbol: "BTCUSDT", side: "LONG", position: "0.002", stops: "0" };
-  assert.equal(held([resuming("1", true), verdict("2", "held_covered")]), HELD_COVERED_NOTICE);
-  assert.equal(held([resuming("1", true), verdict("2", "held_covered", { holding: 0 })]), HELD_ORDERS_NOTICE);
-  assert.match(held([resuming("1", true), verdict("2", "held_covered"), verdict("3", "held_uncovered", { uncovered: [bare] })]),
-    /^This run has a position with NO STOP at Binance: BTCUSDT LONG 0\.002 \(stops 0\)\. Nothing will close it/);
-  assert.equal(held([resuming("1", true), verdict("2", "held_uncovered", { uncovered: [bare] }), verdict("3", "held_covered")]), HELD_COVERED_NOTICE);
-  assert.match(held([resuming("1", true), verdict("2", "held_uncovered", { entries: 2 })]), /^This run has 2 inherited entry order\(s\) working at Binance and is cancelling them/);
-  assert.match(held([resuming("1", true), verdict("2", "held_uncovered", { uncovered: [bare], entries: 1, entries_kept: true })]),
-    /now\. It also could NOT cancel 1 inherited entry order\(s\)/);
-  assert.equal(held([resuming("1", true), verdict("2", "held_uncovered", { unreadable: true, holding: null })]), HELD_UNREADABLE_NOTICE);
-  assert.equal(held([resuming("1", true), verdict("2", "held_uncovered", { uncovered: [bare] }), resuming("3", true)]), HELD_NOTICE, "a later start has not checked yet");
-  assert.equal(held([resuming("1", true), { event: "held", observed_ns: "2", held: null }]), HELD_NOTICE);
+  // The control's words (live/views.py held_text), which Telegram sends too: the start's own, then its latest check's.
+  const resuming = (ns, isHeld) => ({ event: "resuming", observed_ns: ns, held: isHeld, ...isHeld ? { text: `starts holding at ${ns}.` } : {} });
+  const verdict = (ns, event = "held_covered") => ({ event, observed_ns: ns, held: null, text: `${event} at ${ns}.` });
+  assert.equal(held([resuming("1", true)]), "This run starts holding at 1.");
+  assert.equal(held([resuming("1", true), verdict("2"), verdict("3", "held_uncovered")]), "This run held_uncovered at 3.");
+  assert.equal(held([resuming("1", true), verdict("2", "held_uncovered"), verdict("3")]), "This run held_covered at 3.");
+  assert.equal(held([resuming("1", true), verdict("2"), resuming("3", true)]), "This run starts holding at 3.", "a later start has not checked yet");
+  assert.equal(held([resuming("1", true), { event: "held", observed_ns: "2", held: null }]), "This run starts holding at 1.");
+  // A control of another release sends no words: the page still says that the run holds, and that nothing says its stops are there.
+  const unsaid = [{ event: "resuming", observed_ns: "1", held: true }, { event: "held_covered", observed_ns: "2", held: null, holding: 1 }];
+  for (const rows of [unsaid.slice(0, 1), unsaid])
+    assert.match(held(rows), /^This run holds a position or open orders it inherited\. Its control .* sends no words for what it found: check the position and its stop at Binance now\.$/);
   assert.equal(held([resuming("1", true), { event: "venue_flat_while_held", observed_ns: "2", held: null }]), null);
   assert.equal(held([resuming("1", true), resuming("3", false)]), null);
   assert.equal(held([resuming("1", true)], "clean_stopped"), null);
@@ -229,14 +223,17 @@ test("the latest comparison and the continuous facts read the control's records 
 test("a held start whose check did not pass is told apart by word and hue; one whose stops are all in place is not", () => {
   const alert = (restarts, state = "running") => liveRunPresentation({ ...run(), host: { ...run().host, state }, restarts }).heldAlert;
   const resuming = (ns) => ({ event: "resuming", observed_ns: ns, held: true });
-  const verdict = (ns, event, fields = {}) => ({ event, observed_ns: ns, held: null, holding: 1, uncovered: [], entries: 0, entries_kept: false, unreadable: false, ...fields });
+  const verdict = (ns, event, fields = {}) => ({ event, observed_ns: ns, held: null, holding: 1, uncovered: [], entries: 0, entries_kept: false, unreadable: false, text: "has a position with NO STOP at Binance.", ...fields });
   const bare = { symbol: "BTCUSDT", side: "LONG", position: "0.002", stops: "0" };
   assert.equal(alert([resuming("1")]), null, "before the first check there is nothing to say");
   assert.equal(alert([resuming("1"), verdict("2", "held_covered")]), null, "stops in place keeps its look");
   assert.equal(alert([resuming("1"), verdict("2", "held_covered", { holding: 0 })]), null);
   const noStop = alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] })]);
   assert.deepEqual([noStop.word, noStop.tone], ["Holding, no stop", "fail"]);
-  assert.match(noStop.body, /^has a position with NO STOP at Binance: BTCUSDT LONG 0\.002 \(stops 0\)\./);
+  assert.equal(noStop.body, "has a position with NO STOP at Binance.", "the control's sentence");
+  const unsaid = alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare], text: undefined })]);
+  assert.deepEqual([unsaid.word, unsaid.tone, unsaid.gaps], ["Holding, no stop", "fail", [bare]], "a control of another release: the gap shows");
+  assert.match(unsaid.body, /^holds a position .* check the position and its stop at Binance now\.$/);
   // The contract and side short of stops, for the page to mark on that contract, with the sizes compared.
   assert.deepEqual(noStop.gaps, [bare]);
   assert.deepEqual([heldGap(noStop, "BTCUSDT", true), heldGap(noStop, "BTCUSDT", false), heldGap(noStop, "ETHUSDT", true), heldGap(null, "BTCUSDT", true)], [bare, null, null, null]);
@@ -253,6 +250,7 @@ test("a held start whose check did not pass is told apart by word and hue; one w
   const unreadable = alert([resuming("1"), verdict("2", "held_uncovered", { unreadable: true, holding: null })]);
   assert.deepEqual([unreadable.word, unreadable.tone], ["Holding, unverified", "fail"]);
   assert.deepEqual([unreadable.gaps, unreadable.note], [[], "Binance's answer could not be read"]);
+  assert.equal(alert([resuming("1"), verdict("2", "held_uncovered")]).word, "Holding, unverified", "a check that names nothing short is no pass");
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] }), verdict("3", "held_covered")]), null, "a later pass clears it");
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] }), resuming("3")]), null, "a later start has not checked yet");
   assert.equal(alert([resuming("1"), verdict("2", "held_uncovered", { uncovered: [bare] })], "clean_stopped"), null, "an ended run");

@@ -18,13 +18,14 @@ from collections.abc import Mapping
 import contextlib
 from decimal import Decimal
 import difflib
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 
 from ledger import db, execution, metrics, native_reports, problems, strategies
-from shared import clock, paths
+from shared import clock, paths, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import availability, duties, reproduction as reproduced_identity
@@ -508,11 +509,30 @@ def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
             "trade_end_ns": clock.utc_ns(summary["period_end_utc"]), "input_identity": {}}
 
 
+# What reading a directory's reports holds, every row parsed: 0.24, 1.44 and 2.44 GiB for 62, 241 and 717 MB of
+# reports (#6182).
+READ_MEMORY, READ_MEMORY_PER_BYTE = 2**28, 6
+
+
+def _holding_room(report):
+    """`report(directory, ...)` holding room in its container's memory for one read of the directory's reports
+    (shared.pools.room): beside the service's other commands it waits for theirs instead of meeting the limit. A
+    directory with no file to read is refused at once."""
+    @functools.wraps(report)
+    def held(directory: Path, *args, **kwargs):
+        base = Path(directory) / "reports" if (Path(directory) / "reports").is_dir() else Path(directory)
+        size = sum(path.stat().st_size for path in base.glob("*") if path.is_file())
+        with pools.room(READ_MEMORY + READ_MEMORY_PER_BYTE * size, 1, "the report read") if size else contextlib.nullcontext():
+            return report(directory, *args, **kwargs)
+    return held
+
+
 def _directory_sealed(directory: Path) -> tuple[native_reports.Reports, dict]:
     reports = load_directory(directory)
     return reports, metrics.metrics(reports)
 
 
+@_holding_room
 def technical_directory_report(directory: Path) -> dict:
     """The technical part of an unsealed directory's report: its populations, activity and plan checks and
     order funnel, with no return, drawdown, ratio, win rate or cost measure. What a precheck gives its author,
@@ -523,6 +543,7 @@ def technical_directory_report(directory: Path) -> dict:
             "order_funnel": sealed["order_funnel"], "plans": plans(sealed), "limitations": [UNVERIFIED]}
 
 
+@_holding_room
 def directory_report(directory: Path, account: bool = False) -> dict:
     """The report of an unsealed exploration or precheck directory with the sealed run's functions and
     criterion, marked unverified; for the Agent's self-check before registering, never evidence."""

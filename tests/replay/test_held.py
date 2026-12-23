@@ -72,7 +72,7 @@ class Replays(unittest.TestCase):
                    held.registration_seams.use(
                        resolve_runtime=lambda ref: {"image_ref": ref},
                        inspect_runtime=lambda *args: {"source_files_sha256": {self.holds: "0" * 64}}),
-                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None:
+                   held.seams.use(container_command=lambda identity, mounts, module, argv, name, memory=None, room=None:
                                   ["docker", "run", "--name", name, "image", *argv]),
                    mock.patch.object(held.entry, "_export", side_effect=self.exported),
                    mock.patch.object(held.entry, "_prepare", side_effect=self.prepared),

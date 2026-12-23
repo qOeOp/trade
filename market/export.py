@@ -253,26 +253,28 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
-MEMORY_LIMIT = Path("/sys/fs/cgroup/memory.max")
 MOST_WORKERS = 4  # an export's processes at most (paper.compare: one for an in-run comparison)
-WORKER_MEMORY = 2**31  # a worker keeps what it read: up to 1.93 GiB on a 3-year window of a 298-contract pool (#5943)
-HELD_MEMORY = 2**30  # the MCP service and the export's own process beside them, 0.3 GiB measured
+SCAN_MEMORY = 2**29  # a halts scan's worker holds one bar file's rows of every contract: 0.31 GiB at its peak (#6178)
+
+
+def worker_memory(contracts: int, start_ns: int, end_ns: int, ticks: bool) -> int:
+    """The bytes one worker of an export of `contracts` over [start_ns, end_ns) holds at its peak, with quotes or
+    trades (`ticks`) or bars alone: it keeps what it read of the window and, of the whole history, one bar file's rows
+    of every contract. Fitted over its peaks in a container (VmHWM, GiB, #6178): bars of one contract 0.67 over one
+    month, 0.75 over six, 0.83 over twelve and 0.95 over three years, of 64 contracts over six months 0.89, of 298
+    over three years 1.25; with quotes 0.80 over one month and 0.96 over twelve, with trades too 1.19 over three."""
+    years = (end_ns - start_ns) / (365 * DAY * 1_000_000)
+    return int((0.8 + 0.1 * years + 0.001 * contracts + 0.4 * ticks) * 2**30)
 
 
 def usable_workers() -> int:
-    """How many processes a pass over the market's month files runs (an export, the lifecycle's halts scan): at
-    most MOST_WORKERS, the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
-    --cpus`) and as many WORKER_MEMORY as its cgroup's memory limit holds beside HELD_MEMORY, at least one. Four were
-    OOM-killed in the MCP service's 4 GiB on a 3-year pool window, which now runs one (#5943)."""
+    """How many processes a pass over the market's month files runs at most (an export, the lifecycle's halts scan):
+    MOST_WORKERS and the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
+    --cpus`). How many of them its container's memory holds beside its other work is shared.pools.room's to say."""
     count = min(MOST_WORKERS, os.process_cpu_count() or 1)
     try:  # no cgroup v2 limit to read: a workstation's own process
         quota, period = CPU_LIMIT.read_text().split()
-        count = count if quota == "max" else min(count, max(1, int(quota) // int(period)))
-    except (OSError, ValueError):
-        pass
-    try:
-        limit = MEMORY_LIMIT.read_text().strip()
-        return count if limit == "max" else max(1, min(count, (int(limit) - HELD_MEMORY) // WORKER_MEMORY))
+        return count if quota == "max" else min(count, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
         return count
 
@@ -350,7 +352,9 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     months[member].append(month)
             for job in jobs:
                 job["months"], job["work"] = months[job["symbol"]], str(work)
-            with pools.worker_pool(workers or usable_workers(), computes=True) as pool:
+            each = worker_memory(len(jobs), start_ns, end_ns, include_quotes or include_trades)
+            with pools.room(each, workers or usable_workers(), "the export") as count, \
+                    pools.worker_pool(count, computes=True) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

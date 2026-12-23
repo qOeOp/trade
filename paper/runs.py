@@ -547,7 +547,7 @@ def _published(profile: db.LedgerProfile, paper_id: int) -> dict[tuple, list] | 
         stopped = json.loads((out / "summary.json").read_bytes()).get("stopped_ns")
     except (OSError, ValueError, AttributeError):
         stopped = None
-    read = run_journal.Reading.of(run_journal.JournalFile(out / "events.jsonl"), stopped)
+    read = run_journal.Reading.of(run_journal.JournalFile(out / "events.jsonl"))
     asked: dict[tuple, list] = {}
     run_journal.published_settlements(read, stopped or (read.last["wall_ns"] if read.last else None), asked)
     return asked

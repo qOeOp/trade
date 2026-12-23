@@ -22,6 +22,7 @@ import stat
 import time
 import urllib.parse
 
+from engine.live_errors import LiveRefusal
 from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import native_reports
@@ -36,6 +37,8 @@ FRESH: dict = {"format": FORMAT, "done": [], "attempts": {}, "closed": [], "last
 BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refused message (4xx outside RETRIED) is dropped
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
+TOGETHER = 20  # more of a run's fills than this held back (_hold) are told in one message, not one by one
+LATE_NS = 120 * 10**9  # a notice told this long after its event says when that was
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
@@ -150,6 +153,7 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
                     path.unlink(missing_ok=True)
                 state.fsync_parent(directory / "telegram.json")
                 _UNSAVED.clear()  # a chat saved later starts with no history
+                _WAITING.clear()
             return view(config.root)
         record = _load(directory)
         if action == "notify_save":
@@ -191,6 +195,21 @@ def _source_name(run: dict) -> str:
     return f"{candidate.get('strategy_id') or 'unknown'}@{candidate.get('revision') or '?'}"
 
 
+def _inputs_damaged(root: Path, run: dict) -> bool:
+    """Whether a whole manifest's declared inputs are missing, unreadable or changed, while the run may hold the
+    account: the control then neither starts, reconciles nor checks the run (runs.read_manifest)."""
+    if (run.get("host") or {}).get("account_owned") is False or any(
+            item["source"] == "inputs" and item["state"] != "complete" for item in run.get("evidence") or []):
+        return False
+    try:
+        runs.read_manifest(root, run["run_id"])
+    except LiveRefusal as exc:
+        return exc.code == "LIVE_IDENTITY_CHANGED"
+    except Exception:  # a manifest without its digests: told as a run the control cannot see
+        return False
+    return False
+
+
 def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     """The browser-safe view of each retained run not yet closed (views.run_view), with its source name and safe stop
     reason."""
@@ -205,6 +224,7 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
         run["source_name"] = _source_name(run)
         run["stop_reason"] = reason if isinstance(reason, str) and REASON.fullmatch(reason) else (
             None if reason is None else "other")
+        run["inputs_damaged"] = _inputs_damaged(config.root, run)
         result.append(run)
     return result
 
@@ -232,8 +252,14 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             f"cannot be read and needs attention now: {', '.join(damaged)} is damaged. Exposure may remain at Binance, "
             "and the control can neither finish the run nor free the account for another. Check the account at Binance; "
             "keep the records as they are and follow 'Unresolved Live runs' in live/README.md."), DAMAGED_NS
+    if run.get("inputs_damaged"):
+        return f"{run_id}:inputs", (
+            "needs attention: one of its declared inputs (inputs/strategy.py or universe.json) is missing, unreadable "
+            "or changed, so the control can neither start it again after an interruption nor reconcile it. A runner "
+            "that is up goes on, and Request stop… still ends it. Put the original file back, and check the run's "
+            "position at Binance."), DAMAGED_NS
     unread = any(item["source"] == "host" and item["state"] == "unknown" for item in run.get("evidence") or [])
-    if unread and (run.get("custody") or {}).get("released") is not True:
+    if unread and host.get("account_owned") is not False:
         return f"{run_id}:unseen", (
             "could not be looked up in Docker for over ten minutes, so the control can neither see whether it runs nor "
             "start it again. Check Docker on the host, and the run's position at Binance."), PERSISTS_NS
@@ -275,12 +301,58 @@ def watch(facts: list[dict], now: int, refusal: Callable[[str], str | None] = la
 
 def _shown_fills(run: dict) -> list[dict]:
     """The fills among the run's latest order rows (views.MAX_ROWS): a row leaves them as later ones come and never
-    comes back, so a fill's message is asked, and its key kept, only while it is among them."""
+    comes back, so a told fill's key is kept only while it is among them; one not told yet waits in _WAITING."""
     return [row for row in (run.get("orders") or [])[-views.MAX_ROWS:] if row.get("event_type") == "OrderFilled"]
 
 
 def _fill_key(run: dict, row: dict) -> str:
     return f"{run['run_id']}:fill:{row.get('client_order_id')}:{row.get('trade_id')}:{row.get('ts_event')}"
+
+
+# Each run's fills not told yet, oldest first, as key -> its row and whether it was held back (_hold). In this
+# process only: a fill that leaves the shown rows before it is told is still told, unless the control restarts.
+_WAITING: dict[str, dict[str, tuple[dict, bool]]] = {}
+_LEFT: list[list[str]] = []  # _progress of the record this process last read or saved
+
+
+def _progress(record: dict) -> list[list[str]]:
+    """What only a control's sending or trying to changes, never a settings command: told keys alone can read as before once those
+    of a long backlog have left the shown rows, but the message that waited no longer does."""
+    return [list(record["done"]), sorted(record["attempts"])]
+
+
+def _hold(facts: list[dict], done: set[str], failing: bool) -> None:
+    """Take each run's shown fills not told yet into _WAITING. Held back are those there while a message waits to be
+    tried again (`failing`), and those that have left the shown rows: no more than these wait to be told one by one."""
+    for run in facts:
+        shown, waiting = {_fill_key(run, row): row for row in _shown_fills(run)}, _WAITING.get(run["run_id"], {})
+        for key, row in shown.items():
+            waiting.setdefault(key, (row, False))
+        _WAITING[run["run_id"]] = {key: (row, held or failing or key not in shown)
+                                   for key, (row, held) in waiting.items() if key not in done}
+
+
+def _together(run_id: str) -> list[str]:
+    """The keys of the run's fills one message tells, sent under the first of them; none up to TOGETHER."""
+    held = [key for key, (_, late) in _WAITING.get(run_id, {}).items() if late]
+    return held if len(held) > TOGETHER else []
+
+
+def _fill_messages(run: dict, name: str) -> list[tuple[str, str]]:
+    rows = {key: row for key, (row, _) in _WAITING.get(run["run_id"], {}).items()}
+    rows |= {_fill_key(run, row): row for row in _shown_fills(run)}
+    result, held = [], _together(run["run_id"])
+    if held:
+        times = sorted(ns for key in held if (ns := _ns(rows[key].get("ts_event"))) is not None)
+        period = f" from {utc(times[0])} to {utc(times[-1])}" if times else ""
+        result.append((held[0], f"{name}: {len(held)} fills{period} could not be told in time; this one message "
+                                "stands for all of them."))
+        for key in held:
+            del rows[key]
+    result.extend((key, f"{name} fill: {row.get('order_side') or 'side unknown'} "
+                   f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
+                  for key, row in rows.items())
+    return result
 
 
 def _result(run: dict) -> str | None:
@@ -324,9 +396,9 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     if run.get("trouble"):
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
-    result.extend((_fill_key(run, row), f"{name} fill: {row.get('order_side') or 'side unknown'} "
-                   f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
-                  for row in _shown_fills(run))
+    if current in FINAL:
+        result = [(key, f"{text} The run has since ended: {NAMES[current]}.") for key, text in result]
+    result.extend(_fill_messages(run, name))
     if current in FINAL:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
@@ -388,44 +460,6 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
             noticed = False
             result.append((key, f"{name}: Binance and the run agree again; entries are open."))
     return result
-
-
-# A start that found a position or open orders it inherited (engine.live held), and what its account reads then show
-# of the stops at Binance (engine.live_held.held_verdict; finding 20261114-24). The Live page says the same
-# (ide/web/src/model/liveHeld.ts).
-HELD_TEXT = ("started again and found a position or open orders it inherited. The strategy no longer manages its exits "
-             "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "
-             "Binance is checked now and every 30 seconds; the next message says what the check found. The run trades "
-             "again by itself once the account is flat; close the position at Binance if you want to end it sooner.")
-HELD_COVERED = ("holds only positions that have their stop at Binance (stops of at least each position's size, read "
-                "every 30 seconds), and no entry order is working. Nothing else protects them: the strategy does not "
-                "manage their exits.")
-HELD_ORDERS = ("holds no position, but orders are still open at Binance. The run trades again once the account is "
-               "flat; cancel them at Binance if nothing needs them.")
-HELD_UNREADABLE = ("cannot verify that its positions have stops: Binance's answer could not be read. The run only "
-                   "observes while it holds: check the position and its stop at Binance now.")
-HELD_UNCOVERED = ("has a position with NO STOP at Binance: {positions}. Nothing will close it: the run only observes "
-                  "while it holds. Close it or place a stop at Binance now.")
-HELD_ENTRIES = ("has {count} inherited entry order(s) working at Binance and is cancelling them. A fill before they "
-                "are gone has no stop.")
-HELD_ENTRIES_KEPT = ("could NOT cancel {count} inherited entry order(s): they are still working at Binance. A fill has "
-                     "no stop: cancel them at Binance now.")
-
-
-def held_text(row: dict) -> str | None:
-    """What a held start's verdict row (live.views _held_verdict) tells the user, to follow the run's name."""
-    if row["event"] == "held_covered":
-        return HELD_ORDERS if row.get("holding") == 0 else HELD_COVERED
-    if row.get("unreadable"):
-        return HELD_UNREADABLE
-    parts = []
-    if row.get("uncovered"):
-        parts.append(HELD_UNCOVERED.format(positions="; ".join(
-            f"{item.get('symbol') or '?'} {item.get('side') or '?'} {item.get('position') or '?'} "
-            f"(stops {item.get('stops') or '?'})" for item in row["uncovered"])))
-    if row.get("entries"):
-        parts.append((HELD_ENTRIES_KEPT if row.get("entries_kept") else HELD_ENTRIES).format(count=row["entries"]))
-    return " It also ".join(parts) or None
 
 
 def _brake_and_key_messages(run: dict, name: str) -> list[tuple[str, str]]:
@@ -525,12 +559,10 @@ def _restart_messages(run: dict, name: str) -> list[tuple[str, str]]:
             text, rewarming = "warmed up again after the missing bar; entries are open." if rewarming else None, False
         elif event == "resuming" and rewarming and not row.get("held"):
             text = None  # said by the rewarming notice; the warm-up says when entries are open
-        elif event == "resuming":
-            # The user's decision of 2026-11-13 (docs/plans/live-continuous-step4-resume-20261113.zh.md): say at
-            # once that the strategy no longer manages the inherited position, so it can be closed by hand.
-            text = (HELD_TEXT if row.get("held") else "started again on a flat account; it warms up and trades.")
-        elif event in ("held_covered", "held_uncovered"):
-            text = held_text(row)
+        elif event == "resuming" and not row.get("held"):
+            text = "started again on a flat account; it warms up and trades."
+        elif event in ("resuming", "held_covered", "held_uncovered"):
+            text = row["text"]  # live.views held_text
         elif event == "rewarming" and row.get("retry"):
             # The user's decision of 2026-11-13: a failed warm-up after a missing bar starts the run once more.
             text, rewarming = ("could not warm up again after the missing bar; it starts once more to try again. If "
@@ -607,6 +639,14 @@ def _last_day(run: dict) -> str | None:
     return max(days) if days else None
 
 
+def _dated(key: str, text: str, now: int) -> str:
+    """A notice of one recorded event (its key ends in when that was) told LATE_NS after it says when it was: what it
+    says may have changed since, which only later notices tell."""
+    parts = key.split(":")
+    at = _ns(parts[-1]) if parts[1] in {"gate", "restart", "key"} else None
+    return text if at is None or now - at <= LATE_NS else f"Told late, this was at {utc(at)}: {text}"
+
+
 def _log(line: str) -> None:
     print(line, flush=True)
 
@@ -624,7 +664,8 @@ _UNSAVED: set[str] = set()
 
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
          save: Callable[[], None], stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> None:
-    """Send what is new, strictly in order, saving after each change. A failure ends the tick; it is retried later.
+    """Send what is new in one order, saving after each change: every run's fills and flat end after the other notices
+    (one of those may need the user now), the daily summary after them all. A failure ends the tick; it is retried later.
     Each attempt's text and outcome is also printed to the control's log (`log`), which the host journal keeps:
     state.json keeps only the keys.
 
@@ -634,8 +675,25 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     moment = utc(now)
     done = set(record["done"]) | _UNSAVED
     today = DAILY + native_reports.utc_day(now)
-    candidates = [pair for run in facts for pair in messages(run)]
-    if not any(key.startswith(DAILY) for key in done):
+    first = not any(key.startswith(DAILY) for key in done)
+    if first:
+        _WAITING.clear()
+    else:
+        _hold(facts, done, bool(record["attempts"]))
+    together = {keys[0]: keys for run in facts if (keys := _together(run["run_id"]))}
+
+    def told(key: str) -> None:
+        """`key`'s message is over, with every fill it stands for."""
+        keys = together.get(key, [key])
+        done.update(keys)
+        _UNSAVED.update(keys)
+        for waiting in _WAITING.values():
+            for item in keys:
+                waiting.pop(item, None)
+
+    candidates = sorted((pair for run in facts for pair in messages(run)),
+                        key=lambda pair: pair[0].split(":")[1] in {"fill", "ended"})
+    if first:
         done.update(key for key, _ in candidates)
         done.add(today)
     else:
@@ -645,7 +703,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 continue
             attempt = record["attempts"].get(key)
             if (attempt and attempt["next_ns"] > now) or stop() or sent >= MAX_PER_TICK:
-                break  # strict order: nothing overtakes a message still waiting
+                break  # nothing overtakes a message still waiting, but one that stands before it
             if text is None:  # every earlier message is sent, so the previous day's fills are all counted
                 day = native_reports.utc_day(now - daily.DAY_NS)
                 if not any(_active(run, day) for run in facts):
@@ -654,6 +712,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                     save()
                     continue
                 text = _summary(facts, day)
+            else:
+                text = _dated(key, text, now)
             said = " / ".join(line.strip() for line in text.splitlines() if line.strip())  # one log line
             try:
                 send(text[:4000])
@@ -661,8 +721,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 record["last_error"] = {"code": exc.code, "at_ns": now}
                 if exc.status is not None and 400 <= exc.status < 500 and exc.status not in RETRIED:
                     log(f"Telegram notice refused at {moment} ({_why(exc)}); it is dropped, not tried again: {said}")
-                    done.add(key)  # Telegram refused this message: retrying cannot deliver it
-                    _UNSAVED.add(key)
+                    told(key)  # Telegram refused this message: retrying cannot deliver it
                     record["dropped"] += 1
                     record["attempts"].pop(key, None)
                 else:
@@ -677,8 +736,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 break
             log(f"Telegram notice sent at {moment}: {said}")
             sent += 1
-            done.add(key)
-            _UNSAVED.add(key)
+            told(key)
             record["attempts"].pop(key, None)
             record.update(done=sorted(done), last_sent_ns=now, last_error=None)
             save()
@@ -721,12 +779,20 @@ def tick(config: configuration.Configuration, *, call: Call = telegram, now: int
                 return  # another control sends this tick
             token, chat = _settings(directory)
             record = _load(directory)
+            if _progress(record) != _LEFT:  # another control sent or tried to: what it told is unknown, never told twice
+                _WAITING.clear()
+            _LEFT[:] = _progress(record)
+
+            def save() -> None:
+                _save(directory, record)
+                _LEFT[:] = _progress(record)
+
             facts = collect(config, set(record["closed"]))
             now = time.time_ns() if now is None else now
             watch(facts, now, refusal)
             step(record, facts, now,
                  lambda text: call(token, "sendMessage", {"chat_id": chat, "text": text,
                                                           "link_preview_options": {"is_disabled": True}}),
-                 lambda: _save(directory, record), stop, _log)
+                 save, stop, _log)
     except Exception:
         pass  # notification never affects run maintenance; the page shows the last recorded error

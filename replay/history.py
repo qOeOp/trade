@@ -25,8 +25,7 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 (docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
 run one after another, so a segment starts while the limits of those running, in this test and in every other
 line history and every other sealed replay on the host (replay.room, #5662, #5920), and its own fit in the Docker
-engine's memory, less what its containers held when it was last read with no replay running on the host and
-`room.MARGIN`; it waits otherwise, after the replays that waited before it, and
+engine's memory, less what its other containers hold now and `room.MARGIN`; it waits otherwise, after the replays that waited before it, and
 starts alone when none runs. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
 whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
 directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
@@ -383,7 +382,7 @@ def _raised(future: Future) -> bool:
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
-                memory: Callable[[], tuple[int, int]] | None = None, runtime: str | None = None) -> dict:
+                memory: Callable[[str], tuple[int, int, int]] | None = None, runtime: str | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     replay.seams' `memory`) has room for their reservations. `runtime` moves the test to that image, or names the one
@@ -412,7 +411,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 
 
 def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: int | None,
-         memory: Callable[[], tuple[int, int]] | None, runtime: str | None) -> dict:
+         memory: Callable[[str], tuple[int, int, int]] | None, runtime: str | None) -> dict:
     """run_history on the open line `record`, holding its lock."""
     source = registration_seams.current.market(market)
     began = time.monotonic()
@@ -488,19 +487,22 @@ def _run(ledger: db.LedgerProfile, market, at: str | None, record: dict, limit: 
                         if ticket is not None:
                             reservations.release(ticket)
                         index, waited, ticket = queue.pop(0), None, None
-                        attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
-                                              planned[index], exports, stop, needs[index])
-                        slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
-                        reserved[attempt] = handle
+                        with stop.stage():  # a signal waits until the started segment is in `running` (#6151)
+                            attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"],
+                                                  chosen[index], planned[index], exports, stop, needs[index])
+                            slots[index], running[attempt], since[index] = attempt, index, time.monotonic()
+                            reserved[attempt] = handle
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}", began)
                     if not running and waited is None:
                         break
-                    if running:
-                        ended = wait(running, timeout=HEARTBEAT if waited is None else room.POLL,
-                                     return_when=FIRST_COMPLETED).done
-                    else:  # wait() returns at once on no futures
-                        time.sleep(room.POLL)
-                        ended = set()
+                    until = time.monotonic() + (HEARTBEAT if waited is None else room.POLL)
+                    ended: set[Future] = set()
+                    while not ended and (left := until - time.monotonic()) > 0:
+                        with stop.stage():  # at most 1 s: a signal inside wait() could leave a future's lock held
+                            if running:
+                                ended = wait(running, timeout=min(left, 1), return_when=FIRST_COMPLETED).done
+                            else:  # wait() returns at once on no futures
+                                time.sleep(min(left, 1))
                     if not ended and (waited is None or time.monotonic() - waited >= HEARTBEAT):
                         if waited is not None:  # the next line while it still waits, HEARTBEAT later
                             waited = time.monotonic()
