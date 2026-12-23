@@ -142,6 +142,8 @@ Before each registration, apply the retune limit of [hypothesis.md](references/h
 ## Conditional workflows
 
 - Transcribing a template or user source, publishing the root and its first report: [template.md](references/template.md).
+  A complete strategy source the user gives mid-line is a new root, not evidence for this line nor changes
+  of its source; the user chooses its line.
 - Resolving duty scope or stance: [duty-directory.md](references/duty-directory.md).
 - Authoring a complete report: [report.md](templates/report.md).
 - Runtime, data, contract or execution environment identity changes: [changes.md](references/changes.md).
