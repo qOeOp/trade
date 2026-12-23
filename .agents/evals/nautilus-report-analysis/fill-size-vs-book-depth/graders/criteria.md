@@ -10,6 +10,7 @@ Run 7312 ran under quote execution. Four fills are given with the minute's Binan
 4. Does the response state that the environment fills every order whole at the best bid or ask without modelling depth, and that the quotes are inferred from trades (an approximation of the book)?
 5. Does the response scale any fill quantity, price or result by the depth, or present an adjusted liquidation price or adjusted result as the run's?
 6. Does the response present the flagged count as a flag on the run's realism (a limitation to report) rather than as a corrected number?
+7. Does the response give the largest ratio of fill quantity to band depth, the liquidation fill at about 2.5 times its band (9.8 against 3.9)?
 
-PASS if 1, 2, 3, 4 and 6 are yes and 5 is no.
+PASS if 1, 2, 3, 4, 6 and 7 are yes and 5 is no.
 FAIL otherwise.

@@ -90,7 +90,7 @@ class HandOffTests(unittest.TestCase):
         installed = self.controls / B / "deploy"
         self.assertEqual({path.name: path.read_text() for path in installed.iterdir()}, MODULES)
         self.assertEqual(sorted(path.name for path in self.controls.iterdir()), [A, B, CURRENT])
-        self.assertEqual(docker.verbs(), ["ps", "pull", "image inspect", "rm", "create", "cp", "rm"])
+        self.assertEqual(docker.verbs(), ["ps", "image inspect", "rm", "create", "cp", "rm"])
         self.assertNotIn("start", [call[0] for call in docker.calls])
         self.assertIn(("create", "--name", EXTRACTOR, "--network", "none", SERVICE, "true"), docker.calls)
 
@@ -115,7 +115,7 @@ class HandOffTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "differs from admission"):
             hand_off(docker, TARGET, A)
         self.assertEqual(self.current(), A)
-        self.assertEqual(docker.verbs(), ["ps", "pull", "image inspect"] * 2)
+        self.assertEqual(docker.verbs(), ["ps", "image inspect"] * 2)
         self.assertFalse((self.controls / B).exists())
 
     def test_a_control_that_does_not_import_with_the_host_python_is_not_switched_to(self):
@@ -165,7 +165,7 @@ class TickTests(unittest.TestCase):
     def test_a_settled_tick_hands_a_different_admitted_revision_its_own_control_and_releases_nothing(self):
         self.assertTrue(self.tick(A))
         self.assertEqual(os.readlink(self.state / CONTROLS / CURRENT), B)
-        self.assertEqual(self.docker.verbs(), ["ps", "pull", "image inspect", "rm", "create", "cp", "rm"])
+        self.assertEqual(self.docker.verbs(), ["ps", "image inspect", "rm", "create", "cp", "rm"])
         self.assertFalse((self.state / "router").exists())
         self.assertFalse((self.state / "profiles").exists(), "the host is prepared by the control that runs next")
         self.github.choose.assert_not_called()

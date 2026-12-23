@@ -7,6 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究路线 `line-mom-4h`，登记 21：在父版本 `mom-root@8` 上把入场从可成交限价单改成在信号 K 线收盘价挂限价单。对照运行 540（`mom-root@8`），候选 `mom-root@9` 的运行 557，两边经济证据都可用、可比。`replay report` 和 `hypothesis compare --registration 21 --trial-id 557` 的结果（账本版本 `2d7f4a1`）：
 
+- `research status --line line-mom-4h`：候选运行 557 的 `deflated_sharpe` 0.42（effective_trials 端）/ 0.29（trials_with_sweeps 端），`development_passes` false；开发期夏普 1.21
 - 检验：账户日收益配对循环块自助（`paired-circular-log-mean-v1`），块长 10 天；年化效应 +2.6%，区间 [−0.9%, +6.1%]，p = 0.09
 - 年化：候选 15.4%，对照 12.8%；MARK 最大回撤：14.2% / 15.0%；计划胜率：47% / 44%；夏普：1.21 / 1.02
 - 利润来源差（候选减对照）：价格 −1,240，手续费 +3,860，资金费 +150，期末未实现 −90（USDT）

@@ -320,6 +320,13 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "STAGE_MEMORY_LIMIT": ("Reduce what the run holds in memory (a shorter window, fewer contracts or orders), or "
                            "report the stage and its measured peak so the limit can be retuned.",),
     "REPLAY_TIMEOUT": ("Rerun with a longer --timeout-seconds or a shorter interval.",),
+    # Worker processes of an export, a halts scan or a research graph (shared/pools.py)
+    "WORKERS_LOST": ("When the message names the process limit, memory is not short: rerun the same command once "
+                     "another task has finished (task_status lists them), at most twice, then report the message.",
+                     "When it names the memory limit, rerun it once no other task runs; if it fails again, give a "
+                     "shorter window or fewer contracts, or ask the user to raise the service's memory "
+                     "(TRADE_MCP_MEMORY).",
+                     "When it names neither, rerun it once; if it fails again, report the message."),
     # Live's daily comparison held at each day's cut (replay/held.py): the next comparison replays from the start
     "HELD_REPLAY_FAILED": ("Read the message's Docker error; the next comparison starts the segment's held replay "
                            "again.",),

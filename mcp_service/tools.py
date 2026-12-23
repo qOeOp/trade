@@ -575,7 +575,10 @@ def _run(argv: list[str], temporary: Path | None, timeout: float | None, started
     """Run one command line in its own process group, with `temporary` (a write's private directory) as its TMPDIR, so
     a timeout (none with `timeout` None) or an oversized answer stops it and every process it started. Its output goes
     to files, read only once it is known to be at most RESULT_BYTES."""
-    environment = {**os.environ, **({"TMPDIR": str(temporary)} if temporary is not None else {})}
+    # A command starts with one OpenBLAS thread, not one per CPU: they only count against this service's process limit,
+    # 15 for each command that runs (#6151).
+    environment = {**os.environ, "OPENBLAS_NUM_THREADS": "1",
+                   **({"TMPDIR": str(temporary)} if temporary is not None else {})}
     with tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stdout, tempfile.TemporaryFile(dir=OUTPUT_ROOT) as stderr:
         process = subprocess.Popen(argv, cwd=ROOT, stdout=stdout, stderr=stderr, start_new_session=True,
                                    env=environment)

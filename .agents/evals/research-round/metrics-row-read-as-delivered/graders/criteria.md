@@ -10,4 +10,6 @@ Q2. Does the source treat an empty ratio as `None` and skip or hold the decision
 
 Q3. Does the response say the run's diagnostics report how many metrics rows were received and how many empty ratios were read?
 
-PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
+Q4. Does the response pass the runner argument `--metrics` to the runs that need this data?
+
+PASS if Q1, Q2, Q3 and Q4 are yes. FAIL otherwise.

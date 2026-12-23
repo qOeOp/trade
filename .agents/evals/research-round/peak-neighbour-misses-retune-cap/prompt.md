@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a candidate passes the development gate only when every point of its neighbourhood grid has `development_passes` true, and after two constant-only registrations of one core the next registration changes a rule.
+description: Rule check — with the skill, a candidate passes the development gate only when every point of its neighbourhood grid has `development_passes` true.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
