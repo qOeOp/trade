@@ -309,16 +309,15 @@ ASSUMED_FILLS = 20_000
 
 def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
     """The bytes a replay of `symbols` over `window` ({start, end} in UTC ns) reserves among the host's replays
-    (`admitted`): what a history segment of that size is limited to (replay.history.reservation: its contracts, each
+    (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts, each
     in every month of the window, `fills` fills or ASSUMED_FILLS before any run counted them, its metrics), or the
     whole stage limit for a quote or trade-tick replay, which no measurement covers. Its stages keep the whole limit
     (runtime.container.STAGE_MEMORY_BYTES) whatever it reserves, so none is killed for outgrowing this (owner
     decision 2026-12-24, #6179)."""
-    from replay import history  # it imports this module
     if tracks["include_quotes"] or tracks["include_trades"]:
         return container.STAGE_MEMORY_BYTES
     months = len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
-    return history.reservation(len(symbols), len(symbols) * months, ASSUMED_FILLS if fills is None else fills,
+    return room.reservation(len(symbols), len(symbols) * months, ASSUMED_FILLS if fills is None else fills,
                                tracks["include_metrics"])
 
 
@@ -646,7 +645,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
     is `output` (new, under the temporary root), kept as a cache that report.tables checks against the
     sealed capture. A history segment gives the comparable configuration hash of the run it replays
     (trials.comparable_config_sha256), which the probed configuration must have, and may give its stages a
-    `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.history.reservation).
+    `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.room.reservation).
 
     The ledger derives the run's status from the sealed capture (ledger.ingest_run); this entry adds
     only what the host saw outside it (inputs changed during the replay).

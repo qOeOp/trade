@@ -37,7 +37,7 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # audit and streaming fingerprint: the native stage peaks highest, at about 0.7 GiB for 3 years of the pool plus
 # 45 KB per fill (8.5 GiB at 186k fills), so 16 GiB admits about 350k fills over 3 years and three stages at once
 # leave about 14 GiB of the 62.7 GiB Docker VM (docs/plans/line-close-history-test-20261110.zh.md, 7). A history test
-# gives each segment's stages a lower limit, its reservation from measured peaks (replay.history.reservation), and
+# gives each segment's stages a lower limit, its reservation from measured peaks (replay.room.reservation), and
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"

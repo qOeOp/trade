@@ -453,10 +453,10 @@ class ReservationTests(unittest.TestCase):
         mib = 2**20
         with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, FILL_BYTES=mib // 4,
                             METRICS_MONTH_BYTES=3 * mib):
-            self.assertEqual(history.reservation(10, 40, 400, False), history.HEADROOM * (100 + 50 + 100) * mib)
-            self.assertEqual(history.reservation(10, 40, 400, True), history.HEADROOM * (100 + 50 + 120 + 100) * mib,
+            self.assertEqual(room.reservation(10, 40, 400, False), room.HEADROOM * (100 + 50 + 100) * mib)
+            self.assertEqual(room.reservation(10, 40, 400, True), room.HEADROOM * (100 + 50 + 120 + 100) * mib,
                              "streamed metrics add to each contract month")
-            self.assertEqual(history.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
+            self.assertEqual(room.reservation(10**6, 0, 0, False), STAGE_MEMORY_BYTES, "never above a stage's limit")
         # Measured 2026-12-23 (contracts, contract months, fills, metrics: the most anon + kernel of any stage, GiB,
         # and its memory.peak with page cache). Each fits in its reservation with room for a peak between samples,
         # and the reservation is not more than about HEADROOM times what it measures.
@@ -466,15 +466,15 @@ class ReservationTests(unittest.TestCase):
                     (37, 179, 207, False): (1.07, 1.18), (37, 179, 2098, False): (1.07, 1.23),
                     (3, 75, 515, True): (1.17, 1.22), (3, 39, 234, True): (1.07, 1.19), (3, 12, 30, True): (0.70, 0.72)}
         for size, (held, peak) in measured.items():
-            reserved = history.reservation(*size) / 2**30
+            reserved = room.reservation(*size) / 2**30
             self.assertGreaterEqual(reserved, 1.8 * held, f"{size}: room for a peak between samples")
             self.assertGreater(reserved, peak, f"{size}: above even its page cache")
             self.assertLessEqual(reserved, 2.5 * held, f"{size}: the bound tracks what the replay holds")
         # A probe that opens and closes every contract every four hours: what a fill costs grows with the fills.
-        self.assertGreaterEqual(history.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
-        self.assertEqual(history.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
+        self.assertGreaterEqual(room.reservation(116, 535, 55_119, False) / 2**30, 1.8 * 1.95)
+        self.assertEqual(room.reservation(116, 1095, 201_725, False), STAGE_MEMORY_BYTES)
         self.assertGreater(STAGE_MEMORY_BYTES / 2**30, 1.7 * 9.15, "202k fills: 9.15 GiB held, 12.5 with page cache")
-        self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
+        self.assertLessEqual(3 * room.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
     def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
@@ -601,9 +601,9 @@ class ReservationTests(unittest.TestCase):
                 "end": clock.moment_ns(clock.utc("2026-11-01T00:00:00Z"))}
         symbols = [f"C{n}USDT" for n in range(50)]
         need = entry.reserved(symbols, week, bars)
-        self.assertEqual(need, history.reservation(50, 2 * 50, entry.ASSUMED_FILLS, False),
+        self.assertEqual(need, room.reservation(50, 2 * 50, entry.ASSUMED_FILLS, False),
                          "as a history segment of its contracts in each month its window touches, 20,000 fills assumed")
-        self.assertEqual(entry.reserved(symbols, week, bars, 1260), history.reservation(50, 100, 1260, False),
+        self.assertEqual(entry.reserved(symbols, week, bars, 1260), room.reservation(50, 100, 1260, False),
                          "a reproduction: the fills its run sealed")
         self.assertGreater(entry.reserved(symbols, week, {**bars, "include_metrics": True}), need)
         for track in ("include_quotes", "include_trades"):

@@ -40,6 +40,17 @@ MARGIN = 2**30
 POLL = 10.0  # seconds between looks at the host's reservations while a replay waits for room in them
 
 
+# A bars replay is reserved HEADROOM times its stages' measured peak (runtime.container.stage_peak).
+HEADROOM = 2
+
+
+def reservation(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
+    """What a bars replay with `contracts` contracts, `contract_months` months of them in its window and `fills`
+    fills, streaming metrics or not, reserves, and a history segment's stages are limited to: HEADROOM times the
+    measured bound, at most runtime.container.STAGE_MEMORY_BYTES."""
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills, metrics))
+
+
 def folder(ledger: db.LedgerProfile) -> Path:
     """The directory of the replays' locks (shared.locks): TRADE_LOCKS when set (compose's mcp, whose ledger service
     directory is mounted read-only and whose every replay runs in its one container), else the ledger service's own."""
