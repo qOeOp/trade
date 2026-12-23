@@ -3,7 +3,7 @@ docs/plans/stored-fields.zh.md).
 
 Live starts a run only for a candidate with a reconciled Paper run (#3894 moved the check from preparation to start): a
 sealed, complete run (crosscheck.run_journal.verdict) of the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
-interruption (paper.compare.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
+interruption (crosscheck.run_journal.Reading.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
 at least one order group that agrees with its replay, no group whose difference is `unexplained`, no look-ahead suspect
 and no unexplained equity minute, and whose compared window crosses at least BOUNDARIES UTC day boundaries with
 BOUNDARY_SETTLED_NS after the last (`unreconciled`, crosscheck.rerun.divergence; Gate A, docs/plans/paper-parity-gates-20261207.zh.md: a decision
@@ -20,7 +20,7 @@ why, until the answer is reconciled.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 import http.client
 import json
@@ -108,11 +108,11 @@ def matching(paper_ledger: Path, source_sha256: str, symbols: list[str]) -> list
 
 
 def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int, *,
-                compare: Callable[..., dict], held_since: Callable[[Iterable[dict]], int | None]) -> dict:
+                compare: Callable[..., dict]) -> dict:
     """live paper-compare: {paper_id, market_day, reason (None: reconciled), retry (the comparison was not done, such
     as when the market does not cover the run yet)} of one sealed Paper run, compared in a new working directory under
-    paper-compare-tmp/ (daily.working), one comparison at a time. `compare` and `held_since` are paper.compare's
-    (Paper sits beside Live in the package layers, so the command line passes them)."""
+    paper-compare-tmp/ (daily.working), one comparison at a time. `compare` is paper.compare's
+    (Paper sits beside Live in the package layers, so the command line passes it)."""
     from ledger import paper as records
     from crosscheck import run_journal
     profile = _paper(paper_ledger)
@@ -120,8 +120,8 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
         pass  # the account lock is never held through a comparison, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "paper-") as attempt:
         with db.connect(profile, "reader") as conn:
-            lines = run_journal.JournalFile(records.paper_files(conn, paper_id, "events/"))
-        if held_since(lines) is not None:
+            files = records.paper_files(conn, paper_id, "events/")
+        if run_journal.Reading.of(run_journal.JournalFile(files)).held_since is not None:
             return {"paper_id": paper_id, "market_day": None, "retry": False,
                     "reason": "the run was held after an interruption"}
         try:

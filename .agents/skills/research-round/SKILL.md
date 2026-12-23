@@ -5,6 +5,11 @@ description: Advances strategy research on a user-selected research line through
 
 # Research round
 
+**Before anything else in a new session, load `research-start`** and take its steps after the choice,
+even when the message already names the line, an option or a Goal: a new line is recorded with
+`line_select` before its first registration, an open one already is. A session already working on its
+line goes on here.
+
 Work within the line selected through `research-start`: its starting candidate, development window
 and market day. Choose hypotheses, parents, controls and priorities within that scope. Stop and
 explain before what only the user does or authorizes: anything on the real exchange account (a Live

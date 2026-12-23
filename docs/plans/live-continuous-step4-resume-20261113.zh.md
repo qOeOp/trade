@@ -61,13 +61,13 @@
   还活着）从这里撤不了，只能在 `held_uncovered` 里以 `entries_kept` 报告。
 - 只核实并如实通知，不动手：保持模式仍不挂止损、不平仓，回撤刹车在保持期间仍不运行。刹车若在保持期间运行就意味着
   保持模式会主动下平仓单，这超出本次授权，留给用户决定。
-- 通知与页面文案（原文案是用户 2026-11-13 定的）按核对结果分开，见 `live/notify.py` 的 `HELD_*` 与
-  `ide/web/src/model/liveHeld.ts`；中断与超过重启上限两条通知里的"open positions keep their exchange stops"
+- 通知与页面文案（原文案是用户 2026-11-13 定的）按核对结果分开，见 `live/views.py` 的 `HELD_*` 与
+  `held_text`，两处同用一份；中断与超过重启上限两条通知里的"open positions keep their exchange stops"
   改成只说运行自己做了什么（没有平仓、没有撤止损）。
 
 ## 没做 / 和设计的差别
 
-- 用户决定（2026-11-13，"接受，加通知"）：设计里的"带持仓的重启等用户"按"等账户空仓"实现，保留：带持仓或挂单重启时不建源码；账户空仓后，下一次启动正常交易，不需要用户再点。新增通知：重启一发现继承来的持仓或挂单，就发 Telegram 并在 Live 页面提示，说明三件事：该持仓现在只由币安上的止损保护；策略不再管理它的出场；账户空仓后运行会自己恢复交易。用户想提前结束，可以在币安手动平仓。Telegram 的消息键沿用 `<run>:restart:resuming:<observed_ns>`，跨版本不变，不会重发（`live/notify.py HELD_TEXT`）。页面提示见 `ide/web/src/model/liveTradingMap.ts HELD_NOTICE`，手机上的状态词为 Holding。
+- 用户决定（2026-11-13，"接受，加通知"）：设计里的"带持仓的重启等用户"按"等账户空仓"实现，保留：带持仓或挂单重启时不建源码；账户空仓后，下一次启动正常交易，不需要用户再点。新增通知：重启一发现继承来的持仓或挂单，就发 Telegram 并在 Live 页面提示，说明三件事：该持仓现在只由币安上的止损保护；策略不再管理它的出场；账户空仓后运行会自己恢复交易。用户想提前结束，可以在币安手动平仓。Telegram 的消息键沿用 `<run>:restart:resuming:<observed_ns>`，跨版本不变，不会重发（`live/views.py HELD_TEXT`，页面与 Telegram 同用一份，页面经 `ide/web/src/model/liveHeld.ts` 显示），手机上的状态词为 Holding。
 - 第一阶段：带持仓的重启只观察、不交易，等账户空仓。源码在持仓上重建状态（让同一个源码接管已有持仓继续管理）是之后的事，需要源码侧接口。
 - 重启由 control 发起，没有用 Docker 的 restart policy：control 能判断"是不是中断"、能限次、能通知。
 - 页面上"时长"变成可选停止时间、亏损上限变成回撤刹车，在 Live 页面那个 PR 里做。

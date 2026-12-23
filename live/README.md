@@ -220,8 +220,10 @@ outlasts 90 seconds from when it opened (or from the last fill of a triggered st
 native cache keeps `ACCEPTED` has triggered once Binance replaced its order ID, or the last comparison found that ID
 among the regular orders, not the conditional ones, which is normally within five minutes when the user stream lost the
 trigger), or when the check itself cannot run, the run is
-marked failed and takes the STOP path. A stop the native cache holds but the venue lost is found only by native
-reconciliation. A failed flat run keeps the account slot until `reconcile`. Before its first close the STOP path reads
+marked failed and takes the STOP path. A STOP_MARKET left larger than its leg still covers it: Binance neither resizes nor
+refuses it, and at its trigger closes what the leg holds (Binance Demo, a LONG leg, #5652). A stop the native cache
+holds but the venue lost is found only by native reconciliation. A failed flat run keeps the account slot until
+`reconcile`. Before its first close the STOP path reads
 Binance once: a position Binance holds less of (its leg closed by hand, a liquidation or ADL outside the run) is
 closed only for what Binance still holds and journalled `venue_closed`; once nothing else is open and the run's orders
 (the orphan stops included) are canceled, the run ends `venue_flat`. When that read finds the whole account flat, the
@@ -391,7 +393,6 @@ demo run never takes the real account's slot. It has no release binding; its aut
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
 python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
 python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
-python3 -m deploy.live_demo probe MEMEUSDT 150000    # the reduce-only order probe below
 ```
 
 `up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
@@ -402,30 +403,6 @@ argv, the Docker environment, a log or the output, and is stored only in the roo
 host's control never reads `.env`, and a `live` run binds only a version saved under `credentials/live/`. Then an
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
-
-`probe` (`live demo-probe`, `live/demo_probe.py`) asks Binance which order rules it applies to reduce-only exits
-above a contract's market cap (`MARKET_LOT_SIZE.maxQty`, #3869), with no run: under the control's account lock and
-with its selected Demo key, it places a limit entry above the cap, a reduce-only MARKET close, the entry again and a
-reduce-only STOP_MARKET of the whole position two ticks under the price, then, while the position is held, a
-reduce-only TRAILING_STOP_MARKET of the same quantity (0.1% callback); it waits up to 15 minutes for each placed stop
-to trigger and cancels it if it did not, then cancels what is left and closes any position with reduce-only limits.
-Each order is at most 100 USDT at the mark; the contract must hold nothing and no Demo run may hold the account. It
-prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
-else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
-`LIVE_RELEASE_UNAVAILABLE`).
-
-`probe SYMBOL QUANTITY --kind hedge-leg` asks instead what Binance does, in Hedge mode, with a closing stop larger than
-its leg. It needs the account in Hedge mode with nothing on the contract, and three times the quantity, its largest order,
-within the market cap and 100 USDT.
-
-- It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
-  rc7 sends one) for all of it, two ticks under the price.
-- A MARKET SELL then halves the leg, and the stop's state is read.
-- A second stop of three times the quantity is placed, and canceled if Binance takes it.
-- The first stop is left to trigger, up to 15 minutes.
-- Then it cleans up like the other probe.
-
-The loopback venue expires such a stop at trigger (#5281); Binance's documentation does not say.
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the
@@ -469,9 +446,11 @@ the paired control sends a message within about ten seconds of seeing the run un
 retained records and with no delivery guarantee: someone must still watch `status` for the whole of a real run and
 act at once. `stop_reason` and `live logs` say what happened.
 
-Four states leave a run without its strategy though it is not `unresolved`; each is told once by Telegram
-(`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
-they are). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
+Five states leave a run without its strategy or its control though it is not `unresolved`; each is told once by
+Telegram (`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
+they are); or a declared input (`inputs/strategy.py` or `universe.json`) is missing, unreadable or changed (the
+control neither starts it again nor reconciles it; it can be stopped, and once it has ended flat its slot is released and
+other runs start again: put the original file back). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
 pass (the message names the refusal, such as `LIVE_KEY_UNVERIFIED` after the host's address changed); or it is up and
 trading but has written no minute result. Check the position and its stop at Binance first.
 
@@ -488,7 +467,8 @@ A run that is flat but failed (exit code 1) takes step 3 alone.
 A run whose own journal (`out/events.jsonl`) ends in a line cut short, by a full disk or a power loss, is `unresolved`
 too, and takes the same steps: the cut line may have been its end, so it never starts again. The reconciliation first
 moves that line to `out/events.jsonl.cut-<observed_ns of the start that left it>`, kept as evidence, and only a flat account releases the slot. A
-damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`).
+damaged line anywhere else, or in the control's own journals, is still refused (`LIVE_JOURNAL_UNAVAILABLE`), but while
+the runner is up `status` says `running`; no comparison is made of such a journal.
 
 Use one fixed private root for the configured account. The local lock cannot exclude manual trading or
 another host. Keep its inputs, native cache, logs and lifecycle originals together; a dead container is

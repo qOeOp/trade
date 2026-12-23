@@ -257,7 +257,7 @@ class AdmissionTests(unittest.TestCase):
         young, old = (2048, str(now - 7 * day), created), (2048, str(now - 119 * day), created)  # 8 and 120 days
         self.assertEqual(memory.live_reserve([], now), (0, False))
         contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
-        stage = container.stage_peak(contracts, 5 * contracts, 0, False) / 2**20  # 120 days: 5 months
+        stage = container.stage_peak(contracts, 0, 0, False) / 2**20
         self.assertGreaterEqual(reserve([(1024, *young[1:]), old]),
                                 container.compare_child_mib(120) + memory.SAFETY * stage)
         self.assertGreater(reserve([old]), reserve([young]))

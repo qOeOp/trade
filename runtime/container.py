@@ -20,7 +20,6 @@ from pathlib import Path
 import posixpath
 import re
 import tempfile
-import uuid
 
 from runtime.identity import LAYOUT, validate_identity
 from shared import paths
@@ -42,16 +41,18 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
-# A bars replay's peak stage memory, measured 2026-12-22 on the research lines' history segments and a fill probe
-# (docs/plans/history-width-20261205.zh.md, "2026-12-22"): the most any of its stages holds that a limit cannot
-# reclaim (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about
-# BASE_BYTES plus CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its window,
-# FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES more per contract month.
-BASE_BYTES = 210 * 2**20
-CONTRACT_BYTES = 5_876 * 2**10
-CONTRACT_MONTH_BYTES = 320 * 2**10
-FILL_BYTES = 45 * 2**10
-METRICS_MONTH_BYTES = 16_636 * 2**10
+# A bars replay's peak stage memory, measured 2026-12-23 on the research lines' history segments
+# (docs/plans/history-width-20261205.zh.md, "2026-12-23"): the most any of its stages holds that a limit cannot reclaim
+# (memory.stat anon + kernel; page cache of its inputs and reports is reclaimed at a limit, not killed), about BASE_BYTES
+# plus CONTRACT_BYTES per contract it loads, FILL_BYTES per fill and, when it streams metrics, METRICS_MONTH_BYTES per
+# contract month. Measured on the image whose native stage reads each Catalog file in windows of about two million
+# events (#5958): its market data then holds about one window whatever the segment's length, and BASE_BYTES includes it.
+# What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most measured, 40 KiB at 202k fills
+# (about 9 KiB at 55k), so a replay with fewer fills is reserved more than it holds.
+BASE_BYTES = 800 * 2**20
+CONTRACT_BYTES = 5_972 * 2**10
+FILL_BYTES = 40 * 2**10
+METRICS_MONTH_BYTES = 5_248 * 2**10
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8
 # days and 1149 MiB at 30, about COMPARE_DAY_MIB a day over COMPARE_BASE_MIB. Its limit is that times
@@ -72,13 +73,15 @@ NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")  # a name Docker accepts, which no option can be read from
 REPORTS = "/reports"
 # A replay's market export copied into a named volume on Docker Desktop (runtime.inputs, #5907): stages mount it
-# read-only; a fill container, created and never started, holds it writable at /reports for `docker cp`. The name
-# carries a hash of the creating process's temporary root: docker-api admits only a volume of one of its own roots,
-# so Paper's instance never fills, mounts or removes the MCP service's.
+# read-only; a fill container, created and never started, holds it writable at /reports for `docker cp`, and a keeper,
+# created once the copy is whole and never started either, holds it for as long as it is kept; both carry KEPT, the
+# export root copied. The name carries a hash of the creating process's temporary root: docker-api admits only a
+# volume of one of its own roots, so Paper's instance never fills, mounts or removes the MCP service's.
 INPUTS_VOLUME = re.compile(r"trade-inputs-[0-9a-f]{8}-[0-9a-f]{32}\Z")
 FILL_SUFFIX = "-fill"
+KEPT = "trade.inputs"
 DESKTOP_SHARE = "fakeowner"  # a Docker Desktop bind mount's type in /proc/self/mountinfo (shared/locks.py)
-FILL_MEMORY = "64m"  # a fill container never runs; docker-api refuses a container without a memory limit
+FILL_MEMORY = "64m"  # a fill container or a keeper never runs; docker-api refuses a container without a memory limit
 
 
 @dataclass(frozen=True)
@@ -87,10 +90,16 @@ class Volume:
     name: str
 
 
-def inputs_volume_name() -> str:
-    """A new inputs volume's name: this process's temporary root, then a random part."""
+def inputs_volume_name(content: str) -> str:
+    """The inputs volume of `content` (an export root and what its files are): this process's temporary root, then
+    the content's hash, so every process of that root names the same volume for the same export."""
     owner = hashlib.sha256(os.path.realpath(tempfile.gettempdir()).encode()).hexdigest()[:8]
-    return f"trade-inputs-{owner}-{uuid.uuid4().hex}"
+    return f"trade-inputs-{owner}-{hashlib.sha256(content.encode()).hexdigest()[:32]}"
+
+
+def keeper(volume: Volume) -> str:
+    """The name of the container that keeps `volume`: a name both docker-api instances let their caller use."""
+    return "runtime-" + volume.name.removeprefix("trade-")
 # SIGTERM to SIGKILL when Docker stops a paper container, `paper stop` or a Docker or host restart: Docker's
 # default 10 s cut the runner off while it cancelled its orders and wrote its summary (paper run 4, 2026-10-31).
 PAPER_STOP_SECONDS = 30
@@ -167,12 +176,20 @@ def _run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], modu
 OWNER = "trade.temporary"
 
 
-def _named(name: object) -> list[str]:
+# The label of a container whose replay holds a reservation (replay.room): the place that holds it, so every other
+# place on the engine counts the container's limit as held there (#6188).
+ROOM = "trade.replay.room"
+
+
+def _named(name: object, room: str | None = None) -> list[str]:
     """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
-    and the OWNER label."""
+    the OWNER label and, for a replay that holds a reservation, the ROOM label `room`."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
-    return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}"]
+    if room is not None and not re.fullmatch(r"[0-9a-f]{16}", room):
+        raise _invalid(f"room {room!r} is not a replay room's label")
+    return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}",
+            *([] if room is None else ["--label", f"{ROOM}={room}"])]
 
 
 def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], require_reports: bool,
@@ -195,19 +212,24 @@ def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]
 def fill_commands(identity: dict, volume: Volume, source: Path, name: str) -> list[list[str]]:
     """The docker calls that copy the directory `source` into the inputs volume `volume`: create the fill container
     `name` (ending FILL_SUFFIX), isolated as a stage, never started, with `volume` its one mount, writable at /reports;
-    `docker cp` into it; remove it."""
+    `docker cp` into it; create the volume's keeper, which mounts it read-only and names `source`; remove the fill
+    container. So a volume is whole exactly when its keeper exists, and some container mounts it from its first byte
+    until it is removed."""
     identity = validate_identity(identity)
     if not INPUTS_VOLUME.fullmatch(volume.name) or not name.endswith(FILL_SUFFIX):
         raise _invalid(f"fill of {volume.name!r} by {name!r}: not an inputs volume or a fill container")
     if not Path(source).is_absolute() or not Path(source).is_dir():
         raise _invalid(f"fill source {source} is not an existing absolute directory")
-    create = ["docker", "create", *_named(name), "--network", "none", "--memory", FILL_MEMORY,
-              "--memory-swap", FILL_MEMORY, "--pull", "never", "--platform", identity["platform"], "--read-only",
-              "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
-              "--user", f"{os.geteuid()}:{os.getegid()}", "--entrypoint", "python",
-              "--mount", f"type=volume,source={volume.name},target={REPORTS}", identity["image_ref"], "-c", ""]
-    return [create, ["docker", "cp", "--quiet", f"{Path(source).resolve()}/.", f"{name}:{REPORTS}"],
-            ["docker", "rm", "--force", name]]
+
+    def create(named: str, mount: str) -> list[str]:
+        return ["docker", "create", *_named(named), "--label", f"{KEPT}={source}", "--network", "none",
+                "--memory", FILL_MEMORY, "--memory-swap", FILL_MEMORY, "--pull", "never",
+                "--platform", identity["platform"], "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
+                "--user", f"{os.geteuid()}:{os.getegid()}", "--entrypoint", "python",
+                "--mount", f"type=volume,source={volume.name},target={REPORTS}{mount}", identity["image_ref"], "-c", ""]
+    return [create(name, ""), ["docker", "cp", "--quiet", f"{Path(source).resolve()}/.", f"{name}:{REPORTS}"],
+            create(keeper(volume), ",readonly"), ["docker", "rm", "--force", name]]
 
 
 def command(identity: dict, mounts: list[tuple[Path | Volume, str, bool]], module: str, argv: list[str], *,
@@ -272,10 +294,10 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
 
 
 def stage_peak(contracts: int, contract_months: int, fills: int, metrics: bool) -> int:
-    """The bytes a bars replay's stages peak at with `contracts` contracts, `contract_months` months of them in its
-    window and `fills` fills, streaming metrics or not, as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
+    """The bytes a bars replay's stages peak at with `contracts` contracts and `fills` fills, streaming metrics or not
+    (then for its `contract_months` contract months in its window), as measured (BASE_BYTES ... METRICS_MONTH_BYTES)."""
     return (BASE_BYTES + CONTRACT_BYTES * contracts + FILL_BYTES * fills
-            + (CONTRACT_MONTH_BYTES + (METRICS_MONTH_BYTES if metrics else 0)) * contract_months)
+            + (METRICS_MONTH_BYTES * contract_months if metrics else 0))
 
 
 def compare_child_mib(days: int) -> int:
@@ -323,16 +345,16 @@ def _cpus(cpus: str | None) -> list[str]:
 
 
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
-                      name: str, memory: int | None = None) -> list[str]:
+                      name: str, memory: int | None = None, room: str | None = None) -> list[str]:
     """One replay stage's command: a module the contract's layout declares, existing absolute host
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
     read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
-    removes it), and STAGE_CPUS when set."""
+    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                [*_named(name), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
+                [*_named(name, room), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
 
 
 CODE_ROOT = PROTECTED_TARGETS[1]  # where the runtime image holds its code (engine/runtime/replay.Dockerfile WORKDIR)
@@ -340,16 +362,16 @@ ANALYSIS_LIB = "/work/lib"  # the product's own packages the runtime image lacks
 
 
 def analysis_command(identity: dict, mounts: list[tuple[Path, str, bool]], argv: list[str], name: str,
-                     memory: int | None = None) -> list[str]:
+                     memory: int | None = None, room: str | None = None) -> list[str]:
     """An analysis container's command (runtime.analysis): the script /work/script.py of the read-only /work mount,
     run by the image's python with `argv`, importing the image's engine and the copied ANALYSIS_LIB; the stage checks
     and limits of `container_command` and exactly one writable mount, /reports; kept after it exits, as a stage is, so
-    its runner (replay.seams) reads a memory kill and removes it."""
+    its runner (replay.seams) reads a memory kill and removes it; the ROOM label `room` when it holds a reservation."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     if any(not isinstance(value, str) for value in argv):
         raise _invalid("every container argument must be a string")
-    head = _docker_run(identity, mounts, True, [*_named(name), "--network", "none", "--memory", size,
+    head = _docker_run(identity, mounts, True, [*_named(name, room), "--network", "none", "--memory", size,
                                                 "--memory-swap", size, "--env", f"PYTHONPATH={ANALYSIS_LIB}:{CODE_ROOT}",
                                                 *_cpus(STAGE_CPUS)])
     return [*head, "/work/script.py", *argv]

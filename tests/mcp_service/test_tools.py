@@ -5,10 +5,13 @@ would not give, or a tool that reads or makes a file outside the workspace."""
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import sys
@@ -24,6 +27,7 @@ import uvicorn
 
 from cli.main import COMMANDS, REFUSES, build_parser
 from mcp_service import ledgers, market, temporary, server, tasks, tools, viewers
+from shared import pools
 
 
 WINDOW = {"start": "2026-01-01", "end": "2026-01-02"}
@@ -216,6 +220,39 @@ class WorkspacePathTests(unittest.TestCase):
         script = "import json, os; print(json.dumps(os.environ.get('OPENBLAS_NUM_THREADS')))"
         with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
             self.assertEqual(tools.call(registry()["candidate_list"], {}, self.workspace), ("1", False))
+
+    def test_the_log_names_a_command_a_signal_ended_and_each_limit_the_container_met(self) -> None:
+        """#6192: at its memory limit the kernel kills a command, not the service. If this fails, the service's log
+        (docker logs) holds no trace of it, and nothing does once the task is forgotten."""
+        counters = self.workspace / "cgroup"
+        counters.mkdir()
+        (counters / "memory.events").write_text("oom 0\noom_kill 0\n")
+        (counters / "pids.events").write_text("max 1\n")
+        killed = (f"import os, pathlib; pathlib.Path({str(counters / 'memory.events')!r}).write_text('oom_kill 2\\n'); "
+                  f"pathlib.Path({str(counters / 'pids.events')!r}).write_text('max 3\\n'); os.kill(os.getpid(), 9)")
+        tool = registry()["candidate_list"]
+        with patch.object(pools, "CGROUP", counters), contextlib.redirect_stderr(io.StringIO()) as log:
+            with patch.object(tools, "command", lambda line: [sys.executable, "-c", "print('{}')"]):
+                tools.call(tool, {}, self.workspace)  # the counters as they stood before
+            log.truncate(0)
+            log.seek(0)
+            with patch.object(tools, "command", lambda line: [sys.executable, "-c", killed]):
+                answer, error = tools.call(tool, {}, self.workspace)
+                # Six commands ending together on unchanged counters name nothing again.
+                again = [threading.Thread(target=tools.call, args=(tool, {}, self.workspace)) for _ in range(6)]
+                for thread in again:
+                    thread.start()
+                for thread in again:
+                    thread.join()
+        self.assertEqual((answer["code"], error), ("TOOL_FAILED", True))
+        lines = log.getvalue().splitlines()
+        self.assertEqual([line for line in lines if line.startswith("limit: ")], [
+            "limit: this container's process limit (pids.max) refused 2 threads or processes, seen as "
+            "candidate_list ended",
+            "limit: the kernel killed 2 processes at this container's memory limit (memory.max), seen as "
+            "candidate_list ended"])
+        self.assertEqual([line.split(" (")[0] for line in lines if not line.startswith("limit: ")],
+                         ["candidate_list: its command was ended by signal 9"] * 7)
 
     # A stand-in for candidate export: the file at --output and a note beside it, answered by their paths.
     EXPORT = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
@@ -673,7 +710,8 @@ class ServerTests(unittest.TestCase):
 
     def test_the_command_line_serves_the_market_files_it_is_given(self) -> None:
         for given in ([], ["--market-scope", "scope.json", "--market-status", "status.json"]):
-            with patch.object(uvicorn, "run"), patch.object(server, "app") as app, patch.dict(os.environ):
+            with patch.object(uvicorn.Server, "run"), patch.object(signal, "signal"), patch.object(server, "app") as app, \
+                    patch.dict(os.environ):
                 server.main(["--workspace", self.home.name, *given])
             served = app.call_args.args[-1]
             self.assertEqual(served and (str(served.scope), str(served.status)),

@@ -23,6 +23,9 @@ from shared.refusals import refuse
 
 LINES, MAX_LINES = 400, 2000
 FILE_BYTES = 4 * 1024 * 1024
+# The reader's memory limit: it holds one file of FILE_BYTES, so it runs beside the host's replays without a
+# reservation of the stage limit (replay.room, #6187).
+MEMORY = 256 * 2**20
 SUFFIXES = (".py", ".pyi", ".pyx", ".pxd", ".toml", ".lock", ".md", ".txt", ".json", ".cfg")
 # Runs inside the image: reads one file below the code root or the Nautilus package, or lists one directory there,
 # into /reports/source.json.
@@ -74,7 +77,7 @@ def source(profile: db.LedgerProfile, reference: str, path: str, offset: int = 1
     try:
         (work / "reader.py").write_text(READER)
         found, code = analysis.run(identity, work / "reader.py", None, work / "out",
-                                   [path, ",".join(SUFFIXES), str(FILE_BYTES)])
+                                   [path, ",".join(SUFFIXES), str(FILE_BYTES)], MEMORY)
         if code != 0:
             raise refuse("TOOL_FAILED", f"the reader in {reference} failed: {found['stderr_tail'][-500:]}")
         try:

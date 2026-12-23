@@ -64,8 +64,9 @@ export function LivePage({ id }: { id: string }) {
           <dt className="text-fg-muted">Telegram last sent</dt><dd className="text-right">{view.notify?.configured ? sent !== null ? `${ago(sent, now)} ago` : "Not yet" : "Not set up"}</dd>
         </dl>
       </PhonePage>
-      {/* Stop is for a run going as it should; an unresolved one is reconciled on the desktop or closed at Binance. */}
-      {run.running && !run.stopRequested && status.word !== "Unresolved" && actions.stop && (
+      {/* Stop is for a run going as it should, or one that holds the account while Live cannot tell its state: its
+          runner may be up (#6176). An unresolved one is reconciled on the desktop or closed at Binance. */}
+      {(run.running || (run.hostState == null && run.accountOwned !== false)) && !run.stopRequested && status.word !== "Unresolved" && actions.stop && (
         <div className="shrink-0 border-t border-line bg-island px-3 py-2">
           <FormButton icon="stop-run" className="w-full text-fail-fg" onClick={() => setStopping(true)}>Request stop…</FormButton>
         </div>

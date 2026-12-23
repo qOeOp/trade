@@ -48,16 +48,17 @@ function hooks() {
 
 // `earlier`: run 1's bars of a contract it traded.
 async function page(earlier = () => []) {
-  const opened = [];
+  const opened = [], timers = [];
+  let position = 0;
   class EventSource {
     constructor(url) { this.url = url; this.listeners = {}; this.closed = false; opened.push(this); }
     addEventListener(name, f) { this.listeners[name] = f; }
     close() { this.closed = true; }
-    send(name, data) { if (!this.closed) this.listeners[name]?.({ data: JSON.stringify(data) }); }
+    send(name, data) { if (!this.closed) this.listeners[name]?.({ data: JSON.stringify(data), lastEventId: `${++position}` }); }
   }
   const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
   const tab = atom("APEUSDT"), h = hooks(), shown = { run: run2, chain: [run1, run2], stage: "paper", version: "pool@20" }, listing = { runs: [run1, run2] };
-  const { namespace: load } = loader({ context: createContext({ EventSource, URLSearchParams }), stubs: {
+  const { namespace: load } = loader({ context: createContext({ EventSource, URLSearchParams, setTimeout: (f) => timers.push(f) }), stubs: {
     react: h.react,
     "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() },
     "state/shown": { useShown: () => shown },
@@ -77,7 +78,7 @@ async function page(earlier = () => []) {
   } };
   const answer = (pick, events) => { for (const e of opened.filter((e) => !e.closed && !e.answered && pick(e.url))) {
     e.answered = true; e.onopen?.(); for (const [name, data] of structuredClone(events)) { e.send(name, data); drive(); } } };
-  return { drive, answer, answerRun1, tab, opened };
+  return { drive, answer, answerRun1, tab, opened, timers };
 }
 
 const empty = () => null;
@@ -105,7 +106,7 @@ async function picked(p) {
   p.answerRun1();
   return p.drive();
 }
-const resumedStream = (url) => url.includes("runs/2/stream?symbol=CYBERUSDT&lines=");
+const resumedStream = (url) => url.includes("runs/2/stream?symbol=CYBERUSDT&at=");
 
 test("#4654: another contract of a chained run reads its bars until its stream answers, then draws them", async () => {
   const p = await page();
@@ -116,25 +117,26 @@ test("#4654: another contract of a chained run reads its bars until its stream a
   assert.doesNotMatch(said, /bars drawn/, "no empty candle chart (\"Waiting for the first CYBERUSDT bar\") while its bars are read");
   assert.match(said, /Reading the CYBERUSDT bars/);
   // The daemon answers the resumed stream once it has read the journal whole: what came since, the contract's bars, loaded.
-  p.answer(resumedStream, [["resumed", { lines: 2, bars: 0 }], ["lines", bars("CYBERUSDT")], ["loaded", {}], ["state", held]]);
+  p.answer(resumedStream, [["resumed", true], ["lines", bars("CYBERUSDT")], ["loaded", {}], ["state", held]]);
   assert.match(await chart(p.drive()), /60 CYBERUSDT bars drawn/);
 });
 
 test("#4654: an earlier run's bars of the contract are not drawn alone while the run's own are read", async () => {
   const p = await page((symbol) => (symbol === "CYBERUSDT" ? bars("CYBERUSDT").map((b) => ({ ...b, wall_ns: b.wall_ns - 200 * MIN, ts_event: b.ts_event - 200 * MIN })).slice(0, 5) : []));
   assert.match(await chart(await picked(p)), /Reading the CYBERUSDT bars/);
-  p.answer(resumedStream, [["resumed", { lines: 2, bars: 0 }], ["lines", bars("CYBERUSDT")], ["loaded", {}]]);
+  p.answer(resumedStream, [["resumed", true], ["lines", bars("CYBERUSDT")], ["loaded", {}]]);
   assert.match(await chart(p.drive()), /65 CYBERUSDT bars drawn/);
 });
 
 test("#4654: a stream lost before it answered, or re-read whole in parts, is still being read", async () => {
   const p = await page();
   await picked(p);
-  const stream = p.opened.find((e) => resumedStream(e.url));
-  stream.onerror();
+  p.opened.find((e) => resumedStream(e.url)).onerror();
   assert.match(await chart(p.drive()), /Reading the CYBERUSDT bars/, "lost before its first batch");
-  // The reconnect finds another journal than the page's (NotThePage): the whole of it again, in parts.
-  stream.onopen();
+  // The stream opened again finds another journal than the page's: the whole of it, in parts, not `resumed`.
+  for (const f of p.timers.splice(0)) f();
+  const stream = p.opened.at(-1);
+  assert.ok(resumedStream(stream.url));
   stream.send("lines", others.slice(0, 1));
   assert.match(await chart(p.drive()), /Reading the CYBERUSDT bars/, "one part of the first batch");
   stream.send("lines", [...bars("CYBERUSDT"), others[1]]);

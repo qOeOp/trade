@@ -10,9 +10,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +44,7 @@ CALLS = 4  # tool calls that run at once; more wait their turn, so a busy Agent 
 ENTRY_EXTENSION = "io.github.qoeop/entry"
 MIN_ENTRY_VERSION = "0.9.1"  # the first entry that calls task_hold (#5898)
 INVALID_PARAMS = -32602
+STARTUP_FAILURE = 3  # the exit status of a service that could not listen, as uvicorn.run's
 
 
 def build(workspace: Path, service: dict[str, str] | None = None, tasks: long_tasks.Tasks | None = None,
@@ -220,12 +223,30 @@ def main(argv: list[str] | None = None) -> int:
     tasks = long_tasks.Tasks(args.workspace.absolute(), service)
     market = None if args.market_scope is None else market_import.Market(args.market_scope, args.market_status,
                                                                          build_parser())
-    try:  # uvicorn returns on SIGTERM or SIGINT; the running commands then end as their own interrupt ends them
-        uvicorn.run(app(args.workspace.absolute(), args.host, args.allowed_host, service, tasks, market),
-                    host=args.host, port=args.port, log_level="warning")
+    stop = threading.Thread(target=tasks.stop, name="stop")
+
+    class Serving(uvicorn.Server):
+        def handle_exit(self, sig: int, frame: Any) -> None:
+            """A stop (SIGTERM, SIGINT) begins the tasks' stop at once, beside uvicorn's own, which waits for the
+            open requests first; and the signal is not raised again once uvicorn has served, as uvicorn's handler
+            has it: SIGTERM's default action would end the process before the tasks' stop is waited for (#6191)."""
+            if stop.ident is None:
+                stop.start()
+            self.force_exit = self.force_exit or (self.should_exit and sig == signal.SIGINT)
+            self.should_exit = True
+
+    serving = Serving(uvicorn.Config(app(args.workspace.absolute(), args.host, args.allowed_host, service, tasks, market),
+                                     host=args.host, port=args.port, log_level="warning"))
+    # Also before uvicorn takes the signal and after it gives it back: a SIGTERM as the service starts ends it once
+    # it has started, and a second one during the tasks' grace does not end the wait for them.
+    signal.signal(signal.SIGTERM, serving.handle_exit)
+    try:  # the running commands end as their own interrupt ends them, within the tasks' grace
+        serving.run()
     finally:
-        tasks.stop()
-    return 0
+        if stop.ident is None:  # it never served, or failed
+            stop.start()
+        stop.join()
+    return 0 if serving.started else STARTUP_FAILURE
 
 
 def app(workspace: Path, host: str, allowed_hosts: list[str], service: dict[str, str] | None = None,

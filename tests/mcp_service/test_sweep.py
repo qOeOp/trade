@@ -114,7 +114,7 @@ class ContainerTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, listed if command[1] == "ps" else "", "")
         own_volume, other_volume = (f"trade-inputs-{owner}-{'0' * 32}" for owner in ("0123abcd", "4567cdef"))
         self.assertEqual(sweep.containers(root, run), 2)
-        # The inputs volume its own stage held goes after the stage: a killed guard could not remove it in use.
+        # The inputs volume its own containers held (a stage, a fill container, its keeper) goes after them.
         self.assertEqual(calls[1:], [["docker", "rm", "--force", "replay-a-trial-1-run", "replay-analysis-1"],
                                      ["docker", "volume", "rm", own_volume]])
 

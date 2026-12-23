@@ -209,7 +209,7 @@ class ReplayWorld(World):
             self._inspect.__enter__()
             # Room for one replay at a time, never Docker's own answer (replay.room).
             self._replay = seams.use(container_command=self.command, stop=self.stopped.append,
-                                     inputs=lambda identity, host, stage: host, memory=lambda: (0, 0))
+                                     inputs=lambda identity, host, stage: host, memory=lambda _: (0, 0, 0))
             self._replay.__enter__()
             self._root = patch.object(entry, "WORK_ROOT", str(self.tmp))
             self._root.start()
@@ -226,9 +226,9 @@ class ReplayWorld(World):
                 getattr(self, name).__exit__(None, None, None)
         super().close()
 
-    def command(self, identity, mounts, module, argv, name, memory=None):
+    def command(self, identity, mounts, module, argv, name, memory=None, room=None):
         spec, command = stand_in(mounts, module, argv, name, self.scenario, self.fingerprint)
-        self.commands.append({**spec, "memory": memory})
+        self.commands.append({**spec, "memory": memory, "room": room})
         return command
 
     def output(self, name: str) -> Path:

@@ -368,23 +368,18 @@ class ExportQuotesTests(unittest.TestCase):
 
 
 class ExportWorkersTests(unittest.TestCase):
-    def test_the_export_reads_with_no_more_processes_than_its_cgroup_cpus_and_memory_allow(self):
+    def test_the_export_reads_with_no_more_processes_than_its_cgroup_cpus_allow(self):
         from market import export
-        gib = 2**30
-        cases = {("100000 100000", None): 1, ("150000 100000", None): 1, ("50000 100000", None): 1,
-                 ("800000 100000", None): 4, ("max 100000", None): 4, (None, None): 4,
-                 (None, str(4 * gib)): 1, (None, str(gib)): 1, (None, str(8 * gib)): 3, (None, str(16 * gib)): 4,
-                 (None, "max"): 4, ("200000 100000", str(16 * gib)): 2}
+        cases = {"100000 100000": 1, "150000 100000": 1, "50000 100000": 1, "200000 100000": 2, "800000 100000": 4,
+                 "max 100000": 4, None: 4}
         found = {}
         with tempfile.TemporaryDirectory() as temp, patch.object(export.os, "process_cpu_count", return_value=16), \
-                patch.object(export, "CPU_LIMIT", Path(temp) / "cpu.max"), \
-                patch.object(export, "MEMORY_LIMIT", Path(temp) / "memory.max"):
+                patch.object(export, "CPU_LIMIT", Path(temp) / "cpu.max"):
             for given in cases:
-                for path, text in zip((export.CPU_LIMIT, export.MEMORY_LIMIT), given, strict=True):
-                    path.unlink(missing_ok=True)
-                    if text is not None:
-                        path.write_text(text + "\n")
+                export.CPU_LIMIT.unlink(missing_ok=True)
+                if given is not None:
+                    export.CPU_LIMIT.write_text(given + "\n")
                 found[given] = export.usable_workers()
-        # docker run --cpus 1 (the Live comparison container) gives one process, and so does the MCP service's 4 GiB
-        # on a 3-year pool window (four were OOM-killed, #5943); a workstation keeps MOST_WORKERS.
+        # docker run --cpus 1 (the Live comparison container) gives one process; a workstation keeps MOST_WORKERS. How
+        # many its container's memory holds is shared.pools.room's (tests.shared.test_pools).
         self.assertEqual(found, cases)

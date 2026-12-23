@@ -39,7 +39,10 @@
 
 - 一旦 `diverged`，这个运行不再对账。每次对账都从运行开始比起，结果只会一直是分歧；不再对账也省下成本。
 - 一个边界还在 `waiting` 时，每过一个 UTC 日边界记一次失败（与逐日对账时一样，不等到下一个比对日）。
-- 对账期间运行恢复过（`launches.jsonl` 多了一行），这次结果作废、记为失败，因为恢复会把日志截回 checkpoint（`engine/paper_checkpoint.py`）。
+- 对账期间运行恢复过，结果照常采用。2026-12-23 前这样的结果作废、记为失败，理由是恢复会把日志截回 checkpoint，但实际不会：
+  恢复只截断 `account.spool`（`engine/paper_redis.py`），对账不读它；`events.jsonl` 的大小与 checkpoint 不同就拒绝恢复
+  （`engine/paper_checkpoint.py` 的 `read`），否则只往后追加。对账在 T 之后至少 5 分钟才开始，只读 T 之前写入的行，所以
+  恢复追加的行读不到。对账期间运行被封存时，运行目录会删除，这次对账拒绝并记为失败（`paper.compare.Cut`）。用户 2026-12-23 批准删除这项检查：「按建议来」。
 
 **命令**：`paper compare --paper-id N --preliminary --until T`，对未封存的运行生效。
 
@@ -50,6 +53,8 @@
 - 已封存运行的行为不变。
 
 **放在哪里**：结果是工作副本，放在控制器的临时对账目录 `trade-paper-compare-<key>/in-run/<id>-<D 的纳秒>/comparison.json`（`paper.parity.root`），与手动对账的输出分开，每个运行只留最新一个边界的结果。
+一次对账成功写出结果后，才清掉这个运行更早的输出；命令失败的一次只清掉它自己写的，下一次总是写进新目录（`paper compare` 只接受不存在的输出路径）。
+没有判定的边界（`failed`、`waiting`）另记在 `in-run/<id>-unjudged.json`，重启后先读它。手动对账和闸 B 的对账都由 `paper/comparisons.py` 的 `Keeper` 启动和清理。
 控制器从这里派生 `paper list` 和 `/api/paper/runs` 里每个运行的 `parity`：`{state, boundary, until, reason, path, failures}`，
 `state` 取 `none`、`agrees`、`diverged`、`failed`、`waiting`、`comparing` 之一。
 不进 Paper 数据库，不进封存文件，所以不新增存储字段。控制器重启后从临时目录重新派生。

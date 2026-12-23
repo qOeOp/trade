@@ -591,6 +591,8 @@ class DirectoryTests(unittest.TestCase):
 
     def test_a_directory_without_its_reports_is_refused_by_name(self):
         self.assertEqual(refused(runs.load_directory, self.root / "absent").code, "DIRECTORY_NOT_FOUND")
+        with mock.patch.object(pools, "room", side_effect=AssertionError("waited for room with nothing to read")):
+            self.assertEqual(refused(runs.directory_report, self.root / "absent").code, "DIRECTORY_NOT_FOUND")
         (self.root / "reports").mkdir()
         self.assertEqual(refused(runs.load_directory, self.root).code, "NATIVE_SUMMARY_MISSING")
         (self.root / "reports" / "summary.json").write_text("{}")

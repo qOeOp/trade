@@ -7,11 +7,13 @@ or once sealed) never reach the page."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import gzip
 import http.client
+import itertools
 import json
 import shutil
 import io
@@ -31,7 +33,7 @@ from unittest import mock
 from ledger import db, paper as records, strategies
 from crosscheck import run_journal
 from shared.errors import Refusal
-from paper import compare, journal as paper_journal, runs, serve
+from paper import journal as paper_journal, runs, serve
 from crosscheck import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, kline, line, snapshot, START, MINUTE
@@ -42,6 +44,12 @@ HOST = "paper.test:8767"
 FAILURE = {"format": "runtime-failure", "stage": "on_bar", "exception_type": "AttributeError",
            "instrument_id": "BTCUSDT-PERP.BINANCE", "code": None, "message": "no attribute 'is_flat'",
            "traceback": "Traceback (most recent call last):\n", "count": 4}
+
+
+def journal_of(lines: list[dict]) -> serve.Journal:
+    found = serve.Journal()
+    found.add(lines)
+    return found
 
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict]]:
@@ -227,20 +235,16 @@ class GateTests(unittest.TestCase):
             "missing": ["paper-7-capture"], "write_status": "written",
             "next_actions": ["Read the error, repair the runtime or Docker, then start a new run."]}))
 
-    def test_a_resumed_stream_names_all_three_parameters_as_integers(self):
-        for query in ("lines=3", "lines=3&last=1&bars=x", "lines=-1&last=1&bars=0"):
-            self.assertEqual(request(self.port, "GET", f"/api/paper/runs/1/stream?{query}"), (400, mock.ANY))
-
     def test_a_comparison_starts_and_is_read_through_the_daemon(self):
-        self.daemon.compare.return_value = {"paper_id": 3, "state": "comparing"}
-        self.daemon.compared.return_value = {"paper_id": 3, "state": "none"}
+        self.daemon.requested.compare.return_value = {"paper_id": 3, "state": "comparing"}
+        self.daemon.requested.compared.return_value = {"paper_id": 3, "state": "none"}
         json_body = {"Content-Type": "application/json"}
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b"{}", **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_once_with(3, False)
+        self.daemon.requested.compare.assert_called_once_with(3, False)
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b'{"preliminary": true}', **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_with(3, True)
+        self.daemon.requested.compare.assert_called_with(3, True)
         self.assertEqual(request(self.port, "POST", "/api/paper/runs/3/compare", b'{"preliminary": 1}', **json_body),
                          (400, mock.ANY))
         self.assertEqual(request(self.port, "GET", "/api/paper/runs/3/compare"), (200, {"paper_id": 3, "state": "none"}))
@@ -256,17 +260,17 @@ class GateTests(unittest.TestCase):
         chunk.assert_called_once_with(self.daemon.profile, 3, 1, 2)
 
     def test_a_remote_runs_comparison_starts_and_is_read_through_the_daemon(self):
-        self.daemon.compare.return_value = {"paper_id": 3, "state": "comparing"}
-        self.daemon.compared.return_value = {"paper_id": 3, "state": "none"}
+        self.daemon.requested.compare.return_value = {"paper_id": 3, "state": "comparing"}
+        self.daemon.requested.compared.return_value = {"paper_id": 3, "state": "none"}
         json_body = {"Content-Type": "application/json"}
         self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b"{}", **json_body),
                          (202, {"paper_id": 3, "state": "comparing"}))
-        self.daemon.compare.assert_called_once_with(3, remote=True)
+        self.daemon.requested.compare.assert_called_once_with(3, remote=True)
         self.assertEqual(request(self.port, "POST", "/api/paper/remote/runs/3/compare", b'{"preliminary": true}',
                                  **json_body), (400, mock.ANY))
         self.assertEqual(request(self.port, "GET", "/api/paper/remote/runs/3/compare"),
                          (200, {"paper_id": 3, "state": "none"}))
-        self.daemon.compared.assert_called_with(3, remote=True)
+        self.daemon.requested.compared.assert_called_with(3, remote=True)
 
     def test_a_delete_reaches_the_daemon(self):
         self.daemon.delete.return_value = {"paper_id": 3, "write_status": "written"}
@@ -323,15 +327,12 @@ class JournalTests(unittest.TestCase):
             write(path, lines, '{"kind": "snapshot", "wall')
             found = serve.Journal()
             found.read(path)
-        self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
-        self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed, \
-                mock.patch.object(run_journal.Reading, "see", autospec=True, side_effect=run_journal.Reading.see) as seen, \
-                mock.patch.object(run_journal, "missing_bars", wraps=run_journal.missing_bars) as missing:
+                mock.patch.object(run_journal.Reading, "see", autospec=True, side_effect=run_journal.Reading.see) as seen:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
-        self.assertEqual((seen.call_count, missing.call_count), (len(found.lines), 0),
-                         "#4786: one pass over the lines, and no bar counts the Journal keeps read from them")
+        self.assertEqual(seen.call_count, 0, "#4786: each line is read once, as it arrives")
+        self.assertEqual((live["bars"], live["last_bar_ns"]), (1, START + MINUTE - 10**6))
         sealed = run_journal.readings(ROW, lines, 0, None, None, None)
         self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
                          (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
@@ -363,7 +364,6 @@ class JournalTests(unittest.TestCase):
         keys = ("funding_usdt", "final_equity_usdt", "total_return", "max_drawdown")
         for found in (running, captured):
             self.assertEqual({key: serve.readings(ROW, found)[key] for key in keys}, {key: sealed[key] for key in keys})
-        self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
         """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_events,
@@ -384,13 +384,32 @@ class JournalTests(unittest.TestCase):
             write(path, lines)
             found = serve.Journal()
             found.read(path)
-        self.assertEqual([item["kind"] for item in found.lines], ["started"])
         self.assertEqual((serve.readings(ROW, found)["late_bars"], run_journal.readings(ROW, lines, 0, None, None, None)["late_bars"]),
                          (2, 2))
         self.assertEqual([item["kind"] for item in lines if paper_journal._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
-        # A page holding the one listed line and the bars resumes with nothing new.
-        self.assertEqual([item for item in resumed(lines, serve.Resume(1, START, closes[3]))
-                          if paper_journal._wanted(item, iid)], [])
+
+    def test_the_page_counts_late_and_missing_bars_as_the_seal_does_whatever_the_clocks_and_order(self):
+        """The page counted a bar an hour late as missing, no late repeat, and no gap once the host's clock had stepped
+        back, while the seal of the same journal did."""
+        iid = "BTCUSDT-PERP.BINANCE"
+        close = lambda minute: START + minute * MINUTE - 10**6  # noqa: E731
+        bar = lambda minute, at: line("bar", at, instrument_id=iid, ts_event=close(minute), ts_init=at)  # noqa: E731
+        started = line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START)
+        sent = [kline(close(minute), iid, close(minute), close(minute)) for minute in range(1, 91)]
+        taken = [bar(minute, close(minute) + 10**8) for minute in range(1, 91) if minute != 3]
+        for name, more, stopped, late, missing in (
+                ("a gap", [], None, 0, 1),
+                ("an hour late", [bar(3, close(90) + 10**9)], None, 1, 0),
+                ("a late repeat", [bar(90, close(90) + 3 * 10**9)], None, 1, 1),
+                ("the clock stepped back", [line("metrics", close(80))], None, 0, 1),
+                ("stopped before the last bars", [], close(60) + 3 * 10**9, 0, 1)):
+            with self.subTest(name):
+                lines = [started, *sent, *taken, line("snapshot", close(90) + 10**8 + 3), *more]
+                stop = stopped or lines[-1]["wall_ns"]
+                live = serve.readings(ROW, journal_of(lines), stopped)
+                sealed = run_journal.readings(ROW, lines, 0, {"stopped_ns": stop}, 0, None)
+                self.assertEqual((live["late_bars"], live["missing_bars"], live["last_bar_ns"]), (late, missing, close(90)))
+                self.assertEqual((sealed["late_bars"], sealed["missing_bars"]), (late, missing))
 
     def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
         """#4214: a pool run that received every bar on time but took each two minutes later read healthy."""
@@ -426,22 +445,16 @@ class JournalTests(unittest.TestCase):
             found, without = serve.Journal(), serve.Journal()
             found.read(path)
             without.read(plain)
-            self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
             self.assertEqual((serve.readings(ROW, found)["metrics"], serve.readings(ROW, without)["metrics"]),
                              (True, False), "it says the run streams metrics, which paper.parity reserves for")
             kept = ("bars", "last_bar_ns", "missing_bars", "metrics")  # read from the bars and metrics, kept as counts
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
-            for waiting in (found.receipts, found.sent):
-                self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
-                self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
-            with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed, \
-                    mock.patch.object(serve.compare, "held_since", wraps=serve.compare.held_since) as held:
+            with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed:
                 for _ in range(3):
                     found.read(path)
                     serve.readings(ROW, found)
-                    found.derived("held_since", serve.compare.held_since)
-                self.assertEqual((computed.call_count, held.call_count), (0, 1), "the readings were derived above")
+                self.assertEqual(computed.call_count, 0, "the readings were derived above")
                 write(path, [snapshot(START + 3 * MINUTE, "99995", "0")])
                 found.read(path)
                 self.assertEqual(serve.readings(ROW, found)["equity"][-1][0], START + 3 * MINUTE)
@@ -471,19 +484,19 @@ class JournalTests(unittest.TestCase):
                 finally:
                     tracemalloc.stop()
             self.assertLess(peak, size // 2, f"peak {peak} bytes reading a {size}-byte journal")
-            self.assertEqual((found.offset, found.bars, found.late_bars, found.unreadable, found.lines),
-                             (size - len('{"kind": "snapshot", "wall'), whole.bars, whole.late_bars, 0, whole.lines))
-            self.assertEqual(found.bars, contracts * minutes + 1)
+            self.assertEqual((found.offset, found.unreadable, serve.readings(ROW, found)),
+                             (size - len('{"kind": "snapshot", "wall'), 0, serve.readings(ROW, whole)))
+            self.assertEqual(found.reading.kinds["bar"], contracts * minutes + 1)
 
     def test_waiting_input_boundary_is_derived_from_the_existing_journal(self):
-        found = serve.Journal(lines=[line("started", START, input_start_ns=START + 1440 * MINUTE),
-                                     line("waiting", START, until_ns=START + 1440 * MINUTE)])
+        found = journal_of([line("started", START, input_start_ns=START + 1440 * MINUTE),
+                            line("waiting", START, until_ns=START + 1440 * MINUTE)])
         live = serve.readings(ROW, found)
         self.assertEqual(live["input_start_ns"], START + 1440 * MINUTE)
         self.assertEqual((live["bars"], live["last_bar_ns"], live["equity"]), (0, None, []))
         self.assertIsNone(live["final_equity_usdt"])
         self.assertIsNone(serve.readings(ROW, serve.Journal())["input_start_ns"])
-        normal = serve.Journal(lines=[line("started", START, input_start_ns=START + MINUTE)])
+        normal = journal_of([line("started", START, input_start_ns=START + MINUTE)])
         self.assertIsNone(serve.readings(ROW, normal)["input_start_ns"], "a minute-boundary start is not a daily warm-up")
         before = {**live, "input_start_ns": None, "exceptions": 0}
         self.assertNotEqual(serve._changed(before), serve._changed({**before, "input_start_ns": START}),
@@ -717,7 +730,7 @@ class RestartTests(unittest.TestCase):
             daemon = self.daemon(Path("/nonexistent"))
             daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
             daemon.recovery_failures = {}
-            daemon.journal = mock.Mock(return_value=serve.Journal(lines=list(lines)))
+            daemon.journal = mock.Mock(return_value=journal_of(lines))
             with self.subTest(lines=lines), tempfile.TemporaryDirectory() as name, \
                     mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
                     mock.patch.object(runs, "run_dir", return_value=Path(name)), \
@@ -731,18 +744,18 @@ class RestartTests(unittest.TestCase):
         gap = lambda key, at: {"kind": "protection_gap", "wall_ns": at, "position_id": key,  # noqa: E731
                                "instrument_id": "BTCUSDT-PERP.BINANCE", "since_ns": at - 5}
         lines = [gap("P-0", 10), {"kind": "resumed", "wall_ns": 20},
-                 gap("P-1", 30), gap("P-2", 31),
+                 gap("P-1", 30), gap("P-2", 31), gap("P-4", 15),  # the host's clock stepped back
                  {"kind": "position", "wall_ns": 40, "position_id": "P-2", "type": "PositionClosed"},
                  {"kind": "position", "wall_ns": 41, "position_id": "P-1", "type": "PositionChanged",
                   "side": "LONG", "quantity": "0.5"},
                  gap("P-3", 42), {"kind": "position", "wall_ns": 43, "position_id": "P-3", "type": "PositionChanged",
                                   "side": "FLAT", "quantity": "0"}]
-        for declared, since, named in ((False, 20, ["P-1"]), (True, None, [])):
+        for declared, since, named in ((False, 20, ["P-1", "P-4"]), (True, None, [])):
             daemon = self.daemon(Path("/nonexistent"))
             daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
             daemon.recovery_failures = {}
             journalled = [{"kind": "started", "recovery_declared": declared}, *lines]
-            daemon.journal = mock.Mock(return_value=serve.Journal(lines=journalled))
+            daemon.journal = mock.Mock(return_value=journal_of(journalled))
             with tempfile.TemporaryDirectory() as name, \
                     mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
                     mock.patch.object(runs, "run_dir", return_value=Path(name)), \
@@ -750,8 +763,9 @@ class RestartTests(unittest.TestCase):
                 run = serve.Daemon._runs(daemon)["runs"][0]
             self.assertEqual(run["held_since"], since)
             self.assertEqual([item["position_id"] for item in run["unprotected"]], named)
-        self.assertEqual(serve.unprotected(lines, 20)[0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
-                                                           "since_ns": 25})
+            if named:
+                self.assertEqual(run["unprotected"][0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
+                                                         "since_ns": 25})
         # A source declaring recovery is held once its recovery crossed a funding settlement: `resumed`, at once the
         # PAPER_RECOVERY_UNAVAILABLE refusal, then a bar (#4131). The daemon's journal keeps no bars, yet reads the
         # hold from the bar after the refusal on, as `paper compare` does; a bar before the refusal is a recovery
@@ -778,7 +792,7 @@ class RestartTests(unittest.TestCase):
                     run = serve.Daemon._runs(daemon)["runs"][0]
                     seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
                 self.assertEqual(seen, expected)
-                self.assertEqual(compare.held_since(read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
+                self.assertEqual(run_journal.Reading.of(read_lines(Path(name) / "out" / "events.jsonl", 0)[1]).held_since,
                                  expected[-1][0], "paper compare reads the same hold from the whole journal")
 
 
@@ -813,6 +827,11 @@ def pool_journal(minutes: int) -> list[dict]:
         line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
 
 
+def cursor(lines: list[dict], count: int) -> str:
+    """The position a stream names once it has sent the first `count` of the journal `lines` that write() wrote."""
+    return str(serve.Cursor(sum(len(json.dumps(item)) + 1 for item in lines[:count]), count, lines[count - 1]["wall_ns"]))
+
+
 def events(response) -> tuple[str, object]:
     kind = data = None
     while True:
@@ -829,9 +848,11 @@ class CompareOutputTests(unittest.TestCase):
     """The temporary directory is a host directory that outlives the daemon: only the output read is kept."""
 
     def daemon(self, root):
-        return new_daemon(profile=SimpleNamespace(database="paper"), compare_root=lambda: root)
+        daemon = new_daemon(profile=SimpleNamespace(database="paper"))
+        daemon.requested.root, daemon.parity.root = root, root / "in-run"
+        return daemon
 
-    def compare(self, daemon, stamp, fails=None, during=None):
+    def compare(self, daemon, stamp, fails=None, during=None, preliminary=False):
         def cli(*args, **kwargs):
             if args[0] == "delete":
                 return {"paper_id": 3}
@@ -845,12 +866,12 @@ class CompareOutputTests(unittest.TestCase):
                 raise fails
             (output / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "output": output.name}))
         daemon.cli = mock.Mock(side_effect=cli)
-        thread = mock.Mock(side_effect=lambda target, daemon: SimpleNamespace(start=target))
+        thread = mock.Mock(side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
         with mock.patch.object(db, "connect"), mock.patch.object(records, "read_paper_run"), \
                 mock.patch.object(records, "seal_of", return_value={"status": "valid"}), \
                 mock.patch.object(serve.threading, "Thread", thread), \
                 mock.patch.object(serve.time, "strftime", return_value=stamp):
-            daemon.compare(3)
+            daemon.requested.compare(3, preliminary)
 
     def test_a_remote_runs_comparison_is_kept_apart_and_needs_a_registration(self):
         """A remote run's ID is the host's: its comparison never takes the place of a local run's of the same ID."""
@@ -858,7 +879,7 @@ class CompareOutputTests(unittest.TestCase):
             root = Path(name)
             daemon = self.daemon(root)
             with self.assertRaises(serve.Failure) as refused:
-                daemon.compare(3, remote=True)
+                daemon.requested.compare(3, remote=True)
             self.assertEqual(refused.exception.body["code"], "EXEC_REMOTE_UNCONFIGURED")
             def register(host):
                 registration = root.parent / f"{root.name}-registration"
@@ -878,125 +899,143 @@ class CompareOutputTests(unittest.TestCase):
                 output.mkdir()
                 (output / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "remote": True}))
             daemon.cli = mock.Mock(side_effect=remote_cli)
-            thread = mock.Mock(side_effect=lambda target, daemon: SimpleNamespace(start=target))
+            thread = mock.Mock(side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
             with mock.patch.object(db, "connect", side_effect=AssertionError("no local record is read")), \
                     mock.patch.object(serve.threading, "Thread", thread), \
                     mock.patch.object(serve.time, "strftime", return_value="20261109T000002Z"):
-                daemon.compare(3, remote=True)
+                daemon.requested.compare(3, remote=True)
             self.assertEqual(asked[0][asked[0].index("--remote") + 1], str(daemon.remote))
-            self.assertEqual(daemon.compared(3, remote=True)["result"]["remote"], True)
-            self.assertNotIn("remote", daemon.compared(3)["result"])
+            self.assertEqual(daemon.requested.compared(3, remote=True)["result"]["remote"], True)
+            self.assertNotIn("remote", daemon.requested.compared(3)["result"])
             self.assertTrue((root / "3-20261109T000001Z").exists())
             register("other.example")  # another host's run 3 is another run
-            self.assertEqual(daemon.compared(3, remote=True)["state"], "none")
+            self.assertEqual(daemon.requested.compared(3, remote=True)["state"], "none")
 
     def test_a_comparison_keeps_only_the_latest_output_and_a_delete_removes_it(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
             (root / "3-20261108T000000Z").mkdir()  # left by an interrupted daemon
+            (root / "3-20261107T000000Z").mkdir()
+            for stamp in ("20261107T000000Z", "20261108T000000Z"):
+                (root / f"3-{stamp}" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "at": stamp}))
+            self.assertEqual(daemon.requested.compared(3)["result"]["at"], "20261108T000000Z")
             (root / "31-20261108T000000Z").mkdir()  # another run's
-            self.compare(daemon, "20261109T000001Z")
+            during = []
+
+            def asked_again():
+                during.extend((daemon.requested.compare(3, preliminary=True), daemon.requested.compared(3)))
+            self.compare(daemon, "20261109T000001Z", during=asked_again)
+            self.assertEqual(during, [{"paper_id": 3, "state": "comparing"},
+                                      {"paper_id": 3, "state": "comparing", "started": mock.ANY}])
+            daemon.cli.assert_called_once()
+            self.assertNotIn("--preliminary", daemon.cli.call_args.args)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["3-20261109T000001Z", "31-20261108T000000Z"])
-            self.assertEqual(daemon.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
+            self.assertEqual(daemon.requested.compared(3)["result"], {"format": comparison.FORMAT, "output": "3-20261109T000001Z"})
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": "run-reconcile@2026-11-12"}))
-            self.assertEqual(daemon.compared(3)["state"], "none", "an older format is replayed again")
+            self.assertEqual(daemon.requested.compared(3)["state"], "none", "an older format is replayed again")
             for unread in ('{"format": "', "[]"):  # truncated, or not an object
                 (root / "3-20261109T000001Z" / "comparison.json").write_text(unread)
                 try:
-                    state = daemon.compared(3)["state"]
+                    state = daemon.requested.compared(3)["state"]
                 except (ValueError, AttributeError) as exc:  # the view refused it, for good
                     state = type(exc).__name__
                 self.assertEqual(state, "none", "one unread is replayed again")
             (root / "3-20261109T000001Z" / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT}))
 
-            self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"))
+            self.compare(daemon, "20261109T000002Z", fails=serve.Failure(500, "PAPER_FAILED", "TimeoutExpired"),
+                         preliminary=True)
+            self.assertIn("--preliminary", daemon.cli.call_args.args)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["3-20261109T000001Z", "31-20261108T000000Z"])
+            self.assertEqual(daemon.requested.compared(3)["error"]["message"], "TimeoutExpired")
+            self.assertEqual(self.daemon(root).requested.compared(3)["state"], "done", "the earlier result, after a restart")
 
             blocked = root / "blocked"
             blocked.write_text("")  # a root that cannot be made, as on a full disk
-            daemon.compare_root = lambda: blocked
-            with self.assertRaises(FileExistsError):
-                self.compare(daemon, "20261109T000003Z")
+            daemon.requested.root = blocked
+            self.compare(daemon, "20261109T000003Z")
+            self.assertEqual(daemon.requested.compared(3)["error"],
+                             {"code": "PAPER_FAILED", "message": "FileExistsError"}, "it can be asked again")
             blocked.unlink()
-            daemon.compare_root = lambda: root
-            self.assertNotEqual(daemon.compared(3)["state"], "comparing", "it can be asked again")
+            daemon.requested.root = root
 
-            daemon.parity.root = root / "in-run"  # Gate B's, from the run's days running
+            # Gate B's, from the run's days running
             (daemon.parity.root / "3-86400000000000").mkdir(parents=True)
             (daemon.parity.root / "31-86400000000000").mkdir()
-            daemon.parity.known[3] = {"state": "agrees", "boundary_ns": 86400000000000}
+            (daemon.parity.root / "3-unjudged.json").write_text("{}")
+            daemon.comparisons.hold(daemon.parity.place(3), {"state": "agrees", "boundary_ns": 86400000000000})
             daemon.cli = mock.Mock(return_value={"paper_id": 3})
             daemon.delete(3)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
             self.assertEqual([path.name for path in daemon.parity.root.iterdir()], ["31-86400000000000"])
             self.assertEqual(daemon.parity.of(3), {"state": "none"})
 
+            daemon = self.daemon(root)
             self.compare(daemon, "20261109T000004Z", during=lambda: daemon.delete(3))  # it ends after the delete
+            daemon.cli.assert_any_call("delete", "--paper-id", "3")
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
-            self.assertEqual(daemon.compared(3), {"paper_id": 3, "state": "none"})
+            self.assertEqual(daemon.requested.compared(3), {"paper_id": 3, "state": "none"})
 
 
-def resumed(lines: list[dict], resume: serve.Resume, listed: int = 0) -> list[dict]:
-    """serve.resumed of `lines` as one chunk, flattened."""
-    return [item for chunk in serve.resumed([lines], resume, listed) for item in chunk]
-
-
-class ResumeTests(unittest.TestCase):
-    def test_a_resume_leaves_out_the_lines_and_bars_the_page_holds(self):
-        whole = journal()
-        held = [item for item in whole if item["kind"] != "bar"][:3]
-        resume = serve.Resume(3, held[-1]["wall_ns"], START + MINUTE - 10**6)
-        rest = list(resumed(whole, resume))
-        after = whole.index(held[-1])
-        self.assertEqual(rest, [item for at, item in enumerate(whole)
-                                if (item["ts_event"] > resume.bars if item["kind"] == "bar" else at > after)])
-        self.assertLess(len(rest), len(whole))
-        self.assertEqual([item["kind"] for item in resumed(whole, serve.Resume(0, 0, 0))], [item["kind"] for item in whole])
-
-    def test_a_page_whose_journal_differs_is_not_resumed(self):
-        whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
-        for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
-            with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
-                self.assertFalse(paper_journal.holds(whole, resume))
-                list(resumed(whole, resume))
-        # The page's times are doubles: 256 ns off is still its journal.
-        self.assertTrue(paper_journal.holds(whole, serve.Resume(3, last - 256, 0)))
-        self.assertTrue(resumed(whole, serve.Resume(3, last - 256, 0)))
-
-    def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
-        """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
-            path = Path(root, "events.jsonl")
-            write(path, long_journal(40))
-            whole, followed = read_lines(path, 0)[1], serve.Journal()
+class CursorTests(unittest.TestCase):
+    def test_a_page_is_sent_exactly_what_it_lacks_wherever_it_stands(self):
+        """From every pair of cursors, of a running and of a sealed run, for a contract, another one and all of them: the
+        lines after `at` and the bars between the two. A sealed capture has the same lines in other bytes."""
+        whole = pool_journal(9)
+        with tempfile.TemporaryDirectory() as root:
+            path, followed = Path(root, "events.jsonl"), serve.Journal()
+            write(path, whole)
             followed.read(path)
-            self.assertGreater(len(followed.marks), 10)
-            listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-            for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0),
-                               (len(listed) - 1, 0)):
-                resume = serve.Resume(held, listed[held - 1]["wall_ns"], bars)
-                offset, count, before, _ = paper_journal.resume_point(path, followed.marks, resume) or (-1,) * 4
-                self.assertEqual(list(resumed(whole[count:], resume, before)), list(resumed(whole, resume)))
-                # #4662: a contract's bars before the page's last mark read by their offsets, the rest from that mark on
-                iid = "BTCUSDT-PERP.BINANCE"
-                at, lines, held_lines, indexed = paper_journal.resume_point(path, followed.marks, resume, followed.bars_at[iid])
-                self.assertLessEqual(offset, at)
-                found = [item for chunk in serve.resumed(paper_journal.bars_from(path, indexed, iid, [whole[lines:]]), resume,
-                                                         held_lines) for item in chunk]
-                self.assertEqual(sorted(found, key=whole.index), list(resumed(whole, resume)))
-                self.assertIsNone(paper_journal.resume_point(path, followed.marks, serve.Resume(held, resume.last + 5_000, bars)))
-                for offset, count, before, newest in followed.marks:
-                    if before < resume.lines and newest <= resume.bars + paper_journal.PRECISION:
-                        with self.subTest(held=held, offset=offset):
-                            self.assertEqual(whole[count:], read_lines(path, offset)[1])
-                            self.assertEqual(list(resumed(whole[count:], resume, before)),
-                                             list(resumed(whole, resume)))
-            # A page holding nothing resumes before the run wrote its journal: nothing to read yet, no error.
-            missing, empty = Path(root, "none.jsonl"), serve.Resume(0, 0, 0)
-            start = paper_journal.resume_point(missing, [], empty, [])
-            self.assertEqual(list(paper_journal.bars_from(missing, start[3], iid, [])), [])
+            with mock.patch.object(paper_journal, "CHUNK_BYTES", 1):  # a chunk a line: a cursor after each
+                cursors = [serve.START, *(at for at, _ in paper_journal.sent_chunks(path, serve.START, None))]
+            self.assertEqual([str(at) for at in cursors[1:]], [cursor(whole, count + 1) for count in range(len(whole))])
+            plain = [json.dumps(item, sort_keys=True, separators=(",", ":")).encode() + b"\n" for item in whole]
+            sealed = [b"".join(plain[i:i + 7]) for i in range(0, len(plain), 7)]
+            for at in cursors:
+                self.assertEqual((serve.Cursor.read(str(at)), at.stands(path)), (at, at != serve.START))
+                for iid, since in itertools.product(("BTCUSDT-PERP.BINANCE", "ETHUSDT-PERP.BINANCE", None), cursors[:at.count + 1]):
+                    held = [item for item in whole[since.count:at.count] if item["kind"] == "bar"]
+                    lacks = serve.batch([*held, *whole[at.count:]], iid)
+                    offsets = [offset for offset in followed.bars_at.get(iid, ()) if since.offset <= offset < at.offset]
+                    running = [*paper_journal.bars_between(path, since, at, iid, offsets),
+                               *(lines for _, lines in paper_journal.sent_chunks(path, at, iid))]
+                    self.assertEqual(serve.batch(itertools.chain(*running), iid), lacks)
+                    for journal in (None, serve.Journal()):
+                        ends, parts = zip(*paper_journal.sealed_chunks(sealed, since, at, iid, journal), strict=True)
+                        self.assertEqual(serve.batch(itertools.chain(*parts), iid), lacks)
+                        self.assertEqual((ends[-1].count, ends[-1].wall_ns), (len(whole), whole[-1]["wall_ns"]))
+                        self.assertEqual([end.count for end in ends if end], sorted(end.count for end in ends if end))
+                        self.assertTrue(all(end.count >= at.count for end in ends if end), "no cursor before the page's")
 
+    def test_a_cursor_of_another_journal_does_not_stand(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, none = Path(root, "events.jsonl"), Path(root, "none.jsonl")
+            write(path, journal())
+            at = serve.Cursor.read(cursor(journal(), 4))
+            others = (serve.Cursor(at.offset, at.count, at.wall_ns + 1), serve.Cursor(at.offset, at.count + 99, at.wall_ns))
+            for since, end in ((serve.START, others[0]), (serve.START, others[1]), (others[0], at)):
+                with self.assertRaises(serve.NotThePage):
+                    list(paper_journal.sealed_chunks([path.read_bytes()], since, end, None, None))
+            self.assertEqual([found.stands(path) for found in (at, others[0], serve.Cursor(10**9, 4, at.wall_ns))], [True, False, False])
+            self.assertFalse(at.stands(none))
+            # One line damaged in place, which the stream that named the position counted unparsed (sent_lines).
+            damaged = path.read_bytes() + b'{"kind": "bar", "wall_ns": 9, "instrument_id": "ETHUSDT-PERP.BINANCE" x}\n'
+            counted = paper_journal.sent_lines(damaged, "BTCUSDT-PERP.BINANCE")[1]
+            self.assertEqual(counted, len(journal()) + 1)
+            with self.assertRaises(serve.NotThePage):
+                list(paper_journal.sealed_chunks([damaged], serve.START, serve.Cursor(9, counted, 9),
+                                                 "BTCUSDT-PERP.BINANCE", None))
+            end = serve.Cursor.read(cursor(journal(), len(journal())))
+            self.assertEqual((end.stands(path), replace(end, offset=end.offset + 1).stands(path)), (True, False), "a longer journal's")
+            # A page holding nothing asks before the run wrote its journal; one that holds some, as the run's file goes.
+            self.assertEqual(list(paper_journal.bars_between(none, serve.START, serve.START, None, [])), [])
+            for iid in (None, "BTCUSDT-PERP.BINANCE"):
+                with self.assertRaises(FileNotFoundError):
+                    list(paper_journal.bars_between(none, serve.START, at, iid, [0]))
+
+    def test_another_releases_cursor_is_none(self):
+        for text in ("", "3", "1-2", "1-2-x", "-1-2-3", "1-2-3-4", "1-2-3\n", "1" * 30 + "-2-3", "\u0661-2-3"):
+            self.assertEqual(serve.Cursor.read(text), serve.START, text)
 
     def test_lines_dropped_unparsed_are_those_the_batch_drops(self):
         """#4609: sent_chunks drops kline events and other contracts' bars on their bytes; the batch is the same."""
@@ -1013,15 +1052,13 @@ class ResumeTests(unittest.TestCase):
             write(path, lines, '{"kind": "bar", "wall_ns": 9')
             whole = read_lines(path, 0)[1]
             for instrument in ("BTCUSDT-PERP.BINANCE", eth, "SOLUSDT-PERP.BINANCE", None):
-                chunks = list(paper_journal.sent_chunks(path, 0, instrument))
+                chunks = list(paper_journal.sent_chunks(path, serve.START, instrument))
                 with self.subTest(instrument=instrument):
-                    self.assertEqual(serve.batch([item for _, chunk, _ in chunks for item in chunk], instrument),
+                    self.assertEqual(serve.batch([item for _, chunk in chunks for item in chunk], instrument),
                                      serve.batch(whole, instrument))
-                    self.assertEqual(sum(count for _, _, count in chunks), len(whole))
-                    self.assertEqual(chunks[-1][0], read_lines(path, 0)[0])
+                    self.assertEqual((chunks[-1][0].count, chunks[-1][0].offset), (len(whole), read_lines(path, 0)[0]))
 
 
-@unittest.skipUnless(BINARY, SKIP)
 class EquityTailTests(unittest.TestCase):
     def test_a_streams_readings_carry_only_the_equity_points_it_has_not_sent(self):
         minute = [[START + index * MINUTE, 100_000.0 + index] for index in range(4320)]  # three days
@@ -1034,6 +1071,7 @@ class EquityTailTests(unittest.TestCase):
         self.assertEqual(serve.equity_tail(minute[:-1], {"equity": settled})["equity_from"], 4318)
 
 
+@unittest.skipUnless(BINARY, SKIP)
 class StreamTests(unittest.TestCase):
     def setUp(self):
         self.service = Service()
@@ -1080,7 +1118,9 @@ class StreamTests(unittest.TestCase):
             records.seal_paper_run(writer, self.row["paper_id"], {
                 "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         self.daemon.listed = None
+        self.assertEqual(events(response), ("resumed", True))
         self.assertEqual(events(response), ("lines", []), "nothing the stream had not sent")
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", []))
         self.assertEqual(events(response)[0], "readings")
         self.assertEqual(events(response), ("end", {"status": "complete"}))
@@ -1089,7 +1129,6 @@ class StreamTests(unittest.TestCase):
         write(self.out / "events.jsonl", journal())
         response = self.stream()
         self.assertEqual(events(response), ("lines", [item for item in journal() if item["kind"] != "bar"]))
-        self.assertEqual(events(response)[0], "closes")
         self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response)[0], "readings")
         later = [snapshot(START + 3 * MINUTE, "99990", "25"),
@@ -1101,8 +1140,10 @@ class StreamTests(unittest.TestCase):
                 "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         (self.out / "events.jsonl").unlink()
         self.daemon.listed = None
+        self.assertEqual(events(response), ("resumed", True))
         self.assertEqual(events(response), ("lines", later[:1]))
         self.assertEqual(events(response), ("closes", {"BTCUSDT": [[START + 3 * MINUTE, 99990.0]]}))
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", []))
         kind, readings = events(response)
         self.assertEqual((kind, readings["last_bar_ns"]), ("readings", START + 3 * MINUTE))
@@ -1146,45 +1187,56 @@ class StreamTests(unittest.TestCase):
             rest = response.read()
         self.assertNotIn(b"HTTP/1.1", rest)
 
-    def test_a_resumed_stream_sends_only_what_follows_what_the_page_holds(self):
-        write(self.out / "events.jsonl", journal())
-        held = [item for item in journal() if item["kind"] != "bar"]
-        later = [snapshot(START + 3 * MINUTE, "99990", "25"), line("bar", START + 3 * MINUTE, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + 3 * MINUTE)]
-        write(self.out / "events.jsonl", later)
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        bars = START + MINUTE - 10**6
-        conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream?symbol=BTCUSDT&lines={len(held)}&last={held[-1]['wall_ns']}&bars={bars}",
-                     headers={"Host": HOST})
-        self.addCleanup(conn.close)
-        response = conn.getresponse()
-        self.assertEqual(events(response), ("resumed", {"lines": len(held), "bars": bars}))
-        self.assertEqual(events(response), ("lines", later))
-
-    def test_a_reconnect_reads_the_journal_from_the_last_point_the_page_holds(self):
+    def test_a_reconnect_and_a_switch_are_sent_what_the_page_lacks(self):
         """#4194: a reconnect read the whole journal again, every line parsed, to send what came since."""
-        whole = long_journal(40)
+        whole = pool_journal(40)
         write(self.out / "events.jsonl", whole)
-        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-        bars = START + 38 * MINUTE
+        at, before = cursor(whole, len(whole) - 3), cursor(whole, len(whole) - 9)
+        lacks = lambda count, iid: [item for item in whole[count:] if paper_journal._wanted(item, iid)]
         read, blocks = [], paper_journal.blocks
 
-        def recorded(path, offset):
+        def recorded(path, offset, end=None):
             read.append(offset)
-            return blocks(path, offset)
+            return blocks(path, offset, end)
         with mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
             self.daemon.runs()  # the daemon follows the running journal
-            marks = self.daemon.journals[self.row["paper_id"]].marks
             with mock.patch.object(paper_journal, "blocks", recorded):
-                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-                conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream?symbol=BTCUSDT&lines={len(listed) - 1}"
-                                    f"&last={listed[-2]['wall_ns']}&bars={bars}", headers={"Host": HOST})
-                self.addCleanup(conn.close)
-                response = conn.getresponse()
-                self.assertEqual(events(response), ("resumed", {"lines": len(listed) - 1, "bars": bars}))
-                self.assertEqual(events(response), ("lines", [item for item in whole[whole.index(listed[-2]) + 1:]
-                                                              if item["kind"] != "bar" or item["ts_event"] > bars]))
-        self.assertTrue(read)
-        self.assertGreaterEqual(min(read), marks[-3][0], "no read went back further than the marks before the page's point")
+                response = self.stream(f"?symbol=ETHUSDT&at={at}&bars_at={at}")
+                self.assertEqual(events(response), ("resumed", True))
+                self.assertEqual(events(response), ("lines", lacks(-3, "ETHUSDT-PERP.BINANCE")))
+                self.assertEqual(events(response), ("loaded", {}))
+                self.assertEqual(min(read), int(at.split("-")[0]), "no read went back before the page's cursor")
+        response = self.stream(f"?symbol=ETHUSDT&at={at}&bars_at={before}", **{"Last-Event-ID": before})
+        self.assertEqual(events(response), ("resumed", True))
+        self.assertEqual(events(response), ("lines", [item for item in lacks(-9, "ETHUSDT-PERP.BINANCE")
+                                                      if item["kind"] == "bar" or item in whole[-3:]]))
+        # The Account view's, its closes since `before`: the batch names its position once they are sent as well.
+        response = self.stream(f"?at={cursor(whole, len(whole))}&bars_at={before}")
+        raw = "".join(iter(lambda: response.fp.readline().decode(), "event: loaded\n"))
+        closes = [[item["ts_event"], 3900.5] for item in whole[-9:] if item["kind"] == "bar"]
+        self.assertEqual(raw, "event: resumed\ndata: true\n\nevent: lines\ndata: []\n\n"
+                              f"id: {cursor(whole, len(whole))}\nevent: closes\ndata: {json.dumps({'ETHUSDT': closes})}\n\n")
+
+    def test_a_stream_whose_runs_file_goes_as_it_starts_ends_before_it_names_a_position(self):
+        """A seal removes the run's directory: a page told it holds the bars it asked for would never be sent them."""
+        whole = pool_journal(6)
+        stands = serve.Cursor.stands
+
+        def gone(at, path):
+            found = stands(at, path)
+            path.unlink()
+            self.daemon.journals.clear()
+            return found
+
+        def before(at, path):
+            path.unlink(missing_ok=True)
+            return stands(at, path)
+        for query, going in itertools.product(("", "&symbol=ETHUSDT"), (gone, before)):
+            write(self.out / "events.jsonl", whole)
+            with self.subTest(query=query, going=going.__name__), mock.patch.object(serve.Cursor, "stands", going):
+                body = self.stream(f"?at={cursor(whole, len(whole))}{query}").read().decode()
+            self.assertNotIn("id: ", body)
+            self.assertNotIn("event: loaded", body)
 
     def test_a_long_journals_first_batch_comes_in_parts_parsing_only_what_it_sends(self):
         """#4609: the first batch parsed every journal line, the ~200-contract pool's bars and kline events included, and
@@ -1194,13 +1246,14 @@ class StreamTests(unittest.TestCase):
         whole = pool_journal(60)
         write(self.out / "events.jsonl", whole)
         sent = [item for item in whole if paper_journal._wanted(item, "BTCUSDT-PERP.BINANCE")]
-        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-        switch = f"?symbol=BTCUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
+        end = cursor(whole, len(whole))
+        switch = f"?symbol=BTCUSDT&at={end}"
         parse = run_journal.journal_lines
-        # A page holding another journal (one more line, or its last written at another time) gets this one whole.
+        # A page holding another journal (a longer one, or its last line written at another time), and one of another
+        # release, whose URL names no cursor, get this one whole.
         for query, expected in (("?symbol=BTCUSDT", sent), (switch, [item for item in sent if item["kind"] == "bar"]),
-                                (switch.replace(f"lines={len(listed)}", f"lines={len(listed) + 1}"), sent),
-                                (switch.replace("&last=", "&last=9"), sent)):
+                                (switch.replace("&at=", "&at=9"), sent), (switch[:-1] + "9", sent),
+                                (f"?symbol=BTCUSDT&lines=3&last={START}&bars=0", sent)):
             parsed: list[dict] = []
 
             def counted(data):
@@ -1209,17 +1262,17 @@ class StreamTests(unittest.TestCase):
                 return found
             read, blocks = [], paper_journal.blocks
 
-            def recorded(path, offset):
-                for block in blocks(path, offset):
+            def recorded(path, offset, end=None):
+                for block in blocks(path, offset, end):
                     read.append(block[0])
                     yield block
             with self.subTest(query=query), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), \
-                    mock.patch.object(serve, "STREAM_SECONDS", 0):
+                    mock.patch.object(paper_journal, "BARS_AT_ONCE", 8), mock.patch.object(serve, "STREAM_SECONDS", 0):
                 self.daemon.runs()  # the daemon follows the running journal, every line parsed
                 with mock.patch.object(run_journal, "journal_lines", counted), mock.patch.object(paper_journal, "blocks", recorded):
                     response, parts = self.stream(query), []
                     if query == switch:
-                        self.assertEqual(events(response), ("resumed", {"lines": len(listed), "bars": 0}))
+                        self.assertEqual(events(response), ("resumed", True))
                     while (found := events(response))[0] == "lines":
                         parts.append(found[1])
                 self.assertEqual(found, ("loaded", {}), "the page counts the run loaded once every part is sent")
@@ -1227,22 +1280,19 @@ class StreamTests(unittest.TestCase):
                 self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
                 self.assertLess(max(map(len, parts)), len(sent) / 4)
                 if query == "?symbol=BTCUSDT":
-                    self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
+                    self.assertLessEqual(len(parsed), len(sent) + len(read), "only what it sends and a chunk's last line is parsed")
                 if query == switch:
-                    mark = max(at for at, _, held, _ in self.daemon.journals[self.row["paper_id"]].marks if held < len(listed))
-                    self.assertGreaterEqual(min(read), mark, "the switch reads the journal only from the page's last mark")
+                    self.assertEqual(read, [], "the switch reads the contract's bars and none of the rest")
 
     def test_a_contract_switch_stops_reading_once_the_page_has_gone(self):
         """#4659: a resumed stream's read went on to the journal's end after the page had closed it; a page switching
         through contracts piled such reads up."""
         whole = pool_journal(60)
         write(self.out / "events.jsonl", whole)
-        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-        query = f"?symbol=ETHUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
         read, blocks = [], paper_journal.blocks
 
-        def slow(path, offset):
-            for block in blocks(path, offset):
+        def slow(path, offset, end=None):
+            for block in blocks(path, offset, end):
                 read.append(block[0])
                 time.sleep(0.02)
                 yield block
@@ -1250,13 +1300,13 @@ class StreamTests(unittest.TestCase):
             self.daemon.runs()
             total = len(list(blocks(self.out / "events.jsonl", 0)))
             with mock.patch.object(paper_journal, "blocks", slow):
-                response = self.stream(query)
+                response = self.stream(f"?symbol=ETHUSDT&at={cursor(whole, 5)}")
                 self.assertEqual(events(response)[0], "resumed")
                 self.assertEqual(events(response)[0], "lines")
                 response.close()
                 settled(read)
         self.assertLess(len(read), total / 2, f"{len(read)} of {total} blocks read after the page had gone")
-        # A sealed run's switch is resumed once its whole capture is read: a comment each block meanwhile.
+        # A sealed run's switch reads up to what the page holds, a part each STREAM_SECONDS all the same.
         plain = "".join(json.dumps(item) + "\n" for item in whole).encode()
         files = {"seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)}
         with db.connect(self.profile, "writer") as writer:
@@ -1269,11 +1319,11 @@ class StreamTests(unittest.TestCase):
                 read.append(len(block))
                 time.sleep(0.02)
                 yield block
-        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 1024), \
+        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 1024), mock.patch.object(serve, "STREAM_SECONDS", 0), \
                 mock.patch.object(run_journal, "sealed_blocks", slow_sealed):
             total = len(list(sealed_blocks(files)))
-            response = self.stream(query)
-            self.assertEqual(response.fp.readline(), b": reading\n")
+            response = self.stream(f"?symbol=ETHUSDT&at={cursor(whole, len(whole))}")
+            self.assertEqual(events(response)[0], "resumed")
             response.close()
             settled(read)
         self.assertLess(len(read), total / 2, f"{len(read)} of {total} sealed blocks read after the page had gone")
@@ -1291,34 +1341,34 @@ class StreamTests(unittest.TestCase):
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
                 "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
-        listed = [item for item in journal() if item["kind"] not in paper_journal.NOT_LISTED]
         wanted = [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")]
-        # #4659: a contract switch (a page holding every line, no bar of the contract) is resumed once the whole capture
-        # is read (it has no marks to check the page's journal from but its end), a comment each block meanwhile, so a
-        # page that has gone ends the read.
-        switch = f"?symbol=C3USDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
-        first = ""
-        for query in ("?symbol=C3USDT", switch):
+        # #4659: a contract switch (a page holding every line, no bar of the contract) is sent its bars as they are read.
+        # One whose page holds another journal is told so once the capture is read that far, then sent this one whole.
+        end = cursor([*journal(), *bars], len(journal()) + len(bars))
+        switch, first = f"?symbol=C3USDT&at={end}", ""
+        for query in ("?symbol=C3USDT", switch, switch[:-1] + "9"):
             with self.subTest(query=query), mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), \
                     mock.patch.object(serve, "STREAM_SECONDS", 0):
+                self.daemon.sealed_readings.clear()  # each derives the readings from the capture
                 tracemalloc.start()
                 try:
                     body = self.stream(query).read().decode()  # the stream ends after `end`
-                    first = first if query == switch else body
+                    first = first or body
                     peak = tracemalloc.get_traced_memory()[1]
                 finally:
                     tracemalloc.stop()
                 found = [(kind[len("event: "):], json.loads(data[len("data: "):])) for kind, data in
-                         (part.split("\n")[:2] for part in body.split("\n\n") if part.startswith("event: "))]
+                         (part.split("\n")[-2:] for part in body.split("\n\n") if part)]
                 self.assertLess(peak, len(plain) // 2, f"peak {peak} bytes streaming a {len(plain)}-byte journal")
+                self.assertEqual([value for kind, value in found if kind == "resumed"],
+                                 [] if query == "?symbol=C3USDT" else [True] if query == switch else [True, False])
+                if ("resumed", False) in found:
+                    found = found[found.index(("resumed", False)) + 1:]
                 kinds = [kind for kind, _ in found]
+                self.assertIn(f"id: 0-{end.split('-', 1)[1]}\nevent: lines\n", body, "the page's next stream goes on from it")
                 self.assertEqual([item for kind, value in found if kind == "lines" for item in value],
                                  [item for item in wanted if item["kind"] == "bar"] if query == switch else wanted)
-                if query == switch:
-                    self.assertEqual(found[0], ("resumed", {"lines": len(listed), "bars": 0}))
-                    self.assertGreater(body.count(": reading\n\n"), 4, "a comment each block of the capture read")
-                else:
-                    self.assertGreater(kinds.count("lines"), 4, "the first batch is sent as it is read")
+                self.assertGreater(kinds.count("lines"), 4, "the first batch is sent as it is read")
                 self.assertEqual(kinds[-4:], ["loaded", "failures", "readings", "end"])
                 self.assertEqual(found[-2][1]["bars"], contracts * minutes + 1)
         parsed, parse = [], run_journal.journal_lines
@@ -1332,36 +1382,40 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(self.stream("?symbol=C3USDT").read().decode(), first, "a later stream sends what the first did")
         self.assertLess(sum(parsed), len(bars) // contracts, "only the lines it sends are parsed")
 
-    def stream(self, query: str = "") -> http.client.HTTPResponse:
+    def stream(self, query: str = "", **headers) -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream{query}", headers={"Host": HOST})
+        conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream{query}", headers={"Host": HOST, **headers})
         self.addCleanup(conn.close)
         return conn.getresponse()
 
     def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
-        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time, its
-        journal forgets a kline event UNMATCHED_NS behind; the seal paired the whole journal, and its count stands."""
+        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time,
+        its journal pairs a kline event with a bar more than an hour of other contracts' bars later. A capture sealed
+        before #5332 has its send times in `kline_event` rows no reader takes: its seal's count stands."""
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
         others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
                        ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
-        lines = [*journal(), kline(0, iid, close, close + 10**9), *others,
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:],
+                 kline(0, iid, close, close + 10**9), *others,
                  line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
-        self.assertEqual(run_journal.late_bars(lines), 1)
+        self.assertEqual(serve.readings(ROW, journal_of(lines))["late_bars"], 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
+        stop = START + 5 * MINUTE
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": json.dumps({"status": "complete", "late_bars": run_journal.late_bars(lines)}).encode(),
+                "seal.json": json.dumps({"status": "complete", "late_bars": 2, "stopped_ns": stop}).encode(),
                 "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 512):
             response = self.stream()
             self.assertEqual(events(response)[0], "lines")
-            self.assertEqual(events(response)[0], "closes")
             self.assertEqual(events(response), ("loaded", {}))
             self.assertEqual(events(response), ("failures", []))
             kind, readings = events(response)
         self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]),
-                         ("readings", 2 + len(others), START + 69 * MINUTE, 1))
-        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 1}))
+                         ("readings", 2 + len(others), START + 69 * MINUTE, 2))
+        # Due by the seal's stop, not by the last bar the capture holds.
+        self.assertEqual(readings["missing_bars"], 2)
+        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 2, "stopped_ns": stop}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
         write(self.out / "events.jsonl", journal())
@@ -1397,7 +1451,6 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(self.daemon.runs()["runs"][0]["readings"]["exceptions"], 4)
         response = self.stream()
         self.assertEqual(events(response)[0], "lines")
-        self.assertEqual(events(response), ("closes", {}))
         self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", [FAILURE]))
         self.assertEqual(events(response)[1]["exceptions"], 4)
@@ -1419,7 +1472,6 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(read, [serve.FAILURES], "CF-24: the sealed stream reads the journal and failures alone")
         response = self.stream()
         self.assertEqual(events(response)[0], "lines")
-        self.assertEqual(events(response), ("closes", {}))
         self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", [FAILURE]))
         kind, readings = events(response)

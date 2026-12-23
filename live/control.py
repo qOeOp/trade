@@ -174,7 +174,7 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
-                  leverage: str, replays: wallet_replay.WalletReplays | None = None, wallet: str | None = None) -> dict:
+                  leverage: str, replays: wallet_replay.WalletReplays, wallet: str | None = None) -> dict:
     """The replay evidence of `ref` at the research head on `symbols` at `leverage`, read in the background
     (Evidence), with the control's replays at a wallet (`replays`, live.wallet_replay): `wallet` asks for one at that
     balance, started in the background. A passed one counts as found evidence, as preparation counts it."""
@@ -182,17 +182,15 @@ def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: 
         raise configuration.fail()
     head = _head(config, ref)
     key = (head["research_at"], head["source_sha256"], tuple(symbols), leverage)
-    result = {**evidence.request(config, key), "research_at": head["research_at"],
-              "source_sha256": head["source_sha256"], "wallet_replays": []}
-    if replays is not None:
-        at = (head["source_sha256"], tuple(symbols), leverage)
-        attempts = replays.start(config, head["research_at"], at, wallet) if wallet is not None else replays.view(at)
-        passed = [{"trial_id": item["trial_id"], "starting_balance_usdt": item["starting_balance_usdt"]}
-                  for item in attempts if item["state"] == "passed"]
-        if passed and result["state"] in ("found", "missing"):
-            result.update(state="found", replays=[*result["replays"], *passed])
-        result["wallet_replays"] = attempts
-    return result
+    at = (head["source_sha256"], tuple(symbols), leverage)
+    result = evidence.request(config, key)
+    attempts = replays.start(config, head["research_at"], at, wallet) if wallet is not None else replays.view(at)
+    passed = [{"trial_id": item["trial_id"], "starting_balance_usdt": item["starting_balance_usdt"]}
+              for item in attempts if item["state"] == "passed"]
+    if passed and result["state"] in ("found", "missing"):
+        result.update(state="found", replays=[*result["replays"], *passed])
+    return {**result, "research_at": head["research_at"], "source_sha256": head["source_sha256"],
+            "wallet_replays": attempts}
 
 
 def history_view(config: configuration.Configuration, ref: str) -> dict:
@@ -448,11 +446,13 @@ def key_check_due(run_id: str, now: float) -> bool:
 def read_key(root: Path, run_id: str) -> str | None:
     """A running run's key read for check_key_locked: the refusal's code, None when it passed. Its round trips to
     Binance (minutes on a stalled network) are made with no account lock, which STOP waits for (#4995); a shared lock
-    names the file only. The check refuses nothing, so it may journal what this read found."""
+    names the file only. The check refuses nothing, so it may journal what this read found. A run whose declared
+    inputs are damaged is refused, not told as a key that failed: its key is not read (#6176)."""
+    with state.existing(root):
+        environment = runs.read_manifest(root, run_id)[1]["config"]["environment"]
     try:
         with state.existing(root):
             path = credentials.run_path_locked(root, run_id, "run")
-            environment = runs.read_manifest(root, run_id)[1]["config"]["environment"]
         key.require_limits(path, environment)
     except LiveRefusal as exc:
         return exc.code

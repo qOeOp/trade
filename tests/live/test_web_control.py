@@ -85,7 +85,7 @@ class LiveWebControlTests(unittest.TestCase):
         self.config_file, self.config, self.raw = self.authority.file, self.authority.config, self.authority.raw
         self.binding = self.authority.binding
         inject_cli(self, self.authority.state)
-        listener = serve.listener(self.config, self.config_file, binding=self.binding)
+        listener = serve.listener(self.config, self.config_file, serve.Background(), binding=self.binding)
         self.server = listener.__enter__()
         self.addCleanup(listener.__exit__, None, None, None)
         thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
@@ -250,6 +250,81 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertTrue(all(row["credentials_path"] == str((self.root / "credentials" / "live" / f"{ref}.json").resolve())
                                 for row in launches))
 
+    def test_a_new_run_starts_beside_a_damaged_run_only_once_that_is_proven_over(self):
+        """#6176, by the page's own actions; only research, image and venue/host IO are fake."""
+        keys = {"environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"}
+        _, saved = self.execute("credential_save", None, {"request_id": "save-key-first", **keys})
+        ref = saved["data"]["credential_ref"]
+        source_hash = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        origin = {"strategy_id": "example", "revision": 1, "entry_class": "Example",
+                  "source": self.source.read_bytes(), "source_sha256": source_hash}
+        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
+                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        old = {"Running": True, "Status": "running", "ExitCode": 0}
+        numbers = iter(range(100))
+
+        def act(action, run_id):
+            confirmed = {"confirm_real_orders": source_hash} if action == "start" else {}
+            status, body = self.execute(action, run_id, {"request_id": f"{action}-request-{next(numbers)}", **confirmed})
+            return status, body.get("error", {}).get("code")
+
+        with ExitStack() as stack:
+            self.fake_research(stack, origin, identity)
+            stack.enter_context(patch.object(runs, "_network", return_value={"network": "fake-network"}))
+            stack.enter_context(patch.object(runs, "inspect_runner", side_effect=lambda root, run_id, *_: {
+                "Id": "c" * 64, "State": old if run_id == "old" else {"Running": True, "Status": "running"}}))
+            stack.enter_context(patch.object(host_runtime, "container_identity", return_value={"Id": "c" * 64}))
+            for name in ("_recycle", "_recycle_others"):
+                stack.enter_context(patch.object(runs, name))
+            stack.enter_context(patch.object(host_runtime, "checked", return_value="c" * 64))
+            stack.enter_context(patch.object(runs.key, "require_limits"))
+            for run_id in ("old", "new"):
+                status, body = self.execute("prepare", None, {
+                    "request_id": f"prepare-request-{run_id}", "run_id": run_id, "candidate": "example@1",
+                    "symbols": ["BTCUSDT"], "credential_ref": ref,
+                    "config": {**configuration.DEFAULTS, "duration_seconds": 8100}})
+                self.assertEqual(status, 200, body)
+            self.assertEqual(act("start", "old"), (202, None))
+            directory = state.directory(self.root, "old")
+            (directory / "inputs" / "strategy.py").unlink()
+
+            def held():
+                with state.existing(self.root, exclusive=True) as root:
+                    runs.maintain_locked(root, "old")
+                    with self.assertRaisesRegex(LiveRefusal, "LIVE_CREDENTIAL_BUSY"):
+                        control.credentials.remove_locked(root, "live", ref)
+                self.assertEqual(runs.active_run(self.root), "old")
+                self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
+                self.assertEqual(self.execute("credential_save", None, {
+                    "request_id": f"save-request-{next(numbers)}", **keys})[1]["error"]["code"], "LIVE_CREDENTIAL_BUSY")
+
+            journal = directory / "out" / "events.jsonl"
+            state.append(journal, "connecting", "old")
+            held()  # still running
+            old.update(Running=False, Status="exited")
+            held()  # exited, not flat
+            state.append(journal, "clean_stop", "old")
+            old["ExitCode"] = 137
+            held()  # flat, killed
+            old["ExitCode"] = 0
+            with state.existing(self.root, exclusive=True) as root:
+                self.assertEqual(runs.maintain_locked(root, "old")["state"], "clean_stopped")
+            for action in ("preflight", "start", "reconcile"):
+                self.assertEqual(act(action, "old")[1], "LIVE_IDENTITY_CHANGED")
+            lifecycle = directory / "lifecycle.jsonl"
+            whole = lifecycle.read_bytes()
+            lifecycle.write_bytes(b"{" + whole)
+            self.assertEqual(act("start", "new")[1], "LIVE_JOURNAL_UNAVAILABLE")  # its host events
+            lifecycle.write_bytes(whole)
+            manifest = directory / "inputs" / "manifest.json"
+            kept = manifest.read_bytes()
+            manifest.write_bytes(b"{")
+            self.assertEqual(act("start", "new")[1], "LIVE_CREDENTIAL_BUSY")
+            manifest.write_bytes(kept)
+            self.assertEqual(act("start", "new"), (202, None))
+            self.assertEqual(runs.active_run(self.root), "new")
+            self.assertEqual(runs.latest_launch(state.directory(self.root, "new"))["mode"], "run")
+
     def test_a_prepare_cut_short_is_redone_by_the_same_request_with_the_installed_market(self):
         _, saved = self.execute("credential_save", None, {
             "request_id": "save-again-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
@@ -289,7 +364,7 @@ class LiveWebControlTests(unittest.TestCase):
 
         def inspect_runtime(*_):
             with state.existing(self.root, exclusive=True, blocking=False):
-                taken.append(True)
+                taken.append(threading.current_thread() is threading.main_thread())
             return {}
         with ExitStack() as stack:
             self.fake_research(stack, self.origin(), identity)
@@ -300,7 +375,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
             status, prepared = self.execute("prepare", None, body)
         self.assertEqual(status, 200, prepared)
-        self.assertEqual(taken, [True, True])
+        self.assertEqual(taken.count(True), 2)  # each preparation; the control's background evidence read probes too
         self.assertTrue((state.directory(self.root, "unlocked") / "inputs" / "manifest.json").exists())
         self.assertEqual(list((self.root / "staging").iterdir()), [])
 
@@ -477,7 +552,7 @@ class LiveWebControlTests(unittest.TestCase):
                      "/api/live/candidates/example/1/evidence/BTCUSDT", "/api/live/candidates/example/1/evidence/126/BTCUSDT",
                      "/api/live/candidates/example/1/evidence/03/BTCUSDT"):
             with self.subTest(path=path), self.assertRaises(LiveRefusal):
-                serve.read(self.config, path, evidence=control.Evidence())
+                serve.read(self.config, path, serve.Background())
         self.assertEqual(list(self.root.iterdir()), [self.root / "account.lock"])
 
     def test_the_page_reads_a_candidate_and_its_evidence_on_chosen_contracts(self):
@@ -517,30 +592,28 @@ class LiveWebControlTests(unittest.TestCase):
             self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
             self.assertEqual(self.execute("history", "example@9", {})[0], 404)
             self.read_candidate.side_effect = None
-            status, body = self.call("GET", "/api/live/candidates/example/2/evidence/3/BTCUSDT")
-            self.assertEqual(status, 503, "only the serving control reads evidence")
             status, body = self.call("GET", "/api/live/candidates/example/2/nothing")
             self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"), "#4911: a refusal is no 503")
             evidence = control.Evidence()
+            background = serve.Background(evidence=evidence)
             with patch.object(evidence, "request", wraps=evidence.request) as asked, \
                     patch.object(control.reconcile.threading, "Thread") as thread:
-                found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT",
-                                   evidence=evidence)
+                found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT", background)
             self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
                                      "research_at": self.HEAD, "source_sha256": self.origin()["source_sha256"],
                                      "wallet_replays": []})
             self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
                                                        ("ETHUSDT", "BTCUSDT"), "5"))
-            thread.assert_called_once()  # a new key starts its read now, not at the next background pass
+            thread.assert_called_once()  # a new key starts its read now
             # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
             with patch.object(evidence, "request", return_value={}) as asked:
                 serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
-                           "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", evidence=evidence)
+                           "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", background)
             self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
             # #4911: a whole pool's contracts are read, as a preparation takes them (the path admitted 100)
             pool = [f"C{index}USDT" for index in range(209)]
             with patch.object(evidence, "request", return_value={}) as asked:
-                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), evidence=evidence)
+                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), background)
             self.assertEqual(asked.call_args.args[1][2], tuple(pool))
 
     def test_the_history_test_is_read_in_a_child_process_not_the_control(self):
@@ -625,6 +698,6 @@ class LiveWebControlTests(unittest.TestCase):
     def test_second_listener_cannot_replace_the_existing_socket(self):
         inode = self.config.socket.stat().st_ino
         with self.assertRaises(OSError):
-            with serve.listener(self.config, self.config_file):
+            with serve.listener(self.config, self.config_file, serve.Background()):
                 self.fail("second listener accepted")
         self.assertEqual(self.config.socket.stat().st_ino, inode)

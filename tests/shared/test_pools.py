@@ -1,8 +1,10 @@
 """Worker pools (shared.pools). If this fails, each worker of an export or a research graph starts a thread pool per
 native library, sized by the host's CPUs, and concurrent calls meet the MCP service's process limit (#6054); or an
-export that met it hangs, cannot be cancelled, or tells its Agent a traceback instead of the cause (#6151)."""
+export that met it hangs, cannot be cancelled, or tells its Agent a traceback instead of the cause (#6151); or the
+exports and report reads of the service's commands, each sized as if alone, meet its memory limit together (#6182)."""
 
 import errno
+import io
 import os
 from pathlib import Path
 import sys
@@ -130,6 +132,43 @@ class LimitTests(unittest.TestCase):
     def test_a_workers_own_error_reaches_the_caller_as_it_is(self):
         with self.assertRaises(ValueError):
             self.run_one(int, "x", refused=1)
+
+    def test_the_work_of_one_container_shares_its_memory_limit_and_waits_for_room(self):
+        """#6182: six exports at one worker each, sized from the whole limit, were killed in the service's 4 GiB."""
+        gib, started = 2**30, []
+        with pools.room(gib, 4, "no limit") as alone:  # a workstation: nothing to share
+            self.assertEqual((alone, list(self.cgroup.glob("room*"))), (4, []))
+        (self.cgroup / "memory.max").write_text(f"{4 * gib}\n")
+        (self.cgroup / "memory.stat").write_text("anon 0\n")
+
+        def waits(need: int, label: str) -> threading.Thread:
+            def use():
+                with pools.room(need, 1, label):
+                    started.append(label)
+            thread = threading.Thread(target=use)
+            thread.start()
+            time.sleep(0.5)
+            return thread
+
+        with patch.dict(os.environ), patch.object(pools, "ROOM", self.cgroup), patch.object(pools, "POLL", 0.05), \
+                patch.object(pools.sys, "stderr", io.StringIO()) as said:
+            os.environ.pop("TRADE_LOCKS", None)
+            with pools.room(8 * gib, 1, "larger than the limit") as large:  # runs alone, as a first replay does
+                pass
+            with pools.room(gib, 2, "first") as first:  # two of the three GiB beside HELD_MEMORY
+                with pools.room(gib, 4, "second") as second:  # the one left
+                    report, export = waits(3 * gib, "report"), waits(gib, "export")
+                    self.assertEqual(started, [])
+                export.join(5)  # second's GiB is free, but the report read came first and still does not fit
+                self.assertEqual(started, [])
+            for thread in (report, export):
+                thread.join(5)
+            (self.cgroup / "memory.stat").write_text(f"anon {int(2.5 * gib)}\n")  # a ledger write, which holds no room
+            with pools.room(gib, 4, "beside what the container holds now") as beside:
+                pass
+        self.assertEqual((large, first, second, beside, started), (1, 2, 1, 1, ["report", "export"]))
+        self.assertIn("report waits for memory in this container (3.00 GiB needed, 3.00 GiB held of 4)", said.getvalue())
+        self.assertEqual(list(self.cgroup.glob("room-*")), [], "every use released what it held")
 
 
 if __name__ == "__main__":

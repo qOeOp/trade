@@ -1,0 +1,1 @@
+- Changed — paper: the comparison of a running Paper run with its replay is no longer discarded, and counted as a failure, when the run resumed while it ran. A resume only appends to the run's journal, after the part the comparison reads (#6173).

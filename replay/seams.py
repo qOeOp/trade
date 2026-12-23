@@ -122,7 +122,8 @@ class Stop:
 
     @contextmanager
     def stage(self) -> Iterator[None]:
-        """Around one stage; one that ended while the stop was asked reads as interrupted."""
+        """Around one stage, or a step on the main thread that no signal may cut short; one that ended while the stop
+        was asked reads as interrupted."""
         self.check()
         main = threading.current_thread() is threading.main_thread()
         if main:
@@ -298,7 +299,7 @@ class Seams:
     stop: Callable[[str], object]
     watch: Callable[..., Callable[[], None]]
     inputs: Callable[..., object]  # a stage's market export mount source (runtime.inputs.mounted)
-    memory: Callable[[], tuple[int, int]]  # the engine's memory and what its containers hold (replay.room)
+    memory: Callable[[str], tuple[int, int, int]]  # the engine's memory and what is held on it (replay.room)
 
 
 DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch,

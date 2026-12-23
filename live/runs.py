@@ -8,7 +8,7 @@ up its containers and network; its directory remains the execution record.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -17,7 +17,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import threading
 import time
 
 from engine.config import Refusal as EngineRefusal, read_universe
@@ -57,7 +56,10 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
                       container_id=started.get("container_id") if started else None)
 
 
-def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
+def identified(root: Path, run_id: str) -> tuple[Path, dict]:
+    """A run of this version in this root, by its manifest alone: all a STOP needs, and all that observing it and
+    releasing its slot read, whatever became of the declared inputs. A STOP: the runner that is up polls only out/STOP, and an interrupted run with one is started again only to
+    finish a stop it had begun."""
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
     if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
@@ -66,11 +68,21 @@ def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the private manifest does not identify this run")
     if not isinstance(manifest.get("research_at"), str) or not db.COMMIT_HASH.fullmatch(manifest["research_at"]):
         raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+    return directory, manifest
+
+
+def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
+    """identified, with the declared inputs whole and unchanged."""
+    directory, manifest = identified(root, run_id)
     for filename, digest in (("strategy.py", manifest["source"]["source_sha256"]),
                              ("universe.json", manifest["universe_sha256"])):
         path = directory / "inputs" / filename
-        if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            raise state.fail("LIVE_IDENTITY_CHANGED", "the declared Live inputs have changed")
+        try:
+            whole = not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+        except OSError:
+            whole = False
+        if not whole:
+            raise state.fail("LIVE_IDENTITY_CHANGED", "the declared Live inputs have changed or cannot be read")
     return directory, manifest
 
 
@@ -140,7 +152,11 @@ def restarts_due(directory: Path, now_ns: int) -> bool:
 
 
 def active_run(root: Path) -> str | None:
-    rows = state.events(root / "account.jsonl")
+    return holder(state.events(root / "account.jsonl"))
+
+
+def holder(rows: Iterable[dict]) -> str | None:
+    """The run holding the account slot by the rows of account.jsonl."""
     active = None
     for row in rows:
         if row["event"] == "reserved":
@@ -167,7 +183,9 @@ def _never_armed(root: Path, run_id: str, directory: Path, manifest: dict) -> bo
 
 def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
     launch = latest_launch(directory)
-    _, manifest = read_manifest(root, run_id)
+    # The proof is the verified container, its exit and the journal, never the declared inputs: the owner allowed a run
+    # with damaged ones to be released on it (2026-12-23, #6176).
+    _, manifest = identified(root, run_id)
     actual = inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     if active_run(root) != run_id:
         return
@@ -206,6 +224,13 @@ def settled_state(root: Path, run_id: str, launch: dict | None) -> str | None:
     if reason == "native_and_venue_flat":
         return "reconciled_flat" if launch["mode"] == "reconcile" else "clean_stopped"
     return "venue_flat" if reason == "venue_flat" else None
+
+
+def over(root: Path, run_id: str, directory: Path, manifest: dict) -> bool:
+    """Whether the proof a release rests on (_release_if_resolved) shows the run over: a release after its latest
+    launch was written on it, or the run holds no slot and never armed. None of it reads the declared inputs."""
+    return (settled_state(root, run_id, latest_launch(directory)) is not None
+            or active_run(root) != run_id and _never_armed(root, run_id, directory, manifest))
 
 
 def _log_file(directory: Path, container: str) -> Path:
@@ -557,8 +582,9 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     actual = inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     if release:
         _release_if_resolved(root, run_id, directory)
-    flat = _flat(directory, run_id) if launch and actual and actual["State"].get("ExitCode") == 0 else None
     running = bool(actual and actual["State"].get("Running"))
+    # Docker gives a running container exit code 0 too: its journal, which only grows, is not read whole for that.
+    flat = _flat(directory, run_id) if actual and not running and actual["State"].get("ExitCode") == 0 else None
     result = ("running" if running else flat if flat
               else "not_armed" if launch and _release_reason(root, run_id, launch) == "never_armed"
               else "interrupted" if actual and _interrupted(directory, launch, actual)
@@ -577,33 +603,12 @@ def _identity(path: Path) -> tuple[int, int, int, int] | None:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-# Each read journal's stop reason with the journal's _identity before the read: an ended run's journal no longer
-# changes, and the control, the page and the notifier ask for every run's every 10 seconds.
-_REASONS: dict[tuple[Path, Callable], tuple[tuple[int, int, int, int], str | None]] = {}
-_REASONS_LOCK = threading.Lock()  # the control's maintenance, notifier and request threads all read stop reasons
-REASONS_KEPT = 64
-
-
 def stop_reason(directory: Path, reason=first_stop) -> str | None:
     """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
-    path = directory / "out" / "events.jsonl"
-    identity, key = _identity(path), (path, reason)
-    with _REASONS_LOCK:
-        found = _REASONS.get(key)
-    if identity is not None and found is not None and found[0] == identity:
-        return found[1]
     try:
-        rows, _ = state.journal(path)
+        return reason(state.journal(directory / "out" / "events.jsonl")[0])
     except LiveRefusal:
         return None
-    result = reason(rows)
-    if identity is not None:
-        with _REASONS_LOCK:
-            _REASONS.pop(key, None)
-            _REASONS[key] = (identity, result)
-            while len(_REASONS) > REASONS_KEPT:
-                del _REASONS[next(iter(_REASONS))]
-    return result
 
 
 def maintain_locked(root: Path, run_id: str) -> dict:
@@ -625,8 +630,14 @@ def observe(root: Path, run_id: str) -> dict:
         return observe_locked(root, run_id)
 
 
+def status(root: Path, run_id: str) -> dict:
+    """live status: observe(), and why the run first began to stop (stop_reason)."""
+    with state.existing(root) as root:
+        return {**observe_locked(root, run_id), "stop_reason": stop_reason(state.directory(root, run_id))}
+
+
 def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
-    directory, manifest = read_manifest(root, run_id)
+    directory, manifest = identified(root, run_id)
     launch = latest_launch(directory)
     # A slot taken after the record belongs to a start that never launched, and needs its release check.
     recorded = recycled(directory) if active_run(root) != run_id else None
@@ -646,17 +657,20 @@ def _status_view(root: Path, run_id: str, *, maintain: bool) -> dict:
             "candidate": manifest["candidate"], "source": manifest["source"],
             "image_ref": manifest["runtime"]["image_ref"], "symbols": manifest["symbols"],
             "exit_code": exit_code,
-            "stop_reason": stop_reason(directory),
             **({"note": UNRESOLVED_NOTE} if result == "unresolved" else {})}
 
 
 def stop(root: Path, run_id: str) -> dict:
+    # Taking the lock creates it, and a missing root: without one the run is looked for first, so a wrong root is
+    # refused with nothing written and a run whose lock file is gone still stops.
+    if not os.path.lexists(root.expanduser() / "account.lock"):
+        identified(root.expanduser().absolute(), run_id)
     with state.serialized(root) as root:
         return stop_locked(root, run_id)
 
 
 def stop_locked(root: Path, run_id: str) -> dict:
-    directory, _ = read_manifest(root, run_id)
+    directory, _ = identified(root, run_id)
     target = directory / "out" / "STOP"
     if not target.exists():
         state.write_new(target, b"operator stop\n")
