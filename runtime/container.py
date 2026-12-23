@@ -174,12 +174,20 @@ def _run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], modu
 OWNER = "trade.temporary"
 
 
-def _named(name: object) -> list[str]:
+# The label of a container whose replay holds a reservation (replay.room): the place that holds it, so every other
+# place on the engine counts the container's limit as held there (#6188).
+ROOM = "trade.replay.room"
+
+
+def _named(name: object, room: str | None = None) -> list[str]:
     """`--name name`, for a name Docker accepts (a program error for any other, one starting with "-" among them),
-    and the OWNER label."""
+    the OWNER label and, for a replay that holds a reservation, the ROOM label `room`."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise _invalid(f"container name {name!r} is not a Docker container name")
-    return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}"]
+    if room is not None and not re.fullmatch(r"[0-9a-f]{16}", room):
+        raise _invalid(f"room {room!r} is not a replay room's label")
+    return ["--name", name, "--label", f"{OWNER}={os.path.realpath(tempfile.gettempdir())}",
+            *([] if room is None else ["--label", f"{ROOM}={room}"])]
 
 
 def _docker_run(identity: dict, mounts: Sequence[tuple[Path | Volume, str, bool]], require_reports: bool,
@@ -335,16 +343,16 @@ def _cpus(cpus: str | None) -> list[str]:
 
 
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
-                      name: str, memory: int | None = None) -> list[str]:
+                      name: str, memory: int | None = None, room: str | None = None) -> list[str]:
     """One replay stage's command: a module the contract's layout declares, existing absolute host
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
     read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
-    removes it), and STAGE_CPUS when set."""
+    removes it), STAGE_CPUS when set, and the ROOM label `room` when its replay holds a reservation."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                [*_named(name), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
+                [*_named(name, room), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
 
 
 CODE_ROOT = PROTECTED_TARGETS[1]  # where the runtime image holds its code (engine/runtime/replay.Dockerfile WORKDIR)

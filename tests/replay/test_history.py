@@ -39,6 +39,7 @@ from tests.registration.test_register import second_line
 from tests.ledger.dolt import market as line_market, pinned, source
 from tests.registration.world import ACCOUNT, RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
+from tests.replay.test_stage_command import IDENTITY
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from shared import locks, pools
 from shared.errors import Refusal
@@ -473,22 +474,26 @@ class ReservationTests(unittest.TestCase):
         self.assertLessEqual(3 * history.reservation(194, 2038, 1462, False), 25161318400 - 2 * 2**30 - room.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
-    def test_docker_memory_is_its_total_less_what_containers_other_than_replays_hold(self):
-        """#6189, #6186: read from the engine's API in one-shot form, each look anew. If this fails, an admission
-        waits seconds for `docker stats` and has docker-api log a refused /events, or a running replay's own
-        container counts against the room its reservation already holds."""
+    def test_docker_memory_is_its_total_what_other_containers_hold_and_what_replays_elsewhere_are_limited_to(self):
+        """#6189, #6186, #6188: read from the engine's API in one-shot form, each look anew. If this fails, an
+        admission waits seconds for `docker stats` and has docker-api log a refused /events, a running replay's own
+        container counts against the room its reservation already holds, or a replay another place reserved (the
+        MCP service's beside a checkout's) counts for the little it holds and not for its limit."""
         stats = {"a": {"memory_stats": {"usage": 3 * 2**30, "stats": {"inactive_file": 2**30}}},
                  "b": {"memory_stats": {"usage": 2**29, "stats": {"total_inactive_file": 2**20}}},
-                 "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}}}
-        names = {"a": "/trade-ide-ledger-1", "b": "/trade-paper-1-runner", "stage": "/replay-research-trial-7-runner",
-                 "ended": "/other", "gone": "/removed-since-listed"}
+                 "stage": {"memory_stats": {"usage": 7 * 2**30, "stats": {}}}, "ended": {"memory_stats": {}},
+                 "theirs": {"memory_stats": {"usage": 2**30, "limit": 16 * 2**30, "stats": {}}},
+                 "unlabelled": {"memory_stats": {"usage": 2**28, "limit": 16 * 2**30, "stats": {}}}}
+        mine, elsewhere = "0" * 16, "1" * 16
+        labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
+                  "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {}}
         asked, answers = [], {"/info": {"MemTotal": 67305488384}}
 
         class Engine(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 asked.append(self.path)
                 found = re.fullmatch(r"/containers/(\w+)/stats\?stream=false&one-shot=true", self.path)
-                answer = (answers.get(self.path, [{"Id": key, "Names": [name]} for key, name in names.items()])
+                answer = (answers.get(self.path, [{"Id": key, "Labels": found} for key, found in labels.items()])
                           if found is None else stats.get(found.group(1)))
                 body = json.dumps(answer).encode()
                 self.send_response(404 if answer is None else 200)
@@ -511,16 +516,17 @@ class ReservationTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'd'}"}):
-            self.assertEqual(room.engine_memory(), (67305488384, 2 * 2**30 + 2**29 - 2**20),
-                             "without the inactive page cache, the replay's stage, and containers that ended")
+            self.assertEqual(room.engine_memory(mine), (67305488384, 2 * 2**30 + 2**29 - 2**20 + 2**28, 16 * 2**30),
+                             "without the inactive page cache, this place's stage, and containers that ended; a "
+                             "replay's stage reserved elsewhere by its limit")
             self.assertEqual(sorted(asked), sorted(["/info", "/containers/json", *(
-                f"/containers/{key}/stats?stream=false&one-shot=true" for key in names if key != "stage")]))
+                f"/containers/{key}/stats?stream=false&one-shot=true" for key in labels if key != "stage")]))
             answers["/info"] = {}
-            self.assertEqual(room.engine_memory(), (0, 0), "an unreadable answer leaves no room beside those held")
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0), "an unreadable answer leaves no room beside those held")
         with patch.dict(os.environ, {"DOCKER_HOST": f"unix://{folder / 'none'}"}):
-            self.assertEqual(room.engine_memory(), (0, 0))
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0))
         with patch.dict(os.environ, {"DOCKER_HOST": "ssh://host"}):
-            self.assertEqual(room.engine_memory(), (0, 0))
+            self.assertEqual(room.engine_memory(mine), (0, 0, 0))
 
     def test_room_is_judged_on_what_docker_holds_now(self):
         """#6186: the reading was kept from when no reservation was held. If this fails, memory an export held at
@@ -531,11 +537,11 @@ class ReservationTests(unittest.TestCase):
         reservations = room.Reservations(SimpleNamespace(service_root=folder))
         other, reads = [27 * gib], []
 
-        def memory():
-            reads.append(other[0])
-            return (70 * gib, other[0]) if other[0] >= 0 else (0, 0)
+        def memory(place):
+            reads.append(place)
+            return (70 * gib, other[0], 0) if other[0] >= 0 else (0, 0, 0)
         held = [reservations.take(16 * gib, memory), reservations.take(16 * gib, memory)]
-        self.assertEqual(reads, [27 * gib], "the first replay starts without a read: none is held")
+        self.assertEqual(reads, [room.label(SimpleNamespace(service_root=folder))] * 2, "read as this place")
         self.assertIsNone(reservations.take(16 * gib, memory), "48 GiB of replays beside 27 GiB do not fit in 70")
         other[0] = 15 * gib
         held.append(reservations.take(16 * gib, memory))
@@ -551,13 +557,44 @@ class ReservationTests(unittest.TestCase):
         reservations.release(first)
         reservations.release(second)
 
+    def test_replays_another_place_runs_on_the_engine_hold_their_limits_here(self):
+        """#6188: reservations were counted per lock directory, each against the whole engine. If this fails, a
+        checkout's replays and the MCP service's are admitted as if the other ran none, and their limits together
+        pass the engine's memory."""
+        gib = 2**30
+        service, checkout = (Path(self.enterContext(tempfile.TemporaryDirectory())) for _ in range(2))
+        one = lambda elsewhere: lambda _: (16 * gib + room.MARGIN, 0, elsewhere)  # noqa: E731 - room for one replay
+        with patch.dict(os.environ, {"TRADE_LOCKS": str(service)}):
+            theirs = room.Reservations(SimpleNamespace(service_root=service))
+            running = theirs.take(16 * gib, one(0))  # its stage runs: 16 GiB of limit on the engine, labelled theirs
+        ours = room.Reservations(SimpleNamespace(service_root=checkout))
+        self.assertNotEqual(ours.label, theirs.label)
+        self.assertIsNone(ours.take(16 * gib, one(16 * gib)), "the service's running stage holds the room")
+        mine = ours.take(16 * gib, one(0))
+        self.assertIsNotNone(mine, "admitted once the engine shows no replay elsewhere")
+        self.assertIsNone(ours.take(gib, one(0)), "and this place's own reservation counts as before")
+        ours.release(mine)
+        theirs.release(running)
+
+    def test_a_reserved_replays_stage_carries_its_places_label(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        place = room.label(SimpleNamespace(service_root=folder))
+        command = container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                              room=place)
+        self.assertIn(f"{container.ROOM}={place}", command)
+        self.assertNotIn(container.ROOM, " ".join(container.container_command(
+            IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x")), "an unreserved replay has none")
+        with self.assertRaisesRegex(ValueError, "room"):
+            container.container_command(IDENTITY, [(folder, "/reports", False)], "engine.audit", [], "replay-x",
+                                        room="x --privileged")
+
 
 @unittest.skipUnless(BINARY, SKIP)
 class HistoryRunTests(unittest.TestCase):
     def setUp(self):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
-        self.enterContext(replay_seams.use(memory=lambda: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0)))
+        self.enterContext(replay_seams.use(memory=lambda _: (3 * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)))
         self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
@@ -892,7 +929,7 @@ class HistoryRunTests(unittest.TestCase):
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
-        alone = lambda: (STAGE_MEMORY_BYTES + room.MARGIN, 0)  # noqa: E731 - one segment at a time
+        alone = lambda _: (STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)  # noqa: E731 - one segment at a time
         history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1, memory=alone)
 
         def interrupt(*args, **kwargs):
@@ -1407,7 +1444,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     @staticmethod
     def memory(width):
-        return lambda: (width * STAGE_MEMORY_BYTES + room.MARGIN, 0)
+        return lambda _: (width * STAGE_MEMORY_BYTES + room.MARGIN, 0, 0)
 
     def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001]), market=None):
         world = ReplayWorld(name)

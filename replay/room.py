@@ -1,8 +1,15 @@
 """Room for replays in the Docker engine's memory (`replay.room`): the memory limits of the replays every process on
-this host runs (#5662, #5920). A replay's stages run one after another, each limited to its replay's limit, so a replay
+this engine runs (#5662, #5920). A replay's stages run one after another, each limited to its replay's limit, so a replay
 holds a reservation of that limit while it runs: line history's segments (replay.history) and every other sealed
-replay (replay.entry.admitted: explorations, prechecks, research runs, reproductions) take theirs from the same files,
-so several research sessions and line histories on one engine never hold more than its memory.
+replay (replay.entry.admitted: explorations, prechecks, research runs, reproductions) take theirs from the
+same files, so several research sessions and line histories in one place never hold more than the engine's memory.
+
+A place is one lock directory (`folder`): the MCP service's, or a ledger service's for a checkout. An flock holds
+between the processes of one kernel only, and the service's replays start in the Docker VM while a checkout's start on
+the host, so places cannot share a directory. The engine is what all of them see: a reserved replay's containers carry
+their place's `label`, and a look counts the limits of running containers labelled elsewhere as held there (#6188,
+docs/plans/replay-room-one-engine-20261223.zh.md). A replay elsewhere that has no container running yet (exporting, or
+between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
 from __future__ import annotations
@@ -11,6 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -36,8 +44,14 @@ def folder(ledger: db.LedgerProfile) -> Path:
     return locks.directory(ledger.service_root / "locks")
 
 
+def label(ledger: db.LedgerProfile) -> str:
+    """The label of this place's reserved replays' containers (runtime.container.ROOM): its lock directory on this
+    host (a container's own name inside one), so no two places share one."""
+    place = f"{socket.gethostname()}\0{os.path.realpath(folder(ledger))}"
+    return hashlib.sha256(place.encode()).hexdigest()[:16]
+
+
 READ = 20.0  # seconds one request to the engine may take
-REPLAYS = "/replay-"  # how the engine lists the containers of replays (replay.entry.container_name, replay.analysis)
 READERS = 16
 
 
@@ -82,38 +96,46 @@ def _holds(stats) -> int:
     return max(0, int(memory.get("usage", 0)) - int(cache.get("inactive_file", cache.get("total_inactive_file", 0))))
 
 
-def engine_memory() -> tuple[int, int]:
-    """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux) and what its
-    running containers other than replays' hold now; (0, 0) when Docker does not answer. Replays' containers
-    (REPLAYS) are left out: their reservations count them by their limits. Read from the engine's API in one-shot
-    form, each container's at once (#6189): `docker stats` waits two seconds for a CPU sample nobody reads and asks
-    for /events, which docker-api refuses."""
+def _limit(stats) -> int:
+    """A container's memory limit by its one-shot stats; what it holds when it shows none."""
+    return int(((stats or {}).get("memory_stats") or {}).get("limit", 0)) or _holds(stats)
+
+
+def engine_memory(mine: str) -> tuple[int, int, int]:
+    """The bytes the Docker engine has (MemTotal: the VM's on Docker Desktop, the host's on Linux), what its running
+    containers that are no reserved replay's hold now, and the limits of those of replays reserved elsewhere (a ROOM
+    label other than `mine`); (0, 0, 0) when Docker does not answer. Containers labelled `mine` are left out: this
+    place's reservations count them by their limits. Read from the engine's API in one-shot form, each container's at
+    once (#6189): `docker stats` waits two seconds for a CPU sample nobody reads and asks for /events, which
+    docker-api refuses."""
     try:
         host = os.environ.get("DOCKER_HOST") or subprocess.run(
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True,
             check=True, timeout=READ).stdout.strip()
         total = int(_get(host, "/info")["MemTotal"])
-        others = [row["Id"] for row in _get(host, "/containers/json")
-                  if not any(name.startswith(REPLAYS) for name in row["Names"])]
+        rooms = {row["Id"]: (row.get("Labels") or {}).get(container.ROOM) for row in _get(host, "/containers/json")}
+        others = [found for found, room in rooms.items() if room != mine]
         with ThreadPoolExecutor(max_workers=READERS) as readers:
-            return total, sum(readers.map(
-                lambda found: _holds(_get(host, f"/containers/{found}/stats?stream=false&one-shot=true")), others))
+            read = dict(zip(others, readers.map(
+                lambda found: _get(host, f"/containers/{found}/stats?stream=false&one-shot=true"), others), strict=True))
+        return (total, sum(_holds(stats) for found, stats in read.items() if rooms[found] is None),
+                sum(_limit(stats) for found, stats in read.items() if rooms[found] is not None))
     except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, LookupError, TypeError,
             AttributeError):
-        return 0, 0
+        return 0, 0, 0
 
 
 class Reservations:
     """Each running replay holds one file, `segment-<token>` in the lock directory (`folder`), holding its limit and
     flocked by its holder, so it goes with the process that held it; one more lock, `segments`, makes each look and
-    each new file one step. What the engine has and its other containers hold is read at each look that finds a
-    reservation held (`memory`), never kept: a kept reading went stale while replays ran back to back, and a failed
+    each new file one step. What the engine has, its other containers hold and replays reserved elsewhere are limited
+    to is read at each look (`memory`, given this place's `label`), never kept: a kept reading went stale while replays ran back to back, and a failed
     one made every later replay wait (#6186). A replay that found no room waits in arrival order: it holds a `ticket`, `wait-<time>-<token>`,
     flocked the same way, and no reservation is taken past an earlier live ticket, so a line history whose segments
     end and start one after another does not keep a waiting replay out (#5920)."""
 
     def __init__(self, ledger: db.LedgerProfile):
-        self.folder = folder(ledger)
+        self.folder, self.label = folder(ledger), label(ledger)
 
     def ticket(self) -> object:
         """A held place in the queue of waiting replays, after every one taken before it (release it with
@@ -122,21 +144,21 @@ class Reservations:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         return handle
 
-    def take(self, need: int, memory: Callable[[], tuple[int, int]], ticket=None) -> object | None:
+    def take(self, need: int, memory: Callable[[str], tuple[int, int, int]], ticket=None) -> object | None:
         """A held reservation of `need` bytes (release it with `release`) while no live ticket is earlier than
-        `ticket` (any, without one) and those held on the host and `need` fit in the engine's memory less what its
-        other containers hold now and MARGIN, or while none is held (the engine is not read then); None otherwise, and
-        nothing is held. A read Docker did not answer leaves no room beside those held."""
+        `ticket` (any, without one) and those held here, the limits of replays' containers running elsewhere on the
+        engine and `need` fit in the engine's memory less what its other containers hold now and MARGIN, or while
+        none is held here or seen elsewhere; None otherwise, and nothing is held. A read Docker did not answer leaves
+        no room beside those held here."""
         with open(self.folder / "segments", "a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             mine = None if ticket is None else Path(ticket.name).name
             if any(mine is None or name < mine for name in self._live("wait-*") if name != mine):
                 return None
             held = sum(int(text) for text in self._live("segment-*").values())
-            if held:
-                total, other = memory()
-                if held + need > total - other - MARGIN:
-                    return None
+            total, other, elsewhere = memory(self.label)
+            if held + elsewhere and held + elsewhere + need > total - other - MARGIN:
+                return None
             handle = open(self.folder / f"segment-{uuid.uuid4().hex}", "w")  # noqa: SIM115 (held until release)
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             handle.write(str(need))
@@ -144,7 +166,7 @@ class Reservations:
             return handle
 
     def held(self) -> int:
-        """The bytes the running replays' reservations hold."""
+        """The bytes the reservations of this place's running replays hold."""
         return sum(int(text) for text in self._live("segment-*").values())
 
     def _live(self, pattern: str) -> dict[str, str]:

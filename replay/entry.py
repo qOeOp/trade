@@ -366,7 +366,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     def run(name: str, module: str, stage_mounts: list, argv: list[str]) -> int:
         named = container_name(ledger, trial_id, name)
         command = seams.current.container_command(dict(identity), _inputs(identity, stage_mounts, named), module,
-                                                  list(argv), named, memory=memory)
+                                                  list(argv), named, memory=memory, room=room.label(ledger))
         process["commands"][name] = command
         stages[name] = {"state": "started", "exit_code": None}
         record()
