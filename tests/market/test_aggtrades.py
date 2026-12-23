@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 import hashlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -96,8 +97,7 @@ class CodecTests(unittest.TestCase):
             for header in (True, False):
                 path = archive(temp, '2025-01-01', source_rows(START, 7) + source_rows(START + 20, 9), header)
                 state = trades.State()
-                with patch.object(trades, '_exact', side_effect=AssertionError('read row by row')):
-                    chunks = pulled(path, state)
+                chunks = pulled(path, state)
                 self.assertGreater(len(chunks), 1)
                 self.assertEqual(sum(chunks, []), [('BTCUSDT', START + 10, 7, 10000000001, 12345678, 14, 15, True),
                                                    ('BTCUSDT', START + 10, 8, 10001000000, 10000001, 16, 16, False),
@@ -105,7 +105,7 @@ class CodecTests(unittest.TestCase):
                                                    ('BTCUSDT', START + 30, 10, 10001000000, 10000001, 20, 20, False)])
                 self.assertEqual((state.last_id, state.last_time, state.last_trade), (10, START + 30, 20))
 
-    def test_any_other_spelling_of_a_value_reads_the_same_values_without_reading_row_by_row(self):
+    def test_any_other_spelling_of_a_value_reads_the_same_values(self):
         plain = source_rows(START, 7) + source_rows(START + 20, 9)
         expected = [('BTCUSDT', START + 10, 7, 10000000001, 12345678, 14, 15, True),
                     ('BTCUSDT', START + 10, 8, 10001000000, 10000001, 16, 16, False),
@@ -118,11 +118,9 @@ class CodecTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for name, price in spellings.items():
                 text = head + ''.join(lines[:3]) + ','.join([last[0], price, *last[2:]])
-                with self.subTest(spelling=name), \
-                        patch.object(trades, '_exact', side_effect=AssertionError('read row by row')):
+                with self.subTest(spelling=name):
                     self.assertEqual(sum(pulled(archive(temp, '2025-01-01', [], text=text), trades.State()), []),
                                      expected)
-            # A spelling `scaled` refuses is refused as the row-by-row read refuses it.
             for price, code in (('1.0000000000001E+4', 'SCALE_LOSS'), ('1.0E+4.0', 'SOURCE_SHAPE')):
                 text = head + ''.join(lines[:3]) + ','.join([last[0], price, *last[2:]])
                 caught = refused(pulled, archive(temp, '2025-01-01', [], text=text), trades.State())
@@ -131,8 +129,9 @@ class CodecTests(unittest.TestCase):
             text = aggtrades_csv(plain).replace('true', 'True')
             self.assertEqual(sum(pulled(archive(temp, '2025-01-01', [], text=text), trades.State()), []),
                              [*expected[:3], (*expected[3][:3], 10001000000, *expected[3][4:])])
-            # The csv module keeps a byte order mark (the header no longer matches) and reads an empty line as a row.
-            for text in ('\ufeff' + aggtrades_csv(plain), aggtrades_csv(plain) + '\n'):
+            # A byte order mark, an empty line, and an ID that is not plain digits.
+            for text in ('\ufeff' + aggtrades_csv(plain), '\ufeff' + ''.join(lines), aggtrades_csv(plain) + '\n',
+                         *(head + spelled + lines[0][1:] for spelled in (' 7', '+7', '0_7', '7.0', '7' * 19, ''))):
                 caught = refused(pulled, archive(temp, '2025-01-01', [], text=text), trades.State())
                 self.assertEqual(caught.code, 'SOURCE_SHAPE')
 
@@ -153,6 +152,38 @@ class CodecTests(unittest.TestCase):
             self.assertIn('after agg_trade_id 5 comes 7', caught.message)
             caught = refused(pulled, archive(temp, '2025-01-01', []), trades.State())
             self.assertEqual((caught.code, caught.message), ('SOURCE_SHAPE', 'BTCUSDT 2025-01-01: the archive holds no trades'))
+            only = '7,100.5,0.1,7,7,' + str(START) + ',true'
+            for text in (only, only + '\n'):  # a day's one trade without a header, its line ended or not
+                self.assertEqual(sum(pulled(archive(temp, '2025-01-01', [], text=text), trades.State()), []),
+                                 [('BTCUSDT', START, 7, 10050000000, 10000000, 7, 7, True)])
+
+    def test_the_first_faulty_row_of_a_day_is_the_one_refused(self):
+        def row(at, **changed) -> list:
+            fields = dict(zip(trades.COLUMNS, (at, '100', '0.1', at, at, START + at, 'true'), strict=True))
+            return [str(value) for value in {**fields, **changed}.values()]
+
+        faults = {'gap': (lambda at: row(at, agg_trade_id=at + 10), 'SEQUENCE_GAP', 'after agg_trade_id {} comes {})'),
+                  'torn': (lambda at: row(at)[:3], 'SOURCE_SHAPE', 'expected seven columns, found 3'),
+                  'long': (lambda at: [*row(at), '1'], 'SOURCE_SHAPE', 'expected seven columns, found 8'),
+                  'id': (lambda at: row(at, last_trade_id='x'), 'SOURCE_SHAPE', 'no integer'),
+                  'ends': (lambda at: row(at, last_trade_id=at - 1), 'SOURCE_SHAPE', 'first/last trade ID'),
+                  'maker': (lambda at: row(at, is_buyer_maker='yes'), 'SOURCE_SHAPE', 'maker flag'),
+                  'late': (lambda at: row(at, transact_time=START), 'SOURCE_SHAPE', 'goes backwards'),
+                  'day': (lambda at: row(at, transact_time=START + sources.DAY), 'SOURCE_SHAPE', 'outside its UTC'),
+                  'price': (lambda at: row(at, price='1E-9'), 'SCALE_LOSS', "price: '1E-9'"),
+                  'quantity': (lambda at: row(at, quantity='0.0'), 'SOURCE_SHAPE', "quantity: invalid decimal '0.0'")}
+        with tempfile.TemporaryDirectory() as temp:
+            for first, (fault, code, why) in faults.items():
+                for (second, (other, _, _)), (at, later) in itertools.product(faults.items(), ((6, 9), (7, 8))):
+                    lines = [row(at) for at in range(1, 13)]
+                    lines[at - 1], lines[later - 1] = fault(at), other(later)
+                    text = '\n'.join(','.join(line) for line in lines) + '\n'
+                    path = archive(temp, '2025-01-01', [], text=text)
+                    for block in (BLOCK, trades.BLOCK_BYTES):  # the faults in two blocks and in one
+                        with self.subTest(first=first, second=second, at=at, block=block):
+                            caught = refused(list, trades.batches(path, 'BTCUSDT', '2025-01-01', trades.State(), block))
+                            self.assertEqual(caught.code, code)
+                            self.assertIn(why.format(at - 1, at + 10), caught.message)
 
     def test_repeated_id_imports_a_later_distinct_trade_and_refuses_any_other_repeat(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -172,7 +203,7 @@ class CodecTests(unittest.TestCase):
 
     def test_a_row_spelled_as_the_row_before_it_is_dropped_and_the_day_reads_as_without_it(self):
         # ETHUSDT and SOLUSDT 2022-09-11 are published with every row twice (#5434)
-        rows = [(i, f'{100 + i % 3}', '0.1', i, i, START + 10 * i, i % 2 == 0) for i in range(1, 200)]
+        rows = [(i, f'{i % 3}.00000001', '0.00000001', i, i, START + 10 * i, i % 2 == 0) for i in range(200)]
         twice = [row for row in rows for _ in range(2)]
         exponent = [(*row[:2], '1E+7', *row[3:]) if row[0] == 150 else row for row in rows]
         with tempfile.TemporaryDirectory() as temp:
@@ -187,10 +218,6 @@ class CodecTests(unittest.TestCase):
                                  for row in zip(*(column.to_pylist() for column in item.columns), strict=True)]
                         self.assertEqual(found, [tuple(row) for row in expected])
                         self.assertEqual((state.last_id, state.last_trade), (199, 199))
-                with self.subTest(name=name, read='row by row'):
-                    found = [row for part in trades._exact(path, 'BTCUSDT', '2025-01-01', trades.State(), 0)
-                             for row in part]
-                    self.assertEqual(found, [tuple(row) for row in expected])
 
     def test_bounded_download_verifies_checksum_before_promoting_cache(self):
         body = b'x' * (sources.DOWNLOAD_BYTES * 2 + 7)

@@ -9,7 +9,6 @@ trades archive mends (market.gapfill).
 from __future__ import annotations
 
 import codecs
-import csv
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -34,9 +33,8 @@ SCALE = 10 ** schema.TRADE_SCALE
 MAX_INT = (1 << 63) - 1
 MIN_VALUE = Decimal("0.00000001")
 MAX_VALUE = Decimal("92233720368.54775807")
-BATCH_ROWS = 100_000
-BLOCK_BYTES = 1 << 21  # CSV bytes `_vectorized` parses at once (about 33,000 rows); larger blocks only hold more
-INTEGER = r"^[0-9]{1,18}$"  # within signed int64
+BLOCK_BYTES = 1 << 21  # CSV bytes `batches` parses at once (about 33,000 rows); larger blocks only hold more
+INTEGER = r"^[0-9]{1,18}$"  # an ID or a time in ms, within signed int64; another spelling is refused
 DECIMAL = r"^(?P<units>[0-9]{1,10})(?:\.(?P<fraction>[0-9]{1,8}))?$"  # exact at the scale, within signed int64
 MAKERS = pa.array(["true", "false", "True", "False"])
 BUYER_MAKER = pa.array(["true", "True"])
@@ -79,10 +77,6 @@ def follows(last_id: int | None, last_time: int | None, last_trade: int | None, 
                 and first > last_trade))
 
 
-class _Irregular(Exception):
-    """A day `_vectorized` does not take as it is; `batches` reads it again row by row."""
-
-
 class Every:
     """The breaks a read accepts when it only looks for them (market.gapfill): all."""
 
@@ -91,80 +85,104 @@ class Every:
 
 
 def batches(path: Path, symbol: str, day: str, state: State, block: int = BLOCK_BYTES, accepted=frozenset()):
-    """A day's rows as agg_trade record batches, continuing `state` (updated once the whole day is read). Rows
-    spelled as the archives spell them are checked and scaled a CSV block at a time (`_vectorized`); at a day it does
-    not take as it is, the day is read again row by row (`_exact`), which takes every spelling `scaled` takes and
-    raises the same refusal at the same row. A row spelled as the row before it in every field is dropped: Binance
-    published whole days with each row twice (ETHUSDT and SOLUSDT 2022-09-11; user, 2026-12-15, #5434). A break of the
-    id sequence is SEQUENCE_GAP unless its (agg_trade_id before, agg_trade_id after) is `accepted` (a filled break,
-    market.gapfill). Retains a block, or a batch of rows, and the previous event."""
-    done = 0
-    try:
-        for batch in _vectorized(path, symbol, day, state, block, accepted):
-            done += batch.num_rows
-            yield batch
-    except _Irregular:
-        for rows in _exact(path, symbol, day, state, done, accepted=accepted):
-            yield record_batch(rows)
-
-
-def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, accepted=frozenset()):
-    """`_exact`'s checks and scaling column by column, for archives in plain spelling (`INTEGER`, `DECIMAL`, a
-    lower- or title-case maker flag); _Irregular at anything else, including a row any check refuses."""
-    low = clock.day_ms(date.fromisoformat(day))
-    last_id, last_time, last_trade = state.last_id, state.last_time, state.last_trade
-    count = 0
+    """A day's rows as agg_trade record batches, continuing `state` (updated once the whole day is read), a CSV block at
+    a time: SOURCE_SHAPE for rows that are not the day's complete aggTrades in time order, or the refusal `_checked`
+    gives a row, always the first faulty row's. A row spelled as the row before it in every field is dropped: Binance
+    published whole days with each row twice (ETHUSDT and SOLUSDT 2022-09-11; user, 2026-12-15, #5434). Retains a block
+    and the previous event."""
+    label = f"{symbol} {day}"
+    previous = state.last_id, state.last_time, state.last_trade
+    count = read = 0
     before: list | None = None  # the previous row as spelled
+    torn: list[pacsv.InvalidRow] = []  # the rows of other than seven columns, which Arrow leaves out of its blocks
+
+    def leave_out(row: pacsv.InvalidRow) -> str:
+        torn.append(row)
+        return "skip"
+
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
             if len(names) != 1:
-                raise _Irregular
+                raise ValueError(f"expected one CSV, found {names}")
             with archive.open(names[0]) as head:
-                if head.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8:  # Arrow drops it, the csv module keeps it
-                    raise _Irregular
-            with archive.open(names[0]) as raw:
+                first = head.readline()
+            if first.startswith(codecs.BOM_UTF8):  # Arrow drops it
+                raise ValueError("a byte order mark")
+            # Arrow reads a line without an end as an empty file when it is the only one.
+            with archive.open(names[0]) if first.endswith(b"\n") else io.BytesIO(first + b"\n") as raw:
                 reader = pacsv.open_csv(
                     raw, read_options=pacsv.ReadOptions(use_threads=False, block_size=block,
                                                      autogenerate_column_names=True),
-                    parse_options=pacsv.ParseOptions(ignore_empty_lines=False),
+                    parse_options=pacsv.ParseOptions(ignore_empty_lines=False, invalid_row_handler=leave_out),
                     convert_options=pacsv.ConvertOptions(column_types={f"f{i}": pa.string() for i in range(7)}))
                 for index, batch in enumerate(reader):
-                    if batch.num_columns != len(COLUMNS) or any(column.null_count for column in batch.columns):
-                        raise _Irregular  # an empty line reads as nulls
+                    if batch.num_columns != len(COLUMNS):
+                        raise ValueError(f"expected seven columns, found {batch.num_columns}")
+                    held, read = batch.num_rows, read + batch.num_rows
+                    if torn:
+                        batch = batch.slice(0, torn[0].number - 1 - (read - held))
                     if index == 0 and batch.num_rows and [column[0].as_py() for column in batch.columns] == list(
                             COLUMNS):
                         batch = batch.slice(1)
-                    if not batch.num_rows:
-                        continue
-                    ended = [column[-1].as_py() for column in batch.columns]
-                    batch, before = _distinct(batch, before), ended
-                    if not batch.num_rows:
-                        continue
-                    identities, prices, quantities, firsts, lasts, moments, makers = batch.columns
-                    identity, first, last, moment = (_integers(column) for column in (identities, firsts, lasts,
-                                                                                      moments))
-                    if not pc.all(pc.is_in(makers, value_set=MAKERS)).as_py():
-                        raise _Irregular
-                    steps, later = np.diff(identity), np.diff(moment)
-                    breaks = np.flatnonzero((steps != 1) & ~((steps == 0) & (later > 0) & (first[1:] > last[:-1])))
-                    if (np.any(first > last) or np.any(later < 0) or moment[0] < low or moment[-1] >= low + sources.DAY
-                            or (last_time is not None and moment[0] < last_time)
-                            or (not follows(last_id, last_time, last_trade, int(identity[0]), int(moment[0]),
-                                            int(first[0])) and (last_id, int(identity[0])) not in accepted)
-                            or any((int(identity[at]), int(identity[at + 1])) not in accepted for at in breaks)):
-                        raise _Irregular
-                    count += batch.num_rows
-                    last_id, last_time, last_trade = int(identity[-1]), int(moment[-1]), int(last[-1])
-                    yield pa.RecordBatch.from_arrays(
-                        [pa.repeat(pa.scalar(symbol, pa.string()), batch.num_rows), moment, identity,
-                         _decimals(prices), _decimals(quantities), first, last,
-                         pc.is_in(makers, value_set=BUYER_MAKER)], schema=schema.AGG_TRADE.schema)
-    except (pa.ArrowException, ValueError, OSError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
-        raise _Irregular from exc
+                    if batch.num_rows:
+                        ended = [column[-1].as_py() for column in batch.columns]
+                        batch, before = _distinct(batch, before), ended
+                    if batch.num_rows:
+                        batch = _checked(batch, symbol, day, previous, accepted)
+                        previous = (batch["agg_trade_id"][-1].as_py(), batch["transact_time"][-1].as_py(),
+                                    batch["last_trade_id"][-1].as_py())
+                        count += batch.num_rows
+                        yield batch
+                    if torn and torn[0].number <= read + 1:
+                        break
+            if torn:
+                raise ValueError(f"expected seven columns, found {torn[0].actual_columns}")
+    except (pa.ArrowException, ValueError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise refuse("SOURCE_SHAPE", f"{label}: rows do not parse as complete aggTrades ({exc})",
+                     missing=(label,)) from exc
     if not count:
-        raise _Irregular
-    state.last_id, state.last_time, state.last_trade = last_id, last_time, last_trade
+        raise refuse("SOURCE_SHAPE", f"{label}: the archive holds no trades", missing=(label,))
+    state.last_id, state.last_time, state.last_trade = previous
+
+
+def _checked(batch: pa.RecordBatch, symbol: str, day: str, previous: tuple[int | None, int | None, int | None],
+             accepted) -> pa.RecordBatch:
+    """A block's rows as agg_trade's columns, after the row `previous` (its id, time and last raw trade id; None before
+    any). Refuses the first faulty row, by the first of `faults` it has: SEQUENCE_GAP for a break of the id sequence
+    whose (agg_trade_id before, agg_trade_id after) is not `accepted` (a filled break, market.gapfill), `scaled`'s own
+    refusal for a price or quantity, ValueError for the rest."""
+    label, low = f"{symbol} {day}", clock.day_ms(date.fromisoformat(day))
+    identities, prices, quantities, firsts, lasts, moments, makers = batch.columns
+    identity, first, last, moment = (_integers(column) for column in (identities, firsts, lasts, moments))
+    price, quantity = _decimals(prices), _decimals(quantities)
+    ids = np.append(-1 if previous[0] is None else previous[0], identity)
+    steps, moves = np.diff(identity), np.diff(moment)
+    gaps = np.append(not follows(*previous, identity[0], moment[0], first[0]),
+                     (steps != 1) & ~((steps == 0) & (moves > 0) & (first[1:] > last[:-1])))
+    for at in np.flatnonzero(gaps).tolist():
+        gaps[at] = (int(ids[at]), int(ids[at + 1])) not in accepted
+    faults = {
+        "an ID or time is no integer below 10^18": np.minimum.reduce((identity, first, last, moment)) < 0,
+        "invalid first/last trade ID or maker flag":
+            (first > last) | ~pc.is_in(makers, value_set=MAKERS).to_numpy(zero_copy_only=False),
+        "gap": gaps,
+        "transact_time goes backwards": np.append(previous[1] is not None and moment[0] < previous[1], moves < 0),
+        "transact_time is outside its UTC archive day": (moment < low) | (moment >= low + sources.DAY),
+        "price": price < 1, "quantity": quantity < 1}
+    faulty = np.logical_or.reduce(list(faults.values()))
+    if np.any(faulty):
+        at = int(np.argmax(faulty))
+        fault = next(name for name, rows in faults.items() if rows[at])
+        if fault == "gap":
+            raise refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after agg_trade_id {ids[at]} "
+                         f"comes {ids[at + 1]})", missing=(label,))
+        if fault in COLUMNS:
+            scaled(batch.column(COLUMNS.index(fault))[at].as_py(), f"{label} {fault}")
+        raise ValueError(f"{fault} at agg_trade_id {identities[at].as_py()!r}")
+    return pa.RecordBatch.from_arrays(
+        [pa.repeat(pa.scalar(symbol, pa.string()), batch.num_rows), moment, identity, price, quantity, first, last,
+         pc.is_in(makers, value_set=BUYER_MAKER)], schema=schema.AGG_TRADE.schema)
 
 
 def _distinct(batch: pa.RecordBatch, before: list | None) -> pa.RecordBatch:
@@ -179,89 +197,30 @@ def _distinct(batch: pa.RecordBatch, before: list | None) -> pa.RecordBatch:
 
 
 def _integers(column: pa.Array) -> np.ndarray:
-    if not pc.all(pc.match_substring_regex(column, INTEGER)).as_py():
-        raise _Irregular
-    return pc.cast(column, pa.int64()).to_numpy()
+    """Each value as int64, -1 for one not spelled as `INTEGER`."""
+    return pc.cast(pc.if_else(pc.match_substring_regex(column, INTEGER), column, "-1"), pa.int64()).to_numpy()
 
 
-def _decimals(column: pa.Array) -> pa.Array:
-    """`scaled` of each value, none zero: column by column where spelled as `DECIMAL`, through `scaled` itself one
-    value at a time otherwise (Binance spells a quantity of 1e7 or more with an exponent, a few rows a day); a value
-    `scaled` refuses is _Irregular, so `_exact` raises that refusal at its row."""
+def _decimals(column: pa.Array) -> np.ndarray:
+    """`scaled` of each value, 0 for one it refuses: column by column where spelled as `DECIMAL`, through `scaled`
+    itself one value at a time otherwise (Binance spells a quantity of 1e7 or more with an exponent, a few rows a
+    day)."""
     parts = pc.extract_regex(column, DECIMAL)
     found = pc.cast(pc.binary_join_element_wise(parts.field("units"), pc.utf8_rpad(parts.field("fraction"),
                                                                                    schema.TRADE_SCALE, "0"), ""),
                     pa.int64())
     if parts.null_count:
         other = parts.is_null()
-        try:
-            values = [scaled(text, "") for text in column.filter(other).to_pylist()]
-        except Refusal as exc:
-            raise _Irregular from exc
-        found = pc.replace_with_mask(found, other, pa.array(values, pa.int64()))
-    if pc.min(found).as_py() < 1:
-        raise _Irregular
-    return found
+        found = pc.replace_with_mask(found, other, pa.array([_scaled(text) for text in
+                                                             column.filter(other).to_pylist()], pa.int64()))
+    return found.to_numpy()
 
 
-def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int = BATCH_ROWS, accepted=frozenset()):
-    """One CSV row at a time, the rows after the first `skip` in batches of `size`."""
-    label = f"{symbol} {day}"
-    low = clock.day_ms(date.fromisoformat(day))
-    previous_id, previous_time, previous_trade = state.last_id, state.last_time, state.last_trade
-    count = 0
-    rows = []
-    before: list | None = None  # the previous row as spelled
+def _scaled(text: str) -> int:
     try:
-        with zipfile.ZipFile(path) as archive:
-            names = archive.namelist()
-            if len(names) != 1:
-                raise ValueError(f"expected one CSV, found {names}")
-            with archive.open(names[0]) as raw, io.TextIOWrapper(raw, encoding="utf-8", newline="") as stream:
-                for index, row in enumerate(csv.reader(stream)):
-                    if index == 0 and row == list(COLUMNS):
-                        continue
-                    if len(row) != len(COLUMNS):
-                        raise ValueError(f"expected seven columns, found {len(row)}")
-                    if row == before:
-                        continue
-                    before = row
-                    identity_text, price, quantity, first_text, last_text, moment_text, maker = row
-                    identity, first, last, moment = map(int, (identity_text, first_text, last_text, moment_text))
-                    if any(not 0 <= value <= MAX_INT for value in (identity, first, last, moment)):
-                        raise ValueError("source ID or time is outside signed int64")
-                    if first > last or maker not in ("true", "false", "True", "False"):
-                        raise ValueError("invalid first/last trade ID or maker flag")
-                    if (not follows(previous_id, previous_time, previous_trade, identity, moment, first)
-                            and (previous_id, identity) not in accepted):
-                        raise refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after agg_trade_id "
-                                     f"{previous_id} comes {identity})", missing=(label,))
-                    if previous_time is not None and moment < previous_time:
-                        raise ValueError("transact_time goes backwards")
-                    if not low <= moment < low + sources.DAY:
-                        raise ValueError(f"transact_time {moment} is outside its UTC archive day")
-                    p, q = scaled(price, label + " price"), scaled(quantity, label + " quantity")
-                    count += 1
-                    previous_id, previous_time, previous_trade = identity, moment, last
-                    if count > skip:
-                        rows.append((symbol, moment, identity, p, q, first, last, maker.lower() == "true"))
-                    if len(rows) >= size:
-                        yield rows
-                        rows = []
-    except (ValueError, csv.Error, UnicodeError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
-        raise refuse("SOURCE_SHAPE", f"{label}: rows do not parse as complete aggTrades ({exc})",
-                     missing=(label,)) from exc
-    if not count:
-        raise refuse("SOURCE_SHAPE", f"{label}: the archive holds no trades", missing=(label,))
-    state.last_id, state.last_time, state.last_trade = previous_id, previous_time, previous_trade
-    if rows:
-        yield rows
-
-
-def record_batch(rows: list[tuple]) -> pa.RecordBatch:
-    """Rows of `batches` as agg_trade's columns."""
-    return pa.RecordBatch.from_arrays([pa.array(column, field.type) for column, field in zip(
-        zip(*rows, strict=True), schema.AGG_TRADE.schema, strict=True)], schema=schema.AGG_TRADE.schema)
+        return scaled(text, "")
+    except Refusal:
+        return 0
 
 
 def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | None:
