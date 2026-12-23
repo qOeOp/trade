@@ -1,6 +1,5 @@
 import { useTimeZone } from "../../state/timeZone";
 // The paper runs as the toolbar's run picker lists them, and the shown run's state in words.
-import type { KeyboardEvent } from "react";
 import type { PaperRun } from "../../lib/paperApi";
 import type { RuntimeFailure } from "../../lib/journal";
 import { duration, plural } from "../../lib/format";
@@ -59,8 +58,7 @@ const OTHER_LINE = "Not a version of this line";
 /** Every strategy in the caller's `order`, one row each, its version naming it (RunRow) and its record of
  *  runs, stops and failed starts beside it (PaperHistory); its contracts too where its version runs on other
  *  contracts as well; a strategy whose version is not on this line says which line it is on; only those whose
- *  version or the number of one of its runs holds the caller's `query`, picking that run when the query is its number.
- *  ↑ ↓ move between rows. */
+ *  version or the number of one of its runs holds the caller's `query`, picking that run when the query is its number. */
 export function RunList({ order, runs: all, front, now, pick, query }: { order: readonly PaperRun[]; runs: readonly PaperRun[]; front: PaperRun | null; now: number; pick: (r: PaperRun) => void; query: string }) {
   const { lines } = useResearchLines();
   const note = (r: PaperRun) => {
@@ -71,14 +69,8 @@ export function RunList({ order, runs: all, front, now, pick, query }: { order: 
   };
   const q = query.trim().toLowerCase();
   const shown = order.filter((r) => `${r.candidate ?? ""} ${strategyRuns(r, all).map((s) => s.paper_id).join(" ")}`.toLowerCase().includes(q));
-  const move = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=option]")], i = rows.indexOf(document.activeElement as HTMLElement);
-    rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)]?.focus();
-    e.preventDefault();
-  };
   return (
-    <div role="listbox" aria-label="Paper runs" onKeyDown={move} className="flex flex-col gap-px">
+    <div role="listbox" aria-label="Paper runs" className="flex flex-col gap-px">
       {shown.map((r) => {
         const runs = strategyRuns(r, all), exact = runs.find((s) => String(s.paper_id) === q);
         return <RunRow key={r.paper_id} run={r} chain={chainOf(r, all)} on={rowShows(r, front, all)} now={now} note={note(r)}

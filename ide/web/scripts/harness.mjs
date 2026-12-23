@@ -53,6 +53,9 @@ export const walk = (node) => !node || typeof node !== "object" ? []
 /** The first element of `node` of type `type`; else undefined. */
 export const find = (node, type) => walk(node).find((el) => el.type === type);
 
+/** What a component whose whole page is one element (ui/PanelDialog.tsx) draws: that element's own component, called. */
+export const drawn = (page) => page.type(page.props);
+
 /** The text a tree reads: strings and numbers, joined. */
 export const text = (node) => node == null || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node)
   : Array.isArray(node) ? node.map(text).join("") : text(node.props?.children);

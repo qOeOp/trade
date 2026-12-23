@@ -23,6 +23,16 @@ export function roving<T>({ items, value, onChange, role }: {
   };
 }
 
+/** ↑ ↓ in a popup's list: the focus moves to the row (each matching `rows`) before or after it, no further than the
+ *  ends, and from the search box to the first. Only the outermost element of the popup takes it: a list inside that
+ *  took it too would move the focus twice. */
+export const stepping = (rows: string) => (e: KeyboardEvent<HTMLElement>) => {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(rows)], at = all.indexOf(document.activeElement as HTMLElement);
+  all[e.key === "ArrowDown" ? at + 1 : Math.max(0, at - 1)]?.focus();
+  e.preventDefault();
+};
+
 /** The option a key moves to from `from`, or -1 when the key does not move. */
 function next(open: readonly boolean[], from: number, key: string) {
   const n = open.length;

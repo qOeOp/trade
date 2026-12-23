@@ -1,8 +1,9 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { DemoBadge } from "../live/DemoBadge";
 import { useNow } from "../../ui/hooks/useNow";
 import { Segmented } from "../../ui/Segmented";
 import { TextButton } from "../../ui/TextButton";
+import { stepping } from "../../ui/roving";
 import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
@@ -26,7 +27,7 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
 };
 
 /** The toolbar picker of runs to show. On top, beside its title, a box finding a run by version or ID
- *  (Enter shows the first match); under it the list it shows (Live or Paper, the shown stage's first) and its
+ *  (Enter shows the first match), and ↑ ↓ move between rows; under it the list it shows (Live or Paper, the shown stage's first) and its
  *  phases, each with its count; under them the runs, grouped by version. A live run is set up on the Live stage's
  *  launch page, which an empty Live list opens for the selected version. Both lists, whole, are also laid out unseen and zero high, so the
  *  picker is as wide as the wider of them and switching lists, phases or searching never changes its width. */
@@ -59,16 +60,9 @@ export function RunMenuList({ close }: { close: () => void }) {
   const paperList = (shown: typeof order, q: string) => paper.length
     ? <RunList query={q} order={shown} runs={paper} front={run} now={now} pick={(item) => { chooseRun(item); close(); }} />
     : <p className="px-3 py-2 text-small text-fg-faint">{service === "absent" ? "Paper runs are not served" : "No paper runs available"}</p>;
-  const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=option]")];
-    const at = rows.indexOf(document.activeElement as HTMLButtonElement);
-    rows[event.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at - 1)]?.focus();
-    event.preventDefault();
-  };
   const switchKind = (k: Kind) => { setKind(k); setPhase("all"); };
   return <div className="min-w-0 text-dense">
-    <div data-run-menu onKeyDown={move}>
+    <div data-run-menu onKeyDown={stepping("[role=option]")}>
       <div className="sticky top-0 z-20 space-y-2 border-b border-line bg-popup px-2 pb-2">
         <div className="flex items-center gap-3 pt-2">
           <span className="shrink-0 font-semibold">Runs</span>

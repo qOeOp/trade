@@ -1,5 +1,5 @@
-"""Coverage facts (`market.coverage_facts`, `market.diagnose_coverage`) and the bar and funding reads
-they and the exporter share.
+"""Coverage facts (`market.coverage_facts`, `market.diagnose_coverage`) and the funding read they
+and the exporter share.
 
 Facts only, at one pinned market day: per contract its member months, the gaps and zero-volume
 minutes of its one-minute LAST and MARK bars in the input interval, how the two align, and its
@@ -24,7 +24,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, instrument, klines, lifecycle, metrics, quotes, schema, series, sources, store, universe
+from market import (files, history, instrument, klines, lifecycle, metrics, quotes, schema, series, sources, store,
+                    universe)
 from market.sources import MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -50,68 +51,10 @@ INTERPRETATION = (
 
 # Reads at a market day
 
-def read_series(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int,
-                price_types: tuple[str, ...] = series.PRICE_TYPES) -> dict[str, dict[str, np.ndarray]]:
-    """Both series' one-minute integer bars in [start_ms, end_ms) at an exact market day ({"LAST": ..., "MARK": ...}),
-    from one read of each bar file: the files are disjoint in time and each is in key order."""
-    stop = files.visible("bar", market_day, end_ms)
-    blocks: dict[str, list[np.ndarray]] = {price_type: [] for price_type in price_types}
-    for entry in files.entries(market, "bar", [symbol], start_ms, stop):
-        for batch in files.file_batches(files.file_source(market, entry), schema.BAR, [symbol], start_ms, stop):
-            for price_type, found in blocks.items():
-                part = batch.filter(pc.equal(batch.column("price_type"), price_type))
-                if part.num_rows:
-                    found.append(np.column_stack([part.column(name).to_numpy() for name in series.COLUMNS]))
-    bars = {}
-    for price_type in price_types:  # each series' blocks are freed once stacked
-        found = blocks.pop(price_type)
-        stacked = np.concatenate(found) if found else np.empty((0, 6), np.int64)
-        bars[price_type] = {name: np.ascontiguousarray(stacked[:, index]) for index, name in enumerate(series.COLUMNS)}
-    return bars
-
-
-def read_bars(market: files.Market, market_day: str, symbol: str, price_type: str, start_ms: int,
-              end_ms: int) -> dict[str, np.ndarray]:
-    """One series' one-minute integer bars in [start_ms, end_ms) at an exact market day (read_series)."""
-    return read_series(market, market_day, symbol, start_ms, end_ms, (price_type,))[price_type]
-
-
 def read_funding(market: files.Market, market_day: str, symbol: str, start_ms: int,
                  end_ms: int) -> list[tuple[int, Decimal]]:
     return [(int(at), rate) for batch in files.read_table(market, market_day, "funding", [symbol], start_ms, end_ms)
             for at, rate in zip(batch.column("funding_time").to_pylist(), batch.column("rate").to_pylist(), strict=True)]
-
-
-def _bar_runs(market: files.Market, market_day: str, entry: files.DataFile, symbols: list[str],
-              columns: tuple[str, ...] = ("ts_open", "volume")) -> Iterator[tuple[str, str, dict[str, np.ndarray]]]:
-    """(symbol, price type, {column: values}) of each series of `symbols` in one bar file at the market day. The file is
-    in key order, so a series is one run of rows and is finished before the next."""
-    key: tuple[str, str] | None = None
-    pending: list[dict[str, np.ndarray]] = []
-
-    def finish() -> Iterator[tuple[str, str, dict[str, np.ndarray]]]:
-        if key is not None:
-            yield *key, {name: np.concatenate([part[name] for part in pending]) for name in columns}
-
-    for batch in files.file_batches(files.file_source(market, entry), schema.BAR, symbols, None,
-                                    files.visible("bar", market_day, None),
-                                    columns=["symbol", "price_type", *columns]):
-        names, kinds = (pc.dictionary_encode(batch.column(name)) for name in ("symbol", "price_type"))
-        symbol_at, kind_at = names.indices.to_numpy(), kinds.indices.to_numpy()
-        values = {name: batch.column(name).to_numpy() for name in columns}
-        bounds = [0, *(np.flatnonzero(np.diff(symbol_at) | np.diff(kind_at)) + 1).tolist(), len(symbol_at)]
-        for low, high in zip(bounds, bounds[1:], strict=False):
-            if low == high:
-                continue
-            found = (names.dictionary[symbol_at[low]].as_py(), kinds.dictionary[kind_at[low]].as_py())
-            if found != key:
-                if key is not None and found < key:
-                    raise refuse("SERIES_UNSORTED", f"{entry.relative}: {' '.join(found)} rows follow {' '.join(key)} rows",
-                                 missing=(entry.relative,))
-                yield from finish()
-                key, pending = found, []
-            pending.append({name: part[low:high] for name, part in values.items()})
-    yield from finish()
 
 
 def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_ms: int, end_ms: int
@@ -128,7 +71,8 @@ def _bar_facts(market: files.Market, market_day: str, symbols: list[str], start_
     def read(entry: files.DataFile, wanted: set[str]) -> Iterator[tuple[str, dict[str, dict[str, np.ndarray]]]]:
         asked[entry.relative] |= wanted
         into = edges.setdefault(entry.relative, {})
-        for symbol, runs in groupby(_bar_runs(market, market_day, entry, sorted(wanted)), key=lambda run: run[0]):
+        for symbol, runs in groupby(history.bar_runs(market, market_day, entry, sorted(wanted), ("ts_open", "volume")),
+                                    key=lambda run: run[0]):
             parts = {price_type: part for _, price_type, part in runs}
             for price_type, part in parts.items():
                 into[symbol, price_type] = int(part["ts_open"].min()), int(part["ts_open"].max())
@@ -169,7 +113,7 @@ def _kline_facts(market: files.Market, market_day: str, symbols: list[str], star
     read again from what is stored. Every bucket lies in one month, so each bar file is read once for every contract."""
     found: dict[str, dict] = {symbol: {"intervals": {}, "unlike_minutes": {}} for symbol in symbols}
     for entry in files.entries(market, "bar", None, start_ms, files.visible("bar", market_day, end_ms)):
-        for symbol, price_type, minutes in _bar_runs(market, market_day, entry, sorted(symbols), series.COLUMNS):
+        for symbol, price_type, minutes in history.bar_runs(market, market_day, entry, sorted(symbols)):
             if price_type != "LAST":
                 continue
             table = pa.Table.from_batches(list(files.read_table(market, market_day, "kline", [symbol], max(

@@ -126,7 +126,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
   test("the recommendation's toolbar names its annual return Annual return", async () => {
     const { Recommendation } = await loader({ stubs: {
       "@number-flow/react": { default: ({ value }) => String(value) },
-      "state/testing": { useTesting: () => ({ kind: "reading" }) },
+      "state/testing": { useTesting: () => ({ read: { kind: "reading" }, newer: false }) },
       "ui/Tip": { Tip: ({ children }) => children },
     } }).namespace("widgets/Recommendation.tsx");
     const widget = { type: "summary", status: "recommended",
@@ -179,7 +179,7 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
     const account = { starting: 1000, gross: 50, net: 45, open: 0, fees: 5, funding: 0, trades: [] };
     const cycles = [{ symbol: "BTCUSDT", pnl: 28, gross: 30, open: false }, { symbol: "ETHUSDT", pnl: 19, gross: 20, open: true }];
     const { StagePerformance } = await loader({ stubs: {
-      "state/backtest": { useBacktest: () => ({ kind: "ready", b: { account, stats: {}, cycles, exposures: [], periods: null } }) },
+      "state/backtest": { useBacktest: () => ({ kind: "ready", body: { account, stats: {}, cycles, exposures: [], periods: null } }) },
       "state/runData": { useRunData: () => null },
       "state/shown": { useShown: () => ({ stage: "backtest", run: null, name: "v@1" }) },
       "state/stageReading": { useStageReading: () => false },
@@ -233,45 +233,52 @@ const testing = { useGates: () => (trials) => { const t = [...trials].reverse().
 // A version's comparison as the page keeps it (state/comparison.ts, CF-30): an answer is kept by version, build
 // and commit; a failure is shown but not kept, so opening the version again asks again.
 {
-  async function page(replies) {
-    const asked = [];
+  async function page(replies, stored = {}) {
+    const asked = [], kept = [];
     const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
-    const module = await namespace("state/comparison.ts", { sources: ["model/stage"], packages: [], stubs: {
+    const module = await namespace("state/comparison.ts", { sources: ["model/stage", "state/reads"], packages: [], stubs: {
       "model/chain": { ACTIVE: new Set(), chainStart: () => null, createdNs: () => 0, latestOf: (run) => run },
       react: { useEffect: (f) => f() }, "state/atom": { atom, useAtom: (a) => a.get() },
       "model/view": { useView: () => ({ scope: { drawn_commit: "c1", ledger_commit: "c2", build: "b" } }) },
-      "lib/storage": { keep: async () => {}, readKept: async () => null },
-      "lib/comparisonApi": { fetchComparison: async (...args) => { asked.push(args); return replies.shift(); } } } });
-    return { ...module, asked };
+      "lib/storage": { keep: async (kind, key, value, most) => { kept.push([kind, key, value, most]); }, readKept: async (kind, key) => stored[`${kind} ${key}`] ?? null },
+      "lib/transport": { getJson: async (url) => { asked.push(url); return replies.shift(); } } } });
+    return { ...module, asked, kept };
   }
   const version = { registration: "4", trials: [{ purpose: "research", status: "passed", trial_id: 9 }] };
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0)), ADDRESS = "/api/comparison?registration=4&trial_id=9&at=c1";
 
   test("CF-30: a failed comparison is asked again when the version is opened again", async () => {
-    const p = await page([{ kind: "failed", message: "PRODUCT_UNAVAILABLE" }, { kind: "ready", comparison: { p: 0.1 } }]);
+    const p = await page([{ kind: "refused", code: "PRODUCT_UNAVAILABLE", message: "PRODUCT_UNAVAILABLE", next: [] }, { kind: "ready", body: { comparison: { p: 0.1 } } }]);
     p.useComparison(version);
     await settle();
-    assert.equal(p.useComparison(version).kind, "failed", "the failure is shown");
+    assert.equal(p.useComparison(version).message, "PRODUCT_UNAVAILABLE", "the failure is shown");
+    assert.deepEqual(p.kept, [], "and not kept");
     p.useComparison(version);  // opened again
     await settle();
-    assert.deepEqual(p.useComparison(version), { kind: "ready", comparison: { p: 0.1 } });
-    assert.deepEqual(p.asked.map((a) => a.join(" ")), ["4 9 c1", "4 9 c1"], "at the commit the graph was drawn at");
+    assert.deepEqual(p.useComparison(version), { kind: "ready", body: { comparison: { p: 0.1 } } });
+    assert.deepEqual(p.asked, [ADDRESS, ADDRESS], "at the commit the graph was drawn at");
   });
 
   test("#3681: a retry still running leaves the version its run's comparison", async () => {
-    const p = await page([{ kind: "ready", comparison: { p: 0.1 } }]);
+    const p = await page([{ kind: "ready", body: { comparison: { p: 0.1 } } }]);
     const retried = { ...version, trials: [...version.trials, { purpose: "research", status: null, trial_id: 10 }] };
     p.useComparison(retried);
     await settle();
-    assert.deepEqual(p.useComparison(retried), { kind: "ready", comparison: { p: 0.1 } });
-    assert.deepEqual(p.asked.map((a) => a.join(" ")), ["4 9 c1"]);
+    assert.deepEqual(p.useComparison(retried), { kind: "ready", body: { comparison: { p: 0.1 } } });
+    assert.deepEqual(p.asked, [ADDRESS]);
   });
 
   test("an answer is kept and not asked again", async () => {
-    const p = await page([{ kind: "ready", comparison: null }]);
+    const p = await page([{ kind: "ready", body: {} }]), none = { kind: "ready", body: { comparison: null } };
     p.useComparison(version);
     await settle();
-    assert.deepEqual(p.useComparison(version), { kind: "ready", comparison: null });
+    assert.deepEqual(p.useComparison(version), none);
     assert.equal(p.asked.length, 1);
+    assert.deepEqual(p.kept, [["comparison", "b 4 9 c1", none.body, 512]]);
+    const reopened = await page([], { "comparison b 4 9 c1": { comparison: { p: 0.1 } } });
+    reopened.useComparison(version);
+    await settle();
+    assert.deepEqual([reopened.useComparison(version), reopened.asked, reopened.kept], [{ kind: "ready", body: { comparison: { p: 0.1 } } }, [], []], "read from the browser");
+    assert.deepEqual(reopened.useComparison({ ...version, trials: [] }), none, "a version with no passed run has nothing to ask for");
   });
 }

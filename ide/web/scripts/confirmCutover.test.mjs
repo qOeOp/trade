@@ -3,7 +3,7 @@
 // as an archive for good when it is not published; Paper's runs) and only then writes the confirmation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hooks, text, walk } from "./harness.mjs";
+import { drawn, hooks, text, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const stubs = (asked = []) => ({
@@ -40,8 +40,28 @@ test("a ledger that cannot be read offers no move and claims nothing about it", 
   const props = { version: "0.10.0", close() {} };
   runner.render(ConfirmCutover, props);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const tree = runner.settle(ConfirmCutover, props);
+  const tree = drawn(runner.settle(ConfirmCutover, props));
   assert.match(text(tree), /cannot be read just now/);
   assert.doesNotMatch(text(tree), /forced push|Move to version/);
   assert.equal(walk(tree).filter((node) => node.type?.name === "FormButton").length, 1, "only Close");
+});
+
+test("a confirmation is sent once, its refusal shown until one is taken, and then shown here and in the status bar", async () => {
+  const runner = hooks({ effects: "deps" }), sent = [], bar = [];
+  const confirmed = ledger({ cutover: { version: "0.10.0", line: "v0.10" } }), answers = [{ code: "SETUP_UNAVAILABLE", message: "down" }, confirmed];
+  const { ConfirmCutover } = await namespace("widgets/ledger/ConfirmCutover.tsx", { stubs: { ...stubs(), react: runner.react,
+    "state/ledgerPages": { showLedger: (l) => { bar.push(l); } }, "widgets/FirstRun": { Failure: function Failure() { return null; } },
+    "lib/setupApi": { readLedger: async () => ledger(), confirmCutover: (version) => { sent.push(version); return new Promise((done) => setImmediate(() => done(answers.shift()))); }, withdrawCutover: async () => { sent.push("back"); return ledger(); } } } });
+  const draw = () => drawn(runner.settle(ConfirmCutover, { version: "0.10.0", close() {} })), later = () => new Promise((done) => setTimeout(done, 5));
+  const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton"), refused = (tree) => walk(tree).some((node) => node.type?.name === "Failure");
+  draw(); await later();
+  button(draw()).props.onClick();
+  assert.equal(button(draw()).props.disabled, true, "not sent twice");
+  await later();
+  assert.deepEqual([refused(draw()), button(draw()).props.disabled, bar], [true, false, []]);
+  button(draw()).props.onClick(); await later();
+  assert.match(text(draw()), /You confirmed the move to version 0\.10\.0/);
+  assert.deepEqual([refused(draw()), sent, bar], [false, ["0.10.0", "0.10.0"], [confirmed]]);
+  button(draw()).props.onClick(); await later();
+  assert.deepEqual([sent.at(-1), bar.length], ["back", 2]);
 });

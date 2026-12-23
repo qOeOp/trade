@@ -2,6 +2,7 @@
 minute already replayed as the last one did, and checks itself against a replay from the start at ages 2, 4, 8, ..."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ from tests.engine.test_held import export
 from tests.engine.test_stream import DAY, START
 
 NS = 10**6
-INSTRUCT = held._instruct
+INSTRUCT, STATE = held._instruct, held.seams.state
 DAY_ONE = (START + DAY) * NS
 
 
@@ -65,6 +66,8 @@ class Replays(unittest.TestCase):
         self.running, self.started, self.full, self.holds = set(), [], [], "engine/held.py"
         self.rebuild, self.diverged = False, False
         patches = [mock.patch.object(held, "docker", side_effect=self.docker),
+                   mock.patch.object(held.seams, "state", side_effect=lambda name: (
+                       "running" if name in self.running else "", False)),
                    mock.patch.object(held, "same_days", side_effect=lambda old, new, end: self.differs),
                    held.registration_seams.use(
                        resolve_runtime=lambda ref: {"image_ref": ref},
@@ -107,8 +110,6 @@ class Replays(unittest.TestCase):
             self.running.add(name)
             self.started.append(name)
             self.answer(name, 1)
-        elif argv[0] == "inspect":
-            return mock.Mock(returncode=0, stdout="true" if argv[-1] in self.running else "false")
         elif argv[0] == "rm":
             self.running.discard(argv[-1])
         return mock.Mock(returncode=0, stdout="", stderr="")
@@ -166,11 +167,25 @@ class Replays(unittest.TestCase):
     def test_a_run_that_ends_in_the_engine_is_replayed_from_the_start_with_what_it_refused(self):
         self.day(2)
         self.running.clear()  # its container exited at cut 2 without a cut: a breach, a shutdown, METRICS_NOT_SERVED
-        with mock.patch.object(held, "_running", side_effect=[True, False]):
+        with mock.patch.object(held.seams, "state", side_effect=[("running", False), ("exited", False)]):
             self.day(3)
         self.day(4)
         self.assertEqual([path.name for path in self.full], ["out-2", "out-3"])
         self.assertEqual(held.read_state(self.directory)["why"], "the run ended before cut 2")
+
+    def test_a_held_container_killed_at_its_memory_limit_is_no_run_that_ended(self):
+        """Docker may leave OOMKilled false for it (#5105). If this fails, a memory kill reads as the run's own end, and
+        every later day of the segment is replayed from its start."""
+        self.day(2)
+        self.running.clear()
+        states = iter(("false running 0", "false exited 137"))
+        with (mock.patch.object(held.seams, "state", STATE),
+              mock.patch.object(held.seams.subprocess, "run", side_effect=lambda argv, **_: subprocess.CompletedProcess(
+                  argv, 0, next(states), ""))):
+            self.day(3)
+        self.assertEqual([path.name for path in self.full], ["out-2-start"], "replayed from the start this once")
+        self.day(4)
+        self.assertEqual((len(self.full), len(self.started)), (1, 2), "the next day is held again")
 
     def test_an_interrupt_before_the_next_instruction_starts_the_held_replay_again(self):
         self.day(2)

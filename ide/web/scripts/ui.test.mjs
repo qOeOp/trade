@@ -1,10 +1,11 @@
 // Shared ui/ parts: a region that crashed, popovers, and the keys rows and tables take.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createContext } from "node:vm";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { walk } from "./harness.mjs";
+import { drawn, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // One region whose render throws says so in its own place, with a Retry, and draws again when it shows something
@@ -129,6 +130,72 @@ import { loader } from "./load.mjs";
   });
 }
 
+// ↑ ↓ in a popup's list move the focus one row, through whatever the list is nested in (ui/roving.ts).
+{
+  const document = { activeElement: null };
+  const through = ({ children }) => children ?? null, nothing = () => null;
+  const runs = ["a@1", "b@1", "c@1", "d@1"].map((candidate, i) => ({ paper_id: i + 1, candidate, state: "running", symbols: ["BTCUSDT-PERP"] }));
+  const graph = loader({ context: createContext({ document }), stubs: {
+    "radix-ui": { Popover: { Root: through, Trigger: through, Portal: through, Content: "div" } },
+    "icons/Icon": { Icon: nothing }, "ui/CoinLogo": { CoinName: ({ coin }) => coin }, "ui/hooks/useNow": { useNow: () => 0 },
+    "widgets/live/DemoBadge": { DemoBadge: nothing }, "widgets/paper/PaperHistory": { PaperHistory: nothing }, "widgets/paper/Exceptions": { exceptionsText: nothing, raised: nothing },
+    "widgets/runs/RunTile": { Ended: nothing, health: () => ({ tone: "meets", late: false }) },
+    "widgets/runs/RunRow": { RunRow: ({ run }) => createElement("div", { role: "option" }, run.candidate) },
+    "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [] } }) }, "state/liveWorkspace": { openLiveLaunch: nothing, showLiveRun: nothing },
+    "state/paper": { usePaperRuns: () => ({ runs }), usePaperService: () => "present" }, "state/paperStream": { tradesTab: {} },
+    "state/researchLines": { useResearchLines: () => ({ lines: [] }) }, "state/selection": { isKnown: () => true },
+    "state/shown": { useShown: () => ({ run: null, liveRun: null, stage: "paper" }) }, "state/stage": { chooseRun: nothing }, "state/timeZone": { useTimeZone: () => "UTC" },
+  } });
+  const { RunMenuList } = await graph.namespace("widgets/runs/RunMenuList.tsx"), { CoinMenu } = await graph.namespace("ui/CoinMenu.tsx");
+
+  /** The page elements `node` draws, its components called, each knowing the elements `around` it, innermost first. */
+  const drawn = (node, around = []) => {
+    if (!node || typeof node !== "object") return [];
+    if (Array.isArray(node)) return node.flatMap((one) => drawn(one, around));
+    if (typeof node.type === "function") return drawn(node.type(node.props), around);
+    if (typeof node.type !== "string") return drawn(node.props.children, around);
+    const el = { props: node.props, around, focus: () => { document.activeElement = el; } };
+    return [el, ...drawn(node.props.children, [el, ...around])];
+  };
+  /** Draws `element`, its search box focused, and returns that box, its rows and a key press on the focused element: it rises to
+   *  each element around it, as in the page, and answers which row then has the focus and whether the key was taken. */
+  function popup(element, list, row) {
+    let page;
+    renderToStaticMarkup(createElement(() => { page = drawn(element); return null; }));
+    for (const el of page) el.querySelectorAll = (selector) => { assert.equal(selector, row.selector); return page.filter((one) => one.around.includes(el) && row.is(one)); };
+    const around = page.find(list), rows = page.filter((el) => el.around.includes(around) && row.is(el));
+    const press = (key) => {
+      let prevented = false, stopped = false;
+      const target = document.activeElement;
+      for (const el of [target, ...target.around]) if (!stopped)
+        el.props.onKeyDown?.({ key, target, currentTarget: el, preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+      return [rows.indexOf(document.activeElement), prevented];
+    };
+    const box = page.find((el) => el.props.autoFocus);
+    box.focus();
+    return { box, rows, press };
+  }
+  const steps = ({ box, rows, press }, count) => {
+    assert.equal(rows.length, count);
+    assert.deepEqual(press("a"), [-1, false], "a letter is the search box's");
+    for (const at of [...rows.keys(), count - 1]) assert.deepEqual(press("ArrowDown"), [at, true]);
+    for (const at of [...rows.keys()].reverse().slice(1).concat(0)) assert.deepEqual(press("ArrowUp"), [at, true]);
+    box.focus();
+    assert.deepEqual(press("ArrowUp"), [0, true], "from the search box either key goes to the first");
+  };
+
+  test("↑ ↓ in the Runs menu move one run at a time, from the search box to the first and no further than the ends", () =>
+    steps(popup(createElement(RunMenuList, { close: nothing }), (el) => "data-run-menu" in el.props,
+      { selector: "[role=option]", is: (el) => el.props.role === "option" }), runs.length));
+
+  test("↑ ↓ in the coin menu move one coin at a time, across its groups", () => {
+    const coins = (...symbols) => symbols.map((symbol) => ({ symbol, side: null }));
+    const groups = [{ title: "Traded", coins: coins("A", "B", "C") }, { title: "Not traded", coins: coins("D", "E", "F", "G") }];  // past six, a box to find one
+    steps(popup(createElement(CoinMenu, { groups, coin: null, onPick: nothing }), (el) => el.props.onKeyDown,
+      { selector: "[data-coin]", is: (el) => "data-coin" in el.props }), 7);
+  });
+}
+
 // DataTable (ui/DataTable.tsx): sortable headers are buttons, and a row takes the keys that open it.
 {
   const { DataTable, columns } = await loader({ stubs: {
@@ -192,3 +259,19 @@ import { loader } from "./load.mjs";
     assert.doesNotMatch(inRow, /tabindex/, "a focusable row's tips add no tab stops inside it");
   });
 }
+
+// A page over the IDE (ui/PanelDialog.tsx) is open as its caller says: About stays mounted while closed, and reads only
+// when it opens.
+test("About is open while its caller says so, and asks to be closed", async () => {
+  let reads = 0, closed = 0;
+  const { AboutDialog } = await loader({ stubs: { react: { ...React, useEffect: (f) => f() },
+    "state/about": { readAbout: () => { reads += 1; }, copyFault() {}, useAbout() {}, usePaperHealth() {}, usePublicCopy() {}, useReleaseBehind() {} },
+    "state/market": { useOverviewService() {} }, "state/marketImport": { useMarketImport() {} }, "state/ledgerPages": { openLedgerPage() {} },
+    "state/paper": { usePaperService() {} }, "icons/Icon": { Icon: () => null } } }).namespace("widgets/About.tsx");
+  const dialog = (open) => drawn(AboutDialog({ open, onClose: () => { closed += 1; } }));
+  assert.deepEqual([dialog(false).props.open, reads], [false, 0]);
+  const root = dialog(true);
+  assert.deepEqual([root.props.open, reads], [true, 1]);
+  root.props.onOpenChange(false);
+  assert.equal(closed, 1);
+});

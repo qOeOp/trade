@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Dialog } from "radix-ui";
-import { connectDoltHub, makeKey, namesRepository, readLedger, stepLine, type RunningLedger, type SetupRefusal } from "../../lib/setupApi";
+import { connectDoltHub, makeKey, namesRepository, readLedger, stepLine, type RunningLedger } from "../../lib/setupApi";
 import { showLedger } from "../../state/ledgerPages";
 import { FormButton, TextField } from "../../ui/Field";
-import { External, PANEL, SCRIM } from "../../ui/primitives";
+import { PanelDialog } from "../../ui/PanelDialog";
+import { External } from "../../ui/primitives";
 import { Typing } from "../../ui/Typing";
 import { CopyKey, Failure } from "../FirstRun";
+import { useAsk } from "./useAsk";
 
 const POLL_MS = 1000;
 
@@ -26,11 +27,7 @@ function Consequences() {
 export function ConnectDoltHub({ close }: { close: () => void }) {
   const [ledger, setLedger] = useState<RunningLedger | null | "reading">("reading");
   const [repository, setRepository] = useState("");
-  const [refusal, setRefusal] = useState<SetupRefusal | null>(null);
-  const [asking, setAsking] = useState(false);
-  const answered = (answer: RunningLedger | SetupRefusal) => {
-    if ("code" in answer) setRefusal(answer); else { setRefusal(null); setLedger(answer); }
-  };
+  const { refusal, asking, ask } = useAsk(setLedger);
   useEffect(() => { void readLedger().then(setLedger); }, []);
   const running = typeof ledger === "object" && ledger?.connect.state === "running";
   useEffect(() => {
@@ -38,7 +35,6 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
     const timer = window.setInterval(() => void readLedger().then((next) => { if (next) { setLedger(next); showLedger(next); } }), POLL_MS);
     return () => window.clearInterval(timer);
   }, [running]);
-  const act = async (call: () => Promise<RunningLedger | SetupRefusal>) => { setAsking(true); answered(await call()); setAsking(false); };
 
   let body;
   if (ledger === "reading") body = <p className="text-fg-muted">Reading the ledger…</p>;
@@ -51,11 +47,11 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
     <>
       <Consequences />
       {refusal && <Failure refusal={refusal} />}
-      <div><FormButton primary disabled={asking} onClick={() => void act(makeKey)}>Make a DoltHub key</FormButton></div>
+      <div><FormButton primary disabled={asking} onClick={() => void ask(makeKey)}>Make a DoltHub key</FormButton></div>
     </>
   );
   else body = (
-    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void act(() => connectDoltHub(repository)); }}>
+    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (namesRepository(repository)) void ask(() => connectDoltHub(repository)); }}>
       <Consequences />
       <p className="text-fg-muted">Add this key to your DoltHub account; the ledger made it on this machine and keeps its private half.</p>
       <CopyKey text={ledger.public_key} />
@@ -68,18 +64,8 @@ export function ConnectDoltHub({ close }: { close: () => void }) {
     </form>
   );
   return (
-    <Dialog.Root open onOpenChange={(next) => { if (!next && !running) close(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={SCRIM} />
-        <Dialog.Content className={PANEL}>
-          <div>
-            <Dialog.Title className="text-ui font-semibold">Connect DoltHub</Dialog.Title>
-            <Dialog.Description className="text-fg-muted">Publish this ledger to a DoltHub repository of your own.</Dialog.Description>
-          </div>
-          {body}
-          <div className="flex justify-end pt-1"><FormButton disabled={running} onClick={close}>Close</FormButton></div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <PanelDialog busy={running} close={close} title="Connect DoltHub" note="Publish this ledger to a DoltHub repository of your own.">
+      {body}
+    </PanelDialog>
   );
 }

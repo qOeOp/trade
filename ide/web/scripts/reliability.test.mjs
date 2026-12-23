@@ -22,8 +22,8 @@ const report = (over = {}) => ({
   ],
   ...over,
 });
-const TESTING = { kind: "ready", newer: false, testing: { multiple_testing: { effective_trials: 56.168, trials_with_sweeps: 377 },
-                                            deflated_sharpe: { 9: { effective_trials: 0.478, trials_with_sweeps: 0.0908 } } } };
+const TESTING = { newer: false, read: { kind: "ready", body: { multiple_testing: { effective_trials: 56.168, trials_with_sweeps: 377 },
+                                            deflated_sharpe: { 9: { effective_trials: 0.478, trials_with_sweeps: 0.0908 } } } } };
 const NO_LO = { value: null, lags: null, note: null };
 async function text(name, props, read = TESTING) {
   const cards = await alone("widgets/analytics/Reliability.tsx", { stubs: { "state/testing": { useTesting: () => read }, "ui/Section": { Section: ({ title, children }) => createElement("section", null, title, children) } } });
@@ -50,7 +50,7 @@ test("what is missing says why instead of a number", async () => {
   const costs = await text("CostsAndCapacity", { c: b.costs });
   assert.match(costs, /NO_FEES/);
   assert.match(costs, /not recorded/);
-  const reliable = await text("Reliability", { trial: 9, interval: null, lo: b.sharpeLo }, { kind: "refused", code: "LINE_UNKNOWN", message: "no line" });
+  const reliable = await text("Reliability", { trial: 9, interval: null, lo: b.sharpeLo }, { newer: false, read: { kind: "refused", code: "LINE_UNKNOWN", message: "no line" } });
   assert.match(reliable, /Not available for this run/);
   assert.match(reliable, /no line/);
   assert.match(reliable, /NOT_COMPUTABLE/);
@@ -62,19 +62,51 @@ test("a run the held answer lacks waits for the newer read, then says it has non
   assert.match(await of(false), /Not available for this run.*Not available for this run/);
 });
 
-test("a refused read of the line is read again when the cards open again", async () => {
-  const asked = [], effects = [];
-  const answers = [{ kind: "refused", code: "OUT_OF_MEMORY", message: "open it again to retry" }, { kind: "ready", body: { multiple_testing: null, deflated_sharpe: {} } }];
-  const { useTesting } = await alone("state/testing.ts", { stubs: {
-    react: { useEffect: (f) => { effects.push(f); }, useMemo: (f) => f() },
-    "lib/transport": { getJson: async (url) => { asked.push(url); return answers.shift(); } },
-    "model/view": { useView: () => ({ line: { name: "line" }, scope: { ledger_commit: "c1" } }) },
+/** `hook` of `path`, a store over state/reads.ts, on a page at `scope`: `open` draws it with its effects run. */
+async function store(path, hook, getJson) {
+  const scope = { ledger_commit: "c1" }, effects = [];
+  const state = await alone(path, { stubs: {
+    react: { useEffect: (f) => { effects.push(f); }, useMemo: (f) => f() }, "lib/transport": { getJson },
+    "model/view": { useView: () => ({ line: { name: "line" }, scope }) },
     "state/atom": { atom: (v) => ({ get: () => v, set: (n) => { v = n; } }), useAtom: (a) => a.get() },
   } });
-  const open = async () => { useTesting(); effects.pop()(); await new Promise(setImmediate); };
-  await open(); await open(); await open();
-  assert.equal(asked.length, 2, "read again after a refusal, not after an answer");
-  assert.equal(useTesting().kind, "ready");
+  const settle = () => new Promise(setImmediate);
+  return { ...state, scope, settle, open: async () => { state[hook]("line"); effects.pop()(); await settle(); } };
+}
+
+test("a refused read of the line is read again when the cards or the line menu open again", async () => {
+  for (const [path, hook, url] of [["state/testing.ts", "useTesting", "/api/testing?line=line&at=c1"], ["state/lineState.ts", "useLineState", "/api/state?line=line&at=c1"]]) {
+    const asked = [], body = {}, answers = [{ kind: "refused", code: "OUT_OF_MEMORY", message: "open it again to retry" }, { kind: "ready", body }];
+    const page = await store(path, hook, async (from) => { asked.push(from); return answers.shift(); });
+    const held = () => { const found = page[hook]("line"); return found.read ?? found; };
+    await page.open();
+    assert.equal(held().message, "open it again to retry");
+    await page.open(); await page.open();
+    assert.deepEqual(asked, [url, url], "read again after a refusal, not after an answer");
+    assert.equal(held().body, body);
+  }
+});
+
+test("while a newer commit is read the last answer stays, giving no verdict, and an answer for a commit since left is dropped", async () => {
+  const answer = {}, of = (passes) => ({ kind: "ready", body: { deflated_sharpe: { 9: { development_passes: passes } } } });
+  const { open, scope, settle, useTesting, useGates } = await store("state/testing.ts", "useTesting", (url) => new Promise((done) => { answer[url.slice(-2)] = done; }));
+  const held = () => { const { read, newer } = useTesting(); return [read.body?.deflated_sharpe[9].development_passes ?? read.kind, newer, useGates()([9])]; };
+  await open();
+  assert.deepEqual(held(), ["reading", false, undefined]);
+  scope.ledger_commit = "c2";
+  await open();
+  answer.c1(of(true)); await settle();
+  assert.deepEqual(held(), ["reading", false, undefined], "c1's answer came after the page had left it");
+  answer.c2(of(true)); await settle();
+  assert.deepEqual(held(), [true, false, true]);
+  scope.ledger_commit = "c3"; await open();
+  scope.ledger_commit = "c4"; await open();
+  assert.deepEqual(held(), [true, true, undefined], "c2's answer, of an earlier commit");
+  answer.c4(of(false)); await settle();
+  answer.c3(of(true)); await settle();
+  assert.deepEqual(held(), [false, false, false], "c3's late answer does not replace c4's");
+  scope.ledger_commit = "c5";
+  assert.deepEqual(held(), [false, false, undefined], "nor a verdict at a commit nothing has read");
 });
 
 // Shapes and values as `replay report` gives them (by_period, by_instrument, dev_quarters).
@@ -117,13 +149,13 @@ test("#3496: Picked from gives the independent trials once its tip reads them", 
   const shown = () => renderToStaticMarkup(createElement(Recommendation, { widget: { status: "recommended", research_runs: 4,
     trial_counts: { research_trials: 120, all_purpose_trials: 240, sweep_variants: 137, trials_with_sweeps: 377 } } }));
   assert.match(shown(), /amount to 56\.2 independent trials/);
-  read = { kind: "reading" };
+  read = { newer: false, read: { kind: "reading" } };
   assert.match(shown(), /being read/);
   read = { ...TESTING, newer: true };
   assert.match(shown(), /being read/, "an older commit's number never stands beside the newer counts");
   open = false;
   assert.match(shown(), /Picked from/);
   open = true;
-  read = { kind: "absent", message: "down" };
+  read = { newer: false, read: { kind: "absent", message: "down" } };
   assert.match(shown(), /not available/);
 });

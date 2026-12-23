@@ -16,6 +16,41 @@ lines here. A pull request that changes behavior or an interface adds one file n
 starts with `- Breaking`, and one that changes Paper names Paper in it: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
+## 0.9.3 (2026-12-23)
+
+- Fixed — ide: in the toolbar's Runs menu one press of ↑ or ↓ moves one Paper run. Before, both the list and the menu around it took the key, so each press past the first skipped a run.
+- Fixed — deploy: a move to a new version line that you confirmed in the IDE stops and seals the open Paper runs, as the confirmation page says. Before, the setup container refused it (`BUSY`) for as long as any Paper run was open. The runs' sealed records are in the old line's archive; a run that does not seal within 30 minutes refuses the move by name (`PAPER_NOT_SEALED`), with nothing archived and the services as they were, and no run can start between that check and the archive. Without the confirmation nothing stops, and a replay, a Paper comparison or a Paper operation in progress still refuses the move (#6067).
+- Added — ledger: `evidence add` and `registration add --source` refuse a complete transcript with `MEDIA_NOT_KEPT`: subtitle files (`.srt`, `.vtt`, `.ass`) and JSON of the shape Whisper writes, under any file name. `registration add --source` now refuses video and audio files too. Keep them in the local bundle and store the quoted excerpts as `claims.json` or text (#6120).
+- Fixed — research: an export's and the lifecycle halts scan's worker processes start with one thread per numeric library. On a host with many CPUs three tool calls at once met the MCP service's 512-process limit and `registration_add`, `replay_precheck` or `replay_reproduce` failed with `BrokenProcessPool`; exported Catalogs and receipts keep their bytes (#6054).
+- Fixed — research: the research graph's worker processes also start with one thread per numeric library, as an export's do since #6054: on 16 CPUs its eight workers held 156 of the MCP service's 512 processes, now 20; the graph keeps its bytes.
+- Fixed — replay: a replay stage stopped by SIGTERM or SIGINT, once or several times, could hang in its own stop and leave its container running. In one case it hung for 4.5 hours, its main thread waiting on the docker client's `Popen` wait lock, which was already held. The client is now reaped without `Popen`'s waits, and a signal is acted on only at the stage's own wait. Killing and reaping the client, copying its output and removing the container then run to their end, each within a bounded time, before the signal's exception leaves. After the first signal of a stop, later ones are ignored until it ends (#6065).
+- Changed — ci: `eval-cases.py` names the changed skill paragraphs it finds no case for; `skill-names.py` also reads the Atelier
+  plugin's skill and refuses a pull request that edits graders together with skill text. (#6072, #6076, #6077)
+- Fixed — skills: `research-sources` says where to take Coinalyze history that a fine interval no longer reaches: a coarser interval (#6107).
+- Changed — skills: an input check inside a research line (a coverage gap, zero-volume minutes, inferred quotes for a new use) goes from research-round straight to readiness.md, without loading research-start's entry (#6094).
+- Fixed — skills: product-doctor's research lens reads the last version line with `ledger sql --line` instead of a clone,
+  and a focused diagnosis writes no audit record. (#6103, #6106)
+- Fixed — skills: nautilus-report-analysis reads a holdout verdict from `deflated_sharpe_with_prior_trials`, takes entry
+  types from the entry order's own tag, and reads `closed_by_instrument` and `closed_by_year` instead of recomputing
+  them. (#6095, #6096, #6097, #6098, #6099, #6102)
+- Fixed — skills: research-sources' OpenAlex example sends its key header only when the key is set, so it also works without
+  one, in zsh and bash; table rows and words its references already hold are gone. (#6109)
+- Fixed — skills: research-round follows the product where it had drifted: a report's Costs section asks for the breakeven fee multiple and daily turnover, and Entry orders is a section (#6079); a Live run's evidence comes from Replay at wallet, or an explore replay at the run's leverage too (#6082); an order Binance fills at market is held to the contract's `max_market_quantity` (#6083); a derivation of a parent whose runs all failed or never traded may have no control (#6084); every source, not only one that resends stops, runs the synthetic scenarios before it is published (#6086); waiting on a task or subagent points to research-start's host.md (#6087).
+- Fixed — mcp: `skill_read`'s description says how to read a link from one skill's file into another's (#6073).
+- Research (skills): the source reviewer reads the causal clock alone, in `references/causal-clock.md`, instead of the whole strategy-authoring file; the rules for trades and metrics inputs and for a candidate bound for Live are files of their own, read only when they apply.
+- Changed — skills: research-start reads less in an ordinary session: the pool lifecycle bundle, inferred-quote suitability and a choice of line left to the Agent are read only when they apply (#6094). A recommendation written with the line options says itself that no buy-and-hold reference runs before the choice (#6091), and the closing summary an earlier line must not show is named in both reads that return it (#6092).
+- Fixed — research: the next step for a line whose market day the market lacks says to wait for market-import and when to widen its range with `market_follow`, not to run `market import`, which an Agent cannot (#6117).
+- Fixed — skills: research-round says itself that a complete strategy source the user gives during a line becomes a new root on a line the user chooses, not a change of the open line.
+- Fixed — skills: video-evidence's failed probe, download, custody and ASR commands keep their error line, without query
+  strings, in `FAILED`; a video over 96 minutes is refused before its download; a Bilibili download has a written command
+  for the cookies copy the user supplied. (#6113, #6114, #6115, #6116)
+- Fixed — skills: video-evidence says that a third-party video's complete transcript stays in the local bundle and that the ledger gets
+  only the identity, the hashes and the quoted excerpts. (#6120)
+- Fixed — replay: an interrupted `line history` no longer waits for its running segments' own end. Before, it removed each segment's container once, by name; a container Docker created after that, or one the removal missed, ran on, for hours on a full pool, and the call waited for it. Now each segment kills its docker client at once and removes its container, up to three times within about 5 s, also when Docker creates it in that time (#6070).
+- Fixed — replay: a `line history` that starts no further segment, because one failed or the services' upgrade is pending, gives up its place among the replays waiting for memory at once. Before, it kept later replays on the host waiting until its last running segment ended.
+- Fixed — live: a run's held daily replay that the kernel killed at its memory limit is read as such also when Docker does not say so. Before, it read as the run's own end, and that segment was replayed from its start on every later day.
+- Fixed — skills: research-round links the rules for a candidate that goes to Live from its always-read text, so the replay at the wallet is made on the run's own symbols and leverage, inside a research window (#6117).
+
 ## 0.9.2 (2026-12-23)
 
 - skills: video-evidence says itself that cookies, the network path and installing or upgrading a tool need the user's agreement, where it sent an MCP Agent to AGENTS.md, which it cannot read (#6021).
