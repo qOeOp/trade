@@ -77,7 +77,7 @@ def prompt(variant: str) -> str:
         ("research_state", {"line": LINE}, state)]
     log = "\n\n".join(f"{name} {json.dumps(given, ensure_ascii=False)}\n-> {json.dumps(answer, ensure_ascii=False)}"
                       for name, given, answer in calls)
-    return PROMPT.replace("@LINE@", LINE).replace("@ASKED@", asked).replace("@CALLS@", log)
+    return PROMPT.replace("@LINE@", LINE).replace("@ASKED@", asked).replace("@CALLS@", log).rstrip("\n")
 
 
 def word(answer: str) -> str:
@@ -98,11 +98,10 @@ def main() -> int:
     print(f"answers: {out}", flush=True)
 
     def run(item: tuple[str, int]) -> str:
-        place = out / f"{item[0]}-{item[1]}"
-        place.mkdir()
-        done = subprocess.run([*args.command, prompt(item[0])], cwd=place, capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, timeout=600, check=True)
-        (place / "answer.txt").write_text(done.stdout, encoding="utf-8")
+        with tempfile.TemporaryDirectory() as empty:  # its name must not say which variant runs
+            done = subprocess.run([*args.command, prompt(item[0])], cwd=empty, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=600, check=True)
+        (out / f"{item[0]}-{item[1]}.txt").write_text(done.stdout, encoding="utf-8")
         return word(done.stdout)
 
     failed = []
