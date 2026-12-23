@@ -56,7 +56,13 @@ def _int64(decimal: pa.Array, label: str) -> np.ndarray:
 
 
 def scaled(column, scale: int, label: str, *, float_tails: bool = False) -> tuple[np.ndarray, int]:
-    """Decimal strings as integers at `scale`, exactly.
+    """Decimal strings as integers at `scale` (`exact`), and the count of float tails rounded."""
+    values, rounded = exact(column, scale, label, float_tails=float_tails)
+    return _int64(values, label), rounded
+
+
+def exact(column, scale: int, label: str, *, float_tails: bool = False) -> tuple[pa.Array, int]:
+    """Decimal strings as decimal128(38, scale), exactly.
 
     With `float_tails`, a value whose extra digits are a binary-float rendering of a value at
     `scale` (Binance archives hold a few, such as 108824285.69999999) is rounded to it: as doubles
@@ -66,18 +72,18 @@ def scaled(column, scale: int, label: str, *, float_tails: bool = False) -> tupl
     """
     wide = _wide(column)
     try:
-        return _int64(pc.cast(wide, pa.decimal128(38, scale), safe=True), label), 0
+        return pc.cast(wide, pa.decimal128(38, scale), safe=True), 0
     except pa.ArrowInvalid:
         if not float_tails:
             raise refuse("SCALE_LOSS", f"{label}: a value has more than {scale} decimals") from None
     rounded = pc.cast(pc.round(wide, ndigits=scale, round_mode="half_to_even"), pa.decimal128(38, scale))
-    exact = pc.cast(rounded, pa.decimal128(38, 18))
-    changed = pc.not_equal(exact, wide)
+    back = pc.cast(rounded, pa.decimal128(38, 18))
+    changed = pc.not_equal(back, wide)
     given = pc.cast(wide, pa.float64()).to_numpy(zero_copy_only=False)
-    near = pc.cast(exact, pa.float64()).to_numpy(zero_copy_only=False)
+    near = pc.cast(back, pa.float64()).to_numpy(zero_copy_only=False)
     if np.any(np.abs(given - near) > FLOAT_TAIL_ULPS * np.spacing(np.abs(near))):
         raise refuse("SCALE_LOSS", f"{label}: a value has more than {scale} decimals")
-    return _int64(rounded, label), int(pc.sum(changed).as_py() or 0)
+    return rounded, int(pc.sum(changed).as_py() or 0)
 
 
 def bar_rows(table: pa.Table, symbol: str, price_type: str) -> tuple[dict[str, np.ndarray], int]:

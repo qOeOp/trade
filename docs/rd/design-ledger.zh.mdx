@@ -239,7 +239,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 ```
 <市场目录>/
   <表>/<YYYY-MM>.parquet            bar、funding、universe_month：一个月，全部合约
-  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、agg_trade_fill、metrics、kline：一个月，一个合约
+  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、agg_trade_fill、metrics、kline、kline_flow：一个月，一个合约
   instrument.parquet               合约条款，追加
   lock                             导入锁文件
 ```
@@ -256,7 +256,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 | 表 | 读到的行 |
 |---|---|
 | bar、funding、agg_trade、agg_trade_fill、metrics | 时间列在 D 当天及以前 |
-| kline | 所含的分钟在 D 当天及以前：一根 K 线的市场日跟着它的分钟 |
+| kline、kline_flow | 所含的分钟在 D 当天及以前：一根 K 线的市场日跟着它的分钟 |
 | universe_month | 月份不晚于 D 次日所在的月：一个月的名单只取决于它之前的日子，所以月末这一天读得到下个月的名单 |
 | instrument | observed_at 在 D 次日结束之前：一天的数据次日导入，条款同时观测 |
 
@@ -282,6 +282,14 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 
 - 只在已存的 1 分钟 LAST 覆盖到它收盘时导入；区间里分钟齐全的 K 线，开高低收须与这些分钟一致，不一致取公开 REST 的，REST 也没有即 SOURCE_CONFLICT；成交量不比。
 - 同月已存的 K 线须与来源重读相同，否则 MONTH_EXISTS；新的只追加在后面。
+
+### `kline_flow` [#def-table-kline_flow]
+
+币安随每根 `kline` 一起给出的四个数：成交笔数、成交额、主动买入量、主动买入额，一根 K 线一行。成交额与主动买入额是精确小数，主动买入量的比例与 `bar` 的成交量相同；1 分钟的不存。
+
+- 只取开高低收和成交量都与已存 K 线相同、主动买入量不大于成交量的来源行：先读归档，再读公开 REST。都没有时，该合约这个月的这个周期不存，K 线和不要这些数的回放不受影响。
+- 已存 K 线改成 REST 的值时，它的行一并重取。
+- 随 K 线导入写入；早先导入的 K 线由 `market follow` 在每轮最后从最近的月份往前补，每轮最多一小时，不推迟最新截至日。
 
 ### `agg_trade` [#def-table-agg_trade]
 

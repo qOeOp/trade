@@ -23,14 +23,14 @@ import tempfile
 import threading
 import time
 
-from market import archives, files, klines, metrics, schema, series, sources, store, tradeimport, universe
+from market import archives, files, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record
 from shared import clock
 from shared.files import atomic_write
 from shared.errors import Refusal
 
 
-KINDS = ("bars", "klines", "metrics", "trades")
+KINDS = ("bars", "klines", "metrics", "trades", "kline_flow")
 MONTHLY = ("trades",)  # imported once per closed month: a held month is MONTH_EXISTS
 TABLES = {"trades": "agg_trade"}
 BARS = "scope"  # the one entry of bars: the whole bar list is imported by one call
@@ -52,6 +52,7 @@ WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
 NAP = 300  # seconds per sleep; the wall clock is read after each, since host sleep pauses the Docker VM
 PARENT_POLL = 1  # seconds between a round's looks for the follow process that started it
+FLOW_SECONDS = 3600  # of a round's kline_flow backfill: the next round, hourly while any is left, starts with the bars
 START_DELAY = 300  # seconds before the first round, so a crash loop never holds the import lock back to back
 STALE = timedelta(hours=26)  # a status older than this is a stuck command
 
@@ -304,6 +305,37 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
             spend()  # once a month: it lists the market and scans the cache
 
 
+def _kline_flow(profile: dict, listing: dict, cache: Path, memory: Memory, log, entry: dict, spend=lambda: None) -> None:
+    """The kline_flow rows the stored klines lack (kline_flow.due), newest month first, for FLOW_SECONDS a round: nothing
+    else waits longer for a whole market's. An interval no source gives them for is skipped until the service restarts."""
+    until = time.monotonic() + FLOW_SECONDS
+    market = files.open_market(profile, "reader")
+    entry["left"] = 0
+    for month in sorted(listing["bars"], reverse=True):
+        read = False
+        for symbol, intervals in kline_flow.due(market, month).items():
+            wanted = [name for name in intervals if month not in memory.skipped.get(("kline_flow", f"{symbol} {name}"), ())]
+            if not wanted:
+                continue
+            if time.monotonic() >= until:
+                entry["left"] += 1
+                continue
+            try:
+                found = kline_flow.import_contract(profile, month, cache, symbol, wanted, log)
+            except Exception as exc:
+                if (action := sort("kline_flow", exc)) == "retry":
+                    entry["left"] += 1
+                    continue
+                memory.stopped["*" if action == "all" else ("kline_flow", "*")] = _refusal(exc)
+                return
+            read = True
+            entry["rows"] += found["rows"]
+            for name in found["refused"]:
+                memory.skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
+        if read:
+            spend()
+
+
 # Quotes and complete aggTrades: by closed month
 
 def following(held: set[date], first: date, skipped=()) -> date:
@@ -549,6 +581,8 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["state"], entry["refusal"] = "stopped", refusal
             elif listing is None:
                 entry["state"] = "unknown"
+            elif kind == "kline_flow":
+                entry["state"] = "waiting" if entry.get("left") or entry.get("retry") else "caught_up"
             elif kind == "klines":
                 behind = entry.get("missing_from")
                 entry["state"] = ("lagging" if behind and date.fromisoformat(behind) < lag else
@@ -605,6 +639,14 @@ def _round_klines(profile, listing, scope, cache, memory, today, log, kinds, spe
             _kind_failed("klines", exc, memory, [kinds["klines"]["*"]])
 
 
+def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    if not memory.stop("kline_flow", "*"):
+        try:
+            _kline_flow(profile, listing, cache, memory, log, kinds["kline_flow"]["*"], spend)
+        except Exception as exc:
+            _kind_failed("kline_flow", exc, memory, [kinds["kline_flow"]["*"]])
+
+
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
     for symbol, first in _metrics_from(listing, scope).items():
         if "*" in memory.stopped:
@@ -642,12 +684,12 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
     """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a
-    refusal of one never keeps another from importing), the holes once a month, and the status. `running`: (the status
-    file, follow()'s running status), which first takes each kind's opening state but klines' (of their own pass)."""
+    refusal of one never keeps another from importing), the holes once a month, what kline_flow lacks, and the status. `running`: (the status
+    file, follow()'s running status), which first takes each kind's opening state but klines' and kline_flow's (of their own pass)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
-                                                                  ["*"] if kind == "klines" else symbols)}
+                                                                  ["*"] if kind in ("klines", "kline_flow") else symbols)}
                               for kind in KINDS}
     status: dict = {"at": now.isoformat(), "last_closed_day": (today - timedelta(days=1)).isoformat(),
                     "kinds": kinds, "round_refusal": None}
@@ -670,13 +712,13 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             memory.stopped["*"] = status["round_refusal"]
     if listing is not None and running:  # #5887; the metrics also of the contracts the round keeps (_round_metrics)
         start = {kind: {key: {"rows": 0} for key in ([*entries, *_metrics_from(listing, scope)] if kind == "metrics"
-                                                     else entries)} for kind, entries in kinds.items() if kind != "klines"}
+                                                     else entries)} for kind, entries in kinds.items() if kind not in ("klines", "kline_flow")}
         try:
             _states({**listing, "lacking": _lacking(profile, listing, scope, memory)}, scope, memory, now, start)
             write_status(running[0], {**running[1], "kinds": {**running[1].get("kinds", {}), **start}})
         except Exception as exc:  # a view: never fails the round
             log(f"running status: {exc}")
-    for step in (_round_bars, _round_klines, _round_metrics, _round_trades) if listing is not None else ():
+    for step in (_round_bars, _round_klines, _round_metrics, _round_trades, _round_kline_flow) if listing is not None else ():
         if "*" in memory.stopped:
             break
         step(profile, listing, scope, cache, memory, today, log, kinds, spend)
@@ -692,8 +734,9 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     for kind in MONTHLY:
         for symbol, entry in kinds[kind].items():
             entry["skipped"] = [f"{month:%Y-%m}" for month in memory.skipped.get((kind, symbol), ())]
-    kinds["klines"]["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (kind, symbol), months in memory.skipped.items()
-                                             if kind == "klines" for month in months)
+    for own in ("klines", "kline_flow"):
+        kinds[own]["*"]["skipped"] = sorted(f"{symbol} {month:%Y-%m}" for (kind, symbol), months in memory.skipped.items()
+                                            if kind == own for month in months)
     # The bar import waits for the newest closed day's archives however far behind it is (_bars_ready), and Binance
     # publishes them hours after the metrics: bars behind keep the rounds hourly, else they never import.
     hourly = listing is None or kinds["bars"][BARS]["state"] == "lagging" or any(

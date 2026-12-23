@@ -543,6 +543,47 @@ class BarsReadyTests(unittest.TestCase):
             self.assertTrue(follow._bars_ready(Path("."), ["BTCUSDT", "ETHUSDT", "OLDUSDT"], date(2025, 1, 31)))
 
 
+class KlineFlowTests(unittest.TestCase):
+    """What the stored klines lack in kline_flow, filled after everything else of a round, newest month first."""
+
+    def filled(self, memory, answer, clock_=lambda: 0.0) -> tuple[list, dict]:
+        calls, entry = [], {"rows": 0}
+
+        def import_contract(profile, month, cache, symbol, intervals, log):
+            calls.append((month, symbol, list(intervals)))
+            return answer(symbol)
+        with patch.object(follow.files, "open_market"), patch.object(follow.time, "monotonic", clock_), \
+                patch.object(follow.kline_flow, "due", return_value={"BTCUSDT": ["1h", "1d"], "ETHUSDT": ["1h"]}), \
+                patch.object(follow.kline_flow, "import_contract", side_effect=import_contract):
+            follow._kline_flow({}, {"bars": {JAN: FEB, FEB: MAR}}, Path("."), memory, lambda line: None, entry)
+        return calls, entry
+
+    def test_the_newest_month_comes_first_and_an_interval_without_a_source_is_not_asked_again(self):
+        memory = follow.Memory()
+        answer = lambda symbol: {"rows": 5, "refused": {"1h": "SOURCE_CONFLICT"} if symbol == "BTCUSDT" else {}}  # noqa: E731
+        calls, entry = self.filled(memory, answer)
+        self.assertEqual(calls, [(month, *rest) for month in (FEB, JAN)
+                                 for rest in (("BTCUSDT", ["1h", "1d"]), ("ETHUSDT", ["1h"]))])
+        self.assertEqual((entry, memory.skipped), ({"rows": 20, "left": 0}, {("kline_flow", "BTCUSDT 1h"): [FEB, JAN]}))
+        calls, _ = self.filled(memory, answer)
+        self.assertEqual([rest for _, *rest in calls][:2], [["BTCUSDT", ["1d"]], ["ETHUSDT", ["1h"]]])
+
+    def test_a_round_stops_starting_contracts_after_its_time_and_a_later_one_goes_on(self):
+        ticks = iter([0.0, 1.0, follow.FLOW_SECONDS, follow.FLOW_SECONDS, follow.FLOW_SECONDS])
+        calls, entry = self.filled(follow.Memory(), lambda symbol: {"rows": 1, "refused": {}}, lambda: next(ticks))
+        self.assertEqual((len(calls), entry), (1, {"rows": 1, "left": 3}))
+
+    def test_an_unreachable_source_waits_and_another_failure_stops_the_kind(self):
+        def down(symbol):
+            raise refusal("SOURCE_UNREACHABLE")
+
+        def full(symbol):
+            raise OSError("disk")
+        memory = follow.Memory()
+        self.assertEqual((self.filled(memory, down)[1]["left"], memory.stopped), (4, {}))
+        self.assertEqual((len(self.filled(memory, full)[0]), list(memory.stopped)), (1, [("kline_flow", "*")]))
+
+
 class RoundOrderTests(unittest.TestCase):
     """A round with every importer stood in for: what stops what, and the holes once a month."""
 
@@ -553,7 +594,7 @@ class RoundOrderTests(unittest.TestCase):
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
-                patch.object(follow, "_klines", side_effect=klines_), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
+                patch.object(follow, "_klines", side_effect=klines_), patch.object(follow, "_kline_flow"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
                 patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes

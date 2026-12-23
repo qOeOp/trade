@@ -27,7 +27,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from market import files, history, importers, schema, series, store
+from market import files, history, importers, kline_flow, schema, series, store
 from market.sources import MINUTE
 from shared import clock
 from shared.errors import Refusal
@@ -108,6 +108,11 @@ def import_month(profile: dict, month: date, cache: Path, intervals: list[str], 
                 per_symbol[symbol] = import_contract(market, month, cache, symbol, wanted, log)
             except Refusal as exc:
                 importers.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
+            try:
+                flow = kline_flow.fill(market, month, cache, symbol, wanted, log)
+            except Refusal as exc:  # the klines stand without it; market.follow asks again
+                flow = {"rows": 0, "quote_outside": 0, "refused": {name: f"{exc.code}: {exc.message}" for name in wanted}}
+            per_symbol[symbol]["flow"] = flow
         return {"intervals": wanted, "per_symbol": per_symbol}
     return importers.import_contracts(profile, month, symbols, importers.month_bounds, run, "the market holds no bars yet")
 
@@ -124,7 +129,7 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
     stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), schema.KLINE.schema)
     kept = [stored.filter(pc.invert(pc.is_in(stored.column("interval"), pa.array(intervals))))]
     report: dict = {"rows": 0, "intervals": {}}
-    restated = 0
+    restated, changed = 0, {}
     after = int(minutes["ts_open"][-1]) + MINUTE  # the end of the last stored minute
     for interval in intervals:
         step = schema.KLINE_INTERVALS[interval]
@@ -146,14 +151,16 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         for opened in settled:  # REST's now, no longer the archive's (#5126)
             used[series.SOURCES[taken[opened]]] -= 1
             used["rest"] += 1
-        restated += _same_as_stored(label, interval, own, bars, archived, set(settled))
+        if replaced := _same_as_stored(label, interval, own, bars, archived, set(settled)):
+            restated, changed[interval] = restated + replaced, settled
         new = int(np.count_nonzero(bars["ts_open"] > (pc.max(own.column("ts_open")).as_py() if own.num_rows else -1)))
         kept.append(_rows(symbol, interval, bars))
         report["intervals"][interval] = {"rows": new, **reading, "source_rows": used}
         report["rows"] += new
     if report["rows"] or restated:
         merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in schema.KLINE.key]).combine_chunks()
-        files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
+        files.place(market, [*kline_flow.without(market, month, symbol, changed),
+                             files.write_file(market, "kline", month, symbol, merged.to_batches())])
     unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
     log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
         + (f", {unlike} of them public REST's unlike the minutes" if unlike else "")
