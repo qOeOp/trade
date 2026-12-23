@@ -99,7 +99,7 @@
 - [反后见之明条款，第四次：合成实验（#5155，2026-12-23，A 组不像账本，未比较，不定）](anti-hindsight-synthetic-causes-experiment-20261223.zh.md)
 - [单份写作为什么不像账本：逐项加回会话内容的测量（#5155，2026-12-23，会话的任务重现了占比，没有重现写法）](anti-hindsight-baseline-measurement-20261223.zh.md)
 - [单份写作能否像账本那样写：长度与存储解读相同的测量（#5155，2026-12-23，重现不了；上一步的重现是长度造成的）](anti-hindsight-length-matched-measurement-20261223.zh.md)
-- [重放真实会话：账本的解读为什么有更多没有依据的原因（#5155，2026-12-23，已预注册）](anti-hindsight-session-replay-20261223.zh.md)
+- [重放真实会话：账本的解读为什么有更多没有依据的原因（#5155，2026-12-23，重放提示被安全防护拒绝，未做完，不定）](anti-hindsight-session-replay-20261223.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗（#5142，2026-12-22，案例不足，不定）](failure-funnel-review-due-experiment-20261222.zh.md)
 - [REVIEW_DUE 时给失败原因漏斗，重跑（#5142，2026-12-23，规则 A，FAIL）](failure-funnel-review-due-rerun-20261223.zh.md)
 - [有效独立观测数 tau_int 与 N_eff（#5352，2026-12-22，规则 A 重跑，未能校准，不定）](neff-rule-a-experiment-20261222.zh.md)
