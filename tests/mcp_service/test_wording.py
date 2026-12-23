@@ -20,6 +20,7 @@ import mcp
 from cli.candidate_commands import TEMPLATES, WORKDIR_TEMPLATE
 from cli.main import COMMANDS, build_parser
 from mcp_service import ledgers, server, tasks, tools, viewers, wording
+from report import status
 from report.runs import REVIEW_BRIEF
 from shared.refusals import CATALOGUE
 
@@ -128,6 +129,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(answer["problems"], printed["problems"], "a stored reason keeps its bytes")
         self.assertEqual(answer["gates"][0]["message"], "see `research_state(full=true)`")
         self.assertEqual(answer["next_actions"], ["Add an interpretation with `judgment_add(kind=interpretation)`."])
+
+    def test_an_open_lines_next_step_names_the_tool(self) -> None:
+        with self.printing({"next_actions": [status.GO_ON]}):
+            result = self.run_client(lambda client: client.call_tool("research_status", {}))
+        said = json.loads(result.content[0].text)["next_actions"][0]
+        self.assertEqual(said, status.GO_ON.replace("`research state`", "`research_state`"))
 
     def test_a_result_written_to_the_workspace_is_worded_as_one_answered_inline(self) -> None:
         # research_state and research_history pass 64 KiB on a used ledger, so this is how an Agent reads them (#6002).

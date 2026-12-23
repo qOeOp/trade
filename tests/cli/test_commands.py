@@ -22,6 +22,7 @@ import numpy as np
 from ledger import db, strategies
 from market import notices
 from registration import inputs, seams
+from report.status import GO_ON
 from shared import profiles
 from shared.errors import Refusal
 from shared.refusals import CATALOGUE
@@ -377,6 +378,7 @@ class CommandTests(unittest.TestCase):
                          "--based-on", head, "--body", self.write("interpretation.md", "the root trades once"),
                          "--subject", f"role=about,trial={ran['trial_id']}")
         self.assertFalse(judged["replayed"])
+        self.assertNotIn("next_actions", judged)
         self.refused("USAGE_ERROR", "judgment", "add", *ledger, "--kind", "interpretation", "--line", line["line"],
                      "--based-on", head, "--body", self.write("empty-subject.md", "x"),
                      "--subject", "role=about,candidate=")
@@ -385,8 +387,14 @@ class CommandTests(unittest.TestCase):
                      "--subject", "role=about,trial=\u00b2")
         state = self.ok("research", "state", *ledger, "--history")
         self.assertEqual(state["judgment_history"]["entries"][0]["judgment_id"], judged["judgment_id"])
+        self.assertEqual((state["gates"], state["next_actions"]), ([], [GO_ON]))
         older = self.ok("research", "state", *ledger, "--history-before", str(judged["judgment_id"]))
         self.assertEqual(older["judgment_history"]["entries"], [])
+        # #6196: a session stopped to ask for the closing test right after this answer
+        for kind, subject in (("recommendation", "role=recommended,candidate=fixture@1"), ("priority", None)):
+            told = self.ok("judgment", "add", *ledger, "--kind", kind, "--line", line["line"], "--based-on", head,
+                           "--body", self.write(f"{kind}.md", kind), *(("--subject", subject) if subject else ()))
+            self.assertEqual(told["next_actions"], [GO_ON])
 
         # The child, registered against the root run as its control
         child_file = self.write("child.py", SOURCE.replace("pass", "WIDER = True").replace("2%", "4%"))

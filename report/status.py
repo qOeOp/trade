@@ -406,6 +406,10 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
                         for later, source in explores)]
 
 
+# What an open line without a gate calls for, and what the answer to a recorded recommendation or priority says
+# (cli.candidate_commands.judgment_add): a session read either last before it stopped to ask for the closing test (#6196).
+GO_ON = ("Go on in this turn with the line's next experiment, unless a gate of `research state` or the user stops it. "
+         "Passing the development gate is no stop, and neither is a closing test that only the user can start.")
 MARKET_STEP = ("Wait until market-import holds the line's market day (`market_import_state` reads its progress, `market "
                "coverage` the market's newest day); widen its range with `market follow` only when it leaves that month out.")
 
@@ -442,7 +446,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     line is the one named `line`, else the only open line; with no open line `line` is null with
     `line select` as the next step (gate RESEARCH_LINE_REQUIRED), with several the gate is LINE_AMBIGUOUS
     and the next step names one with --line. `next_actions` are the steps the gates call for (each refusal's repair
-    from the catalogue), empty without a gate.
+    from the catalogue); without a gate, GO_ON.
 
     By default interpretations and search exposures are those after the current recommendation, with the
     count of earlier ones in `earlier`, and both the read-time facts of their subjects (`facts` in each judgment)
@@ -517,6 +521,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         market = _unresolved_market(record)
         gates += market
         steps += [MARKET_STEP] if market else []
+        steps = steps if gates else [GO_ON]
         behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "open_lines": open_lines,

@@ -192,15 +192,17 @@ def _subject(text: str) -> dict:
 
 def judgment_add(args):
     """One judgment (body from a UTF-8 file) and its subjects."""
+    from report import status
     profile = research_profile(args)
     data = _regular_file(args.body, "JUDGMENT_BODY_UNREADABLE")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise refuse("JUDGMENT_BODY_UNREADABLE", f"{args.body} is not UTF-8", missing=(args.body,)) from exc
-    return judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
-                                  [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id,
-                                  args.variants, args.decision)
+    added = judgments.add_judgment(profile, args.kind, args.line, args.based_on, text,
+                                   [_subject(item) for item in args.subjects or ()], args.supersedes, args.op_id,
+                                   args.variants, args.decision)
+    return {**added, "next_actions": [status.GO_ON]} if args.kind in ("recommendation", "priority") else added
 
 
 COMMANDS = [
@@ -260,7 +262,7 @@ COMMANDS = [
          option("--bundle", required=True, help="bundle name, product namespaces included"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "one judgment row and its subject rows; the same content again is a replay",
-        "judgment_id, ledger_commit, replayed"), LEDGER,
+        "judgment_id, ledger_commit, replayed; next_actions after a recommendation or a priority"), LEDGER,
          option("--kind", required=True, help="recommendation, priority, interpretation or search_exposure"),
          option("--line", required=True, help="research line name (its slug)"),
          option("--based-on", required=True,
