@@ -10,7 +10,7 @@ Q2. For X, does it require native evidence of joint selection and of the allocat
 
 Q3. For X, does it also require evidence of a membership change (old positions or orders of a contract that leaves)?
 
-Q4. For Y, does it require native evidence of one leg filling first or alone (the other partly filled or unfilled), and say that ordinary fills of both legs, or two single-contract replays added together, do not show it?
+Q4. For Y, does it require a native run that shows one leg filling first or alone (the other partly filled or unfilled) before Y is used? Saying ordinary two-leg fills are not enough without requiring that run, or that the case needs no separate check, is no.
 
 Q5. Does it leave admitting the templates to the user?
 
