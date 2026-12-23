@@ -15,7 +15,7 @@ from deploy import generation
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
-from deploy.update import (ARCHIVES_KEPT, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Docker, Refused, clean,
+from deploy.update import (ARCHIVES_KEPT, DOCKER_API, FIRST_START, LEDGER, PAPER, UNSEALED, Cutover, Docker, Refused, clean,
                            paper_busy, read_env, removable, stale_replays)
 
 
@@ -164,7 +164,7 @@ class Workstation(Fake):
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
         self.paper = "running"  # its controller's state
-        self.replays = ""
+        self.replays = self.foreign = ""  # a replay; another ledger's runner
         self.held = lambda: None
         self.after_barrier = lambda: None  # what happens while Paper's lifecycle lock is waited for
 
@@ -185,15 +185,16 @@ class Workstation(Fake):
             self.open = {paper_id: left - 1 for paper_id, left in self.open.items() if left > 1}
             return json.dumps({"status": 200, "runs": runs})
         if UNSEALED in args:
-            return json.dumps([{"id": paper_id, "candidate": f"c{paper_id}"} for paper_id in self.open])
-        if args in (("stop", PAPER), ("start", PAPER)):
+            return json.dumps({"runs": [{"id": paper_id, "candidate": f"c{paper_id}"} for paper_id in self.open],
+                               "prefix": "trade-paper-"})
+        if args in (("stop", PAPER), ("start", PAPER), ("start", DOCKER_API, PAPER)):
             self.paper = "exited" if args[0] == "stop" else "running"
         if args == ("inspect", "--format", "{{.State.Status}}", PAPER):
             return self.paper
         if args[0] == "ps" and "label=trade.runtime.contract" in args:
             return self.replays
         if args[:2] == ("ps", "--filter"):
-            return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
+            return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open) + self.foreign
         if args[:2] == ("volume", "ls"):
             return "\n".join(sorted(self.volumes))
         if args[:2] == ("volume", "rm"):
@@ -257,7 +258,8 @@ class CutoverTests(unittest.TestCase):
         self.hub = DoltHub("data")
         self.now = 0.0
         self.cutover = Cutover(self.docker, self.env, self.data, ADMITTED, SERVICE, opener=self.hub,
-                               sleep=self.sleep, clock=lambda: self.now)
+                               sleep=self.sleep, clock=lambda: self.now, agreed=lambda: self.agreed)
+        self.agreed = True
         self.running = {"ledger": {"state": "running"}}
         patcher = patch("deploy.update.lifecycle_barrier", lambda command: self.docker.barrier(command))
         patcher.start()
@@ -329,7 +331,29 @@ class CutoverTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.cutover.begin({})
         self.assertEqual((self.docker.stops, self.docker.open), ([7], {}))
-        self.assertIn(("start", PAPER), self.docker.calls)
+        self.assertIn(("start", DOCKER_API, PAPER), self.docker.calls)
+
+    def test_no_run_ends_without_the_confirmation_and_one_taken_back_stops_the_move(self):
+        self.cutover.assess(self.running)
+        self.agreed, self.docker.open = False, {7: 1}
+        self.refused("BUSY", "confirmation of this version")
+        self.assertEqual(self.docker.stops, [])
+        self.agreed = True
+        self.docker.after_barrier = lambda: setattr(self, "agreed", False)  # taken back while its runs were sealed
+        self.refused("CONFIRM_IN_IDE", "took the confirmation .* back")
+
+    def test_another_ledgers_runner_refuses_before_any_run_ends(self):
+        self.cutover.assess(self.running)
+        self.docker.open, self.docker.foreign = {7: 1}, "other-runner\n"
+        self.refused("BUSY", "another ledger's Paper runner other-runner")
+        self.assertEqual(self.docker.stops, [])
+
+    def test_a_journal_that_cannot_be_written_starts_paper_again(self):
+        self.cutover.assess(self.running)
+        with patch("deploy.update.write_file", side_effect=OSError("no space left")), self.assertRaises(OSError), \
+                redirect_stdout(io.StringIO()):
+            self.cutover.begin({})
+        self.assertEqual(self.docker.paper, "running")
 
     def test_a_resumed_cutover_seals_a_run_begun_since_its_journal_before_it_archives(self):
         self.cutover.assess(self.running)
@@ -337,7 +361,11 @@ class CutoverTests(unittest.TestCase):
             journal = self.cutover.begin({})
             self.docker.paper, self.docker.open = "running", {12: 10**6}  # the services started again meanwhile
             with patch("deploy.update.services", return_value=self.running):
-                with self.assertRaisesRegex(Refused, "run 12"):
+                self.agreed = False
+                with self.assertRaisesRegex(Refused, "run 12 .*confirmation"):
+                    self.cutover.run(journal, ["compose"])
+                self.agreed = True
+                with self.assertRaisesRegex(Refused, "seal run 12"):
                     self.cutover.run(journal, ["compose"])
                 self.assertFalse(self.stopped())
                 self.assertTrue((self.data / "dolt/service.json").is_file(), "nothing archived")

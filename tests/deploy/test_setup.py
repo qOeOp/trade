@@ -366,8 +366,20 @@ class SetupTests(unittest.TestCase):
             cutover.return_value.begin.side_effect = setup.Refused("PAPER_NOT_SEALED", "run 7")
             self.assertEqual(self.prepare(later, task="c-stuck")[1]["code"], "PAPER_NOT_SEALED")
             self.assertNotEqual(os.readlink(self.data / "deploy" / "current"), NEWER)
+            # Resumed from its journal: a run begun since ends only while the confirmation stands.
+            cutover.return_value.pending.return_value = {**journal, "phase": "archiving"}
+            confirmation.unlink()
+            self.assertEqual(self.prepare(later, task="c-resumed")[1]["code"], "BUSY")
+            cutover.return_value.run.assert_not_called()
+            confirmation.write_text(given)
+            cutover.return_value.pending.return_value = None
             cutover.return_value.begin.reset_mock(side_effect=True)
-            _, state = self.prepare(later, task="c-yes")
+            # A run that ended and cannot resume stays so until it is stopped, as the move does.
+            with patch.dict(self.docker.listing, states=["ended"]):
+                _, state = self.prepare(later, task="c-yes")
+            self.assertTrue(cutover.call_args.kwargs["agreed"]())
+            confirmation.unlink()
+            self.assertFalse(cutover.call_args.kwargs["agreed"]())
         self.assertEqual((state["state"], state["message"]), ("done", "update"), state)
         cutover.return_value.begin.assert_called_once_with({})
         self.assertEqual(cutover.return_value.run.call_args.args[0], journal)

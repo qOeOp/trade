@@ -383,8 +383,8 @@ async def _status(entry: Entry) -> dict:
         confirm = refusal(
             "CONFIRM_IN_IDE", f"release {answer['newest_release']} is of a later line: moving to it ends this line's "
                               "ledger and Paper runs, so only the user starts it",
-            "Tell the user a new line is out and give them this page, where they confirm it (stopping their Paper "
-            "runs first); the services then move once idle. Research goes on on this line meanwhile: "
+            "Tell the user a new line is out and give them this page, where they confirm it (the move stops "
+            "and seals their open Paper runs); the services then move once no replay runs. Research goes on on this line meanwhile: "
             f"http://127.0.0.1:{found['port']}/?confirm=cutover"
             f"&version={answer['newest_release']}")
     if refused and not found["release_refusal"]:  # a later line's page stays given: its move may be the way past

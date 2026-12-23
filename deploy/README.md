@@ -334,7 +334,8 @@ and the earlier version's services go on. The user's confirmation in the IDE of 
 it end them; a replay, a `paper compare` or a Paper operation under way still refuses the update (`BUSY`), and one that
 begins while the runs are sealed does too, the runs already ended.
 They cannot resume in the new generation, whose ledger holds none of their candidates. It then stops every service but the ledger and publishes once more (a ledger stopped
-since an interrupted update starts again for it first; a failed publish stops the update here), stops the project, archives the ledger's data into
+since an interrupted update starts again first, for that and to look for
+Paper runs begun since, a ledger kept on this computer too; a failed publish stops the update here), stops the project, archives the ledger's data into
 `$TRADE_DATA/archive/<UTC time>-<revision>/` (the contents of `dolt`, `dolt/paper`, `ledgers` and `dolt-backups` by
 rename, the `trade-dolt-data` volume as a tgz before it removes the volume), and starts the ledger alone. Its first
 start reads `main`: when it holds the earlier line, it pushes `main`'s head as the branch of that line's name (never
@@ -360,7 +361,7 @@ killed midway (out of memory, a power loss, a stop that took longer than Docker 
 wait, until you reset it as [First start](#first-start) says and update again (the old ledger is in the archive and on
 its line's branch; the new one is made again, or fetched when `main` already holds it). A refusal before the cutover's archiving step (the first
 publish, the research repository, Paper runs that do not end) comes before the env file names the new images. One in
-the archiving step or after it (the publish after the other services stopped, the line's ledger not done with its
+the archiving step (where an interrupted cutover looks for Paper runs again) or after it (the publish after the other services stopped, the line's ledger not done with its
 first start) comes after that, while `$TRADE_DATA/deploy/current` still names the old definition: update again, which
 finishes the cutover from its step, instead of starting a service by hand. The
 release host waits for this publication before its own cutover
