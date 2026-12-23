@@ -8,6 +8,7 @@
 
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
+- [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
 - [持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取](binance-metrics-rest-parity.zh.md)
 - [Binance 持仓量与多空比：市场库导入与回放输入](binance-open-interest-input.zh.md)
 - [研究线改用紧缩夏普判定，不再设收益目标和回撤（2026-12-20，所有者已批准）](sharpe-closing-rule-20261220.zh.md)
