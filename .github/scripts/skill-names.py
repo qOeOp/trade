@@ -1,7 +1,7 @@
 """Refuse skill text and package docs that name product things which do not exist
 (docs/plans/skill-continuous-audit.zh.md).
 
-Rule 1, on the checked-out tree: a command-line call written in a skill (a code span, or a fenced line starting
+Rule 1, on the checked-out tree (the Atelier plugin's skill included): a command-line call written in a skill (a code span, or a fenced line starting
 `python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; an
 MCP tool it names is one the service lists, and an argument it gives one (`tool(arg=...)`, or `tool` with `arg`) is
 in that tool's schema; a relative link or references/, templates/ or assets/ path in a skill names a file, and a link's #fragment a heading
@@ -16,6 +16,9 @@ is a specification and is not checked).
 Rule 4, on the checked-out tree: a skill's other files point down or across, never back up: none names its own
 `SKILL.md`, a Markdown or JSON one names not its own skill, and its Markdown files and those of other skills they name
 form no cycle (.agents/README.md).
+Rule 5, with --base: a change to skill text edits or removes no existing case's grader unless it also changes product
+code the grader may cite; a new case's graders are free (AGENTS.md, .agents/README.md). A skill change whose pull
+request description ($PR_BODY) names no eval is only warned of.
 
 Run from the repository root under the project environment: `uv run --frozen python .github/scripts/skill-names.py
 [--base COMMIT]`. Exit status 1 lists each finding as `path:line: name: reason`.
@@ -35,6 +38,7 @@ import tempfile
 
 SKILLS = ".agents/skills/"
 EVALS = ".agents/evals/"
+PLUGIN_SKILLS = "deploy/atelier/plugins/**/SKILL.md"
 PREFIX = re.compile(r"^(?:uv run (?:--frozen )?)?python3? -m cli\.main(?:\s+|$)")
 VERB = re.compile(r"[a-z][a-z-]+")
 SPAN = re.compile(r"`([^`]+)`")
@@ -485,18 +489,40 @@ def rule_four(paths: Iterable[Path]) -> list[str]:
     return findings
 
 
+# Rule 5
+
+def product_code(path: str) -> bool:
+    return not path.startswith((".agents/", ".github/", "docs/", "tests/", "changelog.d/")) and not path.endswith(".md")
+
+
+def rule_five(base: str) -> tuple[list[str], bool]:
+    """The existing graders a skill-text change since `base` edits or removes, and whether it changes skill text."""
+    rows = git("diff", "--name-status", "-M", git("merge-base", base, "HEAD").strip(), "HEAD").splitlines()
+    changes = {row.split("\t")[1]: row.split("\t")[0] for row in rows}  # a renamed file under its earlier path
+    skill_text = any(path.startswith(SKILLS) and path.endswith(".md") for path in changes)
+    if not skill_text or any(product_code(path) for path in changes):
+        return [], skill_text
+    return [f"{path}: a grader changes in its own PR, not with skill text" for path, status in sorted(changes.items())
+            if path.startswith(EVALS) and ("/graders/" in path or path.endswith("/skill-fired.md")) and status not in ("A", "R100")], skill_text
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", help="rule 2: the commit HEAD is compared with (a PR's base)")
+    parser.add_argument("--base", help="rules 2 and 5: the commit HEAD is compared with (a PR's base)")
     args = parser.parse_args(argv)
-    files = sorted(Path(path) for path in git("ls-files", "-z", "--", f"{SKILLS}**.md").split("\0") if path)
+    files = sorted(Path(path) for path in git("ls-files", "-z", "--", f"{SKILLS}**.md", f":(glob){PLUGIN_SKILLS}").split("\0") if path)
     docs = doc_files()
     every = sorted(Path(path) for path in git("ls-files", "-z", "--", SKILLS).split("\0") if path)
     findings = rule_one(files) + rule_three(docs) + rule_four(every)
     if args.base:
-        findings += rule_two(git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip(), git("rev-parse", "HEAD").strip())
+        base = git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip()
+        mixed, skill_text = rule_five(base)
+        findings += rule_two(base, git("rev-parse", "HEAD").strip()) + mixed
+        if skill_text and not re.search(
+                r"\bevals?\b", re.sub(r"<!--.*?-->", "", os.environ.get("PR_BODY", "eval"), flags=re.S), re.I):
+            print("::warning::this PR changes skill text and its description reports no eval run (.agents/README.md)")
     print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package and governance docs "
-          f"checked" + ("" if args.base else " (rules 1, 3 and 4 only)"))
+          f"checked" + ("" if args.base else " (rules 2 and 5 need --base)"))
     return 1 if findings else 0
 
 
