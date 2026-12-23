@@ -205,7 +205,7 @@ def _inputs_damaged(root: Path, run: dict) -> bool:
         runs.read_manifest(root, run["run_id"])
     except LiveRefusal as exc:
         return exc.code == "LIVE_IDENTITY_CHANGED"
-    except Exception:  # a manifest without its digests: told as a run the control cannot see
+    except Exception:  # never an error that keeps the other runs from being told
         return False
     return False
 

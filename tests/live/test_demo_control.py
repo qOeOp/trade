@@ -36,7 +36,8 @@ def prepared(root: Path, run_id: str, environment: str) -> None:
     manifest = {"format": runs.MANIFEST_FORMAT, "run_id": run_id, "research_at": "a" * 32,
                 "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(source).hexdigest()},
                 "universe_sha256": hashlib.sha256(universe).hexdigest(), "symbols": ["ETHUSDT"],
-                "config": {"environment": environment}}
+                "runtime": {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "platform": "linux/amd64"},
+                "candidate": {"strategy_id": "example", "revision": 1}, "config": {"environment": environment, "memory": "2g"}}
     state.write_new(directory / "inputs/manifest.json", state.encode(manifest))
     state.append(directory / "lifecycle.jsonl", "prepared", run_id, credential_ref="a" * 32)
 

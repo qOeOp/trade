@@ -26,7 +26,7 @@ from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from runtime import image
 from live import host as host_runtime
-from live import admission, dossier, key, state
+from live import admission, configuration, dossier, key, state
 
 
 # The runner's flat events and the states they end a run in; venue_flat is the whole account at Binance only.
@@ -56,26 +56,51 @@ def inspect_runner(root: Path, run_id: str, directory: Path, manifest: dict, lau
                       container_id=started.get("container_id") if started else None)
 
 
-def identified(root: Path, run_id: str) -> tuple[Path, dict]:
-    """A run of this version in this root, by its manifest alone: all a STOP needs, and all that observing it, reading
-    its log and releasing its slot read, whatever became of the declared inputs. A STOP: the runner that is up polls
-    only out/STOP, and an interrupted run with one is started again only to finish a stop it had begun."""
+def _malformed() -> LiveRefusal:
+    return state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+
+
+def named(root: Path, run_id: str) -> tuple[Path, dict]:
+    """A run of this version in this root, by its manifest's name alone: all a STOP needs, whatever became of the rest
+    of the manifest and of the declared inputs. The runner that is up polls only out/STOP, and an interrupted run with
+    one is started again only to finish a stop it had begun."""
     directory = state.directory(root, run_id)
     manifest = state.read(directory / "inputs" / "manifest.json")
     if manifest.get("format") != MANIFEST_FORMAT:  # state.earlier(): to this version no such run exists
-        raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+        raise _malformed()
     if manifest.get("run_id") != run_id:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the private manifest does not identify this run")
     if not isinstance(manifest.get("research_at"), str) or not db.COMMIT_HASH.fullmatch(manifest["research_at"]):
-        raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is absent or malformed")
+        raise _malformed()
+    return directory, manifest
+
+
+def observable(manifest: dict) -> bool:
+    """Whether the manifest has what verifying the run's containers and showing its state read."""
+    runtime, config = manifest.get("runtime"), manifest.get("config")
+    return (isinstance(runtime, dict) and all(isinstance(runtime.get(name), str) for name in ("image_ref", "platform"))
+            and isinstance(config, dict) and config.get("environment") in configuration.ENVIRONMENTS
+            and re.fullmatch(r"[0-9]+[mg]", str(config.get("memory"))) is not None
+            and all(isinstance(manifest.get(name), dict) for name in ("source", "candidate"))
+            and isinstance(manifest.get("symbols"), list))
+
+
+def identified(root: Path, run_id: str) -> tuple[Path, dict]:
+    """named, with all that observing the run, reading its log and releasing its slot read of the manifest, whatever
+    became of the declared inputs. A manifest without it is refused as one that cannot be read."""
+    directory, manifest = named(root, run_id)
+    if not observable(manifest):
+        raise _malformed()
     return directory, manifest
 
 
 def read_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
     """identified, with the declared inputs whole and unchanged."""
     directory, manifest = identified(root, run_id)
-    for filename, digest in (("strategy.py", manifest["source"]["source_sha256"]),
-                             ("universe.json", manifest["universe_sha256"])):
+    digests = manifest["source"].get("source_sha256"), manifest.get("universe_sha256")
+    if not all(isinstance(digest, str) for digest in digests):
+        raise _malformed()
+    for filename, digest in zip(("strategy.py", "universe.json"), digests, strict=True):
         path = directory / "inputs" / filename
         try:
             whole = not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
@@ -238,7 +263,9 @@ def ownership_manifest(root: Path, run_id: str) -> tuple[Path, dict]:
     run proven over hide no owner (the owner, 2026-12-23, #6176, #6223)."""
     try:
         return read_manifest(root, run_id)
-    except LiveRefusal:
+    except LiveRefusal as exc:
+        if exc.code != "LIVE_IDENTITY_CHANGED":
+            raise  # a malformed manifest, one without its digests included, proves nothing
         directory, manifest = identified(root, run_id)
         if not over(root, run_id, directory, manifest):
             raise
@@ -676,13 +703,13 @@ def stop(root: Path, run_id: str) -> dict:
     # Taking the lock creates it, and a missing root: without one the run is looked for first, so a wrong root is
     # refused with nothing written and a run whose lock file is gone still stops.
     if not os.path.lexists(root.expanduser() / "account.lock"):
-        identified(root.expanduser().absolute(), run_id)
+        named(root.expanduser().absolute(), run_id)
     with state.serialized(root) as root:
         return stop_locked(root, run_id)
 
 
 def stop_locked(root: Path, run_id: str) -> dict:
-    directory, _ = identified(root, run_id)
+    directory, _ = named(root, run_id)
     target = directory / "out" / "STOP"
     if not target.exists():
         state.write_new(target, b"operator stop\n")

@@ -1,0 +1,1 @@
+- Fixed — live: a run whose manifest is valid JSON but lacks its runtime, config or another part every command reads is refused `LIVE_RECORD_UNAVAILABLE`, as a malformed one is; `live logs` and `live status` ended in a raw error, and Telegram told the run as one Docker could not show. Request stop… still ends such a run (#6234).

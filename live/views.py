@@ -621,6 +621,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
         if manifest.get("run_id") != run_id:
             manifest = {}
             inputs.status = "invalid"
+        elif not runs.observable(manifest):  # what it does say is still shown, as unverified
+            inputs.status = "invalid"
         if observation is not None and observation.status == "complete":
             data = observation.data
             expected = ({f"{prefix}-{data.get('observed_ns')}.json"
