@@ -17,5 +17,5 @@
   `summary.holdout` in `research_history` with `line` and `holdout: true`: `deflated_sharpe` at `discount`'s `trials`
   and `deflated_sharpe_with_prior_trials` at its `trials_with_prior`, with its variance. Cite the ledger commit;
   never one end alone. The only gates are the closing rule's: development on the effective-trials end
-  (`development_passes`) and the holdout on `deflated_sharpe_with_prior_trials` (`passes`, null when undecided); no
-  other bar.
+  (`development_passes`) and the holdout on `deflated_sharpe_with_prior_trials`, at least 0.5
+  (`passes`, null when undecided); no other bar.
