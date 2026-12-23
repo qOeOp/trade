@@ -33,9 +33,9 @@ follow [host.md](../research-start/references/host.md) (Waiting).
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors and a suspected product defect through [diagnosis.md](references/diagnosis.md). Keep researching on what still works.
 
-For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
-liquidation use not yet validated, read `research-start`'s entry and readiness reference and return
-its readiness disposition (its input checks inside an existing line).
+Before the first replay of a line or of a session, and for a coverage gap, zero-volume minutes, missing
+funding or an inferred-quote contract, period or liquidation use not yet validated, follow
+[readiness.md](../research-start/references/readiness.md).
 
 | Stage | Commands | Read for this stage |
 |---|---|---|

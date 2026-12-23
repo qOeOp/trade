@@ -1,5 +1,9 @@
 # Readiness
 
+Read before the first replay of a line or of a session, and when `market_coverage` shows a gap, zero-volume
+minutes or missing funding. Within a selected line, return the full coverage disposition below, even after a
+completed replay, and keep the line, its authority and its Goal as they are.
+
 Read coverage facts, inferred quotes included, with `market_coverage` over the window at the line's pinned market day
 (its description gives its output).
 
