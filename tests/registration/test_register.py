@@ -171,6 +171,9 @@ class RegisterTests(unittest.TestCase):
                 "SOURCES_REQUIRED")
             self.assertEqual(self.code(self.derived(sources=["source-missing"])), "SOURCES_REQUIRED")
             self.assertEqual(self.code(self.derived(), source_files=[self.world.tmp / "absent"]), "SOURCES_REQUIRED")
+            transcript = self.world.tmp / "talk.json"
+            transcript.write_text('{"segments": [{"start": 0, "end": 1, "text": "buy"}]}')
+            self.assertEqual(self.code(self.derived(), source_files=[transcript]), "MEDIA_NOT_KEPT")
 
     def test_shapes_window_duties_and_predictions_are_checked_before_writing(self):
         body = self.derived()

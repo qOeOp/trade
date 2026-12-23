@@ -587,7 +587,7 @@ def _source_bundles(source_files: list[Path]) -> list[tuple[str, dict[str, bytes
         path = Path(path)
         if path.is_symlink() or not path.is_file():
             raise refuse("SOURCES_REQUIRED", f"source original {path} is missing or a link", missing=(str(path),))
-        files = {path.name: path.read_bytes()}
+        files = {path.name: evidence.read_kept(path.name, path)}
         name = "source-" + hashlib.sha256(db.canonical_json(evidence.digests(files)).encode()).hexdigest()
         bundles.append((name, files))
     return bundles

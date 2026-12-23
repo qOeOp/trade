@@ -313,7 +313,8 @@ COMMANDS = [
                                                  "one; else the main tag)"),
          option("--line", help="the open research line to register on, not one whose closing has begun (a history "
                               "trial) (default: the only open line; needed when several are open)"),
-         option("--source", action="append", default=[], help="a source original file (repeatable)"),
+         option("--source", action="append", default=[],
+                help="a source original file (repeatable); no video, audio, subtitles or complete transcript"),
          lambda parser: parser.set_defaults(body_fields=_registration_fields),
          runner=True,
          epilog="Locks the body and its runtime and input identity as an immutable registration; the runner arguments "
