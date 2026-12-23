@@ -130,7 +130,7 @@ def _export_episode(job: dict, path: Path) -> dict:
     cuts = job.get("cuts") or history.piece_cuts(job.get("episodes"))
     terms = instrument.terms(market, job.get("terms_day") or market_day, symbol,
                              any(first is not None for first, _ in stored["edges"].values()))
-    bars = coverage.read_series(market, market_day, symbol, start, end)
+    bars = history.read_series(market, market_day, symbol, start, end)
     raw: dict[str, Any]
     raw = {"last": bars["LAST"], "mark": bars["MARK"],
            "funding": coverage.read_funding(market, market_day, symbol, start, end)}
@@ -235,7 +235,7 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
     """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
     `end_ms` reads, and the universe months it lists in export.json (every one at the market day): a month filled in later
     changes what a market day holds, and the stat is all this costs. Of bar an
-    export reads every file through the market day (contract_history, trade_halts), so those after `end_ms` count too,
+    export reads every file through the market day (contract_history), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
     row held before (store._import), so no import changes what the market day reads of it."""
     stops = {table: min(files.day_end(table, market_day), end_ms)
@@ -258,7 +258,7 @@ HELD_MEMORY = 2**30  # the MCP service and the export's own process beside them,
 
 
 def usable_workers() -> int:
-    """How many processes a pass over the market's month files runs (an export, its halts scan, the lifecycle's): at
+    """How many processes a pass over the market's month files runs (an export, the lifecycle's halts scan): at
     most MOST_WORKERS, the whole CPUs this process may use (its affinity cut to its cgroup's CPU quota, `docker run
     --cpus`) and as many WORKER_MEMORY as its cgroup's memory limit holds beside HELD_MEMORY, at least one. Four were
     OOM-killed in the MCP service's 4 GiB on a 3-year pool window, which now runs one (#5943)."""
@@ -351,26 +351,24 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 point = min(end_ms, closes) if split_halts else closes
                 halts: dict[str, list[tuple[int, int]]] = {}
                 stops: dict[str, int | None] = {}
-                # A listed contract's spans its bundle leaves out are derived from the same halts (listed_spans).
-                halted = history.trade_halts(market, market_day, missed, pool)
+                # One read of each bar file for every contract (a file holds them all), not one per contract. A listed
+                # contract's spans its bundle leaves out are derived from the same halts (listed_spans).
+                stored = history.contract_history(market, market_day, missed, start_ns // 1_000_000, pool)
                 for symbol in unlisted:
-                    spans = halted.get(symbol, [])
+                    spans = stored[symbol]["halts"]
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
                     stops[symbol] = next((stop for stop, up in spans
                                           if stop < end_ms and (up is None or up >= point - MINUTE)), None)
                 for job in jobs:
                     symbol = job["symbol"]
                     if symbol in (episodes or {}):
-                        job["episodes"] = lifecycle.listed_spans(symbol, (episodes or {})[symbol], halted.get(symbol, []))
+                        job["episodes"] = lifecycle.listed_spans(symbol, (episodes or {})[symbol],
+                                                                 stored[symbol]["halts"])
                         job["cuts"] = history.piece_cuts(job["episodes"])
                     else:
                         job["episodes"], job["cuts"] = lifecycle.trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),
                                                                      start_ns, end_ns)
-                # One read of each bar file for every contract (a file holds them all), not one per contract.
-                stored = history.contract_history(market, market_day, [job["symbol"] for job in jobs],
-                                                  start_ns // 1_000_000, pool)
-                for job in jobs:
-                    job["history"] = stored[job["symbol"]]
+                    job["history"] = stored[symbol]
                 for receipt in pool.map(export_episode, jobs):
                     receipts[receipt["symbol"]] = receipt
         for name, data in sorted((lifecycle_files or {}).items()):
