@@ -211,6 +211,12 @@ class WorkspacePathTests(unittest.TestCase):
             answer, _ = tools.call(registry()["candidate_list"], {}, self.workspace)
             self.assertNotEqual(answer["tmp"], str(private), "a read gets no TMPDIR of the call's")
 
+    def test_a_command_starts_with_one_openblas_thread(self) -> None:
+        """Its 16 on a 16-CPU host only counted against the service's process limit, which exports met (#6151)."""
+        script = "import json, os; print(json.dumps(os.environ.get('OPENBLAS_NUM_THREADS')))"
+        with patch.object(tools, "command", lambda line: [sys.executable, "-c", script]):
+            self.assertEqual(tools.call(registry()["candidate_list"], {}, self.workspace), ("1", False))
+
     # A stand-in for candidate export: the file at --output and a note beside it, answered by their paths.
     EXPORT = ("import json, pathlib, sys; target = pathlib.Path(next(a for a in sys.argv[1:] "
               "if a.startswith('--output=')).removeprefix('--output=')); target.write_text('source'); "
