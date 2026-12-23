@@ -37,7 +37,7 @@ Cookies: only a file the user supplied for this, only for Bilibili, passed as a 
 (`--cookies .cookies.tmp`; yt-dlp rewrites it); never record its path. The custody block above refuses a stage
 that holds one of its values (values under 8 characters are too common to test).
 
-Retained subset (what `--restored` checks; research keeps less: research-round hypothesis.md), copied from `B` into an empty directory `R`;
+Retained subset (what `--restored` checks), copied from `B` into an empty directory `R`;
 then run the checker on `R` with `--restored` and the backup's `sha256/`:
 
     cd "$B"; mkdir -p "$W"; jq -r '.claims[].evidence.frames // [] | .[] | "\(.pts)\t\(.decoded_sha256)"' claims.json > "$W/keys"
