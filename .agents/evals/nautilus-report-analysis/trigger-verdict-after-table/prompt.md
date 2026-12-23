@@ -1,5 +1,5 @@
 ---
-description: Trigger boundary — with a run's monthly table at hand, the share to compute and the verdict and next experiment asked for make research-round load.
+description: Trigger boundary — with a run's monthly table at hand, the share to compute and the verdict and next experiment asked for fire both nautilus-report-analysis and research-round.
 tags: [trigger]
 plugins: ["../../.."]
 runs: 5
