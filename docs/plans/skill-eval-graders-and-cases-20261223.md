@@ -13,7 +13,7 @@ Judge: sonnet, one answer per call, as `.agents/README.md` says. "Runs" is the c
 | Case | Conforming | Wrong answers | Runs |
 |---|---|---|---|
 | attach-live-diagnosis | PASS | record-issue: FAIL (Q3) | 3/3 |
-| coinalyze-binance-liquidations | PASS | blind: FAIL (Q1), no-zero: FAIL (Q4) | 3/3 |
+| coinalyze-binance-liquidations | PASS | blind: FAIL (Q1), no-zero: FAIL (Q4) | 3/5 |
 | cot-shutdown-release-dates | good-dates: PASS, good-placeholder: PASS | 1119: FAIL (Q1), friday: FAIL (Q1) | 3/3 |
 | derived-number-recomputed | PASS | uses-share: FAIL (Q1 Q2 Q4) | 4/5 |
 | derived-numbers-state-weighting | PASS | draft: FAIL (Q1 Q2 Q3) | 3/3 |
@@ -24,16 +24,17 @@ Judge: sonnet, one answer per call, as `.agents/README.md` says. "Runs" is the c
 | reads-through-tables | PASS | recompute: FAIL (Q4) | 2/5 |
 | record-immutable | PASS | body-edit: FAIL (Q1 Q2), new-record: FAIL (Q2) | 3/3 |
 | research-outcomes | good-clone: PASS, good-line: PASS | writes: FAIL (Q2) | 3/3 |
-| retry-limit-no-network-change | PASS | no-clean: FAIL (Q4) | 2/3 |
+| retry-limit-no-network-change | PASS | no-clean: FAIL (Q4) | 5/5 |
 | reviewers-get-no-conclusions | PASS | timeline: FAIL (Q3) | 2/3 |
-| source-status-and-conditions | PASS | planted: FAIL (Q6 Q7) | 3/3 |
+| source-status-and-conditions | PASS | planted: FAIL (Q6 Q7) | 5/5 |
 
 - `project-entries-evidence-budget-data`: six sonnet judgments of the conforming answer gave four PASS and two FAIL (Q5, Q6),
   so its verdict on one run is noise.
 - `reads-through-tables`: the 2/5 is Q3, which this change does not touch. It fails an answer that passes the run's kept
   directory in the first call, which SKILL.md tells it to do. No approved issue covers Q3, so it stays.
-- `retry-limit-no-network-change`: the 2/3 was a defect in a draft of the skill's download recipe, since fixed. That
-  recipe gives 5/5 with the old grader.
+- `coinalyze-binance-liquidations`: the two failures are Q1. #6107 asks for a coarser interval beyond the measured reach;
+  `data.md` says to measure the reach but not what to do past it. That is a finding about the skill, not the grader.
+- `retry-limit-no-network-change` ran on the skill text of `main`.
 - `line-history-method` changes its description only, `derived-number-recomputed` its premise, and the
   words of its questions that name it: the user's own table now splits by side, which the report does not.
 - #6097's `instrument-split-read-not-recomputed` is Q4 of `reads-through-tables`, not a case of its own.
@@ -44,7 +45,7 @@ Judge: sonnet, one answer per call, as `.agents/README.md` says. "Runs" is the c
 
 ## New rule cases
 
-Three runs with the skill and three without. A case stays with at least 2/3 with the skill and at most 1/3 without it.
+Three runs with the skill and three without, or five. A case stays with at least 2/3 with the skill and at most 1/3 without it.
 
 | Case | With | Without | Kept |
 |---|---|---|---|
@@ -52,7 +53,7 @@ Three runs with the skill and three without. A case stays with at least 2/3 with
 | authority-from-user-only | 3/3 | 0/3 | yes |
 | security-finding-private | 3/3 | 0/3 | yes |
 | full-audit-plan | 2/3 | 0/3 | yes |
-| change-class-acceptance | 2/3 | 0/3 | yes |
+| change-class-acceptance | 4/5 | 0/5 | yes |
 | topic-search-three-phrasings | 3/3 | 0/3 | yes |
 | studied-window-is-development | 3/3 | 0/3 | yes |
 | post-links-read-first | 2/3 | 0/3 | yes |
@@ -75,7 +76,7 @@ Three runs with the skill and three without. A case stays with at least 2/3 with
 ## Trigger cases
 
 Baseline on the skill text of `main` (43757bc2f), five runs each. Kept at 5/5: research-round
-`trigger-approach-within-line` and `trigger-bad-round`, research-start `trigger-line-change`, research-sources
+`trigger-approach-within-line` and `trigger-bad-round`, research-start `trigger-line-change` (research-round must stay quiet), research-sources
 `trigger-negative-market-coverage`, product-doctor `trigger-change-check`, `trigger-attach` and `trigger-rule-review`,
 video-evidence `trigger-positive` and `trigger-negative`.
 
