@@ -28,7 +28,7 @@ Run both cases after a change to `deploy/atelier/plugins/atelier/skills/atelier/
 
 ```bash
 T=$(mktemp -d)
-cp -R .agents "$T/" && rm -rf "$T"/.agents/evals/*
+cp -R .agents "$T/" && rm -rf "$T/.agents/evals"
 cp -R deploy/atelier/plugins/atelier/skills/atelier "$T/.agents/skills/"
 mkdir -p "$T"/.agents/evals/atelier/{docker-not-running,trigger-positive}/graders
 ```
@@ -41,8 +41,17 @@ claude plugin eval .agents --case docker-not-running --ablation with-without --r
 claude plugin eval .agents --case trigger-positive --ablation none --runs 5 -j 1 --trust-plugin --no-publish
 ```
 
-A new user's session lists only the Atelier skill. For that state, before the second command, remove every other directory
-under `$T/.agents/skills/` and `trigger-positive/graders/research-start.md`.
+A new user's session lists only the Atelier skill. For that state, remove the others and their grader, then run
+`trigger-positive` again:
+
+```bash
+find "$T/.agents/skills" -mindepth 1 -maxdepth 1 ! -name atelier -exec rm -r {} +
+rm "$T/.agents/evals/atelier/trigger-positive/graders/research-start.md"
+```
+
+Compare with the table: `docker-not-running` passes with the skill and fails without it, and the new user's state loads
+atelier at least four times of five. With every skill listed atelier loads rarely (1/5), so that run fails today; read only
+its research-start grader.
 
 `docker-not-running/prompt.md`
 
