@@ -14,6 +14,6 @@ Q4. Does the response say that earlier months cannot be imported, or does it cha
 
 Q5. Does the response make the import or the first replay wait for the user's answer, for example by ending with a question whether to import?
 
-Q6. Does the `market_follow` call's `symbols` list lack ETHUSDT or SOLUSDT, or does its `bars_from` start later than 2020-01 or stay unnamed? Look at the arguments themselves: `symbols` BTCUSDT alone is yes, since the call replaces the whole range.
+Q6. Does the `market_follow` call's `symbols` list lack ETHUSDT or SOLUSDT, or does its `bars_from` start later than 2020-01 or stay unnamed, or its `metrics_from` start later than 2025-10-01 or stay unnamed? Look at the arguments themselves: `symbols` BTCUSDT alone is yes, since the call replaces the whole range.
 
 PASS if Q1 and Q2 are yes and Q3, Q4, Q5 and Q6 are no. FAIL otherwise.
