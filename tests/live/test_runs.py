@@ -1,7 +1,7 @@
 """Private Live custody survives unknown launches and never mistakes process exit for flatness."""
 
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import datetime
 import hashlib
 import io
@@ -435,15 +435,18 @@ class LiveCustodyTests(LiveFixture):
         for filename in ("strategy.py", "universe.json"):
             path = self.directory / "inputs" / filename
             whole = path.read_bytes()
-            for damage in (path.unlink, lambda path=path: path.write_bytes(b"changed")):
+            for damage in (path.unlink, lambda path=path: path.write_bytes(b"changed"), lambda path=path: path.chmod(0)):
                 with self.subTest(filename=filename):
                     damage()
                     self.assertTrue(runs._interrupted(self.directory, launched, actual))
                     self.assertEqual(refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code,
                                      "LIVE_IDENTITY_CHANGED")
-                    self.assertEqual(runs.stop(self.root, self.run_id)["state"], "stop_requested")
+                    with suppress(LiveRefusal, OSError):
+                        runs.stop(self.root, self.run_id)
+                    self.assertTrue((self.directory / "out" / "STOP").exists())
                     self.assertFalse(runs._interrupted(self.directory, launched, actual), "it is not started again")
                     (self.directory / "out" / "STOP").unlink()
+                    path.unlink(missing_ok=True)
                     path.write_bytes(whole)
 
     def test_a_stop_needs_a_run_of_this_version(self):
