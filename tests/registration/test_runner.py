@@ -107,12 +107,12 @@ class RunnerTests(unittest.TestCase):
         from unittest import mock
         from runtime import container, image, inputs as runtime_inputs
         identity = {key: f"<{key}>" for key in IDENTITY_FIELDS}
-        volume = container.Volume(container.inputs_volume_name())
+        volume = container.Volume(container.inputs_volume_name("/x"))
         # On Docker Desktop the probe reads the volume the stages read: over the bind mount's VirtioFS a full pool's
         # probes ran past their limit and refused the segments of a history test (#6053).
         for desktop, market in ((False, Path("/x")), (True, volume)):
             with self.subTest(desktop=desktop), mock.patch.object(runtime_inputs, "wanted", lambda: desktop), \
-                    mock.patch.dict(runtime_inputs._held, {"/x": volume}), \
+                    mock.patch.dict(runtime_inputs._held, {"/x": (volume, None)}), \
                     mock.patch.object(image, "inspect_runtime", return_value={}) as probe:
                 seams._inspect_runtime(identity, ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z"],
                                        {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],

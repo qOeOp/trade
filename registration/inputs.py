@@ -151,14 +151,14 @@ are left out (the export derives them)."""
 
 
 def cleanup(inputs: Mapping | None) -> None:
-    """Remove what market_inputs created: the membership directory, the export's inputs volume, and a fresh export
-    root."""
+    """Remove what market_inputs created: the membership directory, and a fresh export root with its inputs volume.
+    A cached export's volume stays with it, for the next replay of it (runtime.inputs)."""
     if not inputs:
         return
     if inputs.get("membership_file"):
         leftovers.release(Path(inputs["membership_file"]).parent)
     if inputs.get("root"):
-        runtime_inputs.release(Path(inputs["root"]))  # its volume, read by the stages on Docker Desktop
+        runtime_inputs.release(Path(inputs["root"]), kept=not inputs.get("fresh"))
     if inputs.get("fresh") and inputs.get("root"):
         leftovers.release(Path(inputs["root"]))
 

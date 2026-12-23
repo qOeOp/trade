@@ -17,7 +17,9 @@ Only names these produce are touched: HOME is the same directory, and what else 
 Its containers go too (containers): a stage or analysis container is kept until its replay removes it, so one the
 service was stopped in stays, running or stopped, and holds memory and its mounts. Each carries the temporary directory
 it was run from (runtime/container.py OWNER); only those under this root are removed, so a host checkout's replays
-on the same engine, whose temporary root differs, are never touched.
+on the same engine, whose temporary root differs, are never touched. The inputs volumes go with them: each is mounted
+by its keeper or its fill container from its first byte on (runtime/inputs.py), so none is left that no container
+names, and the first replay of an export after a start copies it again.
 """
 
 from __future__ import annotations
@@ -43,8 +45,7 @@ EXPORTER = re.compile(r"-x([0-9a-f]{16})-")
 
 def containers(root: Path, run=subprocess.run) -> int:
     """Remove the containers an earlier run of the service under `root` left, then the inputs volumes they mounted
-    (runtime/inputs.py: its guard, killed with the service, could not remove one a stage still held); how many
-    containers."""
+    (runtime/inputs.py: a stage, a fill container or the volume's keeper); how many containers."""
     from runtime import container  # only here: the service runs containers through its commands
 
     root = Path(os.path.realpath(root))
