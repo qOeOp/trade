@@ -36,6 +36,7 @@ FRESH: dict = {"format": FORMAT, "done": [], "attempts": {}, "closed": [], "last
 BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refused message (4xx outside RETRIED) is dropped
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
+TOGETHER = 20  # more of a run's fills than this held back by failed sending are told in one message, not one by one
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
@@ -150,6 +151,7 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
                     path.unlink(missing_ok=True)
                 state.fsync_parent(directory / "telegram.json")
                 _UNSAVED.clear()  # a chat saved later starts with no history
+                _WAITING.clear()
             return view(config.root)
         record = _load(directory)
         if action == "notify_save":
@@ -275,12 +277,50 @@ def watch(facts: list[dict], now: int, refusal: Callable[[str], str | None] = la
 
 def _shown_fills(run: dict) -> list[dict]:
     """The fills among the run's latest order rows (views.MAX_ROWS): a row leaves them as later ones come and never
-    comes back, so a fill's message is asked, and its key kept, only while it is among them."""
+    comes back, so a told fill's key is kept only while it is among them; one not told yet waits in _WAITING."""
     return [row for row in (run.get("orders") or [])[-views.MAX_ROWS:] if row.get("event_type") == "OrderFilled"]
 
 
 def _fill_key(run: dict, row: dict) -> str:
     return f"{run['run_id']}:fill:{row.get('client_order_id')}:{row.get('trade_id')}:{row.get('ts_event')}"
+
+
+# Each run's fills not told yet, oldest first, as key -> its row and whether failed sending held it back. In this
+# process only: a fill that leaves the shown rows while sending fails is still told, unless the control restarts.
+_WAITING: dict[str, dict[str, tuple[dict, bool]]] = {}
+_LEFT: list[str] = []  # `done` as this process last read or saved it: another one means another control has sent since
+
+
+def _hold(facts: list[dict], done: set[str], failing: bool) -> None:
+    """Take each run's shown fills not told yet into _WAITING; `failing`: a message is waiting to be tried again."""
+    for run in facts:
+        waiting = _WAITING.setdefault(run["run_id"], {})
+        for row in _shown_fills(run):
+            waiting.setdefault(_fill_key(run, row), (row, False))
+        _WAITING[run["run_id"]] = {key: (row, held or failing) for key, (row, held) in waiting.items() if key not in done}
+
+
+def _together(run_id: str) -> list[str]:
+    """The keys of the run's fills one message tells, sent under the first of them; none up to TOGETHER."""
+    held = [key for key, (_, late) in _WAITING.get(run_id, {}).items() if late]
+    return held if len(held) > TOGETHER else []
+
+
+def _fill_messages(run: dict, name: str) -> list[tuple[str, str]]:
+    rows = {key: row for key, (row, _) in _WAITING.get(run["run_id"], {}).items()}
+    rows |= {_fill_key(run, row): row for row in _shown_fills(run)}
+    result, held = [], _together(run["run_id"])
+    if held:
+        times = sorted(ns for key in held if (ns := _ns(rows[key].get("ts_event"))) is not None)
+        period = f" from {utc(times[0])} to {utc(times[-1])}" if times else ""
+        result.append((held[0], f"{name}: {len(held)} fills{period} could not be told while sending to Telegram "
+                                "failed; this one message stands for all of them."))
+        for key in held:
+            del rows[key]
+    result.extend((key, f"{name} fill: {row.get('order_side') or 'side unknown'} "
+                   f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
+                  for key, row in rows.items())
+    return result
 
 
 def _result(run: dict) -> str | None:
@@ -324,9 +364,7 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     if run.get("trouble"):
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
-    result.extend((_fill_key(run, row), f"{name} fill: {row.get('order_side') or 'side unknown'} "
-                   f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
-                  for row in _shown_fills(run))
+    result.extend(_fill_messages(run, name))
     if current in FINAL:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
@@ -634,8 +672,24 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     moment = utc(now)
     done = set(record["done"]) | _UNSAVED
     today = DAILY + native_reports.utc_day(now)
+    first = not any(key.startswith(DAILY) for key in done)
+    if first:
+        _WAITING.clear()
+    else:
+        _hold(facts, done, bool(record["attempts"]))
+    together = {keys[0]: keys for run in facts if (keys := _together(run["run_id"]))}
+
+    def told(key: str) -> None:
+        """`key`'s message is over, with every fill it stands for."""
+        keys = together.get(key, [key])
+        done.update(keys)
+        _UNSAVED.update(keys)
+        for waiting in _WAITING.values():
+            for item in keys:
+                waiting.pop(item, None)
+
     candidates = [pair for run in facts for pair in messages(run)]
-    if not any(key.startswith(DAILY) for key in done):
+    if first:
         done.update(key for key, _ in candidates)
         done.add(today)
     else:
@@ -661,8 +715,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 record["last_error"] = {"code": exc.code, "at_ns": now}
                 if exc.status is not None and 400 <= exc.status < 500 and exc.status not in RETRIED:
                     log(f"Telegram notice refused at {moment} ({_why(exc)}); it is dropped, not tried again: {said}")
-                    done.add(key)  # Telegram refused this message: retrying cannot deliver it
-                    _UNSAVED.add(key)
+                    told(key)  # Telegram refused this message: retrying cannot deliver it
                     record["dropped"] += 1
                     record["attempts"].pop(key, None)
                 else:
@@ -677,8 +730,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 break
             log(f"Telegram notice sent at {moment}: {said}")
             sent += 1
-            done.add(key)
-            _UNSAVED.add(key)
+            told(key)
             record["attempts"].pop(key, None)
             record.update(done=sorted(done), last_sent_ns=now, last_error=None)
             save()
@@ -721,12 +773,20 @@ def tick(config: configuration.Configuration, *, call: Call = telegram, now: int
                 return  # another control sends this tick
             token, chat = _settings(directory)
             record = _load(directory)
+            if record["done"] != _LEFT:  # another control sent meanwhile: what it told is unknown, and never told twice
+                _WAITING.clear()
+            _LEFT[:] = record["done"]
+
+            def save() -> None:
+                _save(directory, record)
+                _LEFT[:] = record["done"]
+
             facts = collect(config, set(record["closed"]))
             now = time.time_ns() if now is None else now
             watch(facts, now, refusal)
             step(record, facts, now,
                  lambda text: call(token, "sendMessage", {"chat_id": chat, "text": text,
                                                           "link_preview_options": {"is_disabled": True}}),
-                 lambda: _save(directory, record), stop, _log)
+                 save, stop, _log)
     except Exception:
         pass  # notification never affects run maintenance; the page shows the last recorded error
