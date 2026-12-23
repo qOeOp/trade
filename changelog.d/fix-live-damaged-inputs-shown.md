@@ -1,0 +1,1 @@
+- Fixed — live: a run whose declared inputs are missing, unreadable or changed is told by Telegram as such after a minute, no longer as one Docker could not show after ten, and the phone's page offers Request stop… for a run whose state Live cannot tell (#6176).

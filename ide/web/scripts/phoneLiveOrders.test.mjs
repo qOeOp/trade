@@ -22,10 +22,10 @@ const run = (orders) => ({
 const STOP = row("OrderAccepted", T + 1000, { client_order_id: "S-1", order_side: "BUY", order_type: "STOP_MARKET", trigger_price: "75880.0", quantity: "0.002" });
 const ENTRY = row("OrderAccepted", T + 2000, { client_order_id: "E-2", order_side: "SELL", order_type: "LIMIT", price: "76000", quantity: "0.001" });
 
-function load(r) {
+function load(r, actions = {}) {
   const view = { runs: [r], availability: "available", notify: null };
   return loader({ stubs: {
-    "state/liveTrading": { useLiveTrading: () => ({ view, actions: {} }) },
+    "state/liveTrading": { useLiveTrading: () => ({ view, actions }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/phone": { closeRun() {}, openRun() {} },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },
@@ -38,8 +38,8 @@ function load(r) {
     "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) },
   } }).namespace;
 }
-async function page(r) {
-  const { LivePage } = await load(r)("shell/phone/LivePage.tsx");
+async function page(r, actions) {
+  const { LivePage } = await load(r, actions)("shell/phone/LivePage.tsx");
   return renderToStaticMarkup(createElement(LivePage, { id: "r1" }));
 }
 async function card(r) {
@@ -54,6 +54,14 @@ test("a position's protective stop shows on its line, not again under Open order
   const orders = openOrders(html);
   assert.match(orders, /None/);
   assert.doesNotMatch(orders, /stop market|75,880/);
+});
+
+test("Request stop is offered while the run runs or its state is unknown, not once it ended or is unresolved", async () => {
+  for (const [hostState, extra, offered] of [["running", {}, true], [null, { running: false }, true], [null, { running: false, stopRequested: true }, false],
+    ["clean_stopped", { running: false, ended: true }, false], ["unresolved", { running: false }, false], ["prepared", { running: false }, false]]) {
+    const html = await page({ ...run([]), hostState, ...extra }, { stop() {} });
+    assert.equal(/Request stop…/.test(html), offered, `${hostState} ${JSON.stringify(extra)}`);
+  }
 });
 
 test("Open orders keeps the entry orders beside the stop", async () => {

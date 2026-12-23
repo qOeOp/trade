@@ -446,9 +446,10 @@ the paired control sends a message within about ten seconds of seeing the run un
 retained records and with no delivery guarantee: someone must still watch `status` for the whole of a real run and
 act at once. `stop_reason` and `live logs` say what happened.
 
-Four states leave a run without its strategy though it is not `unresolved`; each is told once by Telegram
-(`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
-they are). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
+Five states leave a run without its strategy or its control though it is not `unresolved`; each is told once by
+Telegram (`live/notify.py` `watch`). After a minute: its records cannot be read (a damaged line: keep them as
+they are); or a declared input (`inputs/strategy.py` or `universe.json`) is missing, unreadable or changed (the
+control refuses the run in all but its stop: put the original file back). After ten: Docker does not show its container; it was interrupted and the control's start is refused every
 pass (the message names the refusal, such as `LIVE_KEY_UNVERIFIED` after the host's address changed); or it is up and
 trading but has written no minute result. Check the position and its stop at Binance first.
 
