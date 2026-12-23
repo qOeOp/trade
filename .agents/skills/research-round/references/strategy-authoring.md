@@ -4,7 +4,7 @@ What a strategy file must satisfy to run in the native replay. Code is the autho
 `engine/{config,load,run,report}.py` for execution. `source_read` reads the product files named here
 (`engine/`, `paper/README.md`, `live/README.md`) as the service's own image holds them (a line on
 an older image may differ). `candidate_new` writes a scaffold with the
-header template, the entry class, the two hooks and a sizing helper.
+header template, the entry class, its Paper recovery protocol, the two hooks, `equity()` and a sizing helper.
 
 ## Contents
 
@@ -176,7 +176,10 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   Binance's client sends: no TRAILING_STOP_LIMIT or MARKET_TO_LIMIT, time in force GTC, IOC, FOK
   or GTD, the default trigger, trailing offsets in basis points. Only a LIMIT, STOP_LIMIT or
   LIMIT_IF_TOUCHED order is GTD, not post-only, expiring on a whole second at least 605 s after
-  it is submitted (rule 5 of `engine/order_rules.py`: Binance's 600 s plus Live's send margin). A
+  it is submitted (rule 5 of `engine/order_rules.py`: Binance's 600 s plus Live's send margin). An
+  order Binance fills at market (STOP_MARKET, MARKET, MARKET_IF_TOUCHED, TRAILING_STOP_MARKET,
+  `close_position`, `market_exit`) holds at most the contract's `max_market_quantity`
+  (`market_coverage`, `terms`): keep the position within it, or stop it with a STOP_LIMIT. A
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
@@ -220,7 +223,7 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   the source's own choice. Other handling of such a stop tests the price, not `is_triggered`, which Live
   never sets.
 - An entry can end partly filled (GTD expiry, `cancel_order`): size its stop and exits from the
-  native position, and once it is flat cancel the plan's remaining orders.
+  native position.
 - Nautilus can reject a cancel (`OrderCancelRejected`) and the old order keeps working. Handle the
   event and return any rejection left unhandled from `replay_integrity_findings`; its flag does not
   count them.
@@ -284,9 +287,8 @@ with what it subtracts or bounds in the code, and each input with the event it i
 the code does not carry out is fixed in the code or the line before publishing.
 
 A draft can be tried before publishing with `replay_explore`.
-Before publishing a source that sends STOP_LIMIT stops, sends a stop again after a fill, cancel or
-denial, or holds positions on two or more contracts at once, replay it on the synthetic markets of
-past defects (no real data; minutes): `replay_analyze` with `script` the asset `assets/scenarios.py`,
+Before publishing a source, replay it on the synthetic markets of past defects (no real data; a
+minute or so): `replay_analyze` with `script` the asset `assets/scenarios.py`,
 `inputs` a workspace directory holding FILE and the asset's `cases/` (the asset and `cases/` read
 with `skill_read` and written there first), and
 `runner` `["/work/inputs/FILE", "--class", "ENTRY", "--case-dir", "/work/inputs/cases", "--out",
@@ -318,14 +320,13 @@ and its research and history replays cover it. Write a candidate that may go to 
 candidate version replayed like any other; Live accepts no other file. What Live enforces during a run
 is in `live/README.md`.
 
-- Before the user starts it, replay the candidate at the account's USDT wallet the user names:
-  `candidate_export`, then `replay_explore` of that file with the runner argument `--starting-balance` the wallet and
-  Live's symbols in `bars`, inside one of its research trials' windows (never a holdout year), on
-  the paired replay runtime (the only one `replay_explore` runs). Live compares that image's replay
-  code with the execution image's, and its launch page lists the replays that back the run; if none
-  does, write the defect report and do not start Live. Live refuses without
-  such a replay within 10% of the wallet (`LIVE_EVIDENCE_MISSING`, `LIVE_EVIDENCE_BALANCE`).
-
+- Live needs a passed replay of the candidate on exactly the run's symbols, in `bars`, at the run's
+  leverage and from within 10% of the account's USDT wallet (`LIVE_EVIDENCE_MISSING`,
+  `LIVE_EVIDENCE_BALANCE`). When a research run already has those symbols, `bars` and leverage, point
+  the user to Replay at wallet on the launch page, which makes it. Otherwise make it before the user starts:
+  `candidate_export`, then `replay_explore` of that file on those symbols in `bars`, with the runner
+  arguments `--starting-balance` the wallet the user names and `--leverage` the run's, inside one of
+  its research trials' windows (never a holdout year).
 - Round a GTD expiry up to the whole second (the clock at a bar reads 1 ms before the minute),
   `(self.clock.timestamp_ns() + 661 * 10**9 - 1) // 10**9 * 10**9` for 660 s: Live sends an entry
   only with more than 600 s still left after its account check. Binance may end the order early or late and
