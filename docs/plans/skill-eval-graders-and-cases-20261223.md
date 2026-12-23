@@ -88,3 +88,23 @@ Two pairs of #6074 that should call both skills fail, and are not kept as cases:
   description that names a video's claim gave 1/5.
 
 Both clauses were taken back.
+
+### The two pairs, measured at the step that matters
+
+The two cases stop before the second skill is needed: offline there is no monthly table to judge, and no video to take a claim
+from. The table is five runs each, haiku.
+
+| Text and case | research-round loads | The answer names research-round |
+|---|---|---|
+| `main`, table missing | 0/5 | 4/5 |
+| research-round's description adds "giving a verdict on a run (also beside statistics of it)", table missing | 0/5 | not read |
+| research-round's description adds "Use before saying what a run means or what to try next, even when another skill supplies its numbers", table missing | 0/5 | not read |
+| nautilus-report-analysis' body sends the verdict to research-round, table missing | 0/5 | 5/5 |
+| `main`, table given | 4/5 | - |
+| nautilus-report-analysis' body sends the verdict to research-round, table given | 5/5 | - |
+
+- With the table given, the skill loads for the verdict on today's text, usually after nautilus-report-analysis. That case is
+  kept as `nautilus-report-analysis/trigger-verdict-after-table`. The host does load two skills for one question.
+- The sentence in nautilus-report-analysis' body changes nothing beyond noise, so no skill text changes.
+- With the video's claim already extracted and quoted, research-sources loads 5/5. That is what its `trigger-positive`
+  tests, so it is not a case of its own.
