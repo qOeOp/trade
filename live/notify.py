@@ -197,7 +197,7 @@ def _source_name(run: dict) -> str:
 
 def _inputs_damaged(root: Path, run: dict) -> bool:
     """Whether a whole manifest's declared inputs are missing, unreadable or changed, while the run may hold the
-    account: the control then refuses the run in all but its STOP (runs.read_manifest)."""
+    account: the control then neither starts, reconciles nor checks the run (runs.read_manifest)."""
     if (run.get("host") or {}).get("account_owned") is False or any(
             item["source"] == "inputs" and item["state"] != "complete" for item in run.get("evidence") or []):
         return False
@@ -255,9 +255,9 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
     if run.get("inputs_damaged"):
         return f"{run_id}:inputs", (
             "needs attention: one of its declared inputs (inputs/strategy.py or universe.json) is missing, unreadable "
-            "or changed, so the control can neither see whether it runs, start it again nor free the account for "
-            "another. A runner that is up goes on, and Request stop… still ends it. Put the original file back, and "
-            "check the run's position at Binance."), DAMAGED_NS
+            "or changed, so the control can neither start it again after an interruption nor reconcile it. A runner "
+            "that is up goes on, and Request stop… still ends it. Put the original file back, and check the run's "
+            "position at Binance."), DAMAGED_NS
     unread = any(item["source"] == "host" and item["state"] == "unknown" for item in run.get("evidence") or [])
     if unread and host.get("account_owned") is not False:
         return f"{run_id}:unseen", (

@@ -227,6 +227,48 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(maintain(self.root, self.run_id)["state"], "clean_stopped")
             self.assertIsNone(runs.active_run(self.root))
 
+    def damage(self, kind):
+        path = self.directory / "inputs" / ("universe.json" if kind == "universe" else "strategy.py")
+        if kind == "missing":
+            path.unlink()
+        else:
+            path.write_bytes(b"changed")
+
+    def test_damaged_inputs_release_the_slot_on_the_same_proof_alone(self):
+        """#6176: the verified container ended with 0 and the journal is flat since the launch, or the run never armed."""
+        damaged = {}
+        self.launch_record()
+        journal = self.directory / "out" / "events.jsonl"
+        state.append(journal, "connecting", self.run_id)
+        stopped = {"Running": False, "Status": "exited", "ExitCode": 0}
+
+        def maintained(**fields):
+            resources = self.inspected(running=False)
+            resources[("container", "runner")]["State"] = {**stopped, **fields}
+            with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])):
+                found = maintain(self.root, self.run_id)
+            return found["state"], runs.active_run(self.root)
+
+        for kind in ("missing", "changed", "universe"):
+            self.damage(kind)
+            damaged[kind] = refused(runs.read_manifest, self.root, self.run_id, error=LiveRefusal).code
+            self.assertEqual(maintained(Running=True, Status="running"), ("running", self.run_id))
+            self.assertEqual(maintained(), ("unresolved", self.run_id))  # exited 0, not flat
+        self.assertEqual(set(damaged.values()), {"LIVE_IDENTITY_CHANGED"})
+        state.append(journal, "clean_stop", self.run_id)
+        self.assertEqual(maintained(ExitCode=1), ("unresolved", self.run_id))
+        self.assertEqual(maintained(ExitCode=137), ("unresolved", self.run_id))
+        self.assertEqual(maintained(Running=True, Status="running"), ("running", self.run_id))
+        self.assertEqual(maintained(), ("clean_stopped", None))
+        self.assertEqual(self.released(), ["native_and_venue_flat"])
+
+    def test_damaged_inputs_release_a_run_that_never_armed(self):
+        self.launch_record()
+        self.damage("missing")
+        with patch.object(runs, "inspect_runner", return_value=self.EXITED):
+            self.assertEqual(maintain(self.root, self.run_id)["state"], "not_armed")
+        self.assertEqual(self.released(), ["never_armed"])
+
     def test_old_flat_receipt_cannot_release_new_reconciliation(self):
         state.append(self.directory / "out" / "events.jsonl", "clean_stop", self.run_id)
         self.launch_record("reconcile")
@@ -461,8 +503,9 @@ class LiveCustodyTests(LiveFixture):
             self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
                                      error=LiveRefusal).code, "LIVE_ACCOUNT_CHANGED")
             (self.directory / "inputs" / "strategy.py").write_bytes(b"changed")
-            self.assertEqual(refused(maintain, self.root, self.run_id,
-                                     error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
+            for mode in ("preflight", "run", "reconcile"):
+                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope,
+                                         error=LiveRefusal).code, "LIVE_IDENTITY_CHANGED")
 
     def test_an_attempted_run_never_cold_restarts(self):
         self.launch_record()

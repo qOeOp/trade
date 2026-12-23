@@ -177,6 +177,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
     code the day fails with instead."""
     from live import compare
     try:
+        runs.read_manifest(root, run_id)  # a run with damaged inputs is not compared
         status = runs.observe(root, run_id)
     except LiveRefusal:
         return None
@@ -289,6 +290,7 @@ def needed(root: Path, today: int) -> dict[str, int | None]:
             if runs.latest_launch(directory) is None:
                 continue  # prepared, never started
             try:
+                runs.read_manifest(root, run_id)
                 status = runs.observe(root, run_id)
             except LiveRefusal:
                 continue  # compare_run leaves it alone
