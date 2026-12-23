@@ -198,13 +198,15 @@ def _source_name(run: dict) -> str:
 def _inputs_damaged(root: Path, run: dict) -> bool:
     """Whether a whole manifest's declared inputs are missing, unreadable or changed, while the run may hold the
     account: the control then refuses the run in all but its STOP (runs.read_manifest)."""
-    if (run.get("custody") or {}).get("released") is True or any(
+    if (run.get("host") or {}).get("account_owned") is False or any(
             item["source"] == "inputs" and item["state"] != "complete" for item in run.get("evidence") or []):
         return False
     try:
         runs.read_manifest(root, run["run_id"])
     except LiveRefusal as exc:
         return exc.code == "LIVE_IDENTITY_CHANGED"
+    except Exception:  # a manifest without its digests: told as a run the control cannot see
+        return False
     return False
 
 
@@ -257,7 +259,7 @@ def _trouble(run: dict, now: int, refusal: str | None) -> tuple[str, str, int] |
             "another. A runner that is up goes on, and Request stop… still ends it. Put the original file back, and "
             "check the run's position at Binance."), DAMAGED_NS
     unread = any(item["source"] == "host" and item["state"] == "unknown" for item in run.get("evidence") or [])
-    if unread and (run.get("custody") or {}).get("released") is not True:
+    if unread and host.get("account_owned") is not False:
         return f"{run_id}:unseen", (
             "could not be looked up in Docker for over ten minutes, so the control can neither see whether it runs nor "
             "start it again. Check Docker on the host, and the run's position at Binance."), PERSISTS_NS

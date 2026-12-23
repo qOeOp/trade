@@ -57,7 +57,8 @@ test("a position's protective stop shows on its line, not again under Open order
 });
 
 test("Request stop is offered while the run runs or its state is unknown, not once it ended or is unresolved", async () => {
-  for (const [hostState, extra, offered] of [["running", {}, true], [null, { running: false }, true], [null, { running: false, stopRequested: true }, false],
+  for (const [hostState, extra, offered] of [["running", {}, true], [null, { running: false }, true], [null, { running: false, stopRequested: true }, false], [null, { running: false, accountOwned: true }, true],
+    [null, { running: false, accountOwned: false }, false],
     ["clean_stopped", { running: false, ended: true }, false], ["unresolved", { running: false }, false], ["prepared", { running: false }, false]]) {
     const html = await page({ ...run([]), hostState, ...extra }, { stop() {} });
     assert.equal(/Request stop…/.test(html), offered, `${hostState} ${JSON.stringify(extra)}`);

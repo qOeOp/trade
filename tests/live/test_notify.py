@@ -708,8 +708,10 @@ class Collecting(LiveViewFixture):
         def damaged():
             return notify.collect(config, set())[0]["inputs_damaged"]
 
-        self.assertFalse(damaged())
         path.write_bytes(b"changed")
+        self.assertFalse(damaged())  # prepared only: it holds no account
+        self.assertIsNone(notify._trouble(notify.collect(config, set())[0], 0, None))
+        notify.state.append(self.root / "account.jsonl", "reserved", self.run_id)
         self.assertTrue(damaged())
         path.unlink()
         self.assertTrue(damaged())
@@ -720,6 +722,10 @@ class Collecting(LiveViewFixture):
         kept = manifest.read_bytes()
         manifest.write_bytes(b"{")
         self.assertFalse(damaged())  # told as the damaged manifest
+        partial = json.loads(kept)
+        del partial["source"]
+        manifest.write_text(json.dumps(partial))
+        self.assertFalse(damaged())  # and never an error that keeps the other runs from being told
         manifest.write_bytes(kept)
         notify.state.append(self.root / "account.jsonl", "released", self.run_id, reason="never_armed")
         self.assertFalse(damaged())

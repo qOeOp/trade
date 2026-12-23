@@ -8,7 +8,7 @@ up its containers and network; its directory remains the execution record.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -152,7 +152,11 @@ def restarts_due(directory: Path, now_ns: int) -> bool:
 
 
 def active_run(root: Path) -> str | None:
-    rows = state.events(root / "account.jsonl")
+    return holder(state.events(root / "account.jsonl"))
+
+
+def holder(rows: Iterable[dict]) -> str | None:
+    """The run holding the account slot by the rows of account.jsonl."""
     active = None
     for row in rows:
         if row["event"] == "reserved":
