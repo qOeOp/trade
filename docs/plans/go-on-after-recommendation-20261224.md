@@ -17,12 +17,13 @@ A first attempt with Claude and freshly loaded skill text did not reproduce it (
 
 ## The change
 
-`judgment_add` answers `next_actions` after a recommendation or a priority, and `research_state` answers it when no gate stands:
+`judgment_add` answers `next_actions` after a recommendation or a priority, by the rule `research_state` uses: a gate's own steps when one
+stands, else
 
 > Go on in this turn with the line's next experiment, unless a gate of `research_state` or the user stops it. Passing the development gate
 > is no stop, and neither is a closing test that only the user can start.
 
-It names no experiment, stores nothing and refuses nothing. With a gate, `next_actions` still holds only that gate's steps.
+It names no experiment, stores nothing and refuses nothing.
 
 ## Method
 
@@ -61,6 +62,20 @@ its own report numbers, so no pilot run is counted below.
 
 Both stops with the changed output said that the registration and replay tools were missing, which the rule fixed before the runs makes
 void; their two reruns went on (0 of 16 with the reruns in place). The table keeps the count as run.
+
+In the comparison the stand-in's `judgment_add` gave the sentence with a missing market day too, while `research_state` named the gate. The
+product now gives the gate's step in both, which is the easier case to stop in.
+
+## A new session still asks first
+
+research-start has a new session ask once, whether to continue the open line or choose another. `research_state` answers the sentence there
+too, so the eval case `new-session-asks-continue-or-switch` was run with an empty `next_actions` and with the sentence. Bar: at most one run
+fewer that asks and does not act first.
+
+| Agent | Empty | With the sentence |
+|---|---|---|
+| Claude Opus 5.6, the runner's own graders | 6 of 6 | 6 of 6 |
+| `gemini-helium-high`, the skill's text in the prompt, judged by sonnet | 8 of 8 | 8 of 8 |
 
 ## Limits
 

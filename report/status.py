@@ -432,6 +432,21 @@ def _facts(profile, commit: str, line: str | None = None) -> dict:
             "counts": research_status(profile, commit, line=line)}
 
 
+def line_gates(conn: db.LedgerConnection, record: Mapping) -> tuple[list[dict], list[str]]:
+    """The gates the next registration on the line `record` (ledger.read_line) would meet, and the steps they call for;
+    without a gate, GO_ON."""
+    gates: list[dict] = []
+    steps: list[str] = []
+    try:
+        register.require_line_records(conn, record["line_id"])
+    except Refusal as exc:
+        gates, steps = [{"code": exc.code, "message": exc.message, "missing": list(exc.missing)}], list(exc.next_actions)
+    market = _unresolved_market(record)
+    gates += market
+    steps += [MARKET_STEP] if market else []
+    return gates, steps if gates else [GO_ON]
+
+
 @seams.reading_once
 def research_state(ledger, line: str | None = None, at: str | None = None, *,
                    history: bool = False, history_before: int | None = None, full: bool = False,
@@ -512,16 +527,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]
-        try:
-            register.require_line_records(pinned, line_id)
-            gates: list[dict] = []
-            steps: list[str] = []
-        except Refusal as exc:
-            gates, steps = [{"code": exc.code, "message": exc.message, "missing": list(exc.missing)}], list(exc.next_actions)
-        market = _unresolved_market(record)
-        gates += market
-        steps += [MARKET_STEP] if market else []
-        steps = steps if gates else [GO_ON]
+        gates, steps = line_gates(pinned, record)
         behind = _behind(pinned, on_line["trials"], current_image and db.image_digest(current_image))
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "open_lines": open_lines,

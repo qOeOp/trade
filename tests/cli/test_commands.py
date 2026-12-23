@@ -374,6 +374,11 @@ class CommandTests(unittest.TestCase):
 
         # Judgments before the derived registration
         head = self.ok("ledger", "sql", *ledger, "SELECT DOLT_HASHOF('HEAD')")["rows"][0][0]
+        told = self.ok("judgment", "add", *ledger, "--kind", "priority", "--line", line["line"], "--based-on", head,
+                       "--body", self.write("first.md", "read the root"))
+        gated = self.ok("research", "state", *ledger)
+        self.assertEqual([gate["code"] for gate in gated["gates"]], ["INTERPRETATION_REQUIRED"])
+        self.assertEqual(told["next_actions"], gated["next_actions"])
         judged = self.ok("judgment", "add", *ledger, "--kind", "interpretation", "--line", line["line"],
                          "--based-on", head, "--body", self.write("interpretation.md", "the root trades once"),
                          "--subject", f"role=about,trial={ran['trial_id']}")
