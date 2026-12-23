@@ -391,7 +391,7 @@ demo run never takes the real account's slot. It has no release binding; its aut
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
 python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
 python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
-python3 -m deploy.live_demo probe MEMEUSDT 150000    # the reduce-only order probe below
+python3 -m deploy.live_demo probe DOGEUSDT 60        # the closing-stop probe below
 ```
 
 `up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
@@ -403,27 +403,21 @@ host's control never reads `.env`, and a `live` run binds only a version saved u
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
 
-`probe` (`live demo-probe`, `live/demo_probe.py`) asks Binance which order rules it applies to reduce-only exits
-above a contract's market cap (`MARKET_LOT_SIZE.maxQty`, #3869), with no run: under the control's account lock and
-with its selected Demo key, it places a limit entry above the cap, a reduce-only MARKET close, the entry again and a
-reduce-only STOP_MARKET of the whole position two ticks under the price, then, while the position is held, a
-reduce-only TRAILING_STOP_MARKET of the same quantity (0.1% callback); it waits up to 15 minutes for each placed stop
-to trigger and cancels it if it did not, then cancels what is left and closes any position with reduce-only limits.
-Each order is at most 100 USDT at the mark; the contract must hold nothing and no Demo run may hold the account. It
-prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
-else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
-`LIVE_RELEASE_UNAVAILABLE`).
-
-`probe SYMBOL QUANTITY --kind hedge-leg` asks instead what Binance does, in Hedge mode, with a closing stop larger than
-its leg. It needs the account in Hedge mode with nothing on the contract, and three times the quantity, its largest order,
-within the market cap and 100 USDT.
+`probe SYMBOL QUANTITY` (`live demo-probe`, `live/demo_probe.py`) asks what Binance does, in Hedge mode, with a closing
+stop larger than its leg, with no run: under the control's account lock and with its selected Demo key. It needs the
+account in Hedge mode with nothing on the contract, no Demo run holding the account, and three times the quantity, its
+largest order, within the market cap and 100 USDT.
 
 - It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
   rc7 sends one) for all of it, two ticks under the price.
 - A MARKET SELL then halves the leg, and the stop's state is read.
 - A second stop of three times the quantity is placed, and canceled if Binance takes it.
 - The first stop is left to trigger, up to 15 minutes.
-- Then it cleans up like the other probe.
+- Then it cancels what is left and closes the leg with SELL limits.
+
+It prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
+else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
+`LIVE_RELEASE_UNAVAILABLE`).
 
 The loopback venue expires such a stop at trigger (#5281); Binance's documentation does not say.
 

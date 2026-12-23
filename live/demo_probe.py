@@ -1,17 +1,12 @@
-"""A Demo-only order probe: which order rules Binance applies to reduce-only exits above a contract's market cap
-(`MARKET_LOT_SIZE.maxQty`, #3869). It runs only in a workstation's Demo-only control (authority.Local) and only on
-Binance Demo Trading, with that control's selected Demo key, under the account lock; it writes nothing but its output.
-
-The orders are fixed: a limit entry above the market cap, a reduce-only MARKET close of the whole position, the entry
-again, a reduce-only STOP_MARKET of the whole position triggering near the price, then, while the position is held, a
-reduce-only TRAILING_STOP_MARKET of the probe's quantity, and a reduce-only limit close of whatever is left. Each is
-held to NOTIONAL_CEILING. The output is each request sent (without its timestamp and signature) and Binance's answer,
-at placement and, for a stop, at trigger. A Demo answer is no evidence that Live and a replay agree.
-
-`hedge-leg` (run_hedge) asks instead what Binance does in Hedge mode, Live's mode, with a closing stop larger than its
-leg: whether it resizes, cancels or expires a working stop when the leg shrinks below it, what it answers to a stop
-placed beyond the leg, and what the stop does when it triggers. The loopback venue expires such a stop at trigger
+"""A Demo-only order probe (`live demo-probe`): what Binance does in Hedge mode, Live's mode, with a closing stop larger
+than its leg: whether it resizes, cancels or expires a working stop when the leg shrinks below it, what it answers to a
+stop placed beyond the leg, and what the stop does when it triggers. The loopback venue expires such a stop at trigger
 (tests/live_loopback/venue.py, #5281); Binance's documentation does not say.
+
+It runs only in a workstation's Demo-only control (authority.Local) and only on Binance Demo Trading, with that
+control's selected Demo key, under the account lock; it writes nothing but its output: each request sent (without its
+timestamp and signature) and Binance's answer, at placement and, for a stop, at trigger. Each order is held to
+NOTIONAL_CEILING. A Demo answer is no evidence that Live and a replay agree.
 """
 
 from __future__ import annotations
@@ -36,7 +31,6 @@ NOTIONAL_CEILING = Decimal("100")  # USDT, every order's quantity at the mark pr
 ENTRY_OFFSET = Decimal("0.005")  # a limit entry 0.5% through the mark: filled at once, within PERCENT_PRICE
 EXIT_OFFSET = Decimal("0.01")  # the closing limit: 1% through the mark
 TRIGGER_TICKS = 2  # the stop's trigger, below the last price
-CALLBACK_RATE = "0.1"  # percent, the trailing stop's callback: Binance's least
 FILL_SECONDS = 30
 TRIGGER_SECONDS = 900
 POLL_SECONDS = 2
@@ -101,89 +95,6 @@ def _position(client: DemoOrders, symbol: str) -> Decimal:
 
 
 def require_ready(client: DemoOrders, symbol: str, quantity: Decimal) -> dict:
-    """The quantity is above the market cap, within the limit cap and NOTIONAL_CEILING; the account is in one-way mode
-    and holds nothing on the contract."""
-    terms = _terms(client, symbol)
-    mark = Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"])
-    if quantity % terms["step"] or not terms["market_max"] < quantity <= terms["lot_max"]:
-        raise fail(f"the quantity must be a multiple of {terms['step']} above the market cap {terms['market_max']} "
-                   f"and at most {terms['lot_max']}")
-    if quantity * mark > NOTIONAL_CEILING:
-        raise fail(f"{quantity} {symbol} is {quantity * mark} USDT at the mark, above {NOTIONAL_CEILING}")
-    if client.get("/fapi/v1/accountConfig").get("dualSidePosition") is not False:
-        raise fail("reduce-only orders need the account in one-way position mode")
-    if (_position(client, symbol) or client.get("/fapi/v1/openOrders", symbol=symbol)
-            or client.get("/fapi/v1/openAlgoOrders", symbol=symbol)):
-        raise fail(f"the account already holds a position or orders on {symbol}")
-    return {**terms, "mark": mark}
-
-
-def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[float], None] = time.sleep,
-        clock: Callable[[], float] = time.monotonic) -> dict:
-    terms = require_ready(client, symbol, quantity)
-    steps: list[dict] = []
-    amount = format(quantity, "f")
-
-    def order(step: str, **params: Any) -> dict:
-        answer = client.send("POST", "/fapi/v1/order", {"symbol": symbol, **params})
-        steps.append({"step": step, **answer})
-        return answer
-
-    def mark() -> Decimal:
-        return Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"])
-
-    def settled(step: str, answer: dict) -> None:
-        """Wait FILL_SECONDS for an accepted order to fill; record its last state."""
-        if answer["status"] == 200:
-            found = _settled(client, symbol, answer["answer"]["orderId"], answer["answer"], sleep, clock)
-            steps.append({"step": step, "order": found})
-
-    def enter(step: str) -> bool:
-        price = _round(mark() * (1 + ENTRY_OFFSET), terms["tick"], ROUND_CEILING)
-        settled(step, order(step, side="BUY", type="LIMIT", timeInForce="GTC", quantity=amount, price=price))
-        held = _position(client, symbol)
-        steps.append({"step": step, "position": str(held)})
-        return held == quantity
-
-    try:
-        held = quantity if enter("entry") else None
-        if held is not None:
-            settled("market_close", order("market_close", side="SELL", type="MARKET", quantity=amount,
-                                          reduceOnly="true"))
-            held = _position(client, symbol)
-            steps.append({"step": "market_close", "position": str(held)})
-            if held == 0:
-                held = quantity if enter("entry_again") else None
-        for step in ("stop", "trailing_stop"):
-            if not held:
-                break
-            if step == "stop":
-                last = Decimal(client.get("/fapi/v1/ticker/price", symbol=symbol)["price"])
-                kind = {"type": "STOP_MARKET", "workingType": "CONTRACT_PRICE",
-                        "triggerPrice": _round(last - TRIGGER_TICKS * terms["tick"], terms["tick"], ROUND_FLOOR)}
-            else:
-                kind = {"type": "TRAILING_STOP_MARKET", "workingType": "CONTRACT_PRICE", "callbackRate": CALLBACK_RATE}
-            placed = client.send("POST", "/fapi/v1/algoOrder", {
-                "algoType": "CONDITIONAL", "symbol": symbol, "side": "SELL", "quantity": amount, "reduceOnly": "true",
-                **kind})
-            steps.append({"step": step, **placed})
-            if placed["status"] == 200:
-                steps.append({"step": step + "_trigger", **_triggered(client, symbol, placed["answer"]["algoId"],
-                                                                     sleep, clock)})
-                held = _position(client, symbol)
-                steps.append({"step": step + "_trigger", "position": str(held)})
-                if held:  # an untriggered stop leaves no working order beside the next one
-                    steps.append({"step": step, **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
-    except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
-        steps.append({"step": "failure", **_failure(exc)})
-    try:
-        _flatten(steps, client, symbol, terms, sleep, clock)
-    except Exception as exc:
-        steps.append({"step": "cleanup", **_failure(exc)})
-    return {"symbol": symbol, "quantity": amount, "terms": _text(terms), "steps": steps}
-
-
-def require_hedge_ready(client: DemoOrders, symbol: str, quantity: Decimal) -> dict:
     """Three times `quantity`, the largest order sent, is within the market cap and NOTIONAL_CEILING; the account is in
     Hedge mode, as Live requires, and holds nothing on either leg of the contract."""
     terms = _terms(client, symbol)
@@ -194,20 +105,20 @@ def require_hedge_ready(client: DemoOrders, symbol: str, quantity: Decimal) -> d
     if 3 * quantity * mark > NOTIONAL_CEILING:
         raise fail(f"3 x {quantity} {symbol} is {3 * quantity * mark} USDT at the mark, above {NOTIONAL_CEILING}")
     if client.get("/fapi/v1/accountConfig").get("dualSidePosition") is not True:
-        raise fail("the hedge-leg probe needs the account in Hedge mode")
+        raise fail("the probe needs the account in Hedge mode")
     if (any(Decimal(row["positionAmt"]) for row in client.get("/fapi/v3/positionRisk", symbol=symbol))
             or client.get("/fapi/v1/openOrders", symbol=symbol) or client.get("/fapi/v1/openAlgoOrders", symbol=symbol)):
         raise fail(f"the account already holds a position or orders on {symbol}")
     return {**terms, "mark": mark}
 
 
-def run_hedge(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[float], None] = time.sleep,
-              clock: Callable[[], float] = time.monotonic) -> dict:
+def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic) -> dict:
     """What Binance does in Hedge mode with a closing stop larger than its leg (a SELL of the LONG leg, no
     `reduceOnly`, as rc7 sends one): a LONG leg of twice `quantity` gets a STOP_MARKET for all of it near the price;
     a MARKET SELL then halves the leg; a second STOP_MARKET of three times `quantity` is placed beside the first; the
     first is left to trigger (TRIGGER_SECONDS)."""
-    terms = require_hedge_ready(client, symbol, quantity)
+    terms = require_ready(client, symbol, quantity)
     steps: list[dict] = []
     whole, half, beyond = (format(value, "f") for value in (2 * quantity, quantity, 3 * quantity))
 
@@ -249,10 +160,10 @@ def run_hedge(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Call
     except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
         steps.append({"step": "failure", **_failure(exc)})
     try:
-        _flatten(steps, client, symbol, terms, sleep, clock, leg=True)
+        _flatten(steps, client, symbol, terms, sleep, clock)
     except Exception as exc:
         steps.append({"step": "cleanup", **_failure(exc)})
-    return {"symbol": symbol, "quantity": half, "kind": "hedge-leg", "terms": _text(terms), "steps": steps}
+    return {"symbol": symbol, "quantity": half, "terms": _text(terms), "steps": steps}
 
 
 def _failure(exc: Exception) -> dict:
@@ -285,21 +196,18 @@ def _settled(client: DemoOrders, symbol: str, order_id, found: dict, sleep, cloc
     return found
 
 
-def _flatten(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, sleep, clock, leg: bool = False) -> None:
-    """Cancel what is left on the contract and close any position with reduce-only limits (the limit cap applies), or
-    with `leg` any LONG leg with SELL limits of that leg, recording each step in `steps` as it is sent."""
+def _flatten(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, sleep, clock) -> None:
+    """Cancel what is left on the contract and close its LONG leg with SELL limits of that leg (the limit cap applies),
+    recording each step in `steps` as it is sent."""
     steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
     steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol})})
     deadline = clock() + FILL_SECONDS
     held = _position(client, symbol)
-    while (held > 0 if leg else held) and clock() < deadline:
-        side = "SELL" if held > 0 else "BUY"
+    while held > 0 and clock() < deadline:
         mark = Decimal(client.get("/fapi/v1/premiumIndex", symbol=symbol)["markPrice"])
-        price = mark * (1 - EXIT_OFFSET if held > 0 else 1 + EXIT_OFFSET)
         steps.append({"step": "cleanup", **client.send("POST", "/fapi/v1/order", {
-            "symbol": symbol, "side": side, "type": "LIMIT", "timeInForce": "IOC", "quantity": format(abs(held), "f"),
-            "price": _round(price, terms["tick"], ROUND_FLOOR if held > 0 else ROUND_CEILING),
-            **({"positionSide": "LONG"} if leg else {"reduceOnly": "true"})})})
+            "symbol": symbol, "side": "SELL", "positionSide": "LONG", "type": "LIMIT", "timeInForce": "IOC",
+            "quantity": format(held, "f"), "price": _round(mark * (1 - EXIT_OFFSET), terms["tick"], ROUND_FLOOR)})})
         sleep(POLL_SECONDS)
         held = _position(client, symbol)
     steps.append({"step": "cleanup", "position": str(held)})
@@ -309,7 +217,7 @@ def _text(terms: dict) -> dict:
     return {name: str(value) for name, value in terms.items()}
 
 
-def probe(file: Path, environment: str, symbol: str, quantity: str, kind: str = "market-cap") -> dict:
+def probe(file: Path, environment: str, symbol: str, quantity: str) -> dict:
     """The probe in the Demo-only control whose snapshot is `file`, under its account lock, with its selected Demo
     key: LIVE_DEMO_ONLY for any other environment or a release host's control."""
     from live import authority, credentials, runs, state
@@ -330,5 +238,5 @@ def probe(file: Path, environment: str, symbol: str, quantity: str, kind: str = 
         if len(selected) != 1:
             raise state.fail("LIVE_CREDENTIAL_UNAVAILABLE", "this control has no selected Demo key")
         key = read_credentials(credentials.prepare_path_locked(root, "demo", selected[0]))
-        return {**(run_hedge if kind == "hedge-leg" else run)(DemoOrders(key), symbol, amount),
+        return {**run(DemoOrders(key), symbol, amount),
                 "note": "A Demo result is no evidence that Live and the replay agree."}
