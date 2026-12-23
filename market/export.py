@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 from typing import Any
 import uuid
@@ -93,10 +94,11 @@ def export_episode(job: dict) -> dict:
 
     Written into a new directory beside the window, not in it (every file in the window is part of a replay's input
     identity), and renamed into place whole: two processes exporting the same cache key never write into one
-    directory, and a failure leaves what was there."""
+    directory, and a failure leaves what was there. The directory lies in `job['work']` when the export gives one, which
+    it removes however its workers end."""
     target = Path(job["path"])
     target.parent.mkdir(parents=True, exist_ok=True)
-    work = target.parent.parent / f"{WORK}{target.parent.name}-{target.name}-{uuid.uuid4().hex}"
+    work = Path(job.get("work", target.parent.parent)) / f"{WORK}{target.parent.name}-{target.name}-{uuid.uuid4().hex}"
     work.mkdir()
     try:
         receipt = _export_episode(job, work)
@@ -334,8 +336,12 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                          "end_ns": end_ns, "path": str(window / symbol), "include_quotes": include_quotes,
                          "include_trades": include_trades, "include_metrics": include_metrics,
                          "terms_day": terms_day})
+    work = window.with_name(f"{WORK}{window.name}-{uuid.uuid4().hex}")
     try:
         if jobs:
+            print(f"exports the market data of {len(jobs)} contracts", file=sys.stderr, flush=True)  # a task's progress
+            work.mkdir(parents=True)
+            leftovers.guard(work)  # a killed worker, or this process's own end, runs no worker's finally
             missed = [job["symbol"] for job in jobs]
             unlisted = [symbol for symbol in missed if symbol not in (episodes or {})]
             months: dict[str, list] = {symbol: [] for symbol in missed}
@@ -343,7 +349,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 if member in months:
                     months[member].append(month)
             for job in jobs:
-                job["months"] = months[job["symbol"]]
+                job["months"], job["work"] = months[job["symbol"]], str(work)
             with pools.worker_pool(workers or usable_workers()) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
@@ -379,5 +385,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if fresh:  # a failed export leaves no partial directory (a cached one keeps no receipt for the failure)
             leftovers.release(window)
         raise
+    finally:
+        leftovers.release(work)
     return {"market_day": market_day, "root": str(window), "exported": len(jobs), "cached": len(symbols) - len(jobs),
             "receipts": {symbol: receipts[symbol] for symbol in symbols}}
