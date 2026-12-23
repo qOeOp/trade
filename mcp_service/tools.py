@@ -57,6 +57,10 @@ READ_ONLY = (("line", "list"), ("line", "progress"), ("candidate", "show"), ("ca
 LONG = (("registration", "add"), ("source", "review"), ("replay", "explore"), ("replay", "precheck"),
         ("replay", "run"), ("replay", "reproduce"), ("line", "history"), ("replay", "report"),
         ("replay", "analyze"), ("replay", "source"), ("market", "lifecycle"))
+# Those of them that wait in their command for room among the host's replays (replay.room), for hours on a small
+# engine: the tasks count them apart from the others (tasks.py RUNNING).
+ROOM = (("replay", "explore"), ("replay", "precheck"), ("replay", "run"), ("replay", "reproduce"), ("line", "history"),
+        ("replay", "analyze"))
 WRITES = (("line", "select"), ("line", "close"), ("candidate", "new"), ("candidate", "publish"),
           ("candidate", "export"), ("evidence", "add"), ("evidence", "export"), ("judgment", "add"), *LONG)
 # The options of WRITES that name a file the command reads (INPUTS) or a new path it makes: in the workspace, nowhere
