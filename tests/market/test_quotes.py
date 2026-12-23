@@ -395,9 +395,11 @@ class ExportWorkersTests(unittest.TestCase):
         with patch.dict(os.environ, {"OMP_NUM_THREADS": "7"}):
             os.environ.pop("OPENBLAS_NUM_THREADS", None)
             with export.worker_pool(1) as pool:
+                with export.worker_pool(1):  # a line history's other export, ending first, takes nothing from this one
+                    pass
                 # Read where the libraries read them, in the spawned process: 16 threads each met the MCP service's
                 # process limit and broke the pool (#6054).
-                inside = dict(zip(export.WORKER_THREADS, pool.map(os.getenv, export.WORKER_THREADS)))
+                inside = dict(zip(export.WORKER_THREADS, pool.map(os.getenv, export.WORKER_THREADS), strict=True))
             after = {name: os.environ.get(name) for name in export.WORKER_THREADS}
         self.assertEqual(inside, {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "ARROW_IO_THREADS": "1"})
         self.assertEqual(after, {"OPENBLAS_NUM_THREADS": None, "OMP_NUM_THREADS": "7", "ARROW_IO_THREADS": None})

@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 from typing import Any
 import uuid
 
@@ -284,24 +285,31 @@ def usable_workers() -> int:
 WORKER_THREADS = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "ARROW_IO_THREADS": "1"}
 
 
+_POOLS: list[dict[str, str | None]] = []  # this process's open worker pools; the first holds what the names were
+_POOLS_LOCK = threading.Lock()
+
+
 @contextmanager
 def worker_pool(workers: int | None = None):
     """The spawn processes of a pass over the market's month files, `usable_workers()` unless given, each started with
     WORKER_THREADS: a spawned process takes this one's environment when it starts, at any submit, so the names are set
-    while the pool lives and put back after. This process's own libraries, loaded before, are not changed."""
-    kept = {name: os.environ.get(name) for name in WORKER_THREADS}
-    os.environ.update(WORKER_THREADS)
+    while any pool of this process lives (a line history exports on threads) and put back when the last one ends.
+    This process's own libraries, loaded before, are not changed."""
+    with _POOLS_LOCK:
+        _POOLS.append(_POOLS[0] if _POOLS else {name: os.environ.get(name) for name in WORKER_THREADS})
+        os.environ.update(WORKER_THREADS)
     try:
         # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind mount,
         # refuses (EINVAL, measured).
         with ProcessPoolExecutor(workers or usable_workers(), mp_context=multiprocessing.get_context("spawn")) as pool:
             yield pool
     finally:
-        for name, value in kept.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        with _POOLS_LOCK:
+            kept = _POOLS.pop()
+            if not _POOLS:
+                os.environ.update({name: value for name, value in kept.items() if value is not None})
+                for name in (name for name, value in kept.items() if value is None):
+                    os.environ.pop(name, None)
 
 
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
