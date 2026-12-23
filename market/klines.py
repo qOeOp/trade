@@ -90,6 +90,34 @@ def bar_contracts(market: files.Market, month: date) -> dict[str, int]:
     return dict(sorted(found.items()))
 
 
+def wanted_intervals(held: dict[date, dict[str, dict[str, int]]]) -> list[str]:
+    """The prepared intervals and every other one the market holds anywhere: an interval imported on demand is kept."""
+    found = set(PREPARED) | {interval for months in held.values() for own in months.values() for interval in own}
+    return check_intervals(sorted(found))
+
+
+def due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: list[str], low: int,
+        end_ms: int, through: dict) -> dict[str, list[str]]:
+    """{contract: intervals due} of one month starting at `low` whose bars end at `end_ms` (`contracts`: each one's
+    end of its last stored minute): an interval whose next kline (its first, or the one after its latest) closes by
+    the floor of that end to the interval, unless its klines were imported at this bars' end already (`through`). A
+    contract whose minutes stop early (delisted) is not due again for klines its minutes never reach, after a restart
+    too."""
+    found = {}
+    for symbol, after in contracts.items():
+        if through.get(symbol) == end_ms:
+            continue
+        own = held.get(symbol, {})
+        wanted = []
+        for interval in intervals:
+            step = schema.KLINE_INTERVALS[interval]
+            if (own[interval] + step if interval in own else low) < after // step * step:
+                wanted.append(interval)
+        if wanted:
+            found[symbol] = wanted
+    return found
+
+
 def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
                  log=print, flow: bool = True) -> dict:
     """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its

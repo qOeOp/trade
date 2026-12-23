@@ -52,7 +52,6 @@ WAKE = day_time(0, 30)  # the daily round, UTC
 HOURLY = timedelta(hours=1)
 NAP = 300  # seconds per sleep; the wall clock is read after each, since host sleep pauses the Docker VM
 PARENT_POLL = 1  # seconds between a round's looks for the follow process that started it
-FLOW_SECONDS = 3600  # of a round's kline_flow backfill: the next round, hourly while any is left, starts with the bars
 START_DELAY = 300  # seconds before the first round, so a crash loop never holds the import lock back to back
 STALE = timedelta(hours=26)  # a status older than this is a stuck command
 
@@ -224,41 +223,13 @@ def _additions(profile: dict, listing: dict, scope: Scope, cache: Path, memory: 
 KLINE_SKIP = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "MONTH_EXISTS", "SCALE_LOSS", "BARS_NOT_HELD", "CHECK_FAILED"})
 
 
-def kline_intervals(held: dict[date, dict[str, dict[str, int]]]) -> list[str]:
-    """The prepared intervals and every other one the market holds anywhere: an interval imported on demand is kept."""
-    found = set(klines.PREPARED) | {interval for months in held.values() for own in months.values() for interval in own}
-    return klines.check_intervals(sorted(found))
-
-
-def kline_due(held: dict[str, dict[str, int]], contracts: dict[str, int], intervals: list[str], low: int,
-              end_ms: int, through: dict) -> dict[str, list[str]]:
-    """{contract: intervals due} of one month starting at `low` whose bars end at `end_ms` (`contracts`: each one's
-    end of its last stored minute): an interval whose next kline (its first, or the one after its latest) closes by
-    the floor of that end to the interval, unless its klines were imported at this bars' end already (`through`). A
-    contract whose minutes stop early (delisted) is not due again for klines its minutes never reach, after a restart
-    too."""
-    due = {}
-    for symbol, after in contracts.items():
-        if through.get(symbol) == end_ms:
-            continue
-        own = held.get(symbol, {})
-        wanted = []
-        for interval in intervals:
-            step = schema.KLINE_INTERVALS[interval]
-            if (own[interval] + step if interval in own else low) < after // step * step:
-                wanted.append(interval)
-        if wanted:
-            due[symbol] = wanted
-    return due
-
-
 def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kinds: dict, spend=lambda: None) -> None:
-    """Every contract month the bars hold, oldest first, gets its due intervals (kline_due). A refusal of a contract's
+    """Every contract month the bars hold, oldest first, gets its due intervals (klines.due). A refusal of a contract's
     month that would recur (KLINE_SKIP) is met again interval by interval and skips only those it refuses alone (an
     hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them."""
     market = files.open_market(profile, "reader")
     held = {month: klines.held(market, None, month) for month in listing["bars"]}
-    intervals = kline_intervals(held)
+    intervals = klines.wanted_intervals(held)
     kinds.update({interval: {"rows": 0, "left": 0} for interval in intervals if interval not in kinds})
     for month, first_unheld in sorted(listing["bars"].items()):
         whole = first_unheld == clock.next_month(month)
@@ -270,7 +241,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
         end_ms = clock.day_ms(first_unheld)
         skipped = {symbol for (kind, symbol), months in memory.skipped.items() if kind == "klines" and month in months}
         through = {symbol: at for (symbol, held_month), at in memory.klines_through.items() if held_month == month}
-        due = kline_due(held[month], contracts, intervals, clock.day_ms(month), end_ms, through)
+        due = klines.due(held[month], contracts, intervals, clock.day_ms(month), end_ms, through)
         for symbol, wanted in due.items():
             parts, left = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]], False
             while parts and (part := parts.pop(0)):  # a single interval is never empty
@@ -303,39 +274,6 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                 memory.klines_through[(symbol, month)] = end_ms
         if due:
             spend()  # once a month: it lists the market and scans the cache
-
-
-def _kline_flow(profile: dict, listing: dict, cache: Path, memory: Memory, log, entry: dict, spend=lambda: None) -> None:
-    """The kline_flow rows the stored klines lack (kline_flow.due), newest month first, for FLOW_SECONDS a round: nothing
-    else waits longer for a whole market's. An interval with a kline no source gives them for is not asked for again in
-    that month until the service restarts, but in the newest month, whose later klines still come."""
-    until = time.monotonic() + FLOW_SECONDS
-    market = files.open_market(profile, "reader")
-    entry["left"], newest = 0, max(listing["bars"], default=None)
-    for month in sorted(listing["bars"], reverse=True):
-        read = False
-        for symbol, intervals in kline_flow.due(market, month).items():
-            wanted = [name for name in intervals if month not in memory.skipped.get(("kline_flow", f"{symbol} {name}"), ())]
-            if not wanted:
-                continue
-            if time.monotonic() >= until:
-                entry["left"] += 1
-                continue
-            try:
-                found = kline_flow.import_contract(profile, month, cache, symbol, wanted, log)
-            except Exception as exc:
-                if (action := sort("kline_flow", exc)) == "retry":
-                    entry["left"] += 1
-                    continue
-                memory.stopped["*" if action == "all" else ("kline_flow", "*")] = _refusal(exc)
-                return
-            read = True
-            entry["rows"] += found["rows"]
-            entry["quote_outside"] = entry.get("quote_outside", 0) + found["quote_outside"]
-            for name in found["refused"] if month != newest else ():
-                memory.skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
-        if read:
-            spend()
 
 
 # Quotes and complete aggTrades: by closed month
@@ -642,9 +580,13 @@ def _round_klines(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    def again(exc: Exception) -> bool:
+        if (action := sort("kline_flow", exc)) != "retry":
+            memory.stopped["*" if action == "all" else ("kline_flow", "*")] = _refusal(exc)
+        return action == "retry"
     if not memory.stop("kline_flow", "*"):
         try:
-            _kline_flow(profile, listing, cache, memory, log, kinds["kline_flow"]["*"], spend)
+            kline_flow.backfill(profile, list(listing["bars"]), cache, memory.skipped, log, kinds["kline_flow"]["*"], again, spend)
         except Exception as exc:
             _kind_failed("kline_flow", exc, memory, [kinds["kline_flow"]["*"]])
 

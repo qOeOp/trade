@@ -10,6 +10,7 @@ replay that does not ask for these rows are untouched.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import functools
@@ -25,6 +26,7 @@ from market import files, schema, series, sources, store
 from shared import clock
 from shared.errors import Refusal
 
+SECONDS = 3600  # of one backfill: market.follow's next round, hourly while any is left, starts with the bars
 VALUES = schema.KLINE_FLOW.schema.names[3:]
 # What a source gives in another shape or scale is not that kline's: the next source is asked.
 UNSOUND = ("SOURCE_SHAPE", "SCALE_LOSS", "SCALE_RANGE")
@@ -177,3 +179,37 @@ def _given(cache: Path, symbol: str, interval: str, month: date, left: pa.Table)
         why = f"no source gives the stored kline with sound taker buys at {len(at)} opens: {at[:5]}" + (
             f" ({unsound[-1][:200]})" if unsound else "")
     return pa.concat_tables(found), outside, why
+
+
+def backfill(profile: dict, months: list[date], cache: Path, skipped: dict[tuple[str, str], list[date]], log, entry: dict,
+             again: Callable[[Exception], bool], spend=lambda: None) -> None:
+    """The rows the stored klines of `months` lack (due), newest month first, for SECONDS: no other data of market.follow's
+    round waits longer for a whole market's. An interval with a kline no source gives them for is `skipped` in that month
+    until the service restarts, but in the newest month, whose later klines still come. `again(failure)`: whether to leave
+    that contract to a later round, else the backfill ends."""
+    until, newest = time.monotonic() + SECONDS, max(months, default=None)
+    market = files.open_market(profile, "reader")
+    entry.update(left=0, quote_outside=0)
+    for month in sorted(months, reverse=True):
+        read = False
+        for symbol, intervals in due(market, month).items():
+            wanted = [name for name in intervals if month not in skipped.get(("kline_flow", f"{symbol} {name}"), ())]
+            if not wanted:
+                continue
+            if time.monotonic() >= until:
+                entry["left"] += 1
+                continue
+            try:
+                found = import_contract(profile, month, cache, symbol, wanted, log)
+            except Exception as exc:
+                if not again(exc):
+                    return
+                entry["left"] += 1
+                continue
+            read = True
+            entry["rows"] += found["rows"]
+            entry["quote_outside"] += found["quote_outside"]
+            for name in found["refused"] if month != newest else ():
+                skipped.setdefault(("kline_flow", f"{symbol} {name}"), []).append(month)
+        if read:
+            spend()
