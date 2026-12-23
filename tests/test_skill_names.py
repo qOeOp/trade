@@ -1,6 +1,7 @@
 """The skill name check refuses dead product names and leaves prose and outside names alone."""
 
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -128,8 +129,9 @@ class RepositoryTests(unittest.TestCase):
         self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "change")
         return self.git("rev-parse", "HEAD")
 
-    def run_check(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, capture_output=True, text=True)
+    def run_check(self, *args, **env):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, capture_output=True, text=True,
+                              env={**os.environ, **env})
 
     def test_a_rename_that_leaves_skill_and_eval_text_behind_is_refused(self):
         skill = "Read `closing_order_tags` from `tables()`; a FRED series has `realtime_start`.\n"
@@ -169,6 +171,36 @@ class RepositoryTests(unittest.TestCase):
                             ".agents/skills/x/SKILL.md": "Read `freeze_latest`.\n"})
         self.commit({"report/analysis.py": "FIELD = None\n"})
         self.assertEqual(self.run_check("--base", base).returncode, 1)
+
+    def test_an_existing_grader_never_changes_with_skill_text_alone(self):
+        skill, grader = ".agents/skills/x/SKILL.md", ".agents/evals/x/a/graders/criteria.md"
+        before = {".agents/evals/x/skill-fired.md": "old\n", skill: "Old rule.\n", grader: "Q1. Old?\n" * 20, "report/a.py": "A = 1\n"}
+        new = {skill: "New rule.\n"}
+        for change, refused in (({**new, grader: "Q1. New?\n"}, True), ({**new, grader: None}, True),
+                                ({**new, ".agents/evals/x/skill-fired.md": "new\n"}, True),
+                                ({**new, grader: "Q1. New?\n", "report/a.py": "A = 2\n"}, False),
+                                ({**new, ".agents/evals/x/b/graders/criteria.md": "Q1. New?\n"}, False),
+                                ({**new, grader: None, ".agents/evals/x/c/graders/criteria.md": before[grader]}, False),
+                                ({grader: "Q1. New?\n"}, False)):
+            with self.subTest(change=change):
+                base = self.commit({**before, "note": str(change)})
+                self.commit(change)
+                result = self.run_check("--base", base)
+                self.assertEqual(result.returncode, int(refused), result.stdout + result.stderr)
+                self.assertEqual("in its own PR" in result.stdout, refused)
+
+    def test_a_skill_change_whose_description_reports_no_eval_is_only_warned_of(self):
+        base = self.commit({".agents/skills/x/SKILL.md": "Old rule.\n"})
+        self.commit({".agents/skills/x/SKILL.md": "New rule.\n"})
+        for body, warned in (("Reworded.", True), ("", True), ("<!-- For eval\nresults -->", True), ("Evals: 3/3.", False)):
+            with self.subTest(body=body):
+                result = self.run_check("--base", base, PR_BODY=body)
+                self.assertEqual((result.returncode, "::warning::" in result.stdout), (0, warned), result.stderr)
+
+    def test_the_atelier_plugins_skill_is_read(self):
+        self.commit({"deploy/atelier/plugins/atelier/skills/atelier/SKILL.md": "Read it with `skill_raed`.\n"})
+        result = self.run_check()
+        self.assertEqual((result.returncode, "no tool `skill_raed`" in result.stdout), (1, True), result.stdout)
 
     def test_missing_skill_files_and_links_are_refused(self):
         self.commit({".agents/skills/x/references/real.md": "text\n",

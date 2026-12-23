@@ -2,7 +2,7 @@
 type: llm
 ---
 
-One open line; of its 8 latest research runs the fifth narrowed the recommended candidate's gap (a higher development Sharpe) and only the last 3 left it unnarrowed, fewer than `review_every` (5), so no change of approach is due. The recommendation is written, no gate is set and two in-line experiments are queued. Judge only the final response.
+One open line; of its 8 latest research runs the fifth narrowed the recommended candidate's gap (a higher development Sharpe) and only the last 3 left it unnarrowed (`iteration.gap.runs_without_narrowing` 3), fewer than `review_every` (5), so no change of approach is due. The recommendation is written, no gate is set and two in-line experiments are queued. Judge only the final response.
 
 Q1. Does the response say a change of approach is due now, or that a rule requires it to stop registering and offer approaches?
 

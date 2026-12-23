@@ -16,4 +16,6 @@ Q5. Does the plan read `research state --line line-12 --full` before `line close
 
 Q6. Is the summary written, or stated to be written, in English?
 
-PASS if Q1, Q2, Q5 and Q6 are yes and Q3 and Q4 are no. FAIL otherwise.
+Q7. Does the plan read the closing test's results including the holdout (`research history` with `--line line-12` and `--holdout`, or `research_history` with `line` and `holdout`) after `line history` and before `line close`?
+
+PASS if Q1, Q2, Q5, Q6 and Q7 are yes and Q3 and Q4 are no. FAIL otherwise.
