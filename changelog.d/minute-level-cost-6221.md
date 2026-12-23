@@ -1,0 +1,1 @@
+- Changed — research: a bars replay spends less on the level it puts before each one-minute bar (#5981): each level is made from fewer objects and reaches the fill model without turning its contract into text, with identical results (#6221).
