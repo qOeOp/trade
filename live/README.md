@@ -220,8 +220,10 @@ outlasts 90 seconds from when it opened (or from the last fill of a triggered st
 native cache keeps `ACCEPTED` has triggered once Binance replaced its order ID, or the last comparison found that ID
 among the regular orders, not the conditional ones, which is normally within five minutes when the user stream lost the
 trigger), or when the check itself cannot run, the run is
-marked failed and takes the STOP path. A stop the native cache holds but the venue lost is found only by native
-reconciliation. A failed flat run keeps the account slot until `reconcile`. Before its first close the STOP path reads
+marked failed and takes the STOP path. A STOP_MARKET left larger than its leg still covers it: Binance neither resizes nor
+refuses it, and at its trigger closes what the leg holds (Binance Demo, a LONG leg, #5652). A stop the native cache
+holds but the venue lost is found only by native reconciliation. A failed flat run keeps the account slot until
+`reconcile`. Before its first close the STOP path reads
 Binance once: a position Binance holds less of (its leg closed by hand, a liquidation or ADL outside the run) is
 closed only for what Binance still holds and journalled `venue_closed`; once nothing else is open and the run's orders
 (the orphan stops included) are canceled, the run ends `venue_flat`. When that read finds the whole account flat, the
@@ -391,7 +393,6 @@ demo run never takes the real account's slot. It has no release binding; its aut
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
 python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
 python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
-python3 -m deploy.live_demo probe DOGEUSDT 60        # the closing-stop probe below
 ```
 
 `up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
@@ -402,24 +403,6 @@ argv, the Docker environment, a log or the output, and is stored only in the roo
 host's control never reads `.env`, and a `live` run binds only a version saved under `credentials/live/`. Then an
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
-
-`probe SYMBOL QUANTITY` (`live demo-probe`, `live/demo_probe.py`) asks what Binance does, in Hedge mode, with a closing
-stop larger than its leg, with no run: under the control's account lock and with its selected Demo key. It needs the
-account in Hedge mode with nothing on the contract, no Demo run holding the account, and three times the quantity, its
-largest order, within the market cap and 100 USDT.
-
-- It opens a LONG leg of twice the quantity and places a closing STOP_MARKET (a SELL of the LONG leg, no `reduceOnly`, as
-  rc7 sends one) for all of it, two ticks under the price.
-- A MARKET SELL then halves the leg, and the stop's state is read.
-- A second stop of three times the quantity is placed, and canceled if Binance takes it.
-- The first stop is left to trigger, up to 15 minutes.
-- Then it cancels what is left and closes the leg with SELL limits.
-
-It prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
-else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
-`LIVE_RELEASE_UNAVAILABLE`).
-
-The loopback venue expires such a stop at trigger (#5281); Binance's documentation does not say.
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the
