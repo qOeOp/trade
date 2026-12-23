@@ -73,11 +73,9 @@ export type PaperState = {
 export const paperApi = <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> =>
   serviceApi<T>("PAPER", `/api/paper${path}`, init, "Sign in again; Paper runs continue on the server");
 
-/** What a page holds of a run's journal, for its stream to leave out: its first `lines` lines but bars,
- *  the last written at `last` (wall ns), and the bars (or every contract's closes) up to `bars` (ns). */
-type Resume = { lines: number; last: number; bars: number };
-
-export const streamUrl = (paperId: number, symbol: string | null, resume: Resume | null = null) => {
-  const query = new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(resume ? { lines: `${resume.lines}`, last: `${resume.last}`, bars: `${resume.bars}` } : {}) });
+/** The run's stream of `symbol` (null: the Account view), leaving out what a page holds of the journal: the lines up to
+ *  the position `at` and the contract's bars (or every contract's closes) up to `barsAt`, ids of its earlier streams. */
+export const streamUrl = (paperId: number, symbol: string | null, at = "", barsAt = "") => {
+  const query = new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(at ? { at } : {}), ...(barsAt ? { bars_at: barsAt } : {}) });
   return `/api/paper/runs/${paperId}/stream${query.size ? `?${query}` : ""}`;
 };

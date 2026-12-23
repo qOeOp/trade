@@ -4,7 +4,8 @@ the readings a seal computes need, and those readings derived again only once it
 from __future__ import annotations
 
 from array import array
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -18,120 +19,99 @@ from paper.compare import Fell
 # chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
 # controller's memory limit at every start).
 CHUNK_BYTES = 4 * 2**20
+BARS_AT_ONCE = 1000  # a contract's bar lines read by their offsets at a time
+TAIL_BYTES = 2**18  # read back from a cursor for the line before it
 
 
-def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
-    """The complete journal lines appended after `offset`, about CHUNK_BYTES of them at a time, unparsed: each block's
-    new offset and its bytes. A line still being written is read next time."""
+def blocks(path: Path, offset: int, end: int | None = None) -> Iterator[tuple[int, bytes]]:
+    """The complete journal lines after `offset` (to `end`, where a line ends), about CHUNK_BYTES of them at a time,
+    unparsed: each block's new offset and its bytes. A line still being written is read next time."""
     try:
         stream = path.open("rb")
     except FileNotFoundError:
+        if end:
+            raise  # its lines to there were asked for
         return
     with stream:
         stream.seek(offset)
-        for data in run_journal.line_blocks(stream.read, CHUNK_BYTES, cut=False):  # a cut last line: read next time
+
+        def read(size: int) -> bytes:
+            return stream.read(size if end is None else max(0, min(size, end - stream.tell())))
+        for data in run_journal.line_blocks(read, CHUNK_BYTES, cut=False):  # a cut last line: read next time
             offset += len(data)
             yield offset, data
 
 
 NOT_LISTED = ("bar", KLINE_EVENTS)  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
-PRECISION = 1 << 10  # ns: what a page's timestamp may be off by (a double holds one to 256 ns), with room
 
 
 @dataclass(frozen=True)
-class Resume:
-    """What the page already holds of a run's journal: its first `lines` lines but bars, the last of them
-    written at `last` (wall ns), and the bars (with no contract, every contract's closes) up to `bars`
-    (ns); both times only to a double's precision, as the page reads JSON numbers."""
-    lines: int
-    last: int
-    bars: int
+class Cursor:
+    """A point after a whole line of a run's journal, which is only appended to: the page holds what is before it and is
+    sent what follows. `offset` is its bytes in the running run's file, `count` the journal lines before it (a sealed
+    capture has the same lines in other files), `wall_ns` when the last of them was written: what tells the page's
+    journal from another."""
+    offset: int = 0
+    count: int = 0
+    wall_ns: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.offset}-{self.count}-{self.wall_ns}"
+
+    @classmethod
+    def read(cls, text: str) -> Cursor:
+        """The cursor a page names; START for anything else (another release's page), which is sent the journal whole."""
+        return cls(*map(int, text.split("-"))) if re.fullmatch(r"[0-9]{1,18}-[0-9]{1,18}-[0-9]{1,19}", text) else START
+
+    def after(self, offset: int, count: int, data: bytes) -> Cursor:
+        """The cursor once `data`, which holds `count` journal lines and ends at `offset`, is read as well."""
+        return Cursor(offset, self.count + count, last_wall(data) or self.wall_ns)
+
+    def stands(self, path: Path) -> bool:
+        """Whether the running journal at `path` holds this cursor's line where it says."""
+        with suppress(FileNotFoundError), path.open("rb") as stream:
+            if 0 < self.offset <= stream.seek(0, 2):
+                start = stream.seek(max(0, self.offset - TAIL_BYTES))
+                return last_wall(stream.read(self.offset - start)) == self.wall_ns
+        return False
+
+
+START = Cursor()
+
+
+def last_wall(data: bytes) -> int | None:
+    """When the last readable journal line in `data` was written."""
+    end = len(data)
+    while end:
+        start = data.rfind(b"\n", 0, end - 1) + 1
+        if lines := run_journal.journal_lines(data[start:end])[0]:
+            return lines[0]["wall_ns"]
+        end = start
+    return None
 
 
 class NotThePage(Exception):
-    """A resumed stream's page holds another journal than this one (it holds more lines, or its last was written at
-    another time)."""
+    """A sealed journal does not hold the page's cursors."""
 
 
-def resumed(chunks: Iterable[list[dict]], resume: Resume, listed: int = 0) -> Iterator[list[dict]]:
-    """Each of `chunks` less what `resume` says the page holds: the lines but bars after its first `resume.lines`, and
-    the bars after `resume.bars`, in journal order, one list per chunk (an empty one included). `chunks` are the
-    journal from a point before which `listed` lines but bars and no bar after `resume.bars` were written (its start,
-    or a mark of Journal: resume_point()). NotThePage, at any point of it, when the page's journal is not this one:
-    holds() checks that ahead where a mark lets it (a running run's journal)."""
-    for chunk in chunks:
-        kept: list[dict] = []
-        for line in chunk:
-            if line["kind"] == "bar":
-                if int(line.get("ts_event") or 0) > resume.bars + PRECISION:
-                    kept.append(line)
-            elif listed >= resume.lines:
-                kept.append(line)
-            elif line["kind"] not in NOT_LISTED:
-                listed += 1
-                if listed == resume.lines and abs(int(line.get("wall_ns") or 0) - resume.last) > PRECISION:
-                    raise NotThePage
-        yield kept
-    if listed < resume.lines:
-        raise NotThePage
+def _bars(lines: Iterable[dict], instrument: str | None) -> list[dict]:
+    return [line for line in lines if line["kind"] == "bar" and instrument in (None, line.get("instrument_id"))]
 
 
-def holds(lines: Iterable[dict], resume: Resume, listed: int = 0) -> bool:
-    """Whether the page's journal is this one: its line `resume.lines` but bars is here, written at `resume.last`.
-    `lines` are the journal from a point before which `listed` lines but bars were written; it is read only up to
-    that line, so a check from a point just before it reads a chunk or so, however long the journal (#4659)."""
-    if not resume.lines:
-        return True
-    for line in lines:
-        if line["kind"] not in NOT_LISTED:
-            listed += 1
-            if listed == resume.lines:
-                return abs(int(line.get("wall_ns") or 0) - resume.last) <= PRECISION
-    return False
-
-
-def resume_point(path: Path, marks: list[tuple[int, int, int, int]], resume: Resume,
-                 bars_at: Iterable[int] | None = None) -> tuple[int, int, int, list[int]] | None:
-    """Where a resumed stream of the running journal at `path` starts reading, by its Journal's `marks`, as (offset,
-    lines, listed lines, bar offsets before it to read first); None when the page's journal is not this one. That is
-    checked first, from the last mark before the page's last line (holds()), so the stream sends its first batch in
-    parts from the start (#4659). The bars start at the last mark with no bar after the page's bars before it; a stream
-    of one contract (`bars_at`, its Journal.bars_at) reads those before the page's last mark by their offsets and the
-    rest from there (#4662), else it reads from that mark."""
-    lines = next(((offset, count, listed) for offset, count, listed, _ in reversed(marks) if listed < resume.lines),
-                 (0, 0, 0))
-    # "" names no contract: every bar and kline event is dropped unparsed
-    if not holds((line for _, chunk, _ in sent_chunks(path, lines[0], "") for line in chunk), resume, lines[2]):
-        return None
-    bars = next(((offset, count, listed) for offset, count, listed, newest in reversed(marks)
-                 if listed < resume.lines and newest <= resume.bars + PRECISION), (0, 0, 0))
-    if bars_at is None:
-        return (*bars, [])
-    return (*lines, [offset for offset in bars_at if bars[0] <= offset < lines[0]])
-
-
-def bars_from(path: Path, offsets: Iterable[int], instrument: str | None, rest: Iterable[list[dict]]) -> Iterator[list[dict]]:
-    """The bar lines of `instrument` at `offsets` (Journal.bars_at) in the journal at `path`, about a CHUNK_BYTES span
-    of the journal at a time, then `rest`: a contract's bars without the rest of the journal they are spread across (#4662).
-    With no offsets the journal is not opened: a resumed stream may start before the run wrote it."""
-    offsets = list(offsets)
-    if not offsets:
-        yield from rest
-        return
-    with path.open("rb") as stream:
-        kept: list[dict] = []
-        since = None
-        for offset in offsets:
-            if since is not None and offset - since >= CHUNK_BYTES:
-                yield kept
-                kept, since = [], None
-            since = offset if since is None else since
-            stream.seek(offset)
-            kept += (line for line in run_journal.journal_lines(stream.readline())[0]
-                     if line["kind"] == "bar" and line.get("instrument_id") == instrument)
-    if kept:
-        yield kept
-    yield from rest
+def bars_between(path: Path, since: Cursor, at: Cursor, instrument: str | None, offsets: Sequence[int]) -> Iterator[list[dict]]:
+    """The bars of `instrument` between the cursors of the running journal at `path`, by the `offsets` of their lines
+    (Journal.bars_at), not the rest of the journal they are spread across (#4662); None: every contract's, read through."""
+    if instrument is None:
+        for _, data in blocks(path, since.offset, at.offset):
+            yield _bars(sent_lines(data, None)[0], None)
+    elif offsets:
+        with path.open("rb") as stream:
+            def line(offset: int) -> bytes:
+                stream.seek(offset)
+                return stream.readline()
+            for first in range(0, len(offsets), BARS_AT_ONCE):
+                raw = b"".join(map(line, offsets[first:first + BARS_AT_ONCE]))
+                yield _bars(run_journal.journal_lines(raw)[0], instrument)
 
 
 def _wanted(line: dict, instrument: str | None) -> bool:
@@ -162,21 +142,41 @@ BAR_TIME = re.compile(rb'"ts_event": (\d+)[,}]')
 BAR_CONTRACT = re.compile(rb'"instrument_id": "([^"\\]+)"')
 
 
-def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tuple[int, list[dict], int]]:
-    """blocks() as sent_lines() parses them: each chunk's new offset, its lines (in journal order) and how many journal
-    lines it read, those dropped included."""
-    for reached, data in blocks(path, offset):
-        yield reached, *sent_lines(data, instrument)
+def sent_chunks(path: Path, at: Cursor, instrument: str | None) -> Iterator[tuple[Cursor, list[dict]]]:
+    """blocks() after the cursor `at` as sent_lines() parses them: the cursor reached and the lines, in journal order."""
+    for reached, data in blocks(path, at.offset):
+        lines, count = sent_lines(data, instrument)
+        at = at.after(reached, count, data)
+        yield at, lines
 
 
-def sealed_lines(block: bytes, instrument: str | None, journal: Journal | None) -> list[dict]:
-    """A sealed capture's block (run_journal.sealed_blocks) as its stream reads it: parsed whole and added to `journal`
-    when the stream derives the run's readings, else only what it sends (sent_lines)."""
-    if journal is None:
-        return sent_lines(block, instrument)[0]
-    lines = run_journal.journal_lines(block)[0]
-    journal.add(lines)
-    return lines
+def sealed_chunks(blocks: Iterable[bytes], since: Cursor, at: Cursor, instrument: str | None,
+                  journal: Journal | None) -> Iterator[tuple[Cursor | None, list[dict]]]:
+    """A sealed capture's `blocks` (run_journal.sealed_blocks) as its stream sends them: the bars of `instrument` between
+    the page's cursors, with no cursor, then the lines after `at`, with the cursor reached. A block is parsed whole and
+    added to `journal` when the stream derives the run's readings, else only as far as it is sent (sent_lines).
+    NotThePage, before any line after `at`, when the line at either cursor was written at another time."""
+    reached = START
+    for data in blocks:
+        if journal is None:
+            lines, count = sent_lines(data, instrument)
+        else:
+            lines = run_journal.journal_lines(data)[0]
+            count = len(lines)
+            journal.add(lines)
+        before, reached = reached.count, reached.after(0, count, data)
+        inside = [cursor for cursor in (since, at) if before < cursor.count <= reached.count]
+        if inside:  # which lines are before a cursor is counted in all of them
+            lines = run_journal.journal_lines(data)[0]
+            if any(lines[cursor.count - before - 1]["wall_ns"] != cursor.wall_ns for cursor in inside):
+                raise NotThePage
+        held, listed = max(0, since.count - before), max(0, at.count - before)
+        if listed:
+            yield None, _bars(lines[held:listed], instrument)
+        if reached.count >= at.count:
+            yield reached, lines[listed:]
+    if reached.count < at.count:
+        raise NotThePage
 
 
 def sent_lines(data: bytes, instrument: str | None) -> tuple[list[dict], int]:
@@ -240,12 +240,7 @@ class Journal:
     # name -> what derived() computed from `lines` when it held `derived_from` of them
     known: dict[str, object] = field(default_factory=dict)
     derived_from: int = 0
-    count: int = 0  # the lines read
-    listed: int = 0  # of them, the lines but NOT_LISTED
-    # About every CHUNK_BYTES: (offset, count, listed, the newest bar's ts_event) there: where a resumed stream starts
-    # reading rather than at the journal's start (paper.serve, Daemon.resume_point; #4194)
-    marks: list[tuple[int, int, int, int]] = field(default_factory=list)
-    # contract -> the offsets of its bar lines: a stream of the contract reads its bars by them (bars_from, #4662), 8
+    # contract -> the offsets of its bar lines: a stream of the contract reads its bars by them (bars_between, #4662), 8
     # bytes a bar (6 MB for a 209-contract pool's 775k bars, where the bars' lines are 300 MB of the journal)
     bars_at: dict[str, array] = field(default_factory=dict)
 
@@ -260,15 +255,7 @@ class Journal:
             lines, unreadable = run_journal.journal_lines(data)
             self.offset = offset
             self.unreadable += unreadable
-            self.count += len(lines)
-            self.listed += sum(line["kind"] not in NOT_LISTED for line in lines)
             self.add(lines)
-            if offset - (self.marks[-1][0] if self.marks else 0) >= CHUNK_BYTES:
-                self.marks.append((offset, self.count, self.listed, self.last_bar_ns or 0))
-
-    def points(self, instrument: str | None) -> tuple[list[tuple[int, int, int, int]], tuple[int, ...] | None]:
-        """Copies of the marks and, for a stream of one contract, its bars' offsets: where its resume reads (resume_point)."""
-        return list(self.marks), tuple(self.bars_at.get(instrument, ())) if instrument else None
 
     def add(self, lines: list[dict]) -> None:
         """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
