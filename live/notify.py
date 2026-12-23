@@ -37,6 +37,7 @@ BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refu
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
 TOGETHER = 20  # more of a run's fills than this held back (_hold) are told in one message, not one by one
+LATE_NS = 120 * 10**9  # a notice told this long after its event says when that was
 WAIT = 30  # seconds a settings command waits for a sending control
 DAILY = "@daily:"  # a run ID never holds "@", so a run's "<run_id>:" keys never match a summary key
 FINAL = frozenset({"clean_stopped", "reconciled_flat", "venue_flat", "not_armed"})
@@ -372,6 +373,8 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     if run.get("trouble"):
         key, text = run["trouble"]
         result.append((key, f"{name} {text}"))
+    if current in FINAL:
+        result = [(key, f"{text} The run has since ended: {NAMES[current]}.") for key, text in result]
     result.extend(_fill_messages(run, name))
     if current in FINAL:
         attention = []
@@ -613,6 +616,14 @@ def _last_day(run: dict) -> str | None:
     return max(days) if days else None
 
 
+def _dated(key: str, text: str, now: int) -> str:
+    """A notice of one recorded event (its key ends in when that was) told LATE_NS after it says when it was: what it
+    says may have changed since, which only later notices tell."""
+    parts = key.split(":")
+    at = _ns(parts[-1]) if parts[1] in {"gate", "restart", "key"} else None
+    return text if at is None or now - at <= LATE_NS else f"Told late, this was at {utc(at)}: {text}"
+
+
 def _log(line: str) -> None:
     print(line, flush=True)
 
@@ -630,7 +641,8 @@ _UNSAVED: set[str] = set()
 
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
          save: Callable[[], None], stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> None:
-    """Send what is new, strictly in order, saving after each change. A failure ends the tick; it is retried later.
+    """Send what is new in one order, saving after each change: every run's fills and flat end after the other notices
+    (one of those may need the user now), the daily summary after them all. A failure ends the tick; it is retried later.
     Each attempt's text and outcome is also printed to the control's log (`log`), which the host journal keeps:
     state.json keeps only the keys.
 
@@ -656,7 +668,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
             for item in keys:
                 waiting.pop(item, None)
 
-    candidates = [pair for run in facts for pair in messages(run)]
+    candidates = sorted((pair for run in facts for pair in messages(run)),
+                        key=lambda pair: pair[0].split(":")[1] in {"fill", "ended"})
     if first:
         done.update(key for key, _ in candidates)
         done.add(today)
@@ -667,7 +680,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 continue
             attempt = record["attempts"].get(key)
             if (attempt and attempt["next_ns"] > now) or stop() or sent >= MAX_PER_TICK:
-                break  # strict order: nothing overtakes a message still waiting
+                break  # nothing overtakes a message still waiting, but one that stands before it
             if text is None:  # every earlier message is sent, so the previous day's fills are all counted
                 day = native_reports.utc_day(now - daily.DAY_NS)
                 if not any(_active(run, day) for run in facts):
@@ -676,6 +689,8 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                     save()
                     continue
                 text = _summary(facts, day)
+            else:
+                text = _dated(key, text, now)
             said = " / ".join(line.strip() for line in text.splitlines() if line.strip())  # one log line
             try:
                 send(text[:4000])
