@@ -55,7 +55,7 @@ function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; ve
   const busy = loading || (runsPage && stageReading);
   const runs = (c.trials ?? []).filter((t) => t.purpose === "research");
   const compared = useComparison(c);
-  const cmp = !busy && compared.kind === "ready" ? compared.comparison : null;
+  const cmp = !busy && compared.kind === "ready" ? compared.body.comparison : null;
   const comparing = busy || compared.kind === "reading";
   const control = controlVersion(versions, cmp?.vs_trial);
   const annual = withInterval(cmp?.annual_return_difference, cmp?.annual_return_difference_interval);
@@ -111,7 +111,7 @@ function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; ve
       <Section title="Replays" open={loading || !!(c.trials ?? []).length} aside={loading ? <Skeleton className="w-24" /> : `${plural(runs.length, "research run")} · ${plural((c.trials ?? []).length, "trial")} in all`}>
         <ReplayTable trials={c.trials ?? []} loading={loading} />
       </Section>
-      <Section title="Versus control" open={!!cmp || comparing || compared.kind === "failed"}>
+      <Section title="Versus control" open={!!cmp || comparing || "message" in compared}>
         {cmp || comparing ? (
           <KeyValues items={[
             ["Control", cmp ? (cmp.vs_trial == null ? null : control
@@ -125,7 +125,7 @@ function VersionDetail({ c, versions = [], loading = false }: { c: Candidate; ve
             ["Detectable annual difference", cmp ? <Tip content="The annual return difference over the control this sample detects with 80% power: a power reading, not a threshold"><span>{cmp.detectable?.toLocaleString("en-US", percent) ?? <Missing />}</span></Tip> : <Skeleton />],
             ["Difference intervals", cmp ? (cmp.intervals_cross_zero == null ? null : <Tip content="The basic and studentized intervals of the mean daily log difference, the annual return difference interval and the maximum drawdown difference interval: candidate and control are told apart when any of them excludes zero"><span>{cmp.intervals_cross_zero ? "All cross zero" : "Some exclude zero"}</span></Tip>) : <Skeleton />],
           ]} />
-        ) : <p className="text-fg-faint">{compared.kind === "failed" ? `The comparison could not be computed. ${compared.message}`
+        ) : <p className="text-fg-faint">{"message" in compared ? `The comparison could not be computed. ${compared.message}`
           : "No control to compare against"}</p>}
       </Section>
       {!!c.reviews?.length && (

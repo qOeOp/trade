@@ -1,5 +1,4 @@
 import { useEffect, type ReactNode } from "react";
-import { Dialog } from "radix-ui";
 import { Icon } from "../icons/Icon";
 import { shortSha } from "../lib/format";
 import { commitHref, guideHref, releaseBehind, releaseHref, ledgerGap, paperLine, placeOf, runtimeDigest, type About } from "../model/about";
@@ -10,8 +9,8 @@ import { useMarketImport } from "../state/marketImport";
 import { openLedgerPage } from "../state/ledgerPages";
 import { usePaperService } from "../state/paper";
 import { dotClass } from "../theme/roles";
-import { FormButton } from "../ui/Field";
-import { External, PANEL, Pressable, SCRIM } from "../ui/primitives";
+import { PanelDialog } from "../ui/PanelDialog";
+import { External, Pressable } from "../ui/primitives";
 import { Skeleton } from "../ui/Missing";
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono">{children}</span>;
@@ -113,24 +112,12 @@ function AboutBody() {
 }
 
 const useRead = (open: boolean) => useEffect(() => { if (open) void readAbout(); }, [open]);
-const TITLE = "About this deployment";
-const NOTE = "Read only. These are set in the deployment's configuration.";
 
 export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   useRead(open);
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={SCRIM} />
-        <Dialog.Content className={PANEL}>
-          <div>
-            <Dialog.Title className="text-ui font-semibold">{TITLE}</Dialog.Title>
-            <Dialog.Description className="text-fg-muted">{NOTE}</Dialog.Description>
-          </div>
-          <AboutBody />
-          <div className="flex justify-end pt-1"><FormButton onClick={onClose}>Close</FormButton></div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <PanelDialog open={open} close={onClose} title="About this deployment" note="Read only. These are set in the deployment's configuration.">
+      <AboutBody />
+    </PanelDialog>
   );
 }

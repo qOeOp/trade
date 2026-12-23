@@ -55,7 +55,7 @@ export function Readings({ c, loading = false }: { c: Candidate; loading?: boole
 /** The shown backtest's readings: its research run's figures and, once its report is read, its account and trades. */
 function Tested() {
   const { stage, trial } = useShown(), backtest = useBacktest(), runs = useOnRunsPage(), testing = stage === "backtest" || !runs;
-  const ready = testing && backtest?.kind === "ready" && backtest.b.account ? { a: backtest.b.account, stats: backtest.b.stats } : null;
+  const ready = testing && backtest?.kind === "ready" && backtest.body.account ? { a: backtest.body.account, stats: backtest.body.stats } : null;
   const reading = testing && backtest?.kind === "reading";
   return <Eased>
     <Readout of={{ annual: trial?.annual_return, maxDrawdown: trial?.max_drawdown, sharpe: trial?.sharpe, winRate: trial?.plan_win_rate, plans: true }}

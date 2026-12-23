@@ -9,17 +9,19 @@ import { loader, namespace } from "./load.mjs";
 // (#3683), once however many parts of the page show it, and one that succeeded never at the same trial row.
 {
   const failed = { kind: "absent", message: "TypeError: Failed to fetch" }, oom = { kind: "refused", code: "OUT_OF_MEMORY", message: "m" };
-  const report = { kind: "report", report: "r" };
+  const report = { kind: "ready", body: "r" };
+
+  const ADDRESS = "/api/trial?trial_id=7&at=c1";
 
   async function page(answers) {
     const asked = [], scope = { ledger_commit: "c1" };
-    const { useBacktest } = await namespace("state/backtest.ts", { sources: [], packages: [], stubs: {
+    const { useBacktest } = await namespace("state/backtest.ts", { sources: ["state/reads"], packages: [], stubs: {
       react: { useEffect: (f) => f() },
       "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() },
       "model/view": { useView: () => ({ scope }) },
       "state/shown": { useShown: () => ({ trial: { trial_id: 7 } }) },
       "model/backtest": { backtest: (r) => r },
-      "lib/trialApi": { fetchTrial: async (id, at) => { asked.push(`${id}@${at}`); return answers.shift(); } } } });
+      "lib/transport": { getJson: async (url) => { asked.push(url); return answers.shift(); } } } });
     /** The panel shown: two parts of it, each running its effect. */
     const show = async () => { useBacktest(); useBacktest(); await new Promise((done) => setImmediate(done)); };
     return { asked, scope, show };
@@ -29,11 +31,16 @@ import { loader, namespace } from "./load.mjs";
     test(`a ${name} read is asked again when shown again, and kept once it succeeds`, async () => {
       const p = await page([answer, report]);
       await p.show();
-      assert.deepEqual(p.asked, ["7@c1"], "asked once by both parts");
+      assert.deepEqual(p.asked, [ADDRESS], "asked once by both parts");
       await p.show();
       p.scope.ledger_commit = "c2";
       await p.show();
-      assert.deepEqual(p.asked, ["7@c1", "7@c1"]);
+      assert.deepEqual(p.asked, [ADDRESS, ADDRESS]);
+      const moved = await page([answer, report]);
+      await moved.show();
+      moved.scope.ledger_commit = "c2";
+      await moved.show();
+      assert.deepEqual(moved.asked, [ADDRESS, ADDRESS.replace("c1", "c2")], "at the commit the view is then at");
     });
   }
 }

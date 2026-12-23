@@ -181,7 +181,7 @@ test("the Runs page heads a selected version's unread or missing chart with its 
   service = "offline";
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun, stage: "paper" }), /data-stages="true true"[^]*Paper not answering[^]*The Paper daemon/);
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun }), /data-stages="true true"[^]*Reading the backtest · Paper not answering/);
-  backtest = { kind: "ready", b: { starting: 10000, cycles: [] } };
+  backtest = { kind: "ready", body: { starting: 10000, cycles: [] } };
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun }), /data-run="777" data-paper="Paper not answering">chart/);
   assert.match(draw({ version: null, run: paperRun, stage: "paper" }), /^<div[^]*Paper not answering[^]*The Paper daemon/);
 });

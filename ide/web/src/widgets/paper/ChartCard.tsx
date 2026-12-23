@@ -41,7 +41,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   // The shown chain's restarts (model/joined.ts), the same while the chain is.
   const joins = useMemo(() => JSON.stringify(restartsOf(s?.lines ?? [])), [s?.lines]);
   const restarts = useMemo<Restart[]>(() => JSON.parse(joins), [joins]);
-  const { stretches, backtest: ready } = useMemo(() => chartHistory(testing ? "backtest" : "paper", history, backtest?.kind === "ready" ? backtest.b : null), [testing, history, backtest]);
+  const { stretches, backtest: ready } = useMemo(() => chartHistory(testing ? "backtest" : "paper", history, backtest?.kind === "ready" ? backtest.body : null), [testing, history, backtest]);
   const drawn = ready?.starting != null ? ready : null;
   const ours = !testing && !equity && (run?.symbols.includes(symbol) ?? false), market = ready?.market ?? null;
   const daily = useBacktestBars(ready && !equity ? symbol : "", ready, market);

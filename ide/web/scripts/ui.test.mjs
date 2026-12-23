@@ -5,7 +5,7 @@ import { createContext } from "node:vm";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { walk } from "./harness.mjs";
+import { drawn, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // One region whose render throws says so in its own place, with a Retry, and draws again when it shows something
@@ -259,3 +259,19 @@ import { loader } from "./load.mjs";
     assert.doesNotMatch(inRow, /tabindex/, "a focusable row's tips add no tab stops inside it");
   });
 }
+
+// A page over the IDE (ui/PanelDialog.tsx) is open as its caller says: About stays mounted while closed, and reads only
+// when it opens.
+test("About is open while its caller says so, and asks to be closed", async () => {
+  let reads = 0, closed = 0;
+  const { AboutDialog } = await loader({ stubs: { react: { ...React, useEffect: (f) => f() },
+    "state/about": { readAbout: () => { reads += 1; }, copyFault() {}, useAbout() {}, usePaperHealth() {}, usePublicCopy() {}, useReleaseBehind() {} },
+    "state/market": { useOverviewService() {} }, "state/marketImport": { useMarketImport() {} }, "state/ledgerPages": { openLedgerPage() {} },
+    "state/paper": { usePaperService() {} }, "icons/Icon": { Icon: () => null } } }).namespace("widgets/About.tsx");
+  const dialog = (open) => drawn(AboutDialog({ open, onClose: () => { closed += 1; } }));
+  assert.deepEqual([dialog(false).props.open, reads], [false, 0]);
+  const root = dialog(true);
+  assert.deepEqual([root.props.open, reads], [true, 1]);
+  root.props.onOpenChange(false);
+  assert.equal(closed, 1);
+});
