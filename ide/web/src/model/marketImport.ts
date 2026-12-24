@@ -22,10 +22,10 @@ export type Reply = { read_at: string; stale: boolean; status: Status };
 type Tone = "fail" | "misses" | null;
 export type Row = { kind: string; contract: string; entry: Entry };
 
-const KINDS = ["bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", "premium_index"];
+const KINDS = ["bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", "premium_index", "index_price"];
 // The order a waiting or lagging entry is named in: a month of trades before a day; what klines lack
-// besides, the pool's older metrics and the premium index (FILLED), whose first fill is years of every contract, come last.
-const FILLED = ["kline_flow", "metrics_history", "premium_index"];
+// besides, the pool's older metrics, the premium index and the index price (FILLED), whose first fill is years of every contract, come last.
+const FILLED = ["kline_flow", "metrics_history", "premium_index", "index_price"];
 const NAMED = ["trades", "metrics", "klines", "bars", ...FILLED];
 
 export function rows(status?: Status | null): Row[] {

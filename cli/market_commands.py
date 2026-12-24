@@ -255,7 +255,7 @@ COMMANDS = [
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
         "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
         "cache or were republished; then, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
-        "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from), and the premium index the "
+        "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from), and the premium index and the index price the "
         "members of every stored month and the contracts with stored klines in it lack (the newest month's before the aggTrades); "
         "after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
@@ -267,7 +267,7 @@ COMMANDS = [
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no usable archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled; kline_flow {*}: left (contract months to go on with), quote_outside, "
-        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused); premium_index {*} likewise}, round_refusal, "
+        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused); premium_index and index_price {*} likewise}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
@@ -351,7 +351,7 @@ export infers its best bid/ask from at use (the market stores no quotes).
 coverage[].metrics: open interest and long/short ratios (market import-metrics): months [{month, rows, empty (rows
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
-coverage[].premium_index: the closes of Binance's 5-minute premium index klines: months [{month, rows}], first_ms, last_ms (opens),
+coverage[].premium_index, index_price: the closes of Binance's 5-minute premium index and index price klines: months [{month, rows}], first_ms, last_ms (opens),
 uncovered_intervals_ms (the parts no file holds; a file without rows is an imported month without them).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or

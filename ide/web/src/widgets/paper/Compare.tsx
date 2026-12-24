@@ -15,11 +15,12 @@ import { compare, type Cause, type Fed, type Comparison, type Group, type OrderR
 
 const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fee", funding: "Funding" };
 const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay" };
-const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index" };
+const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index", index_price: "index price" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   missing_bar: "a live bar was missing", late_bar: "a live bar reached the run late",
   late_aggregate: "a longer kline reached the source late", bar_mismatch: "a live bar differed from the archive",
-  metrics: "the metrics received differed from the archive", premium_index: "the premium index received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
+  metrics: "the metrics received differed from the archive", premium_index: "the premium index received differed from the archive",
+  index_price: "the index price received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
   unbooked_funding: "the paper account books no funding, so an entry sized from equity differed",
   warmup: "the warm-up differed from the archive", contract_terms: "the contract terms or fee rates differed", window_end: "at the stop", unexplained: "unexplained" };

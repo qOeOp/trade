@@ -20,6 +20,7 @@ class Series:
     name: str  # its market table, its count in an export receipt and its rows in a run's records
     path: str  # its archives' folder and its REST endpoint
     parameter: str  # what the endpoint calls the contract
+    signed: bool  # whether a close may be 0 or below; else one that is, is no close
 
     @property
     def type_name(self) -> str:
@@ -44,7 +45,8 @@ class Series:
         return self.name.replace("_", " ")
 
 
-SERIES = {item.name: item for item in (Series("premium_index", "premiumIndexKlines", "symbol"),)}
+SERIES = {item.name: item for item in (
+    Series("premium_index", "premiumIndexKlines", "symbol", True), Series("index_price", "indexPriceKlines", "pair", False))}
 TYPES = {item.type_name: item for item in SERIES.values()}
 INTERVAL = "5m"
 STEP_NS = 300_000_000_000

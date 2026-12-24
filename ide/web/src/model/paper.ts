@@ -14,7 +14,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 const KIND: Record<string, Category> = {
   started: "system", waiting: "system", resumed: "system", socket: "system", kline_socket: "system",
   stop_requested: "system", stopping: "system", summary_written: "system", reports_failed: "system", restart: "system",
-  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data",
+  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data", index_price_unsubscribed: "data",
   order: "order", release_late: "order", position: "position", funding_settlement: "account",
   protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
   instrument_status: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
@@ -83,6 +83,7 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "late_aggregate": return `${bar(f.bar_type)} came late`;
     case "metrics_unsubscribed": return "Metrics no longer followed";
     case "premium_index_unsubscribed": return "Premium index no longer followed";
+    case "index_price_unsubscribed": return "Index price no longer followed";
     case "release_late": return `Fill of ${f.client_order_id} reached the cache after its bar's callbacks ran`;
     case "entry_not_sent": return `Entry ${f.client_order_id} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
     case "membership": return `${f.member ? "In" : "Out of"} the ${f.month} universe`;

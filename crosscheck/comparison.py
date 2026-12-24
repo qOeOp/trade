@@ -69,7 +69,7 @@ from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity
                            replay_equity, replay_funding, run_funding, text)
 
 
-FORMAT = "run-comparison@2026-12-24.1"
+FORMAT = "run-comparison@2026-12-25.1"
 ON_TIME_NS = MINUTE_NS  # a decision or fill within one bar of its counterpart is on time
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}

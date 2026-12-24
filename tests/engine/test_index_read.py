@@ -81,6 +81,17 @@ class IndexFeedTests(unittest.TestCase):
                 host.at(NOON + 10 * MINUTE_NS)
                 self.assertEqual((host.delivered, host.warnings, len(self.sent)), ([], [], 1), "read once, nothing missing")
 
+    def test_the_index_price_is_read_by_pair_and_only_above_zero(self):
+        asked, answer = [], {}
+        price = index_read.kinds("5-MINUTE", None)["IndexPrice"]
+        price.get = lambda url: asked.append(urllib.parse.urlsplit(url)) or [kline(NOON // 10**6, **answer)]
+        for text, close in (("88000.10", Decimal("88000.10000000")), ("0", None), ("-1", None)):
+            answer["close"] = text
+            self.assertEqual(price.read(IID, NOON + 5 * MINUTE_NS, ("close",)), {"close": close})
+        self.assertEqual(asked[0].path, "/fapi/v1/indexPriceKlines")
+        self.assertEqual(urllib.parse.parse_qs(asked[0].query)["pair"], ["BTCUSDT"])
+        self.assertEqual(rest_pace.cost(asked[0].geturl()), rest_pace.cost(f"{klines.REST_BASE}/fapi/v1/klines?limit=1"))
+
     def test_a_pools_closes_are_each_read_once_in_time_at_most_ten_a_second(self):
         contracts = [f"S{index}USDT-PERP.BINANCE" for index in range(518)]
         host = self.host(contracts)
