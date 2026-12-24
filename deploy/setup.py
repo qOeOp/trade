@@ -270,9 +270,10 @@ def unfinished(data: Path, env: Path, before: dict) -> dict | None:
 
 def idle(docker: Docker, within: bool, data: Path | None = None, ends: bool = False) -> bool:
     """Nothing a move would interrupt: a comparison, another Paper operation, a replay; and Paper's open runs, unless
-    they can keep running through a move `within` the ledger's line (update.kept_running), or the move `ends` them: a cutover the user confirmed, which stops and
-    seals them before its journal (Cutover.seal_paper). Whether runs keep running. With `data`, right before the
-    move, Paper's lifecycle lock is taken and released first, so a run admitted before is among those listed."""
+    they can keep running through a move `within` the ledger's line (update.kept_running), or the move `ends` them: a
+    cutover the user confirmed, which stops and seals them before its journal (Cutover.seal_paper). Whether runs keep
+    running. With `data`, right before the move, Paper's lifecycle lock is taken and released first, so a run admitted
+    before is among those listed."""
     if data:
         try:
             settle(docker, profiles(docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip(), data))
