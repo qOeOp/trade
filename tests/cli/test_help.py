@@ -17,8 +17,9 @@ import sys
 import unittest
 from unittest import mock
 
-from cli import main, market_commands, research_commands
+from cli import common, main, market_commands, research_commands
 from cli.common import AT
+from ledger import native_reports
 from registration import register
 from replay import entry
 from report import graph, history, testing
@@ -134,6 +135,35 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertIn('"é"', out.getvalue())  # not escaped
         self.assertEqual(json.loads(out.getvalue(), parse_constant=lambda name: self.fail(f"{name} is no JSON")),
                          {"rows": [[{"bytes": 2}, 1.5, None, None, 2, "0.10", "é", None, None]]})
+
+    def test_a_long_answer_is_written_in_pieces_and_rows_that_refuse_as_they_are_listed_end_it_as_a_refusal(self):
+        """#6277: stdout is unbuffered in the service image; one write of an answer of 3 GiB ended at byte
+        2,147,479,552 with exit 0."""
+        class Written(io.StringIO):
+            pieces: list[int] = []
+
+            def write(self, text):
+                self.pieces.append(len(text))
+                return super().write(text)
+
+        def gone():
+            yield {"total": Decimal("1")}
+            raise refuse("REPORT_UNREADABLE", "reports/account.csv changed after it was read")
+        result, dispatch = {"rows": [{"n": "é" * 5}] * 9}, main._dispatch
+
+        def parsed(args, runner_argv):
+            args.run = mock.Mock(return_value=result)
+            return dispatch(args, runner_argv)
+        out, err = Written(), io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(main, "_dispatch", parsed), \
+                mock.patch.object(common, "WRITTEN_AT_ONCE", 7):
+            self.assertEqual(main.main(["ledger", "export"]), 0)
+        self.assertEqual((out.getvalue(), max(out.pieces)), (json.dumps(result, ensure_ascii=False, indent=2) + "\n", 7))
+        result = {"account": native_reports.Listed(gone())}
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                mock.patch.object(main, "_dispatch", parsed):
+            self.assertEqual(main.main(["ledger", "export"]), 1)
+        self.assertEqual(json.loads(err.getvalue())["code"], "REPORT_UNREADABLE")
 
     def test_a_required_option_left_out_is_refused(self):
         for argv, option in ((("research", "unchanged", "--line", "l"), "--since"),

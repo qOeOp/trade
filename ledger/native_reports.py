@@ -150,6 +150,9 @@ class Listed(list):
     def __eq__(self, other) -> bool:
         return list(iter(self)) == other
 
+    def __ne__(self, other) -> bool:
+        return not self == other
+
     __hash__ = None  # type: ignore[assignment]
 
 
@@ -163,6 +166,7 @@ class AccountRows:
     def __init__(self, source: Callable[[], BinaryIO]):
         self._source, self._length, self._columns = source, 0, dict[str, list]()
         self._stamp: tuple | None = None
+        self._loaded = False
         with contextlib.closing(iter(self)) as rows:  # the file is closed here also when a row does not parse
             for row in rows:
                 if not self._length:
@@ -170,22 +174,31 @@ class AccountRows:
                 for name, column in self._columns.items():
                     column.append(row[name])
                 self._length += 1
+        self._loaded = True
 
     def __iter__(self) -> Generator[dict]:
-        with self._source() as file, io.TextIOWrapper(file, encoding="utf-8", newline="") as text:
-            for at in ("before", "after"):  # a later read gives the rows of the file the first one read, or refuses
-                try:
-                    found = os.fstat(file.fileno())
-                    stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
-                except OSError:  # held bytes: no file
-                    stamp = None
-                self._stamp = self._stamp or stamp
-                if stamp != self._stamp:
-                    raise refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was "
-                                                      f"read; its rows are listed from the file",
-                                 missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))
-                if at == "before":
-                    yield from dict_reader(text)
+        """A read after the first gives the rows of the file the first one read, or refuses: a file that changed
+        since (its device, inode, size or modification time), or that no longer reads."""
+        changed = refuse("REPORT_UNREADABLE", f"{REPORTS_DIR}/{REPORT_FILES['account']} changed after it was read; "
+                                              f"its rows are listed from the file",
+                         missing=(f"{REPORTS_DIR}/{REPORT_FILES['account']}",))
+        try:
+            with self._source() as file, io.TextIOWrapper(file, encoding="utf-8", newline="") as text:
+                for at in ("before", "after"):
+                    try:
+                        found = os.fstat(file.fileno())
+                        stamp = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+                    except OSError:  # held bytes: no file
+                        stamp = None
+                    self._stamp = self._stamp or stamp
+                    if stamp != self._stamp:
+                        raise changed
+                    if at == "before":
+                        yield from dict_reader(text)
+        except (OSError, ValueError, csv.Error, EOFError) as exc:
+            if not self._loaded:  # the first read's own error, which load_files names
+                raise
+            raise changed from exc
 
     def __len__(self) -> int:
         return self._length

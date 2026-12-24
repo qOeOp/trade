@@ -477,6 +477,10 @@ class ReportReadMemoryTests(unittest.TestCase):
             with self.assertRaises(Refusal) as changed:
                 list(native_reports.Listed(loaded.account))
             self.assertEqual(changed.exception.code, "REPORT_UNREADABLE", "#6277: never rows the report did not read")
+            (reports / "account.csv").unlink()
+            with self.assertRaises(Refusal) as gone:
+                list(loaded.account)
+            self.assertEqual(gone.exception.code, "REPORT_UNREADABLE")
 
     def test_exposure_rows_out_of_label_order_aggregate_as_rows_in_order(self):
         rows = [{"ts_event_ns": label, "position_id": "A", "notional_value": Decimal(notional),
