@@ -32,7 +32,7 @@ from market import lifecycle as market_lifecycle
 from registration import precheck, seams as registration_seams
 from engine.run import SESSION_EVENTS
 from replay import entry, history, room, seams as replay_seams
-from report import closing_rule, graph, history as report_history, measures, runs, single, status, testing
+from report import closing_rule, graph, history as report_history, measures, single, status, testing
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -818,7 +818,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual((report["availability"]["economic_evidence_available"], report["availability"]["reasons"]),
                          (True, []))
         self.assertIsNotNone(report["headline"], "its readings are not masked")
-        self.assertTrue(runs.tables(control, world.profile)["daily_returns"], "--tables reads it")
+        self.assertTrue(single.report(world.profile, control, tables=True)["tables"]["daily_returns"], "--tables reads it")
         drawn = graph.research_graph(world.profile, line, comparisons=False, counts=False)
         found = next(t for c in drawn["candidates"] for t in c["trials"] if t["trial_id"] == control)
         self.assertEqual((found["purpose"], found["eligible"]), ("history", True))

@@ -275,29 +275,8 @@ def _typed_cycles(cycles: list[dict]) -> list[dict]:
              if key != "trial_id"} for cycle in cycles]
 
 
-def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = False, exposures: bool = False,
-           directory: Path | None = None, reproduction: int | None = None) -> dict:
-    """The drill-down tables of a passed run with economic evidence: its position cycles and daily
-    series from the ledger, and, from a verified `directory` (the one replay.run kept, matching the
-    run's own capture byte for byte, or with `reproduction` the one replay.reproduce wrote and the
-    trial ID it returned), its native orders, fills, account, order events and exposures. Typed only.
-
-    Keys: trial_id, positions (one row per position, one per entry order: seq, instrument_id, side,
-    ts_opened_ns, ts_closed_ns, realized_pnl, commissions, funding, price_pnl, open_unrealized,
-    plan_tag, closing_order_type, closing_order_tag), daily_returns (ts_event_ns, native_return,
-    mean_gross_notional), reconciled (closed-cycle totals), availability, product_commit,
-    ledger_commit, limitations, and orders, fills, account, exposures, order_events, reproduction
-    (None without a verified directory; account and exposures only when asked; reproduction None for
-    the run's kept directory), and null_reasons (by table name, why each of those native tables is
-    None and the step that fills it)."""
-    profile = db.profile(ledger)
-    with db.read_as_of(profile, at) as conn, db.reusing_pinned_reads():  # the run read once for facts and availability
-        read = table_facts(conn, trial_id)
-    return tables_of(profile, trial_id, read, account, exposures, directory, reproduction)
-
-
 def table_facts(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, dict, str]:
-    """What `tables` reads on the pinned connection: the run's facts, its availability and the commit."""
+    """What `tables_of` needs of the pinned connection: the run's facts, its availability and the commit."""
     facts = measures.run_facts(conn, trial_id)
     run, trial = facts["run"], facts["trial"]
     if run["status"] != "passed":
@@ -308,6 +287,13 @@ def table_facts(conn: db.LedgerConnection, trial_id: int) -> tuple[dict, dict, s
 
 def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, str], account: bool, exposures: bool,
             directory: Path | None, reproduction: int | None) -> dict:
+    """The drill-down tables of a passed run with economic evidence (`read`: table_facts): its position cycles and daily
+    series from the ledger, and, from a verified `directory` (the one replay.run kept, matching the run's own capture
+    byte for byte, or with `reproduction` the one replay.reproduce wrote and the trial ID it returned), its native
+    orders, fills, account, order events and exposures. Typed only.
+
+    `reconciled` holds closed-cycle totals. A native table is None without a verified directory, account and exposures
+    also when not asked, and `null_reasons` says why by table name, with the step that fills it."""
     facts, value, commit = read
     limitations = list(value["limitations"])
     summary = {"period_start_utc": str(facts["trade_start_ns"]), "period_end_utc": str(facts["trade_end_ns"])}
