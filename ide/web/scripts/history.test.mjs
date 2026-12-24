@@ -344,3 +344,15 @@ test("a line's answer: passing rows counted, else none yet while some wait, else
   assert.deepEqual(hl.lineAnswer({ ...line([passes, row(3, [])]), reread: true }), { text: "1 of 2 pass on re-read", tone: "meets" });
   assert.deepEqual(hl.lineAnswer({ ...line([row(3, [])]), reread: true }), { text: "No participant passes", tone: "none" }, "a re-read failure is not a verdict");
 });
+
+test("segments not run since the holdout failed are said so, never as passed, missing or unplanned", () => {
+  const r = { ...row(1, [cell("holdout", "holdout")], { whole_years: 0, profitable_years: 0, losing_years: 0, median_annual_return: null, worst_annual_return: null,
+    worst_mark_max_drawdown: null, worst_day_return: null, passes: null }, {}, { judged_on: "holdout" }), control_reproduces: null, not_run: ["2020-10", "development", "forward"] };
+  assert.equal(h.vetoNotRun(r), true);
+  assert.deepEqual(["2020-10", "2021-10", "development", "forward"].map((l) => h.notRun(r, l)), [true, false, true, true]);
+  assert.equal(hl.unjudged(r, "veto").word, "not run · holdout failed", "not 'no whole veto year'");
+  assert.equal(h.combinedTip(r.summary, true), "Fails the closing rule on the holdout; the other segments were not run once the holdout failed");
+  assert.equal(hr.verdictOf(r), false);
+  assert.equal(h.vetoNotRun({ ...r, not_run: ["development on the run's own image", "forward"] }), false, "neither is a veto year");
+  assert.equal(h.vetoNotRun(row(2, [])), false, "an older server names none");
+});

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { pct, plural, ratio } from "../../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { counted, metricStep, passesGate, supersededWords, unreadLabel, type Metric } from "../../model/history";
+import { counted, metricStep, NOT_RUN, notRun, passesGate, supersededWords, unreadLabel, type Metric } from "../../model/history";
 import { cellAt, type Column } from "../../model/historyLine";
 import { causeSentences, holdoutYear, tileCause } from "../../model/historyReading";
 import { showToolWindow } from "../../state/shell";
@@ -35,6 +35,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
       {supersededWords(cell) && <p>{supersededWords(cell)}</p>}
       {cell.kind === "development" && row.control_reproduces !== null &&
         <p>{row.control_reproduces ? "Its replay at closing reproduced it exactly" : "Its replay at closing differs: the row has no verdict"}</p>}
+      {cell.kind === "development" && notRun(row, "development") && <p>Not replayed at closing: its holdout failed its gate</p>}
       {row.candidate && <p className="text-fg-faint">{row.candidate} · click to show it in Details</p>}
     </div>
   );
@@ -78,7 +79,7 @@ export function SegmentCell({ row, column, line, metric, shortDays, picked, firs
   const td = first ? "border-l border-line-strong p-0.5 pl-1" : "p-0.5";
   if (column.kind === "holdout_year") return <YearCell row={row} index={column.index ?? 0} metric={metric} shortDays={shortDays} td={td} />;
   const cell = cellAt(row, column);
-  if (!cell) return <Absent td={td} why={EMPTY[column.kind]} />;
+  if (!cell) return <Absent td={td} why={notRun(row, column.kind === "veto" ? column.label : column.kind) ? NOT_RUN : EMPTY[column.kind]} />;
   const m = cell.measures, traded = !!m && m.cycles !== 0, invalid = !m && cell.status === "invalid" && !cell.untradable;
   const text = invalid ? <><span>Invalid</span>{tileCause(cell.causes) && <span className="text-small">{tileCause(cell.causes)}</span>}</>
     : !m ? unreadLabel(cell) : !traded ? "No trades" : shown(metric, m);

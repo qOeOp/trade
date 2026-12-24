@@ -39,6 +39,11 @@ export const missingYears = (missing: readonly string[]): string[] => missingWor
 /** "a", "a and b", "a, b and c". */
 export const listed = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
+/** Whether a row's veto years, or its segment `label`, were never replayed since its holdout failed its gate. */
+export const vetoNotRun = (row: HistoryRow): boolean => (row.not_run ?? []).some((l) => l !== "forward" && !l.startsWith("development"));
+export const notRun = (row: HistoryRow, label: string): boolean => (row.not_run ?? []).includes(label);
+export const NOT_RUN = "Not run: the holdout failed its gate, so no other segment could make this candidate pass";
+
 /** The veto verdict's hover: its rule, or, when a veto year is missing (`missing`), which years and that nothing is
  *  decided, unless a whole year read already lost money, which a missing year cannot change (#4072). */
 export function vetoTip(s: HistorySummary): string {
@@ -55,8 +60,9 @@ export const supersededWords = (cell: HistoryCell): string | null =>
   cell.superseded?.length ? `Other trial${cell.superseded.length === 1 ? "" : "s"} of this segment: ${listed(cell.superseded.map(String))}, kept in the ledger` : null;
 
 /** The combined verdict's hover: what it read, or, with readings missing (`missing`), the failing part that decides
- *  it (#3895), else that it is undecided: the holdout's own pass then does not make the row pass. */
-export function combinedTip(s: HistorySummary): string {
+ *  it (#3895), else that it is undecided: the holdout's own pass then does not make the row pass; `skipped` when its veto years or control were not run. */
+export function combinedTip(s: HistorySummary, skipped = false): string {
+  if (skipped && s.passes === false) return `Fails the closing rule on the ${s.judged_on === "holdout" ? "holdout" : "veto years and the holdout"}; the other segments were not run once the holdout failed`;
   const lacks = missingWords(s.missing);
   if (lacks.length && s.passes === false) return `Fails the closing rule on the ${s.judged_on === "holdout" ? "holdout" : s.judged_on === "veto" ? "veto years" : "veto years and the holdout"}, which no reading of ${listed(lacks)} can change`;
   if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a part already fails`;

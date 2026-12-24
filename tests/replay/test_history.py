@@ -299,6 +299,19 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(self.summary(self.HOLDOUT, planned=[])), (True, "holdout", []),
                          "a test that plans no veto year is judged on the holdout alone")
 
+    def test_segments_not_run_since_the_holdout_failed_are_neither_missing_nor_read(self):
+        def found(*cells, skipped, deflated=(0.4, 0.3), control=False):
+            return report_history._summary([*cells, dict(self.HOLDOUT)], deflated, control, {"2020", "2021"}, (), skipped)
+        alone = found(skipped=["2020", "2021", "development", "forward"])
+        self.assertEqual((alone["veto"]["passes"], *self.verdict(alone)), (None, False, "holdout", []))
+        passed = found(self.cell("veto", 0.2, 0.1), skipped=["2021", "development"])
+        self.assertEqual((passed["veto"]["passes"], *self.verdict(passed)), (None, False, "holdout", []),
+                         "one passing year read does not pass the veto years not run")
+        lost = found(self.cell("veto", -0.2, 0.1), skipped=["2021", "development"])
+        self.assertEqual((lost["veto"]["passes"], *self.verdict(lost)), (False, False, "veto and holdout", []))
+        whole = found(self.cell("veto", 0.2, 0.1), self.cell("veto", 0.2, 0.1, label="2021"), skipped=["forward"], control=True)
+        self.assertEqual(self.verdict(whole), (False, "veto and holdout", []), "no verdict reads a forward segment")
+
     def test_without_a_control_run_nothing_is_decided(self):
         found = self.summary(self.cell("veto", 0.5, 0.1), self.HOLDOUT, control=False)
         self.assertEqual((found["veto"]["passes"], found["holdout"]["passes"], *self.verdict(found)),
@@ -816,11 +829,11 @@ class HistoryRunTests(unittest.TestCase):
                     tamper("INSERT INTO evidence_content (content) VALUES (%s)", (stored["content"],))
             report_history.research_history(world.profile, lambda: world.market, line=line)
 
-        self.assertEqual([*run(1), *run(1, audit_passed=False, audit_exit=1)], ["passed", "invalid"])
+        self.assertEqual([*run(2), *run(1, audit_passed=False, audit_exit=1)], ["passed", "passed", "invalid"])
         check()  # with an invalid control
         with rerun_differs():
-            self.assertEqual(run(None), ["passed", "passed"])
-        check()  # the rerun control and the holdout passed
+            self.assertEqual(run(None), ["passed"])
+        check()  # the rerun control passed
 
     def test_a_grid_point_registered_before_the_closing_runs_no_more(self):
         """The first history trial fixed the candidates, so a grid point still unrun takes no research run."""
@@ -1146,7 +1159,6 @@ class HistoryRunTests(unittest.TestCase):
         self.enterContext(passing_holdouts())
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
-        segments = lines.history_segments
 
         def summary():
             (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
@@ -1158,7 +1170,7 @@ class HistoryRunTests(unittest.TestCase):
                     history.run_history(world.profile, world.market, MARKET_DAY, line, limit=count)["ran"]]
 
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
-            self.assertEqual(replay(1), [("2023-01", "passed")])
+            self.assertEqual(replay(2), [("holdout", "passed"), ("2023-01", "passed")], "the holdout first")
             world.scenario = {"returns": [0.001], "audit_passed": False, "audit_exit": 1}
             (failed,) = history.run_history(world.profile, world.market, MARKET_DAY, line, limit=1)["ran"]
             (year,) = [cell for cell in report_history.research_history(world.profile, lambda: world.market, line=line)[
@@ -1167,10 +1179,6 @@ class HistoryRunTests(unittest.TestCase):
                              ("2024-01", "invalid", year["causes"]), "line history names what research history does")
             self.assertTrue(year["causes"])
             self.assertEqual(replay(1), [("2025-01", "passed")])
-            # the state the run order never leaves, a holdout run before the control's: the reading must not lean on it
-            with patch.object(lines, "history_segments", lambda *args: [
-                    item for item in segments(*args) if item["kind"] != "control"]):
-                self.assertEqual(replay(1), [("holdout", "passed")])
             reproduces, found = summary()
             self.assertIsNone(reproduces)
             self.assertEqual((found["veto"]["whole_years"], found["veto"]["passes"], found["holdout"]["passes"]),
@@ -1235,7 +1243,7 @@ class HistoryRunTests(unittest.TestCase):
                     row["summary"]["missing"], caught.code, list(caught.missing))
 
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
-            self.assertEqual(replay("control", "holdout"), ["development", "holdout"])
+            self.assertEqual(replay("control", "holdout"), ["holdout", "development"])
             self.assertEqual(verdict(), (True, None, ["veto 2023-01", "veto 2024-01", "veto 2025-01"], "HISTORY_UNDECIDED",
                                          [f"{line}: veto 2023-01", f"{line}: veto 2024-01", f"{line}: veto 2025-01"]))
             with patch.object(lines, "history_segments", lambda *args: [
@@ -1294,12 +1302,13 @@ class HistoryRunTests(unittest.TestCase):
 
         first = int(datetime(2025, 11, 1, tzinfo=UTC).timestamp()) * 10**9
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in), rerun_differs():
-            self.assertEqual(replay(**refusal("KLINE_INTERVAL_NOT_HELD")), ("2023-01", "invalid"))
+            self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("holdout", "invalid"))
+            self.assertEqual(replay(**refusal("KLINE_INTERVAL_NOT_HELD")), ("2023-01", "invalid"),
+                             "a segment without a run before the invalid holdout again")
             self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("2024-01", "invalid"))
             self.assertEqual(replay(returns=[0.0001], summary={"trade_start_by_strategy": {
                 "R1-AAA": first, "R1-BBB": first + 86400 * 10**9}}), ("2025-01", "passed"))
             self.assertEqual(replay(), ("development", "passed"))
-            self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("holdout", "invalid"))
             found = row()
             self.assertEqual(found["summary"]["missing"], ["veto 2023-01", "holdout"])
             self.assertEqual({cell["label"]: (cell["short"], cell["untradable"]) for cell in found["cells"]},
@@ -1718,7 +1727,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def test_a_stopped_history_test_leaves_the_queue_while_its_running_segments_end(self):
         """Once a segment failed no further one starts, so the test's ticket goes at once. If this fails, it holds
         every later replay on the host back until its last running segment ends, hours for a full pool."""
-        world = self.world("history-queue", returns=([0.002, -0.001],))
+        world = self.world("history-queue", returns=([0.002, -0.001], [0.003, -0.001], [0.001, 0.0]))
         inner, waits, failed, taken = replay_seams.current.run, threading.Event(), threading.Event(), []
         progress, reservations = history._progress, room.Reservations(world.profile)
 
@@ -1811,8 +1820,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
                                            memory=self.memory(width))
             self.assertEqual(len(done["ran"]), 6)
-            self.assertEqual([item["segment"] for item in done["ran"]], [item["segment"] for item in done["ran"][:3]] * 2,
-                             "returned participant by participant, as planned")
+            self.assertEqual([item["segment"] for item in done["ran"]],
+                             ["holdout"] * 2 + [item["segment"] for item in done["ran"][2:4]] * 2,
+                             "returned holdouts first, then participant by participant, as planned")
             self.assertTrue(all(item["status"] == "passed" for item in done["ran"]))
             self.assertEqual((len(calls), len(set(calls))), (3, 3), "one export per segment, not per pair")
             self.assertFalse([root for root in roots if Path(root).exists()], "every shared export is removed")
@@ -1825,8 +1835,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def test_an_unreadable_research_run_lets_the_segments_before_it_seal(self):
         """#4552 doctor check: a participant's run is read when its segment starts, so one that cannot be replayed
         raises there and the segment started before it seals, as before. #5311: one that refuses (here its image's
-        effective configuration differs) does not stop the other participant's segments; each refusal is reported,
-        its segments stay left, `line history` exits 1 and the line still refuses to close."""
+        effective configuration differs) does not stop the other participants' holdouts; each refusal is reported,
+        its segments stay left with every one that waits for the gate, `line history` exits 1 and the line still refuses to close."""
         world = self.world("history-unreadable")
         line = world.line["line"]
         stored_runner_argv = history.reproduce.stored_runner_argv
@@ -1843,9 +1853,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(len(self.sealed(world)), 1, "the segment started before the refusing one sealed")
         error = Refusal("REPRODUCTION_CONFIG_DIFFERS", "the image gives another effective configuration")
         done = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
-        self.assertEqual((len(done["ran"]), done["left"]), (2, 3), "the other participant's segments sealed")
-        self.assertEqual([(item["run"], item["code"]) for item in done["refused"]],
-                         [(unreadable, "REPRODUCTION_CONFIG_DIFFERS")] * 3)
+        self.assertEqual((len(done["ran"]), done["left"]), (0, 5),
+                         "the gate reads every holdout, so no other segment starts while one has no run")
+        self.assertEqual([(item["run"], item["segment"], item["code"]) for item in done["refused"]],
+                         [(unreadable, "holdout", "REPRODUCTION_CONFIG_DIFFERS")])
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
                          "HISTORY_INCOMPLETE")
@@ -1854,7 +1865,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
               replay_seams.use(memory=self.memory(1))):
             again, code = research_commands.line_history(SimpleNamespace(market=None, market_day=MARKET_DAY,
                                                                          line=line, limit=None, runtime=None))
-        self.assertEqual((code, len(again["refused"])), (1, 3), "line history exits 1 while one refuses")
+        self.assertEqual((code, len(again["refused"])), (1, 1), "line history exits 1 while one refuses")
 
     def test_a_segment_every_source_fails_on_its_inputs_seals_each_run_and_the_line_closes(self):
         """#5297 (「按主方案实现」 2026-12-12, replacing the #4552 hold): when every participant's run of a segment fails
@@ -2219,13 +2230,191 @@ class ConcurrentHistoryTests(unittest.TestCase):
                         failed.set()
                         raise RuntimeError("export failed")
             return export(market_day, symbols, start_ns, end_ns, *args, **kwargs)
+        history.run_history(world.profile, world.market, MARKET_DAY, line, limit=2, memory=self.memory(3))  # the holdouts
         with patch.object(world.market, "export_catalogs", flaky):
             with self.assertRaises(RuntimeError):
                 history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
         sealed = len(self.sealed(world))
-        self.assertEqual(sealed, 2, "the two segments started beside the failing one sealed; none started after it")
+        self.assertEqual(sealed, 2 + 2, "the two segments started beside the failing one sealed; none started after it")
         rest = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
-        self.assertEqual((len(rest["ran"]), rest["left"], len(self.sealed(world))), (4, 0, 6),
+        self.assertEqual((len(rest["ran"]), rest["left"], len(self.sealed(world))), (2, 0, 6),
                          "a rerun replays only the segments without a run")
         self.assertEqual(history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))["ran"],
                          [], "and nothing once each has one")
+
+
+class HoldoutFirstTests(unittest.TestCase):
+    """The holdouts replay first and a candidate whose holdout fails its gate goes no further (owner 2026-12-24: 「同意」,
+    closing-holdout-first-20261224.zh.md): two candidates over 2023-12 to 2026-07, five segments each."""
+
+    world, memory = ConcurrentHistoryTests.world, staticmethod(ConcurrentHistoryTests.memory)
+
+    def setUp(self):
+        self.enterContext(patch.object(lines, "holdout_end", lambda dev_end: date(2026, 8, 1)))  # the market's end
+        self.w = self.world("history-first", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}))
+        self.line = self.w.line["line"]
+        self.bad, self.good = [sha for (sha,) in self.w.conn.rows(
+            "SELECT source_sha256 FROM trial WHERE purpose = 'research' ORDER BY trial_id")]
+        self.deflated = {self.good: 0.8, self.bad: 0.3}  # each holdout's deflated Sharpe with prior trials
+        real = report_history._discount
+
+        def discount(holdouts, returns, prior):
+            return {sha: (None, None) if trial is None else (0.9, self.deflated[sha])
+                    for sha, trial in holdouts.items()}, real(holdouts, returns, prior)[1]
+        self.enterContext(patch.object(report_history, "_discount", discount))
+
+    def run_test(self, limit=None):
+        return history.run_history(self.w.profile, self.w.market, MARKET_DAY, self.line, limit, memory=self.memory(3))
+
+    def progress(self):
+        with patch.object(history, "running_trials", lambda ledger: set()):
+            return history.progress(self.w.profile, self.w.market, self.line)
+
+    def close(self):
+        return research_commands.line_close(self.w.profile, self.line, b"summary", self.w.market)
+
+    def rows(self, holdout=True):
+        found = report_history.research_history(self.w.profile, lambda: self.w.market, line=self.line)
+        (line,) = (found if holdout else report_history.without_holdout(found))["lines"]
+        return line, {row["source_sha256"]: row for row in line["rows"]}
+
+    def left(self, *missing):
+        """The line refuses to close, naming the segments `missing` ((source, label))."""
+        caught = refused(self.close)
+        self.assertEqual((caught.code, sorted(caught.missing)),
+                         ("HISTORY_INCOMPLETE", sorted(f"{sha[:12]}:{label}" for sha, label in missing)))
+
+    REST = ("2023-01", "2024-01", "2025-01", "development")
+
+    def rest(self, *sources):
+        return [(sha, label) for sha in sources for label in self.REST]
+
+    def test_a_candidate_whose_holdout_failed_is_replayed_no_further_and_the_line_closes(self):
+        done = self.run_test()
+        self.assertEqual([item["segment"] for item in done["ran"]], ["holdout", "holdout", *self.REST], "holdouts first")
+        self.assertEqual({item["source_sha256"] for item in done["ran"][2:]}, {self.good})
+        self.assertEqual((done["left"], done["invalid_left"], done["not_run"]), (0, 0, 4))
+        self.assertEqual(self.run_test()["ran"], [], "nothing is left")
+        line, rows = self.rows()
+        self.assertEqual(line["progress"], {"segments": 6, "with_run": 6, "invalid": 0, "not_run": 4})
+        bad, good = rows[self.bad], rows[self.good]
+        self.assertEqual((bad["not_run"], [cell["kind"] for cell in bad["cells"]], bad["control_reproduces"]),
+                         (list(self.REST), ["holdout"], None), "not run: no cell, no reproduction claimed")
+        summary = bad["summary"]
+        self.assertEqual((summary["passes"], summary["judged_on"], summary["missing"], summary["veto"]["passes"],
+                          summary["veto"]["whole_years"], summary["veto"]["worst_annual_return"]),
+                         (False, "holdout", [], None, 0, None), "the veto neither passes, fails nor reads zero")
+        self.assertEqual((good["not_run"], good["summary"]["passes"], good["control_reproduces"]), ([], True, True))
+        self.assertEqual(refused(report_history.require_unfalsified, self.w.conn, self.bad, self.w.market).code,
+                         "CANDIDATE_FALSIFIED")
+        self.assertEqual(report_history.require_unfalsified(self.w.conn, self.good, self.w.market)["judged_on"],
+                         "veto and holdout")
+        self.assertEqual(self.close()["line"], self.line)
+
+    def test_without_the_holdout_nothing_shows_whose_failed(self):
+        self.run_test()
+        line, rows = self.rows(holdout=False)
+        bad, good = ({key: value for key, value in rows[sha].items() if key not in
+                      ("source_sha256", "candidate", "run", "development")} for sha in (self.bad, self.good))
+        self.assertEqual(bad, good, "which segments a candidate has would tell")
+        self.assertEqual((line["withheld"], line["next_actions"]), (["control", "holdout", "veto"], []))
+        self.deflated[self.bad] = 0.5  # nobody fails: the veto and the control show as ever
+        self.run_test()
+        self.assertEqual(sorted(cell["kind"] for cell in self.rows(holdout=False)[1][self.bad]["cells"]),
+                         ["control", "veto", "veto", "veto"])
+
+    def test_progress_says_the_most_it_can_take_until_every_holdout_has_a_run(self):
+        self.run_test(1)
+        found = self.progress()
+        self.assertEqual({key: found[key] for key in ("total", "holdouts_left", "not_run", "passed", "left")},
+                         {"total": 10, "holdouts_left": 1, "not_run": 0, "passed": 1, "left": 9})
+        self.assertIn("the most it can take", found["next_actions"][-1])
+        self.run_test(1)
+        found = self.progress()
+        self.assertEqual({key: found[key] for key in ("total", "holdouts_left", "not_run", "passed", "left")},
+                         {"total": 6, "holdouts_left": 0, "not_run": 4, "passed": 2, "left": 4})
+        self.assertEqual(found["work_left_seconds"], 4 * found["mean_segment_seconds"])
+        self.assertEqual((len(self.run_test()["ran"]), self.progress()["left"]), (4, 0), "the next call resumes")
+
+    def test_nobody_has_failed_while_a_holdout_has_no_run(self):
+        done = self.run_test(1)
+        self.assertEqual(([item["segment"] for item in done["ran"]], done["left"], done["not_run"]), (["holdout"], 9, 0))
+        ran = done["ran"][0]["source_sha256"]
+        (other,) = {self.bad, self.good} - {ran}
+        self.deflated[ran] = 0.1
+        self.left((other, "holdout"), *self.rest(self.bad, self.good))
+        self.assertEqual(self.rows()[1][ran]["not_run"], [])
+
+    def test_a_segment_missing_for_any_other_reason_still_refuses_the_close(self):
+        self.run_test(2)  # the holdouts alone
+        self.left(*self.rest(self.good))
+        self.run_test(3)
+        self.left((self.good, "development"))
+        self.deflated[self.bad] = None
+        self.left((self.good, "development"), *self.rest(self.bad))
+        self.deflated[self.bad] = 0.5  # the gate itself passes
+        self.left((self.good, "development"), *self.rest(self.bad))
+        self.deflated[self.bad] = 0.3
+        with patch.object(closing_rule, "reread", lambda opened: True):  # its verdicts decide nothing
+            self.left((self.good, "development"), *self.rest(self.bad))
+        days = report_history.market_days(self.w.market)
+        self.assertEqual(len(refused(lines.close_line, self.w.profile, self.line, b"summary", lambda _: days,
+                                     report_history.qualified).missing), 5, "the ledger's own rule excuses nothing")
+        failed = report_history.failed_holdouts(self.w.conn, self.w.line["line_id"], days)
+        self.assertEqual(failed, {self.bad})
+        with patch.object(lines, "holdout_end", lambda dev_end: date(2026, 9, 1)):  # the market ends inside the holdout
+            self.assertEqual(report_history.failed_holdouts(self.w.conn, self.w.line["line_id"], days), set(),
+                             "a holdout replayed in part fails nobody")
+
+    def test_an_invalid_holdout_fails_nobody_and_a_damaged_one_refuses(self):
+        self.w.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1}
+        first = self.run_test(1)["ran"][0]
+        self.assertEqual(first["status"], "invalid")
+        self.deflated[first["source_sha256"]] = 0.1
+        self.w.scenario = {"returns": [0.002, -0.001]}
+        self.run_test(1)
+        failed = {sha for sha, value in self.deflated.items() if value < 0.5} - {first["source_sha256"]}
+        self.left(*self.rest(*({self.bad, self.good} - failed)))
+        with patch.object(report_history, "_readings", side_effect=Refusal("LEDGER_CORRUPT", "damaged bytes")):
+            self.assertEqual(refused(self.close).code, "LEDGER_CORRUPT", "a holdout that cannot be read excuses nothing")
+
+    def test_a_gate_that_moves_later_asks_for_the_segments_and_the_next_call_replays_them(self):
+        self.run_test()
+        self.deflated[self.bad] = 0.6  # as when a participant loses its economic evidence
+        self.assertIsNone(self.rows()[1][self.bad]["summary"]["passes"], "never a pass on what was not run")
+        self.left(*self.rest(self.bad))
+        self.assertEqual({item["source_sha256"] for item in self.run_test()["ran"]}, {self.bad})
+        self.close()
+
+    def test_a_holdout_replayed_again_that_moves_the_gate_gets_its_segments_in_the_same_call(self):
+        self.w.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1}
+        invalid = self.run_test(1)["ran"][0]
+        (other,) = {self.bad, self.good} - {invalid["source_sha256"]}
+        self.w.scenario = {"returns": [0.002, -0.001]}
+        discount = report_history._discount
+
+        def moving(holdouts, returns, prior):  # the other passes only beside a second reading
+            found, line = discount(holdouts, returns, prior)
+            return {**found, other: (0.9, 0.8 if holdouts[invalid["source_sha256"]] is not None else 0.2)}, line
+        self.deflated[invalid["source_sha256"]] = 0.8
+        with patch.object(report_history, "_discount", moving), rerun_differs():
+            done = self.run_test()
+            self.assertEqual((len(done["ran"]), done["left"], done["not_run"]), (1 + 4 + 1 + 4, 0, 0))
+            self.assertEqual([item["source_sha256"] for item in done["ran"][-4:]], [other] * 4)
+            self.close()
+
+    def test_a_test_begun_in_the_old_order_finishes(self):
+        """Before, each candidate's veto years and control ran before its holdout."""
+        with patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
+                item for item in segments(*args) if item["kind"] != "holdout"]):
+            begun = self.run_test(6)
+        self.assertEqual({item["segment"] for item in begun["ran"]}, set(self.REST))
+        done = self.run_test()
+        self.assertEqual([item["segment"] for item in done["ran"][:2]], ["holdout", "holdout"])
+        self.assertEqual((done["left"], {item["source_sha256"] for item in done["ran"][2:]} - {self.good}), (0, set()))
+        bad = self.rows()[1][self.bad]
+        self.assertEqual(sorted([*bad["not_run"], *(cell["label"].replace("control", "development")
+                                                    for cell in bad["cells"] if cell["kind"] != "holdout")]),
+                         sorted(self.REST), "what ran before stays read, the rest is not run")
+        self.assertEqual((bad["summary"]["passes"], bad["summary"]["missing"]), (False, []))
+        self.close()

@@ -4,7 +4,7 @@
 // `research history`; nothing here decides a verdict.
 import { MISSING } from "../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../lib/historyApi";
-import { holdoutDsr, ordered, partsRead } from "./history";
+import { holdoutDsr, ordered, partsRead, vetoNotRun } from "./history";
 import { causeNames, failures, verdictCounts, verdictOf, type Failure, type Part } from "./historyReading";
 
 /** A percent to `digits` places, with a true minus: 10.3%, −9.70%. */
@@ -181,7 +181,8 @@ export function invalidAt(line: HistoryLine, column: Column): { count: number; c
   return { count: cells.length, causes: [...by].sort((a, b) => b[1] - a[1]) };
 }
 
-/** Why a part of a row is not judged, in words: an invalid run (with its causes), one not run yet, or none. */
+/** Why a part of a row is not judged, in words: an invalid run (with its causes), veto years never run since the
+ *  holdout failed, one not run yet, or none. */
 export function unjudged(row: HistoryRow, part: Part): { word: string; causes: string[] } {
   const s = row.summary;
   if (!s) return { word: "no verdict", causes: [] };
@@ -189,6 +190,7 @@ export function unjudged(row: HistoryRow, part: Part): { word: string; causes: s
     : row.cells.filter((c) => c.kind === "veto" && s.missing.includes(`veto ${c.label}`));
   const bad = runs.filter((c) => c.status === "invalid" && !c.untradable);
   if (bad.length) return { word: "invalid", causes: [...new Set(bad.flatMap((c) => causeNames(c.causes)))] };
+  if (part === "veto" && vetoNotRun(row)) return { word: "not run · holdout failed", causes: [] };
   // Every veto segment ran but none is a whole year (report/history.py's _veto): nothing to judge them on.
   if (part === "veto" && s.veto.whole_years === 0) return { word: "no whole veto year", causes: [] };
   if (part === "holdout" && runs.some((c) => c.cut)) return { word: "cut short", causes: [] };

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { MISSING } from "../../lib/format";
 import type { HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { cause, CAUSES_SAID, combinedTip, vetoTip } from "../../model/history";
+import { cause, CAUSES_SAID, combinedTip, NOT_RUN, vetoNotRun, vetoTip } from "../../model/history";
 import { needWords, pctTo, unjudged, verdictNote } from "../../model/historyLine";
 import { causeWord, failures, HOLDOUT_GATE, type Part } from "../../model/historyReading";
 import { Tip } from "../../ui/Tip";
@@ -32,7 +32,7 @@ export function VerdictCell({ row }: { row: HistoryRow }) {
   const [word, tone] = !s ? ["No verdict", "text-fail-fg"] : s.passes === true ? ["Passes", "text-meets-fg"] : s.passes === false ? ["Fails", "text-misses-fg"] : ["Undecided", "text-fg-muted"];
   const why = !s ? "The control replay differs from the research run: no verdict"
     : <div className="space-y-0.5">{fails.map((f) => <p key={f.part}>{f.words}</p>)}
-        {s.passes === null && <p>Waits on {verdictNote(row) || MISSING}</p>}<p>{combinedTip(s)}</p></div>;
+        {s.passes === null && <p>Waits on {verdictNote(row) || MISSING}</p>}<p>{combinedTip(s, (row.not_run ?? []).some((l) => l !== "forward"))}</p></div>;
   const note = s?.passes === null ? "" : verdictNote(row);
   return (
     <td className="px-2">
@@ -77,6 +77,7 @@ function NotJudged({ row, part }: { row: HistoryRow; part: Part }) {
   const u = unjudged(row, part);
   if (u.word === "invalid") return <Badge fail>Invalid · {causeWord(u.causes)}</Badge>;
   if (u.word === "not replayed yet") return <span className={`${ONE} text-fg-ghost`}>Not replayed</span>;
+  if (u.word.startsWith("not run · ")) return <span className={`${ONE} text-fg-faint`}>Not run · holdout failed</span>;
   return <span className={`${ONE} text-fg-faint`}>{u.word === "not run yet" ? "Not run yet" : `Not judged · ${u.word}`}</span>;
 }
 
@@ -89,7 +90,7 @@ const td = (zone: string, opens: boolean, extra = "", seam = "border-transparent
 export function VetoCells({ row }: { row: HistoryRow }) {
   const s = row.summary, z = ZONE.veto;
   if (!s) return <><td colSpan={2} className={td(z, true, "text-fg-ghost")}>{MISSING}</td><td className={td(z, false)} /></>;
-  const v = s.veto, tip = vetoTip(s), years = needWords(s.missing.filter((m) => m.startsWith("veto ")));
+  const v = s.veto, tip = vetoNotRun(row) ? NOT_RUN : vetoTip(s), years = needWords(s.missing.filter((m) => m.startsWith("veto ")));
   const read = v.worst_annual_return != null || v.worst_mark_max_drawdown != null;
   const readings = `Readings only: the median whole year ${pctTo(v.median_annual_return, 1)}, the worst whole year's drawdown ${pctTo(v.worst_mark_max_drawdown, 1)}, the worst day ${pctTo(v.worst_day_return, 1)}`;
   return <>
