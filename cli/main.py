@@ -30,6 +30,7 @@ from cli import (candidate_commands, ledger_commands, live_commands, market_comm
                  replay_commands, research_commands)
 from cli.common import RUNNER_EPILOG, Parser, _print
 from engine.live_errors import LiveRefusal
+from shared import pools
 from shared.errors import Refusal
 from shared.version import product_version
 
@@ -83,6 +84,13 @@ def _dispatch(args, runner_argv: list[str]) -> tuple[dict, int]:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse `<noun> <verb> [options] [-- runner arguments]`, run it, print one JSON result."""
+    try:
+        return _answered(argv)
+    finally:
+        pools.ANSWER.close()  # what the command held until its answer was written
+
+
+def _answered(argv: list[str] | None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     runner_argv: list[str] = []
     separated = "--" in argv

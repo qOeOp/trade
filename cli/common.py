@@ -4,10 +4,11 @@ command declaration and the common options."""
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+import itertools
 import json
 import math
 from pathlib import Path
@@ -25,11 +26,12 @@ from shared.refusals import refuse
 # stdout is unbuffered in the service image: each write is one system call, and one of 2 GiB or more is cut short
 # without an error (an answer of 3 GiB ended at byte 2,147,479,552 with exit 0, #6277).
 PRINTED_PIECE, WRITTEN_AT_ONCE = 2**16, 2**24  # characters
+ENCODER = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
 
 
 def _jsonable(value):
     if isinstance(value, Listed):
-        return Listed(value, _jsonable)
+        raise TypeError("Listed rows are printed as a value of the answer's mappings, never inside a list")
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -53,24 +55,44 @@ def _lists(value) -> bool:
     return isinstance(value, Listed) or isinstance(value, Mapping) and any(_lists(item) for item in value.values())
 
 
+def _text(value, pad: str) -> str:
+    """`value` as indented JSON, its lines after the first behind `pad` (a string's own line ends are escaped)."""
+    return ENCODER.encode(_jsonable(value)).replace("\n", "\n" + pad)
+
+
+def _pieces(value, pad: str = "", rows: bool = False) -> Iterator[str]:
+    """The text one encoding of the whole of `value` gives, in pieces: each Listed row encoded as it is read, and
+    beside Listed rows (`rows`) each item of a list as well, so neither the rows nor the text of a long table are
+    held."""
+    if isinstance(value, Listed) or rows and isinstance(value, (list, tuple)):
+        start = "[\n"
+        for row in value:
+            yield f"{start}{pad}  {_text(row, pad + '  ')}"
+            start = ",\n"
+        yield "[]" if start == "[\n" else f"\n{pad}]"
+    elif _lists(value):
+        start = "{\n"
+        for key, item in {str(key): item for key, item in value.items()}.items():  # as _jsonable: one key a text
+            yield f"{start}{pad}  {ENCODER.encode(key)}: "
+            yield from _pieces(item, pad + "  ", True)
+            start = ",\n"
+        yield f"\n{pad}}}"
+    else:
+        yield _text(value, pad)
+
+
 def _print(stream, value) -> None:
-    """`value` as indented JSON. With Listed rows it is written in pieces as it is encoded, each row read as it is
-    written: neither the rows nor the text of a long table are held."""
-    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False)
-    if not _lists(value):
-        text = encoder.encode(_jsonable(value)) + "\n"
-        for start in range(0, len(text), WRITTEN_AT_ONCE):
-            stream.write(text[start:start + WRITTEN_AT_ONCE])
-        stream.flush()
-        return
-    pieces, size = list[str](), 0
-    for piece in encoder.iterencode(_jsonable(value)):
-        pieces.append(piece)
-        size += len(piece)
-        if size >= PRINTED_PIECE:
-            stream.write("".join(pieces))
-            pieces, size = [], 0
-    stream.write("".join(pieces) + "\n")
+    """`value` as indented JSON, written as it is encoded (_pieces) in writes of at most WRITTEN_AT_ONCE."""
+    held, size = list[str](), 0
+    for piece in itertools.chain(_pieces(value), ("\n", None)):
+        if piece is not None:
+            held.append(piece)
+            size += len(piece)
+        if size >= PRINTED_PIECE or piece is None:
+            text = "".join(held)
+            for start in range(0, len(text), WRITTEN_AT_ONCE):
+                stream.write(text[start:start + WRITTEN_AT_ONCE])
+            held, size = [], 0
     stream.flush()
 
 

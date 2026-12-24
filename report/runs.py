@@ -24,7 +24,7 @@ import os
 from pathlib import Path
 
 from ledger import db, execution, metrics, native_reports, problems, strategies
-from shared import clock, paths
+from shared import clock, paths, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import availability, duties, reproduction as reproduced_identity
@@ -201,9 +201,9 @@ remain authoritative; regenerated diagnostics never replace the original executi
             return output
         directory = _verify_cache(profile, directory, {"run": {"trial_id": trial_id, "fingerprints": fingerprint},
                                                        "trial": trial, "capture": captured}, reproduction)
-        with native_reports.room(directory, "the table read"):
-            output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
-                          directory=str(directory), reproduction_trial_id=reproduction)
+        pools.until_answered(native_reports.room(directory, "the table read"))
+        output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
+                      directory=str(directory), reproduction_trial_id=reproduction)
         return output
 
 
@@ -331,19 +331,19 @@ def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, 
              "reproduction": None}
     if directory is not None or reproduction is not None:
         directory = _verify_cache(profile, directory, facts, reproduction)
-        with native_reports.room(directory, "the table read"):
-            reports = load_directory(directory)
-            cycles = metrics.cycles(reports.positions, reports.fills)
-            native = metrics.cycle_rows(reports, cycles)
-            stored = facts["cycles"]
-            if len(native) != len(stored):
-                raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
-            for original, recovered in zip(stored, native, strict=True):
-                for name, expected in recovered.items():
-                    if original.get(name) is not None and original[name] != expected:
-                        raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
-            found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
-                         positions=_typed_cycles(native))
+        pools.until_answered(native_reports.room(directory, "the table read"))
+        reports = load_directory(directory)
+        cycles = metrics.cycles(reports.positions, reports.fills)
+        native = metrics.cycle_rows(reports, cycles)
+        stored = facts["cycles"]
+        if len(native) != len(stored):
+            raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
+        for original, recovered in zip(stored, native, strict=True):
+            for name, expected in recovered.items():
+                if original.get(name) is not None and original[name] != expected:
+                    raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
+        found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
+                     positions=_typed_cycles(native))
     found["null_reasons"] = _native_null_reasons(found, trial_id, account, exposures, directory is not None)
     found["limitations"] = dedupe(limitations)
     return found
@@ -514,12 +514,16 @@ def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
 
 
 def _holding_room(report):
-    """`report(directory, ...)` holding room in its container's memory for one read of the directory's reports
-    (native_reports.room). A directory with no file to read is refused at once."""
+    """`report(directory, account=False)` holding room in its container's memory for one read of the directory's
+    reports (native_reports.room), until the command's answer is written when it lists the account rows, which are
+    read as they are printed. A directory with no file to read is refused at once."""
     @functools.wraps(report)
-    def held(directory: Path, *args, **named):
+    def held(directory: Path, account: bool = False):
+        if account:
+            pools.until_answered(native_reports.room(directory))
+            return report(directory, account)
         with native_reports.room(directory):
-            return report(directory, *args, **named)
+            return report(directory)
     return held
 
 

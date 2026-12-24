@@ -268,20 +268,42 @@ class ReportTests(unittest.TestCase):
         trial_id, directory = self.control["trial_id"], self.world.output("control-kept")
         self.assertEqual(self.control["path"], str(directory.resolve()))
         stored = runs.tables(trial_id, self.profile)
-        held = []
-        with mock.patch.object(pools, "room", lambda *asked: held.append(asked) or contextlib.nullcontext()):
+        held, given = [], []
+
+        @contextlib.contextmanager
+        def room(*asked):
+            held.append(asked[-1])
+            yield 1
+            given.append(asked[-1])
+        with mock.patch.object(pools, "room", room):
             detail = runs.tables(trial_id, self.profile, directory=directory, account=True, exposures=True)
-        self.assertEqual([label for _, _, label in held], ["the table read"],
-                         "#6277: the read of a year on 116 contracts held no room and met the service's 4 GiB")
+        self.assertEqual((held, given), (["the table read"], []),
+                         "#6277: held no room; given back before the print, six reads held 3.4 GiB of 4 while printing")
         self.assertEqual((len(detail["orders"]), len(detail["fills"]), len(detail["account"])), (2, 2, 3))
         listed = {name: detail[name] for name in ("fills", "account", "exposures", "order_events")}
         self.assertEqual([type(rows) for rows in listed.values()], [native_reports.Listed] * 4,
                          "rows are given as they are printed, never held: its exposure rows alone were 6.6 million")
-        common._print(printed := io.StringIO(), listed)
-        self.assertEqual(printed.getvalue(), json.dumps({name: list(rows) for name, rows in listed.items()},
-                                                        ensure_ascii=False, indent=2, allow_nan=False) + "\n")
-        self.assertEqual({name: len(rows) for name, rows in json.loads(printed.getvalue()).items()},
+        answer = {"trial_id": trial_id, 1: listed, "tables": listed, "after": [Decimal("1.5"), {"é": None}], "1": 2}
+        common._print(printed := io.StringIO(), answer)
+        self.assertEqual(printed.getvalue(), json.dumps(
+            {"trial_id": trial_id, "1": 2, "tables": {name: list(rows) for name, rows in listed.items()},
+             "after": ["1.5", {"é": None}]},
+            ensure_ascii=False, indent=2, allow_nan=False) + "\n", "the bytes one encoding of the whole gives")
+        self.assertEqual({name: len(rows) for name, rows in json.loads(printed.getvalue())["tables"].items()},
                          {name: len(rows) for name, rows in listed.items()} | {"fills": 2, "account": 3})
+        with self.assertRaises(TypeError, msg="rows answer only what iterating them answers, never as if empty"):
+            json.dumps(detail["fills"])
+        with self.assertRaises(TypeError):
+            common._print(io.StringIO(), {"rows": [detail["fills"]]})
+        with mock.patch.object(pools, "room", room):
+            runs.tables(trial_id, self.profile, directory=directory)
+        self.assertEqual((len(held), len(given)), (2, 1), "a process that reads again never waits for its own room")
+        with mock.patch.object(pools, "CGROUP", Path("/nonexistent")), pools.room(1, 1, "a later use"):
+            self.assertEqual(len(given), 2, "nor does any later use of room in the process")
+        with mock.patch.object(pools, "room", room):
+            runs.tables(trial_id, self.profile, directory=directory)
+        pools.ANSWER.close()  # as cli.main does once the answer is written
+        self.assertEqual(given, ["the table read"] * 3)
         detail = runs.tables(trial_id, self.profile, directory=directory, account=True)
         self.assertIsNone(detail["reproduction"])
         self.assertEqual(detail["positions"], stored["positions"])

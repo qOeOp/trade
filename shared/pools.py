@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+import contextlib
 from contextlib import contextmanager
 import errno
 import fcntl
@@ -85,6 +86,19 @@ def _held(path: Path, text: str = ""):
     return handle
 
 
+# What a command holds until its answer is written, which cli.main then gives back: the room of a read whose rows are
+# read as they are printed. Its loaded reports stay until then; given back at once, six reads printing held 3.4 GiB
+# of a 4 GiB container against 3 GiB of room (#6277).
+ANSWER = contextlib.ExitStack()
+
+
+def until_answered(held: contextlib.AbstractContextManager) -> None:
+    """Enter `held` until the command's answer is written. A command holds one such at a time: an earlier one is given
+    back first, here and by every later `room` of the process, which so never waits for its own."""
+    ANSWER.close()
+    ANSWER.enter_context(held)
+
+
 @contextmanager
 def room(each: int, most: int, label: str) -> Iterator[int]:
     """Holds room in this container's memory limit (cgroup memory.max) for up to `most` uses of `each` bytes, among
@@ -93,6 +107,7 @@ def room(each: int, most: int, label: str) -> Iterator[int]:
     more. While not one use fits and another holds room, it waits, saying so on stderr (a task's progress), in arrival
     order; a use larger than the whole room runs alone. Without a limit (a workstation, a container without one)
     nothing is held and `most` is given."""
+    ANSWER.close()
     try:
         limit = int((CGROUP / "memory.max").read_text())
     except (OSError, ValueError):  # "max", or no cgroup v2
