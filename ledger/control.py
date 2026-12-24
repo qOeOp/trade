@@ -94,6 +94,13 @@ def _terminated(received, frame) -> None:
     raise SystemExit(128 + received)
 
 
+# A temporary ledger's service runs beside its writers, in the MCP service inside that container's memory limit. Go
+# lets a heap double before it collects; with this limit (GOMEMLIMIT) it collects sooner once the service holds this
+# much, and nothing is refused past it. One 64 MiB evidence content: 0.37 GiB instead of 0.90 and 1.48 after three;
+# four at once 0.86 instead of 2.26 (#6216).
+SERVICE_MEMORY = "256MiB"
+
+
 def temp(root: str | None) -> dict:
     """An isolated temporary ledger under the temporary root, with its own profile file, database name, port and
     service; later commands name it with --ledger <profile>."""
@@ -102,8 +109,9 @@ def temp(root: str | None) -> dict:
     root_path = paths.temporary_path(given, require_new=True)
     name = f"temp-{token}"
     root_path.mkdir(mode=0o700, parents=True)
-    previous = os.environ.get("TRADE_LEDGER_HOME")
-    os.environ["TRADE_LEDGER_HOME"] = str(root_path)  # the profile file is written into the new root
+    # The profile file is written into the new root; the service starts with this process's environment.
+    previous = {name: os.environ.get(name) for name in ("TRADE_LEDGER_HOME", "GOMEMLIMIT")}
+    os.environ.update(TRADE_LEDGER_HOME=str(root_path), GOMEMLIMIT=previous["GOMEMLIMIT"] or SERVICE_MEMORY)
     # Until the profile file names the service, only this command can stop it (#4209); a handler can be set
     # only on the main thread.
     main = threading.current_thread() is threading.main_thread()
@@ -123,10 +131,11 @@ def temp(root: str | None) -> dict:
     finally:
         if main:
             signal.signal(signal.SIGTERM, signal.SIG_DFL if handler is None else handler)
-        if previous is None:
-            os.environ.pop("TRADE_LEDGER_HOME", None)
-        else:
-            os.environ["TRADE_LEDGER_HOME"] = previous
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
     config = server.service_config(root_path / "s")
     return {"profile": created["profile"], "root": str(root_path),
             "address": server.address(config) if config is not None else None,

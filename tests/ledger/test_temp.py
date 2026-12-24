@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -41,6 +42,26 @@ class FailedStartTests(unittest.TestCase):
         self.assertIn("bind: refused", shown)
         self.assertIn("line 59", shown)
         self.assertNotIn("line 20\n", shown)  # only the end
+
+    def test_the_service_starts_under_a_memory_limit_unless_one_is_set(self):
+        """If this fails, a temporary ledger's service holds twice what its writes need inside the MCP service's
+        memory limit (#6216)."""
+        for given, expected in ((None, "256MiB"), ("1GiB", "1GiB")):
+            parent = tempfile.TemporaryDirectory()
+            self.addCleanup(parent.cleanup)
+            seen = []
+
+            def failed(name, kind, service_root, seen=seen):
+                seen.append(os.environ.get("GOMEMLIMIT"))
+                raise refuse("LEDGER_START", "stopped here")
+
+            environment = {} if given is None else {"GOMEMLIMIT": given}
+            with mock.patch.dict(os.environ, environment), mock.patch.object(control, "init", side_effect=failed), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                if given is None:
+                    os.environ.pop("GOMEMLIMIT", None)
+                refused(control.temp, str(Path(parent.name) / "ledger"))
+                self.assertEqual((seen, os.environ.get("GOMEMLIMIT")), ([expected], given))
 
 
 
