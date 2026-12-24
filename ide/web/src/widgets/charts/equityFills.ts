@@ -25,6 +25,7 @@ export class EquityFills extends Primitive {
   private holds = NONE;
   private baskets = NONE;
   private look: FillsLook | null = null;
+  private fitted: NonNullable<Range> | null = null;  // equity's range the value axis last fitted (reach)
   private hold: ReferenceLook | null = null;
   private basket: ReferenceLook | null = null;
 
@@ -65,6 +66,7 @@ export class EquityFills extends Primitive {
    *  of equity's span each way for the coarser outer bands that hold its peaks and troughs. */
   reach(range: Range, view: LogicalRange | null): Range {
     if (!view || !range) return range;
+    this.fitted = range;
     const { loEq, hiEq, topRoom, botRoom } = this.bounds(range, view.from, view.to);
     return { minValue: loEq - botRoom, maxValue: hiEq + topRoom };
   }
@@ -86,17 +88,14 @@ export class EquityFills extends Primitive {
   }
 
   /** The buy and hold and the basket: 1:1 with the value axis across equity's own range (so
-   *  crossings and which is ahead stay true), and scaled into the coarser `HOLD_BAND` bands above `hiEq` and
+   *  at each reading which is ahead stays true; between a backtest's readings the line is straight, not the days'
+   *  own values, which the readout gives), and scaled into the coarser `HOLD_BAND` bands above `hiEq` and
    *  below `loEq` where they run further, so their peaks and troughs stay whole without flattening the equity line. */
   private reference(s: Scope): void {
     const at = this.placing(s);
-    if (!at || (!this.hold && !this.basket)) return;
+    if (!at || !this.fitted || (!this.hold && !this.basket)) return;
     const { X, Y, from, to, view } = at;
-    // Equity's range as `reach` takes it: of the points in view, not of those either side that the lines run on to.
-    let lo = Infinity, hi = -Infinity;
-    for (let i = Math.max(0, Math.ceil(view.from)); i <= Math.min(this.points.length - 1, Math.floor(view.to)); i++) { const p = this.points[i]!; if (!p.down) { lo = Math.min(lo, p.value); hi = Math.max(hi, p.value); } }
-    if (lo > hi) return;
-    const { loEq, hiEq, loHold, hiHold, topRoom, botRoom } = this.bounds({ minValue: lo, maxValue: hi }, view.from, view.to);
+    const { loEq, hiEq, loHold, hiHold, topRoom, botRoom } = this.bounds(this.fitted, view.from, view.to);
     const mapped = (v: number) => (v > hiEq && hiHold > hiEq ? hiEq + ((v - hiEq) / (hiHold - hiEq)) * topRoom
       : v < loEq && loHold < loEq ? loEq - ((loEq - v) / (loEq - loHold)) * botRoom : v);
     const draw = ({ values, read }: Reference, look: ReferenceLook, rings: boolean) => {

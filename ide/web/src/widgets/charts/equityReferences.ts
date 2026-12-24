@@ -1,6 +1,6 @@
 // The equity chart's reference lines, a buy and hold and a backtest's equal-weight basket (equityFills.ts): faint
 // and thin so the equity line drawn over them leads, a backtest's read once a month with a mark at each reading, a dot
-// on the buy and hold and a ring on the basket, which tell the two apart.
+// on the buy and hold and a ring on the basket, which tell the two apart; with no ring in view the basket is dashed.
 import type { EquityPoint } from "./equityPlace";
 
 /** A reference line's colour, and the island's, which fills its rings. */
@@ -36,7 +36,9 @@ export function drawReference(c: CanvasRenderingContext2D, hr: number, at: reado
   for (const [x, y] of marks) { spots.moveTo(x + r, y); spots.arc(x, y, r, 0, 2 * Math.PI); }
   c.save();
   Object.assign(c, { lineJoin: "round", strokeStyle: look.line, lineWidth: Math.max(1, Math.round(hr)), globalAlpha: LINE });
+  if (rings && !marks.some(([x]) => x >= 0 && x <= c.canvas.width)) c.setLineDash([4 * hr, 4 * hr]);
   c.stroke(line);
+  c.setLineDash([]);
   if (rings) Object.assign(c, { globalAlpha: 1, fillStyle: look.fill });
   else Object.assign(c, { globalAlpha: MARK, fillStyle: look.line });
   c.fill(spots);
