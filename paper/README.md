@@ -210,8 +210,8 @@ later falls within its remaining stops stays named until it closes.
 `paper compare --preliminary` (the page offers it when the market does not hold the run's minutes yet) compares a run
 before Binance archives its day: `crosscheck.preliminary` makes a market directory under the comparison's `--output` whose
 files link to the market's, and rewrites there only the months the window reaches past it, adding after each
-contract's last stored minute, settlement and (for a source that read metrics) metrics row what Binance's public REST
-gives (klines, markPriceKlines, fundingRate, futures/data), paced and stopping at the first rate limit (HTTP 403, 418,
+contract's last stored minute, settlement and (for a source that read them) metrics and premium index row what Binance's public REST
+gives (klines, markPriceKlines, fundingRate, futures/data, premiumIndexKlines), paced and stopping at the first rate limit (HTTP 403, 418,
 429 or 451) instead of waiting it out. Nothing reaches the market directory. The result says `data_source: rest` and
 what REST added (`preliminary`), and the page labels it preliminary; the comparison on the archive stays the one that
 counts, so replay again once the market covers the run.

@@ -24,8 +24,7 @@ import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records
-from crosscheck import run_journal
-from crosscheck import comparison as shared, rerun
+from crosscheck import comparison as shared, fed, rerun, run_journal
 from shared import paths
 from shared.files import atomic_write
 from shared.refusals import refuse
@@ -244,7 +243,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
-                                           bool(run["metrics"]), output / "market", intervals)
+                                           [name for name in fed.VALUES if run[name]], output / "market", intervals)
             market_day, archived = rerun.archive(market, None, symbols, start, end)
         output, replayed, compared = rerun.replay_and_compare(
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,

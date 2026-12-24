@@ -202,8 +202,8 @@ def _clipped(intervals, start: int, end: int) -> list[list[int]]:
 @pools.coded()  # the guards of its directories are processes too
 def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, lifecycle_bundle: str | None,
                   fresh: bool, research=None, *, include_quotes: bool = True, include_trades: bool = False,
-                  include_metrics: bool = False, include_flow: bool = False, membership_end: int | None = None,
-                  terms_day: str | None = None) -> dict:
+                  include_metrics: bool = False, include_flow: bool = False, include_index: tuple[str, ...] = (),
+                  membership_end: int | None = None, terms_day: str | None = None) -> dict:
     """Export the inputs of one replay AS OF the pinned market day and assemble their identity.
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
@@ -241,7 +241,7 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
     exported = adapter.export_catalogs(market_day, list(symbols), window["start"], window["end"], episodes,
                                        lifecycle_files, fresh, include_quotes=include_quotes,
                                        include_trades=include_trades, include_metrics=include_metrics,
-                                       include_flow=include_flow,
+                                       include_flow=include_flow, include_index=tuple(include_index),
                                        split_halts=membership_end is None, terms_day=terms_day)
     inputs = {"root": Path(exported["root"]), "fresh": fresh, "symbols": list(symbols)}
     try:

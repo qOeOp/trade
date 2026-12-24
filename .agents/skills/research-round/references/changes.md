@@ -2,7 +2,7 @@
 
 Read after the replay image (it changes only with the replay code or its locked dependencies, not
 with Paper or Live), the market data, the runtime contract or the line's execution environment (`--execution`), its trade ticks (`--trade-ticks`), its metrics
-(`--metrics`) or its klines' taker buys (`--kline-flow`) change, so that earlier runs no longer share the execution identity of new ones.
+(`--metrics`), its klines' taker buys (`--kline-flow`) or its premium index (`--premium-index`) change, so that earlier runs no longer share the execution identity of new ones.
 
 - Move a run before a comparison or recommendation reads it: a control before a registration
   compares against it, the recommended candidate and its control before a recommendation. A run

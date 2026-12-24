@@ -24,13 +24,13 @@ corrects where it can:
   serves it; it then subscribes to Binance's klines of the periods it declares, as a replay streams the export's.
 - No trades are streamed (orders match bars, so a mid-bar trade signal would see the bar's end); a strategy
   subscribing to trades stops the run with ``TRADES_NOT_SERVED``. Metrics of the run's contracts are read from
-  Binance's public REST at a replay's stamps and values (engine.metrics).
+  Binance's public REST at a replay's stamps and values (engine.feed).
 - The Sandbox matches a bar before the strategy sees it, as a replay's exchange does, but its fills reach the
   cache on the live runner's execution channel, after the bar's dispatch. The strategy's data callbacks
   therefore wait, in the order they came, until the next data event is dispatched: rc7's live runner dispatches
   data only once every queued time event, execution event and execution command is processed (its biased
   select), so the fills the held data caused, and the orders and fills those caused, are then applied. A stop or
-  target filled on a bar is closed when the strategy's ``on_bar`` for it runs, as in the replay. A metrics row,
+  target filled on a bar is closed when the strategy's ``on_bar`` for it runs, as in the replay. A fed row (engine.feed),
   which the Feed hands over on a timer (rc7 takes time events before execution events), joins the held callbacks
   and releases none. A fill stamped before a dispatch whose callbacks already ran is journaled as ``release_late``
   (PAPER_RELEASE_LATE).
@@ -42,7 +42,7 @@ reads from its export receipts).
 
 Its own record is ``<output>/events.jsonl``: the market rows Live's evidence pack holds too (engine.realtime.MarketRows:
 one-minute bars, late klines of longer periods, the warm-up digests, Binance's time for each closed one-minute kline and its
-side connection's state, the metrics rows), data gaps, socket state, orders, positions, funding
+side connection's state, the fed rows), data gaps, socket state, orders, positions, funding
 settlements, the account totals once a minute (at the next minute's first mark, its open positions valued at the
 minute's last mark, as a replay values a minute at its MARK bar's close), and protection gaps. ``<output>/state.json`` holds the latest
 totals with the open positions and orders, ``<output>/runtime_failures.jsonl`` is rewritten within a second of
@@ -100,18 +100,18 @@ from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.live import LiveRiskEngineConfig
 from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, Venue
 
-from engine import delisting, flow, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import delisting, feed, flow, history, index_klines, index_read, klines, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.fill import fill_model
 from engine.paper_account import PaperAccount
 from engine.paper_redis import NativeCache
-from engine.paper_session import Session, declares_recovery, metered, settlement_due
+from engine.paper_session import Session, declares_recovery, followed, settlement_due
 from engine.signals import Signals
 from engine.cadence import Cadence
 from engine.realtime import node_base
-from engine.config import (ACCOUNT_CONTRACT, METRICS_RHYTHMS, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
+from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
                            read_universe, utc_text)
 from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
 from engine import membership as membership_months
@@ -156,10 +156,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, months: Path | None = None, *,
-         fetch: Callable, read_metrics: Callable, entry_terms: Callable) -> list:
+         fetch: Callable, feeds: dict[str, feed.Kind], entry_terms: Callable) -> list:
     """The instances: each contract in the universe at the input start, with its membership from there to the end
     of that month and, month by month after it, from the host's month files in `months` (Membership), and the
-    network reads of their warm-ups, metrics and entry terms."""
+    network reads of their warm-ups, subscriptions (`feeds`: engine.index_read.kinds) and entry terms."""
     planned = []
     end = membership_months.month_end_ns(start_ns)
     for symbol in symbols:
@@ -168,7 +168,7 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
             raise Refusal("PAPER_NOT_IN_UNIVERSE", f"{symbol}: the universe does not hold it at the input start "
                                                    f"{utc_text(start_ns)}")
         planned.append(PaperInputs(instrument_id(symbol), start_ns, strategy_id(symbol),
-                                   Membership(symbol, intervals, end, months), warm_at, fetch, read_metrics,
+                                   Membership(symbol, intervals, end, months), warm_at, fetch, feeds,
                                    entry_terms))
     return planned
 
@@ -321,7 +321,7 @@ def _main(args) -> bool:
 
 
 def _run(args) -> bool:
-    strategy_runtime.begin_run(args.output, dict.fromkeys(("Metrics", flow.KIND), {instrument_id(symbol) for symbol in args.symbols}))
+    strategy_runtime.begin_run(args.output, dict.fromkeys(("Metrics", *index_klines.TYPES, flow.KIND), {instrument_id(symbol) for symbol in args.symbols}))
     loaded = load_strategy(args.strategy_file, args.strategy_class, args.strategy_sha256)
     membership = read_universe(args.universe, list(args.symbols))
     binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start
@@ -338,15 +338,17 @@ def _run(args) -> bool:
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = warmup_venue.start_at(time.time_ns())
-    rhythm = METRICS_RHYTHMS[loaded.metrics]
-    preread = functools.partial(metrics.preread, proxy_url=args.proxy_url, stopped=paper_journal.STOP.is_set)
-    # A recovery's metrics rows due by T, read before T is picked, as that can take minutes; not where those would cross a
+    feeds = index_read.kinds(loaded.metrics, args.proxy_url)
+    preread = functools.partial(feed.preread, stopped=paper_journal.STOP.is_set)
+    # A recovery's fed rows due by T, read before T is picked, as that can take minutes; not where those would cross a
     # settlement, which holds the run (Session.missed_settlement): the back-fill reads them then.
-    if (saved and saved.get("sources") and declares_recovery(loaded.strategy_class)
-            and metrics.next_row(saved["cut_ns"] - rhythm.visible_ns + 1, rhythm) + rhythm.visible_ns <= warm_at):
-        followed = metered(args.output)
-        if not settlement_due(saved, warm_at + 2 * metrics.preread_ns(len(followed))):
-            preread(followed, saved["cut_ns"], rhythm, passes=2 if rhythm.period_ns > metrics.STEP_NS else 1)
+    if saved and saved.get("sources") and declares_recovery(loaded.strategy_class):
+        contracts = followed(args.output)
+        owed = [(kind, contracts[kind.name]) for kind in feeds.values() if contracts.get(kind.name)
+                and feed.due_after(kind, saved["cut_ns"]) + kind.rhythm.visible_ns <= warm_at]
+        if owed and not settlement_due(saved, warm_at + 2 * sum(kind.preread_ns(len(names)) for kind, names in owed)):
+            for kind, names in owed:
+                preread(kind, names, saved["cut_ns"], passes=2 if kind.rhythm.period_ns > feed.STEP_NS else 1)
             warm_at = warmup_venue.start_at(time.time_ns())
     start_ns = saved["input_start_ns"] if saved else warm_at
     warm_at = max(warm_at, start_ns)
@@ -378,7 +380,7 @@ def _run(args) -> bool:
         Cadence.published = functools.partial(warmup_read.published_settlements, proxy_url=args.proxy_url)
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=session),
-                       read_metrics=functools.partial(metrics.read, proxy_url=args.proxy_url),
+                       feeds=feeds,
                        entry_terms=functools.partial(paper_terms.entries, market_terms, proxy_url=args.proxy_url))
         node, recorder = build_node(planned, loaded, args.proxy_url,
                           (args.maker_fee, args.taker_fee), catalog, args.leverage,

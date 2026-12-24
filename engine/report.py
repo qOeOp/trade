@@ -22,6 +22,7 @@ from engine.config import (ACCOUNT_LOOKBACK_MINUTES, EXECUTION_BAR_MINUTES, MARK
                            AccountContract, Refusal, Window, utc_text)
 from engine.load import DAY_NS, LIFECYCLE_COUNTS, diagnostics
 from engine.compare import WORKING
+from engine.index_klines import SERIES
 from engine.native_csv import refusal_reasons
 
 
@@ -478,6 +479,8 @@ def write_native_reports(output: Path, replay, strategies: dict, instruments: li
                "minutes, delivered as custom data 10 minutes after the archive's create_time (to a source declaring METRICS = \"1-HOUR\" one an hour, of minute 35, at "
                "minute 55); a ratio the archive left empty is None"]
               if any("metrics" in row["counts"] for row in instruments) else []),
+            *(f"The {series.words} is signal input only: the close of each of Binance's 5-minute klines, delivered as custom data "
+              "5 minutes after it" for name, series in SERIES.items() if any(name in row["counts"] for row in instruments)),
             *([f"Positions on a contract without a MARK at a bar were valued at its latest MARK, at most "
                f"{MARK_CARRY_MAX_MINUTES} minutes old ({len(replay.observer.carried)} intervals in mark_carry)"]
               if replay.observer.carried else []),

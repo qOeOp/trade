@@ -579,8 +579,7 @@ def _check_window(ledger: db.LedgerProfile, market, at: str | None, line: str | 
     if line is None:
         symbols = inputs["selection"].get("symbols")
         covered = lines.covered_from(None if symbols is None else list(symbols), source.universe_month(market_day),
-                                     [source.track_months(market_day, table) for key, table in lines.TRACKS.items()
-                                      if inputs["tracks"][key]])
+                                     [source.track_months(market_day, table) for table in lines.required_tables(inputs["tracks"])])
     with db.connect(ledger, "reader") as conn:
         lines.check_replay_window(conn, line, inputs["window"]["trade_start"], inputs["window"]["end"], latest,
                                   covered)

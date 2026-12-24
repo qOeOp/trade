@@ -505,6 +505,7 @@ class AdditionTests(unittest.TestCase):
                                                                  side_effect=lambda market, month: set(held[month])), \
                 patch.object(store, "add_contracts", side_effect=adding), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_bars"), patch.object(follow, "_klines"), patch.object(follow, "_monthly"), \
+                patch.object(follow, "_round_index_klines"), \
                 patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes"):
             path = Path(temp) / "status.json"
             running = {"at": "2025-03-01T00:00:00+00:00", "running_since": at(today).isoformat(),
@@ -618,7 +619,8 @@ class RoundOrderTests(unittest.TestCase):
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
-                patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
+                patch.object(follow, "_klines", side_effect=klines_), patch.object(kline_flow, "backfill"), patch.object(follow, "_round_index_klines"), \
+                patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
                 patch.object(follow.metrics, "fetched", return_value=(False, False, None)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes

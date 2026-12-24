@@ -256,7 +256,7 @@ COMMANDS = [
         "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
         "cache or were republished; then, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
         "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from), and the premium index the "
-        "members of every stored month lack (the newest month's before the aggTrades); "
+        "members of every stored month and the contracts with stored klines in it lack (the newest month's before the aggTrades); "
         "after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
         "--status marked running at the start and rewritten after every "
@@ -351,6 +351,8 @@ export infers its best bid/ask from at use (the market stores no quotes).
 coverage[].metrics: open interest and long/short ratios (market import-metrics): months [{month, rows, empty (rows
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
+coverage[].premium_index: the closes of Binance's 5-minute premium index klines: months [{month, rows}], first_ms, last_ms (opens),
+uncovered_intervals_ms (the parts no file holds; a file without rows is an imported month without them).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or
 inferred: computed from the first stored month of a coin exchangeInfo no longer lists, observed at its first minute),

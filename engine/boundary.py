@@ -209,16 +209,12 @@ class Ordered:
         return super().unsubscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
 
 
-def is_metrics(data) -> bool:
-    return type(getattr(data, "data", None)).__name__ == "Metrics"
-
-
 ORDERED = ("on_bar", "on_funding_rate", "on_data")  # the callbacks `callbacks` hands in the replay's order
 
 
 def callbacks(found: dict) -> dict:
-    """Live's bar, funding and metrics callbacks of `found` (engine.strategy.guarded_callbacks) in the replay's order
-    (`bar`, `event`); a metrics row is due at its ts_init, a funding settlement at its ts_event."""
+    """Live's bar, funding and fed (engine.feed) callbacks of `found` (engine.strategy.guarded_callbacks) in the replay's order
+    (`bar`, `event`); a fed row is due at its ts_init, a funding settlement at its ts_event."""
     ordered = dict(found)
     on_bar = found.get("on_bar") or (found.get("on_data") and (lambda self, value: None))  # what follows a bar needs it
     if on_bar:
@@ -228,7 +224,7 @@ def callbacks(found: dict) -> dict:
             self, update.ts_event, lambda: method(self, update)))(found["on_funding_rate"])
     if found.get("on_data"):
         ordered["on_data"] = (lambda method: lambda self, data: event(self, data.ts_init, lambda: method(self, data))
-                              if is_metrics(data) else flow_row(self, data, method) if flow.is_flow(data)
+                              if strategy_runtime.fed(data) else flow_row(self, data, method) if flow.is_flow(data)
                               else method(self, data))(found["on_data"])
     return ordered
 

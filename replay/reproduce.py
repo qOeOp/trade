@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from engine.index_klines import SERIES
 from ledger import db, execution, problems, sealed_runs, strategies, trials
 from shared import clock, paths
 from shared.refusals import refuse
@@ -50,6 +51,7 @@ def stored_runner_argv(stored: Mapping, input_start: datetime, trade_start: date
         runner_argv.append("--metrics")
     if given["include_flow"]:
         runner_argv.append("--kline-flow")
+    runner_argv += [SERIES[name].flag for name in given["include_index"]]
     runner_argv += ["--starting-balance", account["starting_balance_usdt"], "--leverage", account["default_leverage"]]
     return recorded, runner_argv, given
 

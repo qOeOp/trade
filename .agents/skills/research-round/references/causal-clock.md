@@ -2,14 +2,14 @@
 
 - Replay, Paper and Live serve 1-minute LAST bars (`{instrument_id}-1-MINUTE-LAST-EXTERNAL`), MARK
   updates and funding updates, never quotes, books or index prices (`SUBSCRIPTION_OUTSIDE_CONTRACT`);
-  trades, metrics and klines' taker buys need their runner arguments
+  trades, metrics, klines' taker buys and the premium index need their runner arguments
   and have arrival times of their own ([trades-metrics.md](trades-metrics.md)). For a period `WARMUP` declares (3, 5,
   15, 30 MINUTE; 1, 2, 4, 6, 8, 12 HOUR; 1 DAY) subscribe to Binance's own klines,
   `{instrument_id}-<N>-<UNIT>-LAST-EXTERNAL`, the warm-up history's type; native `INTERNAL`
   aggregation is refused. Every bar is stamped 1 ms before its bucket ends: `ts_event // period`
   is its bucket.
 - At a bucket's close replay, Paper and Live hand a contract's minute bar, then its klines closing
-  with it, the shorter first, then the timers, funding and metrics due then: Paper and Live hold
+  with it, the shorter first, then the timers, funding, metrics and premium index due then: Paper and Live hold
   what is due at a close until its bars are handed, so no timer runs before its minute's bar. Their
   `clock.timestamp_ns()` is the wall clock, so `now + 300 s` lands on either side of the bar it
   means. Set a cancel timer between bars, 30 s after the minute the last bar that may fill ends,

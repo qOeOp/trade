@@ -4,42 +4,19 @@ for the run's window, and the replay of the run's source on its image, compared 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from decimal import Decimal, ROUND_HALF_DOWN, ROUND_HALF_EVEN
+from decimal import Decimal, ROUND_HALF_EVEN
 import functools
 import gzip
 import hashlib
 import json
 from pathlib import Path
 
-from engine.config import METRICS_RHYTHMS, MetricsRhythm, instrument_id, symbol_of, utc_text
-from crosscheck.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
+from engine import index_klines
+from engine.config import METRICS_RHYTHMS, instrument_id, utc_text
+from crosscheck import fed
+from crosscheck.comparison import FUNDING_INTERVAL_NS, MILLISECOND_NS, MINUTE_NS, SPAN, compare
 from shared import paths
 from shared.refusals import refuse
-
-
-def archive_metrics(opened, market_day: str, symbol: str, low: int, end: int,
-                    rhythm: MetricsRhythm = METRICS_RHYTHMS["5-MINUTE"]) -> list[list]:
-    """The metrics rows of `rhythm` a replay streams of `symbol` from ts_event `low` that reach it before `end`
-    (market.export.metrics_rows, the ratios as shown_ratio gives them): [[ts_event, *METRICS_VALUES, ties], ...], the
-    values as text or None; `ties` holds {field: text} for a position ratio stored exactly at the midpoint of the 4th
-    decimal, rounded half-down, the other value REST may show (compare_metrics)."""
-    from market import export, schema, writers
-    rows = export.metrics_rows(opened, market_day, symbol, low // MILLISECOND_NS, None, end // MILLISECOND_NS)
-    found = []
-    for row in rows:
-        stamp = row[0] * MILLISECOND_NS
-        if not rhythm.takes(stamp) or stamp + rhythm.visible_ns >= end:
-            continue
-        stored = dict(zip(schema.METRICS_VALUES, row[1:], strict=True))
-        ties: dict[str, str | None] = {}
-        for name in METRICS_VALUES[1:]:
-            if name not in writers.ACCOUNT_RATIOS and stored[name] is not None:
-                down = stored[name].quantize(writers.RATIO_PLACES, ROUND_HALF_DOWN)
-                if down != writers.shown_ratio(name, stored[name]):  # half-up and half-down part only at the midpoint
-                    ties[name] = text(down)
-        found.append([stamp, text(stored[METRICS_VALUES[0]]),
-                      *(text(writers.shown_ratio(name, stored[name])) for name in METRICS_VALUES[1:]), ties])
-    return found
 
 
 def digest(rows: Iterable[tuple]) -> dict:
@@ -200,7 +177,8 @@ def stage_memory(contracts: int, fills: int, periods: int = 0) -> int:
 
 # What Paper and Live serve every source, and a replay streams only when asked: the refusal of a source that reads it in a
 # replay without it, and the runner argument that asks.
-UNSERVED = {"METRICS_NOT_SERVED": "--metrics", "KLINE_FLOW_NOT_SERVED": "--kline-flow"}
+UNSERVED = {"METRICS_NOT_SERVED": "--metrics", "KLINE_FLOW_NOT_SERVED": "--kline-flow",
+            **{series.not_served: series.flag for series in index_klines.SERIES.values()}}
 
 
 def unserved(refusals, argv: list[str]) -> str | None:
@@ -231,7 +209,7 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
-    metrics and klines' taker buys when the source reads them (UNSERVED). Its membership runs to the end of the month of the window's last
+    metrics, klines' taker buys and index klines when the source reads them (UNSERVED). Its membership runs to the end of the month of the window's last
     minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
     runtime.container.STAGE_MEMORY); its instruments take the terms of `terms_day` (default the market day's). With
     `held` (a directory of Live's daily comparison) it continues the replay held there (replay.held)."""
@@ -270,7 +248,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, the run's fills
     and the kline `periods` over a minute its source declares, when the caller read them (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
     `terms_day` (the run's own, which the replay trades on), the warm-up
-    and metrics the archive gives and the fees the market assumes. `held`: as `replay`'s."""
+    and the custom data (crosscheck.fed) the archive gives and the fees the market assumes. `held`: as `replay`'s."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, terms_day, symbol) for symbol in symbols}
@@ -278,17 +256,11 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     archived_warmup = {symbol: archive_warmup(market, market_day, symbol, start,
                                               received.get(instrument_id(symbol), {}), replay_terms[symbol])
                        for symbol in symbols}
-    firsts: dict[str, int] = {}
-    for row in run.get("metrics") or []:
-        if row.get("kind") != "metrics_unsubscribed":
-            firsts[symbol_of(row["instrument_id"])] = min(row["ts_event"],
-                                                          firsts.get(symbol_of(row["instrument_id"]), end))
-    rhythm = METRICS_RHYTHMS["5-MINUTE"]
-    if firsts:  # the source's METRICS, read on its image as its replay reads it
+
+    def rhythm():  # the source's METRICS, read on its image as its replay reads it
         from registration import seams as s
-        rhythm = METRICS_RHYTHMS[s.current.declared_metrics(s.current.resolve_runtime(image_ref), source, entry_class)]
-    archived_metrics = {symbol: archive_metrics(opened, market_day, symbol, first, end, rhythm)
-                        for symbol, first in firsts.items()}
+        return METRICS_RHYTHMS[s.current.declared_metrics(s.current.resolve_runtime(image_ref), source, entry_class)]
+    archived_rows = fed.archived(run, opened, market_day, end, rhythm)
     if not existing:  # a preliminary comparison made its directory for its market (crosscheck.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
@@ -299,7 +271,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                        terms_day, held=held)
     marks = functools.cache(lambda symbol: archive_marks(market, market_day, symbol, start, end))
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
-                                     archived_metrics=archived_metrics, metrics_visible_ns=rhythm.visible_ns, archived_marks=marks,
+                                     archived_rows=archived_rows, archived_marks=marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
 

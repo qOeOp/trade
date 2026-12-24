@@ -9,8 +9,9 @@ import urllib.parse
 
 from nautilus_trader.model import InstrumentId
 
-from engine import klines, metrics, rest_pace, strategy as strategy_runtime
+from engine import feed, klines, metrics, rest_pace, strategy as strategy_runtime
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
+from tests.engine.helpers import open_interest
 
 FIVE = METRICS_RHYTHMS["5-MINUTE"]
 HOUR = METRICS_RHYTHMS["1-HOUR"]
@@ -21,7 +22,7 @@ SHOWN = {"sum_open_interest": Decimal("97897.565"), "count_toptrader_long_short_
          "sum_toptrader_long_short_ratio": Decimal("1.8441"), "count_long_short_ratio": Decimal("3.09")}
 
 
-class Host(metrics.Feed, strategy_runtime.Subscriptions):
+class Host(feed.Feed, strategy_runtime.Subscriptions):
     """A source's runner class around a clock the test sets."""
     strategy_id = "R1-BTCUSDT"
     clock = property(lambda self: self)
@@ -30,9 +31,9 @@ class Host(metrics.Feed, strategy_runtime.Subscriptions):
         self.now, self.timers, self.delivered, self.warnings = now, set(), [], []
         self._replay_input_start_ns = now
         self.log = SimpleNamespace(warning=self.warnings.append)
-        self._metrics_setup(reader, rhythm)
+        self._runner_feed({"Metrics": open_interest(reader, rhythm)})
 
-    def _metrics_clock(self):
+    def _runner_clock(self):
         return self
 
     def timestamp_ns(self):
@@ -54,9 +55,9 @@ class Host(metrics.Feed, strategy_runtime.Subscriptions):
         """Ticks at `now`, each read finished before the next tick, until a tick changes nothing."""
         self.now = now
         while True:
-            before = [metrics.row_of(state["instrument_id"], state["ts_event"])["thread"] for state in self._metrics_followed.values()]
-            self._metrics_tick()
-            after = [metrics.row_of(state["instrument_id"], state["ts_event"])["thread"] for state in self._metrics_followed.values()]
+            before = [feed.row_of(state["kind"], state["instrument_id"], state["ts_event"])["thread"] for state in self._runner_followed.values()]
+            self._runner_tick()
+            after = [feed.row_of(state["kind"], state["instrument_id"], state["ts_event"])["thread"] for state in self._runner_followed.values()]
             for thread in after:
                 if thread is not None:
                     thread.exception()
@@ -67,7 +68,7 @@ class Host(metrics.Feed, strategy_runtime.Subscriptions):
 class FeedTests(unittest.TestCase):
     def setUp(self):
         for value in (strategy_runtime.SERVED["Metrics"], strategy_runtime.BREACHES, strategy_runtime.METRICS_FOLLOWED,
-                      metrics.ROWS, metrics.UNREAD):
+                      feed.ROWS, feed.UNREAD):
             value.clear()
             self.addCleanup(value.clear)
         strategy_runtime.SERVED["Metrics"].add(IID)
@@ -79,7 +80,7 @@ class FeedTests(unittest.TestCase):
         host = Host(NOON + 30 * 10**9, lambda iid, ts, wanted: asked.append((ts, list(wanted))) or
                     {name: value.quantize(metrics.EXACT) for name, value in SHOWN.items() if name in wanted})
         host.subscribe_data(metrics.metrics_data_type(IID))
-        self.assertEqual(host.timer_names(), ["runner-metrics"])
+        self.assertEqual(host.timer_names(), ["runner-feed"])
         host.at(NOON + 15 * MINUTE_NS - 1)  # the first row stamped after the start, 12:05, is due at 12:15
         self.assertEqual(host.delivered, [])
         host.at(NOON + 15 * MINUTE_NS)
@@ -99,14 +100,14 @@ class FeedTests(unittest.TestCase):
         symbol) on a pace clock that is the runner's; Binance leaves the last ratio of `empty` out."""
         sent: list[tuple[int, str]] = []
 
-        def get(url, proxy_url):
+        def get(url, proxy_url=None):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             symbol = query["symbol"][0]
             sent.append((host.now, symbol))
             return [] if symbol in empty and "globalLongShort" in url else [
                 {"timestamp": int(query["startTime"][0]), "sumOpenInterest": "1", "longShortRatio": "1"}]
 
-        host = Host(start, lambda iid, ts, wanted: metrics.read(iid, ts, wanted, None, get=get), rhythm)
+        host = Host(start, lambda iid, ts, wanted: metrics.read(iid, ts, wanted, get), rhythm)
         paced = patch("engine.rest_pace.time", SimpleNamespace(monotonic=lambda: host.now / 1e9))
         paced.start()
         self.addCleanup(paced.stop)
@@ -125,7 +126,7 @@ class FeedTests(unittest.TestCase):
                 rest_pace.clear()
                 strategy_runtime.METRICS_FOLLOWED.clear()
                 host, sent = self.follow(rhythm.contracts, name, empty if rhythm is HOUR else ())
-                first = metrics.next_row(host.now, rhythm)
+                first = feed.next_row(host.now, rhythm)
                 for period in range(2):
                     at = first + period * rhythm.period_ns
                     for second in range(metrics.PUBLISHED_NS // 10**9, rhythm.visible_ns // 10**9 + 1, 5):
@@ -151,27 +152,27 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(host.warnings, [])
         host.at(row + HOUR.visible_ns)
         self.assertEqual((host.delivered, len(host.warnings)), ([], 1))
-        self.assertEqual(host._metrics_followed[IID]["ts_event"], row + HOUR.period_ns)
+        self.assertEqual(host._runner_followed["metrics", IID]["ts_event"], row + HOUR.period_ns)
 
     def test_the_contract_past_the_limit_is_refused_and_one_followed_by_two_sources_counts_and_reads_once(self):
         host, sent = self.follow(250, "5-MINUTE")
-        other = Host(host.now, host._metrics_read)
+        other = Host(host.now, host._runner_kinds["Metrics"].read)
         other.strategy_id = "R1-ETHUSDT"
         other.subscribe_data(metrics.metrics_data_type("S0USDT-PERP.BINANCE"))
         self.assertIsNone(strategy_runtime.breaches())
         for second in (0, AHEAD // 10**9):
             for source in (host, other):
-                source.at(metrics.next_row(NOON + MINUTE_NS, FIVE) + metrics.PUBLISHED_NS + second * 10**9)
+                source.at(feed.next_row(NOON + MINUTE_NS, FIVE) + metrics.PUBLISHED_NS + second * 10**9)
         # The row, and as it is handed over the next one.
         self.assertEqual((len(sent), len(host.delivered), len(other.delivered)), (2 * 1000, 250, 1))
         strategy_runtime.SERVED["Metrics"].add(IID)
         other.subscribe_data(metrics.metrics_data_type(IID))
         self.assertEqual(strategy_runtime.breaches(), ("METRICS_OVER_LIMIT", [
             f"R1-ETHUSDT: subscribe_data Metrics for {IID}, contract 251 of at most 250"]))
-        self.assertNotIn(IID, other._metrics_followed)
+        self.assertNotIn(("metrics", IID), other._runner_followed)
         host.unsubscribe_data(metrics.metrics_data_type("S1USDT-PERP.BINANCE"))
         other.subscribe_data(metrics.metrics_data_type(IID))
-        self.assertIn(IID, other._metrics_followed)
+        self.assertIn(("metrics", IID), other._runner_followed)
 
     def test_a_row_skipped_after_its_reads_were_sent_does_not_blame_the_limit(self):
         """The limit held the first read back a tick; REST then answered without the row."""
@@ -182,7 +183,7 @@ class FeedTests(unittest.TestCase):
             host.now = due - AHEAD
             self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES))
             host.at(due - AHEAD)
-            self.assertEqual(metrics.row_of(IID, NOON)["thread"], None)
+            self.assertEqual(feed.row_of(host._runner_kinds["Metrics"], IID, NOON)["thread"], None)
             rest_pace.clear()
             for second in range(1, AHEAD // 10**9 + 1):
                 host.at(due - AHEAD + second * 10**9)
@@ -205,7 +206,7 @@ class FeedTests(unittest.TestCase):
         host.at(due - 1)
         self.assertEqual((len(asked), host.delivered), (1, []), "kept, not read again, not handed over before due")
         host.now = due + 400_000_000
-        host._metrics_tick()  # the Feed's first tick at or after due, alone
+        host._runner_tick()  # the Feed's first tick at or after due, alone
         row, = [data.data for data in host.delivered]
         self.assertEqual((row.ts_event, row.ts_init, row.sum_open_interest), (NOON + 5 * MINUTE_NS, due,
                                                                               SHOWN["sum_open_interest"]))
@@ -221,13 +222,13 @@ class FeedTests(unittest.TestCase):
         host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:10
         due = NOON + 10 * MINUTE_NS
         host.at(due - AHEAD)
-        host.at(due - AHEAD + metrics.RETRY_NS)
+        host.at(due - AHEAD + feed.RETRY_NS)
         self.assertEqual((len(asked), host.delivered), (2, []))
         published.update(SHOWN)
         host.at(due - 1)
         self.assertEqual((len(asked), host.delivered), (3, []))
         host.now = due
-        host._metrics_tick()
+        host._runner_tick()
         self.assertEqual([data.data.ts_init for data in host.delivered], [due])
 
     def test_a_row_read_ahead_never_reaches_a_source_that_unsubscribed_before_it_was_due(self):
@@ -240,7 +241,7 @@ class FeedTests(unittest.TestCase):
         self.assertEqual((host.delivered, host.timer_names()), ([], []))
         host.now = due + 1
         host.subscribe_data(metrics.metrics_data_type(IID))  # again: from the next row due after now
-        self.assertEqual(host._metrics_followed[IID]["ts_event"], NOON + 5 * MINUTE_NS)
+        self.assertEqual(host._runner_followed["metrics", IID]["ts_event"], NOON + 5 * MINUTE_NS)
 
     def test_a_row_still_incomplete_when_due_is_handed_over_then_without_what_is_missing(self):
         """Replay hands every row over at its due time: Paper and Live wait for a missing value until then and no longer."""
@@ -254,14 +255,14 @@ class FeedTests(unittest.TestCase):
         due = NOON + 10 * MINUTE_NS
         host.at(due - AHEAD)
         published.add("count_long_short_ratio")
-        host.at(due - AHEAD + metrics.RETRY_NS - 1)
+        host.at(due - AHEAD + feed.RETRY_NS - 1)
         self.assertEqual(len(asked), 1)
-        host.at(due - AHEAD + metrics.RETRY_NS)
+        host.at(due - AHEAD + feed.RETRY_NS)
         self.assertEqual(asked[1], ["count_toptrader_long_short_ratio", "count_long_short_ratio"])
         host.at(due - 1)
         self.assertEqual(host.delivered, [])
         host.now = due
-        host._metrics_tick()
+        host._runner_tick()
         row, = [data.data for data in host.delivered]
         self.assertEqual((row.count_toptrader_long_short_ratio, row.count_long_short_ratio, row.ts_event),
                          (None, SHOWN["count_long_short_ratio"], NOON))
@@ -271,9 +272,9 @@ class FeedTests(unittest.TestCase):
         host.subscribe_data(metrics.metrics_data_type(IID))
         due = NOON + 10 * MINUTE_NS
         host.at(due - AHEAD)
-        metrics.row_of(IID, NOON)["thread"] = SimpleNamespace(done=lambda: False)  # its second read hangs
+        feed.row_of(host._runner_kinds["Metrics"], IID, NOON)["thread"] = SimpleNamespace(done=lambda: False, cancel=lambda: False)  # its second read hangs
         for host.now, handed in ((due - 1, 0), (due, 1)):
-            host._metrics_tick()
+            host._runner_tick()
             self.assertEqual(len(host.delivered), handed)
         self.assertIsNone(host.delivered[0].data.count_long_short_ratio)
 
@@ -283,15 +284,15 @@ class FeedTests(unittest.TestCase):
                 raise OSError("503")
             return [{"timestamp": NOON // 10**6, "sumOpenInterest": "5", "longShortRatio": "1.5"}]
         read = lambda failing, wanted=metrics.ENDPOINTS: metrics.read(  # noqa: E731
-            "BTCUSDT-PERP.BINANCE", NOON, list(wanted), None, lambda url, proxy: get(url, proxy, failing))
+            "BTCUSDT-PERP.BINANCE", NOON, list(wanted), lambda url: get(url, None, failing))
         self.assertEqual(sorted(read("globalLongShort")), sorted(set(metrics.ENDPOINTS) - {"count_long_short_ratio"}))
         self.assertEqual(read("globalLongShort", ["count_long_short_ratio"]), {})
         with self.assertRaises(OSError):
             read("openInterestHist")
         asked = []
         with self.assertRaises(TimeoutError):
-            metrics.read("BTCUSDT-PERP.BINANCE", NOON, list(metrics.ENDPOINTS), None,
-                         lambda url, _: (asked.append(url), (_ for _ in ()).throw(TimeoutError()))[0])
+            metrics.read("BTCUSDT-PERP.BINANCE", NOON, list(metrics.ENDPOINTS),
+                         lambda url: (asked.append(url), (_ for _ in ()).throw(TimeoutError()))[0])
         self.assertEqual(len(asked), 2)
 
     def test_a_row_without_open_interest_when_due_is_skipped(self):
@@ -301,7 +302,7 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(host.warnings, [])
         host.at(NOON + 10 * MINUTE_NS)
         self.assertEqual((host.delivered, len(host.warnings)), ([], 1))
-        self.assertEqual(host._metrics_followed[IID]["ts_event"], NOON + 5 * MINUTE_NS)
+        self.assertEqual(host._runner_followed["metrics", IID]["ts_event"], NOON + 5 * MINUTE_NS)
 
     def test_no_row_reaches_the_source_once_it_unsubscribed_even_from_a_rows_on_data(self):
         other = "ETHUSDT-PERP.BINANCE"
@@ -331,34 +332,34 @@ class FeedTests(unittest.TestCase):
         host.subscribe_data(metrics.metrics_data_type("ETHUSDT-PERP.BINANCE"))
         self.assertEqual(strategy_runtime.breaches(), ("METRICS_NOT_SERVED", [
             "R1-BTCUSDT: subscribe_data Metrics for ETHUSDT-PERP.BINANCE, which this run does not stream"]))
-        self.assertEqual((host._metrics_followed, host.timer_names()), ({}, []))
+        self.assertEqual((host._runner_followed, host.timer_names()), ({}, []))
 
 
 class ReadTests(unittest.TestCase):
     def test_a_recoverys_pre_read_takes_each_contracts_owed_rows_in_one_request_an_endpoint(self):
-        for value in (metrics.ROWS, rest_pace._spent):
+        for value in (feed.ROWS, rest_pace._spent):
             value.clear()
             self.addCleanup(value.clear)
         urls, now = [], NOON + 3 * HOUR.period_ns + 45 * MINUTE_NS
 
-        def get(url, proxy_url):
+        def get(url, proxy_url=None):
             urls.append(url)
             query = {key: int(value[0]) for key, value in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items() if key.endswith("Time")}
             return [] if "globalLongShort" in url else [{"timestamp": at, "sumOpenInterest": "2", "longShortRatio": "3"}
                                                         for at in range(query["startTime"], query["endTime"] + 1, 300_000)]
-        self.assertEqual(metrics.preread([IID], NOON, HOUR, None, get=get, clock=lambda: now), 4)
+        self.assertEqual(feed.preread(metrics.OpenInterest("1-HOUR", None, get), [IID], NOON, clock=lambda: now), 1)
         self.assertEqual(len(urls), 4)
-        rows = {ts: row for (iid, ts), row in metrics.ROWS.items()}
+        rows = {ts: row for (_, iid, ts), row in feed.ROWS.items()}
         self.assertEqual(sorted(rows), [NOON + 35 * MINUTE_NS + n * HOUR.period_ns for n in range(4)])  # the last due only later
         self.assertTrue(all(row["final"] and len(row["found"]) == 3 for row in rows.values()))
-        metrics.ROWS.clear()
+        feed.ROWS.clear()
         # A row without open interest may still come, until an hour on; a stop ends the wait for the limit.
-        self.assertEqual(metrics.preread([IID], NOON, HOUR, None, get=lambda url, proxy_url: [], clock=lambda: now), 4)
-        self.assertEqual([row["final"] for _, row in sorted(metrics.ROWS.items())], [True, True, True, False])
+        self.assertEqual(feed.preread(metrics.OpenInterest("1-HOUR", None, lambda url, proxy_url: []), [IID], NOON, clock=lambda: now), 1)
+        self.assertEqual([row["final"] for _, row in sorted(feed.ROWS.items())], [True, True, True, False])
         self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES - 8))
         asked: list[int] = []
-        self.assertEqual(metrics.preread([IID], NOON, HOUR, None, stopped=lambda: asked.append(1) or True, get=get,
-                                         clock=lambda: now), 0)
+        self.assertEqual(feed.preread(metrics.OpenInterest("1-HOUR", None, get), [IID], NOON, stopped=lambda: asked.append(1) or True,
+                                      clock=lambda: now), 0)
 
     def test_only_the_row_stamped_ts_event_counts(self):
         stamp = NOON // 10**6
@@ -368,10 +369,10 @@ class ReadTests(unittest.TestCase):
                    "globalLongShortAccountRatio": [{"timestamp": stamp, "longShortRatio": "3.0900"}]}
         urls = []
 
-        def get(url, proxy_url):
+        def get(url, proxy_url=None):
             urls.append(url)
             return answers[url.split("/futures/data/")[1].split("?")[0]]
-        found = metrics.read(IID, NOON, list(metrics.ENDPOINTS), "http://proxy", get)
+        found = metrics.read(IID, NOON, list(metrics.ENDPOINTS), get)
         self.assertEqual(found, {"sum_open_interest": Decimal("97897.5650000000000000"),
                                  "count_long_short_ratio": Decimal("3.0900000000000000")})
         self.assertIn(f"symbol=BTCUSDT&period=5m&startTime={stamp}&endTime={stamp}&limit=1", urls[0])

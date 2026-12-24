@@ -62,6 +62,12 @@ def metrics(symbol: str, times: list[int]) -> pa.RecordBatch:
                    count_long_short_ratio=nothing)
 
 
+def klines(symbol: str, times: list[int]) -> pa.RecordBatch:
+    ones = [1] * len(times)
+    return rows_of("kline", symbol=[symbol] * len(times), interval=["1h"] * len(times), ts_open=times, open=ones, high=ones,
+                   low=ones, close=ones, volume=ones)
+
+
 def premiums(symbol: str, times: list[int]) -> pa.RecordBatch:
     return rows_of("premium_index", symbol=[symbol] * len(times), ts_open=times, close=[-1] * len(times))
 
@@ -245,6 +251,17 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(market), date(2025, 2, 2))
         self.write([("universe_month", FEB_1, None, [members(FEB_1, ["BTCUSDT", "ETHUSDT", "OUTUSDT"])])])
         self.assertEqual(files.latest_day(market), date(2025, 1, 31))  # a member: its first day of the month is late
+
+    def test_a_contract_with_klines_and_no_member_holds_the_newest_day_back_from_its_listing(self):
+        self.write([("universe_month", FEB_1, None, [members(FEB_1, ["BTCUSDT"])]),
+                    ("bar", FEB_1, None, [bars([(symbol, "LAST", FEB + day * DAY, 1) for symbol in ("BTCUSDT", "NEWUSDT")
+                                                for day in (8, 9)])]),
+                    ("kline", FEB_1, "NEWUSDT", [klines("NEWUSDT", [FEB + 9 * DAY])]),
+                    ("premium_index", FEB_1, "BTCUSDT", [premiums("BTCUSDT", [FEB + 9 * DAY])])])
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(files.latest_day(market), date(2025, 2, 9), "listed on the 10th, whose rows are late")
+        self.write([("premium_index", FEB_1, "NEWUSDT", [premiums("NEWUSDT", [FEB + 9 * DAY])])])
+        self.assertEqual(files.latest_day(market), date(2025, 2, 10))
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)

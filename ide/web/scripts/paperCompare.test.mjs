@@ -15,19 +15,20 @@ const result = (unexplained) => ({ kind: "paper", window: { start: "2026-12-01T0
   market_day: "2026-12-01", image_ref: "img", replay: { status: "passed", problems: [] },
   summary: { run_orders: 0, run_fills: 0, replay_orders: 0, replay_fills: 0, groups: 0, same: 0, differs: 0, run_only: 0,
     replay_only: 0, consequences: 0, look_ahead_suspects: 0, equity_max_difference: unexplained ? "12.5" : null,
-    equity_unexplained_minutes: unexplained },
-  groups: [], inputs: { BTCUSDT: { bars, metrics, warmup: null, terms: null } },
+    equity_unexplained_minutes: unexplained, missing_metrics: 3, late_metrics: 1, differing_metrics: 4,
+    missing_premium_index: 2, late_premium_index: 0, differing_premium_index: 0 },
+  groups: [], inputs: { BTCUSDT: { bars, metrics, premium_index: null, warmup: null, terms: null } },
   equity: { run: [], replay: [], differences: unexplained ? [{ minute: "2026-12-01T00:07:00Z", minute_ns: 0, run: "100012.5",
     replay: "100000", difference: "12.5", cause: "unexplained", orders: [] }] : [] } });
 
-async function render(unexplained) {
+async function render(unexplained, only = null) {
   const { namespace } = loader({ stubs: {
     "state/timeZone": { useTimeZone: () => "UTC" }, "state/paperStream": { pickTrade() {}, usePickedTrade: () => null },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
   } });
   const { Compare } = await namespace("widgets/paper/Compare.tsx");
   return renderToStaticMarkup(createElement(Compare, { r: { paper_id: 1, state: "done", result: result(unexplained) }, paperId: 1,
-    only: null, digits: new Map() }));
+    only, digits: new Map() }));
 }
 
 test("an unexplained equity minute shows with no differing order, beside the metrics and late longer klines", async () => {
@@ -35,6 +36,8 @@ test("an unexplained equity minute shows with no differing order, beside the met
   assert.match(shown, /1 equity minute differs for no known cause/);
   assert.match(shown, /paper 100012\.5, replay 100000/);
   assert.match(shown, /metrics: 3 missing, 1 late, 4 unlike the archive/);
+  assert.match(shown, /premium index: 2 missing, 0 late, 0 unlike the archive/);
+  assert.doesNotMatch(await render(1, "BTCUSDT"), /premium index:/);  // the contract shown read none
   assert.match(shown, /2 longer klines late to the source/);
   assert.doesNotMatch(await render(0), /equity minute/);
 });

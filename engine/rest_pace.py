@@ -6,7 +6,8 @@ so another run on the same host keeps the rest: a warm-up of hundreds of contrac
 drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
 all of the minute's: an entry's or a connection's must answer within 30 s, so a warm-up's reads never hold them back.
 ``futures/data`` (engine.metrics) has 1 000 requests in 5 minutes, and all of them: every contract's row falls due at
-the same moment, so half would skip rows of runs Binance serves whole (reserve). engine.binance_ban still holds a host
+the same moment, so half would skip rows of runs Binance serves whole (reserve). The index klines (engine.index_read), as
+many at once but light, share the weight budget and start STARTS a second. engine.binance_ban still holds a host
 Binance banned.
 """
 from __future__ import annotations
@@ -20,6 +21,8 @@ WEIGHT_PER_MINUTE = 1200
 FUNDING_PER_5_MINUTES = 250
 FUNDING_PATHS = ("/fapi/v1/fundingRate", "/fapi/v1/fundingInfo")
 FUTURES_DATA_PER_5_MINUTES = 1000
+STARTS, STARTS_WINDOW = 10, 0.95  # reserved reads of klines: a feed's ticks are a second apart, now and then less
+KLINE_PATHS = ("/fapi/v1/klines", "/fapi/v1/premiumIndexKlines")
 # Binance's published weights of the reads that weigh more than 1: (with a symbol, without one).
 WEIGHTS = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v1/symbolConfig": (5, 5),
            "/fapi/v3/positionRisk": (5, 5), "/fapi/v1/commissionRate": (20, 20), "/fapi/v1/openOrders": (1, 40),
@@ -38,7 +41,7 @@ def cost(url: str) -> tuple[str, int, float, int] | None:
         return f"{parts.netloc} funding", 1, 300.0, FUNDING_PER_5_MINUTES
     if not parts.path.startswith("/fapi/"):
         return None
-    if parts.path == "/fapi/v1/klines":
+    if parts.path in KLINE_PATHS:
         limit = int(urllib.parse.parse_qs(parts.query).get("limit", ["500"])[0])
         return f"{parts.netloc} weight", kline_weight(limit), 60.0, WEIGHT_PER_MINUTE
     return f"{parts.netloc} weight", weight(parts.path, "symbol" in urllib.parse.parse_qs(parts.query)), 60.0, \
@@ -79,14 +82,21 @@ def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, co
         sleep(max(wait, 0.05))
 
 
-def reserve(url: str, units: int, *, wait: bool = False, stopped=None, clock=None, sleep=None) -> bool:
-    """Count `units` futures/data reads at `url`'s host once they fit; False, counting nothing, if they
-    do not fit now and `wait` is not set (the metrics feed must not hold one of the reads' few shared threads,
+def reserve(url: str, units: int = 1, *, wait: bool = False, stopped=None, clock=None, sleep=None) -> bool:
+    """Count one read of a paced `url` (its weight, and STARTS a second), or else `units` futures/data reads at `url`'s host,
+    once they fit; False, counting nothing, if they
+    do not fit now and `wait` is not set (engine.feed must not hold one of the reads' few shared threads,
     engine.warmup_venue.POOL, and tries again on a later tick) or `stopped` says to wait no longer."""
-    budget = f"{urllib.parse.urlsplit(url).netloc} futures data"
+    host, paced = urllib.parse.urlsplit(url).netloc, cost(url)
+    draws = [(f"{host} futures data", units, 300.0, FUTURES_DATA_PER_5_MINUTES)] if paced is None else [
+        (f"{host} starts", 1, STARTS_WINDOW, STARTS), paced]
     while True:
         with _lock:
-            left = _room(budget, units, 300.0, FUTURES_DATA_PER_5_MINUTES, (clock or time.monotonic)(), count=True)
+            now = (clock or time.monotonic)()
+            left = next((found for draw in draws if (found := _room(*draw, now, count=False))), 0)
+            if not left:
+                for draw in draws:
+                    _room(*draw, now, count=True)
         if not left:
             return True
         if not wait or stopped is not None and stopped():

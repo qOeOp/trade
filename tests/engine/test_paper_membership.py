@@ -64,7 +64,7 @@ class Clocked(unittest.TestCase):
 class MembershipTests(Clocked):
     def test_the_plan_takes_the_universe_file_through_the_input_start_month_only(self):
         planned = paper.plan(["AAAUSDT"], {"AAAUSDT": [[JAN - MINUTE, MAR]]}, JAN, JAN, self.months,
-                             fetch=mock.Mock(), read_metrics=mock.Mock(), entry_terms=mock.Mock())
+                             fetch=mock.Mock(), feeds=mock.Mock(), entry_terms=mock.Mock())
         self.assertEqual(list(planned[0].universe_membership), [(JAN, FEB)])
 
     def test_each_month_comes_from_its_file_once_begun_and_a_missing_file_reduces_only(self):

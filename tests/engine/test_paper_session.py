@@ -18,9 +18,9 @@ from engine import strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint
 from engine.cadence import Cadence
 from engine.config import METRICS_RHYTHMS, MINUTE_NS
-from engine import klines, metrics, paper_session, protection, rest_pace
+from engine import feed, klines, paper_session, protection, rest_pace
 from engine.paper_session import Session
-from tests.engine.helpers import order_indexes
+from tests.engine.helpers import open_interest, order_indexes
 from tests.helpers import refused
 
 
@@ -89,7 +89,7 @@ class SessionTests(unittest.TestCase):
     def strategy(self):
         return SimpleNamespace(_paper_held=[], _paper_subscription_changes=False, _paper_user_timers=False,
                                _paper_subscriptions={"BTC-1-MINUTE-LAST-EXTERNAL"}, clock=SimpleNamespace(timer_names=list),
-                               _metrics_owed=lambda now: [],
+                               _runner_owed=lambda now: [],
                                save=lambda: {"phase": b"1"},
                                _paper_cadence={})
 
@@ -315,7 +315,7 @@ class SessionTests(unittest.TestCase):
         session = self.session()
         for held, timers in (([object()], []), ([], ["a-user-timer"])):
             strategy = SimpleNamespace(_paper_held=held, _paper_subscription_changes=False, _paper_user_timers=False,
-                                       _paper_subscriptions={"BTC-1-MINUTE-LAST-EXTERNAL"}, _metrics_owed=lambda now: [],
+                                       _paper_subscriptions={"BTC-1-MINUTE-LAST-EXTERNAL"}, _runner_owed=lambda now: [],
                                        clock=SimpleNamespace(timer_names=lambda: timers))
             with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
                 with self.assertRaises(checkpoint.Refusal):
@@ -493,7 +493,7 @@ class BackfillTests(unittest.TestCase):
         with mock.patch("engine.paper_session.time.time_ns", return_value=warm_at):
             session = self.recovery(warm_at)
         handed: list = []
-        strategy = SimpleNamespace(_paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [], _warming_state=lambda: {"flows": {}, "expected": {
+        strategy = SimpleNamespace(_paper_subscriptions=set(), _runner_followed={}, _runner_owed=lambda now: [], _warming_state=lambda: {"flows": {}, "expected": {
             ("minutes", "1-MINUTE"): minutes or [minute(close) for close in range(
                 T - 4 * QUARTER + MINUTE_NS, warm_at + 1, MINUTE_NS)], ("backfill", "15-MINUTE"): read(built, warm_at)}})
 
@@ -534,7 +534,7 @@ class BackfillTests(unittest.TestCase):
         quarters = [aggregated(end) for end in (T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T)]
         handed: list = []
         strategy = SimpleNamespace(
-            _paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [],
+            _paper_subscriptions=set(), _runner_followed={}, _runner_owed=lambda now: [],
             on_bar=lambda bar: handed.append((bar.bar_type, bar.ts_event - DELAY)),
             _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close) for close in range(T - 4 * QUARTER + MINUTE_NS, warm_at + 1,
@@ -561,7 +561,7 @@ class BackfillTests(unittest.TestCase):
                 handed: list = []
                 strategy = SimpleNamespace(
                     _runner_klines={"bars": {kind}, "flows": set(follows)}, _paper_subscriptions={kind},
-                    _metrics_followed={}, _metrics_owed=lambda now: [],
+                    _runner_followed={}, _runner_owed=lambda now: [],
                     _warming_state=lambda: {"flows": {("backfill", "15-MINUTE"): flows}, "expected": {
                         ("minutes", "1-MINUTE"): [], ("backfill", "15-MINUTE"): [aggregated(end) for end in ends]}})
 
@@ -670,7 +670,7 @@ class BackfillTests(unittest.TestCase):
         handed: list = []
 
         def source(iid, subscriptions, orders):
-            strategy = SimpleNamespace(_paper_subscriptions=subscriptions, _metrics_followed={}, _metrics_owed=lambda now: [],
+            strategy = SimpleNamespace(_paper_subscriptions=subscriptions, _runner_followed={}, _runner_owed=lambda now: [],
                                        _warming_state=lambda: {"flows": {}, "expected": {
                 ("minutes", "1-MINUTE"): [minute(close, low="99960.0", high="99990.0",
                                                  price="99900.0" if close == T - QUARTER else "99970.0")
@@ -724,7 +724,7 @@ class BackfillTests(unittest.TestCase):
             calculate_account_state=True), orders=list, bars=lambda _: None, **order_indexes(list))
         seen: list = []
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: SimpleNamespace(
-                _warming_state=lambda: {"flows": {}, "expected": {}}, _metrics_owed=lambda now: [])}, clear=True), \
+                _warming_state=lambda: {"flows": {}, "expected": {}}, _runner_owed=lambda now: [])}, clear=True), \
                 mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session.start(lambda: seen.append("started"))
         self.assertEqual((seen, session.ready), (["started"], False))
@@ -761,7 +761,7 @@ class BackfillTests(unittest.TestCase):
             session = self.recovery(T + MINUTE_NS)
         latest: list = [aggregated(T + QUARTER - QUARTER)]  # the last bar before the bucket ending at T + QUARTER
         cache = SimpleNamespace(bar=lambda _: latest[0])
-        with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: SimpleNamespace(_metrics_owed=lambda now: [])},
+        with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: SimpleNamespace(_runner_owed=lambda now: [])},
                              clear=True):
             self.assertIsNone(session.due(cache, T + QUARTER - 1))
             self.assertIn("has not reached the source", session.due(cache, T + QUARTER + 1))
@@ -801,11 +801,11 @@ class BackfillTests(unittest.TestCase):
 FIVE = METRICS_RHYTHMS["5-MINUTE"]
 
 
-class Metered(metrics.Feed):
-    """A source following metrics through the runner's Feed (engine.metrics), its on_data and on_bar recorded."""
+class Metered(feed.Feed):
+    """A source following metrics through the runner's Feed (engine.feed), its on_data and on_bar recorded."""
 
     def __init__(self, seen: list, read, minutes: list | None = None, on_row=None, klines: list | None = None):
-        self._metrics_setup(read)
+        self._runner_feed({"Metrics": open_interest(read)})
         self.seen, self.minutes, self.on_row, self.log, self.klines = seen, minutes, on_row, mock.Mock(), klines
         self._paper_subscriptions: set[str] = set()
 
@@ -833,9 +833,9 @@ class MetricsRecoveryTests(unittest.TestCase):
     def recover(self, warmup=(("15-MINUTE", 3),), read=None, minutes=None, on_row=None, built=True, subscribed=(), preread=None, stopped=None):
         with mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session = BackfillTests.recovery(self, T + MINUTE_NS, warmup)  # type: ignore[arg-type]
-        self.assertEqual(session.metrics_after(), self.CUT, "a recovery's on_start follows from the cut")
-        metrics.ROWS.clear()
-        self.addCleanup(metrics.ROWS.clear)
+        self.assertEqual(session.feed_after(), self.CUT, "a recovery's on_start follows from the cut")
+        feed.ROWS.clear()
+        self.addCleanup(feed.ROWS.clear)
         seen: list = []
         reads: list = []
 
@@ -847,9 +847,9 @@ class MetricsRecoveryTests(unittest.TestCase):
         source._paper_subscriptions.update(subscribed)
         clock = mock.Mock(**{"timer_names.return_value": []})
         session.release, session.preread, session.stopped = lambda _: seen.append("released"), preread, stopped
-        with mock.patch.object(Metered, "_metrics_clock", return_value=clock), \
+        with mock.patch.object(Metered, "_runner_clock", return_value=clock), \
                 mock.patch.dict(strategy_runtime.STRATEGIES, {IID: source}, clear=True):
-            source._metrics_follow(IID, session.metrics_after())
+            source._runner_follow(source._runner_kinds["Metrics"], IID, session.feed_after())
             return session, source, session.backfill(), seen, reads
 
     def test_the_rows_due_since_the_cut_reach_the_source_by_time_with_the_bars(self):
@@ -859,7 +859,7 @@ class MetricsRecoveryTests(unittest.TestCase):
         expected = sorted([(due, ("row", due)) for due in self.ROWS] + [(end + DELAY, ("bar", end)) for end in self.ENDS])
         self.assertEqual(seen, [step for _, item in expected for step in (item, "released")])
         self.assertEqual(reads, [due - FIVE.visible_ns for due in self.ROWS], "each row read once, by its stamp")
-        self.assertEqual(source._metrics_followed[IID]["ts_event"], T - 5 * MINUTE_NS, "the Feed goes on with the row due after T")
+        self.assertEqual(source._runner_followed["metrics", IID]["ts_event"], T - 5 * MINUTE_NS, "the Feed goes on with the row due after T")
         self.assertIsNone(session.handing)
 
     def test_a_ratio_one_read_lacks_is_read_once_more(self):
@@ -905,10 +905,10 @@ class MetricsRecoveryTests(unittest.TestCase):
     def test_rows_the_start_did_not_read_ahead_are_read_in_bulk_and_only_what_that_lacks_one_by_one(self):
         asked: list = []
 
-        def bulk(contracts, after_ns, rhythm):
-            asked.append((list(contracts), after_ns, rhythm))
+        def bulk(kind, contracts, after_ns):
+            asked.append((list(contracts), after_ns, kind.rhythm))
             for due in self.ROWS[:-1]:
-                metrics.row_of(IID, due - FIVE.visible_ns).update(final=True, found={"sum_open_interest": Decimal(2)})
+                feed.row_of(kind, IID, due - FIVE.visible_ns).update(final=True, found={"sum_open_interest": Decimal(2)})
         _, _, refused, seen, reads = self.recover(preread=bulk)
         self.assertIsNone(refused)
         self.assertEqual(asked, [([IID], self.CUT, FIVE)])
@@ -929,7 +929,7 @@ class MetricsRecoveryTests(unittest.TestCase):
                 return {field: Decimal("1.5") for field in wanted}
             with self.subTest(name):
                 asked.clear()
-                metrics.ROWS.clear()
+                feed.ROWS.clear()
                 _, source, refused, seen, _ = self.recover(read=failing)
                 self.assertIsNone(refused)
                 self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"],
@@ -939,11 +939,11 @@ class MetricsRecoveryTests(unittest.TestCase):
     def test_an_unfollow_on_a_back_filled_row_stops_the_later_rows_and_any_other_change_refuses(self):
         """#3832: a follow or subscription made on a back-filled row would start at T, not with that row, and the bars
         of a type unsubscribed there would still be handed: the recovery is refused there."""
-        clock = mock.Mock(**{"timer_names.return_value": [metrics.TIMER], "timestamp_ns.return_value": T + MINUTE_NS})
+        clock = mock.Mock(**{"timer_names.return_value": [feed.TIMER], "timestamp_ns.return_value": T + MINUTE_NS})
         cases = {
-            "an unfollow": lambda source: source._metrics_unfollow(IID),
-            "a re-follow": lambda source: (source._metrics_unfollow(IID), source._metrics_follow(IID)),
-            "a follow of another contract": lambda source: source._metrics_follow("ETHUSDT-PERP.BINANCE"),
+            "an unfollow": lambda source: source._runner_unfollow(source._runner_kinds["Metrics"], IID),
+            "a re-follow": lambda source: (source._runner_unfollow(source._runner_kinds["Metrics"], IID), source._runner_follow(source._runner_kinds["Metrics"], IID)),
+            "a follow of another contract": lambda source: source._runner_follow(source._runner_kinds["Metrics"], "ETHUSDT-PERP.BINANCE"),
             "a bar subscription": lambda source: source._paper_subscriptions.add(Session.subscription(IID, "5-MINUTE")),
             "a bar unsubscription": lambda source: source._paper_subscriptions.clear(),
         }
@@ -951,7 +951,7 @@ class MetricsRecoveryTests(unittest.TestCase):
             with self.subTest(name):
                 def on_row(source, due, change=change):
                     if due == T - 40 * MINUTE_NS:
-                        with mock.patch.object(Metered, "_metrics_clock", return_value=clock):
+                        with mock.patch.object(Metered, "_runner_clock", return_value=clock):
                             change(source)
                 _, source, refused, seen, _ = self.recover(on_row=on_row, subscribed={Session.subscription(IID, "15-MINUTE")})
                 rows = [item for item in seen if item != "released" and item[0] == "row"]
@@ -960,7 +960,7 @@ class MetricsRecoveryTests(unittest.TestCase):
                     self.assertIsNone(refused)
                     self.assertEqual(rows, [("row", due) for due in self.ROWS if due <= T - 40 * MINUTE_NS])
                     self.assertEqual(bars, self.ENDS)
-                    self.assertEqual(source._metrics_followed, {})
+                    self.assertEqual(source._runner_followed, {})
                 else:
                     self.assertEqual(refused, "a source changed its subscriptions on the back-filled "
                                               f"{IID} metrics row due at {paper_session.history.utc(T - 40 * MINUTE_NS)}")
@@ -1003,10 +1003,9 @@ class MetricsRecoveryTests(unittest.TestCase):
         session = SessionTests.session(self)  # type: ignore[arg-type]
         strategy = SessionTests.strategy(self)  # type: ignore[arg-type]
         due = 10 * FIVE.period_ns
-        strategy._metrics_rhythm = FIVE
-        strategy._metrics_owed = lambda now: [{"instrument_id": IID, "ts_event": due - FIVE.visible_ns}] if (
+        strategy._runner_owed = lambda now: [{"kind": open_interest(), "instrument_id": IID, "ts_event": due - FIVE.visible_ns}] if (
             now >= due) else []
-        timers = [metrics.TIMER]
+        timers = [feed.TIMER]
         strategy.clock = SimpleNamespace(timer_names=lambda: list(timers), cancel_timer=timers.remove)
         cache = SimpleNamespace(orders=list, **order_indexes(list))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
@@ -1020,7 +1019,7 @@ class MetricsRecoveryTests(unittest.TestCase):
             # The Feed hands no row after a pause's stop instant; a source's own timer still refuses the pause.
             session.before_stop(cache)
             self.assertEqual((timers, session.pause_error), ([], None))
-            timers[:] = [metrics.TIMER, "a-source-timer"]
+            timers[:] = [feed.TIMER, "a-source-timer"]
             session.before_stop(cache)
             self.assertIn("a source timer", session.pause_error)
 

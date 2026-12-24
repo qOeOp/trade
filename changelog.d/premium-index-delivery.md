@@ -1,0 +1,3 @@
+- Added — replay, Paper, Live: a strategy can read Binance's premium index, one close every 5 minutes, 5 minutes after the period ends, with the same rows at the same moments in all three modes (`subscribe_data(DataType("PremiumIndex", ...))`; a replay needs `--premium-index`). A month not imported refuses the replay (`PREMIUM_INDEX_MISSING`); a day without rows is a limitation.
+- Added — Paper and Live compare: the premium index a run received is checked row by row against the archive, with its own cause (`premium_index`). Comparisons made before the upgrade are no longer shown; run them again.
+- Fixed — Live: the daily comparison keeps the held replay of a source that reads klines' taker buys instead of replaying the week from its start every day.

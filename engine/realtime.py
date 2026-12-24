@@ -3,6 +3,7 @@ public data client, and the market rows each records for its comparison with a r
 its evidence pack). Each side adds its own cache, execution client, risk engine and actors."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import time
 from decimal import Decimal
@@ -18,7 +19,7 @@ from nautilus_trader.live import LiveDataEngineConfig, LiveNode, LiveNodeBuilder
 from nautilus_trader.model import FundingRateUpdate, TraderId
 from nautilus_trader.persistence import DataCatalogConfig
 
-from engine import history, kline_events, metrics
+from engine import history, kline_events, strategy as strategy_runtime
 from engine.config import ACCOUNT_CONTRACT
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
 
@@ -74,8 +75,8 @@ class MarketRows:
       prices are not recorded.
     - ``warmup``: per contract and period, the digest of the history the source received at its warm-up's T
       (warmup_digest; period FUNDING for the funding settlements).
-    - ``metrics``: an open interest and long/short ratio row the source was handed (engine.metrics), values as text or
-      null; ``metrics_unsubscribed``: the source stopped following a contract's metrics.
+    - ``metrics``, and each engine.index_klines series by its name: a row the source was handed (engine.feed), values as text
+      or null; ``<that>_unsubscribed``: the source stopped following a contract's.
     - ``kline_events``: Binance's event times of the one-minute klines of a close read at once; ``kline_socket``: the
       side connection's state (engine.kline_events)."""
 
@@ -101,13 +102,14 @@ class MarketRows:
         for period, history_rows in delivered.items():
             self._write("warmup", instrument_id=str(instrument_id), period=period, **warmup_digest(history_rows))
 
-    def metrics(self, row) -> None:
-        self._write("metrics", instrument_id=str(row.instrument_id), ts_event=row.ts_event,
-                    **{name: None if (value := getattr(row, name)) is None else str(value)
-                       for name in metrics.ENDPOINTS})
+    def fed(self, data) -> None:
+        """A row the source was handed; nothing for other custom data."""
+        if kind := strategy_runtime.fed(data):
+            self._write(kind, **{field.name: value if isinstance(value := getattr(data.data, field.name), int | None) else str(value)
+                                 for field in dataclasses.fields(data.data) if field.name != "ts_init"})
 
-    def metrics_unsubscribed(self, instrument_id) -> None:
-        self._write("metrics_unsubscribed", instrument_id=str(instrument_id))
+    def unsubscribed(self, kind: str, instrument_id) -> None:
+        self._write(f"{kind}_unsubscribed", instrument_id=str(instrument_id))
 
     def kline_events(self, klines) -> None:
         """The side connection's state changes and closed klines' event times `klines` (engine.kline_events.

@@ -238,7 +238,7 @@ file's metadata names those it has), and lists as a limitation how many UTC days
 image older than the option refuses it as `UNKNOWN_OPTION` at the probe. It stays out of the effective
 configuration: the exported metrics files already carry it into the input identity. A subscription to metrics
 the run does not stream is `METRICS_NOT_SERVED`. Paper and Live serve the metrics of every contract of the run
-(`engine.metrics.Feed`): from 4 min after each row's `ts_event` they read REST's row of its `ts_event` (no
+(`engine.feed.Feed`, `engine.metrics.OpenInterest`): from 4 min after each row's `ts_event` they read REST's row of its `ts_event` (no
 credential), keep it, and hand it to `on_data` with the replay's stamps and values on the Feed's first one-second tick
 at or after `ts_init`, never before; what is not yet published is read again every 30 s until then, when a
 missing ratio is `None` and a row without open interest is skipped. A run reads within
@@ -247,7 +247,7 @@ its sources and a first time before any is read again: the rows of 250 contracts
 the class constant `METRICS = "1-HOUR"` (`engine.config.METRICS_RHYTHMS`; `"5-MINUTE"` without one, `METRICS_INVALID` for any other) gets one
 row an hour in all three modes: the row of `ts_event` minute 35, at minute 55 (`ts_init = ts_event + 20 min`); Paper and Live follow 700 contracts so. A subscription past the limit, counted over all
 the run's sources, is refused (`METRICS_OVER_LIMIT`); a replay streams it and says so in its limitations. The limit is one process's: two such runs on one IP exceed Binance's. A
-Paper recovery reads the rows it owes in bulk (`engine.metrics.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T; a row Binance does not answer then is skipped, as above. After an unsubscribe
+Paper recovery reads the rows it owes in bulk (`engine.feed.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T; a row Binance does not answer then is skipped, as above. After an unsubscribe
 no row reaches `on_data`, not even one read already. Each run records what its source was handed, whether or not
 it defines `on_data`: Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl` as it hands the row over, before
 holding the callback (`metrics`: `instrument_id`, `ts_event` and the four values, a missing ratio null), with each
@@ -256,6 +256,18 @@ compare` check these rows the same way against the archive's. Paper's Feed hands
 dispatch, so the row only joins the held data callbacks and releases none: they run with it, in the order they
 came, at the next data dispatch (a MARK update arrives every second), after the fills their bars caused. Live holds
 no data callback, so its `on_data` runs as the row is handed over.
+
+The closes of Binance's 5-minute premium index klines (`market/README.md`, `premium_index`) are signal input in either
+environment, delivered as the metrics above except for what follows. `engine.index_klines.SERIES` registers the series once: its table,
+endpoint, flag, refusals and the kind of its rows in a run's records all come from that line. The entry's `--premium-index` exports the closes a
+window shows (`counts.premium_index`), the runner refuses `PREMIUM_INDEX_MISSING` and `PREMIUM_INDEX_NOT_SERVED`, and
+`on_data` receives `CustomData(DataType("PremiumIndex", metadata={"instrument_id": ...}), IndexClose(...))`: `ts_event` is the
+close itself, on the whole 5 minutes, `ts_init` 5 minutes after it. The period closing at the instant an instance starts lies before it, as
+the bar closing then does. Paper and Live (`engine.index_read.IndexCloses`) read a close from 60 s after it, since REST's value can change for up to
+20 s, start at most 10 requests a second (`engine.rest_pace.STARTS`: 518 contracts take 52 s) within the process's request weight, and skip a row
+they do not hold at its `ts_init` with a warning, also while a request still runs. A Paper recovery reads what it owes of a
+contract in one request of up to 499 rows. The runs record `premium_index` (`ts_event`, `close`) and
+`premium_index_unsubscribed`. A period whose sample count is 0, in REST or an archive, has no row in any of the three modes.
 
 A kline's trade count, quote volume and taker buys (`market/README.md`, `kline_flow`) are signal input in either
 environment, for the klines longer than a minute whose period the source's `WARMUP` declares. The entry's `--kline-flow`
@@ -302,14 +314,14 @@ A breach is not carried out: a replay refuses once the current chunk ends and Pa
 the breach's code; Live refuses at once and takes the STOP path.
 
 - Subscriptions (`engine.strategy.Subscriptions`): Binance's `LAST-EXTERNAL` klines, one-minute and of a period the
-  source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom trades and metrics a replay streams, and a
+  source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom data a replay streams, and a
   declared kline's `BinanceBar`.
   Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
   index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`), and the
   Binance client's other custom data (the types of `nautilus_trader.adapters.binance`), is
   `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
   and unstreamed custom data keep `TRADES_NOT_SERVED`, `METRICS_NOT_SERVED` and `KLINE_FLOW_NOT_SERVED`. Paper and Live stream no trades and
-  read metrics from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
+  read metrics and the premium index from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,
   stamped 1 ms before the minute ends (`market.writers.write_marks`); Paper's and Live's is the first live update
   of the new minute. A source following a contract's status gets PRE_CLOSE in Paper and Live once Binance has scheduled
@@ -368,7 +380,7 @@ took 2.8 GiB for three months and 5.3 GiB for six, about 0.26 GiB per million ev
 that hold rows of that day (found from each file's row group statistics), but rc7's default
 `optimize_file_loading=True` turns the listed files into their parent directories, so the day's `start` and `end` limit
 the rows, not the file list; funding and lifecycle events are read whole. Events of one
-`ts_init` keep the node's order (contract by contract: MARK, quotes, trades, metrics, funding, bars, status,
+`ts_init` keep the node's order (contract by contract: MARK, quotes, trades, metrics, premium index, funding, bars, status,
 close; one millisecond's trades in aggregate trade ID order, after its quotes, so a market order a trade
 prompts fills at the quote that millisecond ends with) and the engine gets the node's chunks (50,000
 events, extended to the last event's `ts_init`). On the same inputs this gives the node's reports,

@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS
-from crosscheck import run_journal
+from crosscheck import fed, run_journal
 
 # How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
 # chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
@@ -41,7 +41,8 @@ def blocks(path: Path, offset: int, end: int | None = None) -> Iterator[tuple[in
             yield offset, data
 
 
-NOT_LISTED = ("bar", KLINE_EVENTS)  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
+# Kept as counts (a bar), matched to their bar (engine.kline_events) or read by `paper compare` alone (crosscheck.fed), not listed.
+NOT_LISTED = ("bar", KLINE_EVENTS, *fed.VALUES)
 
 
 @dataclass(frozen=True)
@@ -265,10 +266,10 @@ class Journal:
 
 def readings(row: dict, journal: Journal, stopped_ns: int | None = None) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them, computed again only
-    once it has a line they read: bars, kline events and metrics change the counts alone. The missing bars are those due
+    once it has a line they read: bars, kline events and custom data (crosscheck.fed) change the counts alone. The missing bars are those due
     by `stopped_ns` (a sealed run's), or by the last line."""
     read = journal.reading
-    lines = read.kinds.total() - sum(read.kinds[kind] for kind in (*NOT_LISTED, "metrics"))
+    lines = read.kinds.total() - sum(read.kinds[kind] for kind in NOT_LISTED)
     if journal.known is None or journal.known[0] != lines:
         path, funding = run_journal.equity_path(read)
         found = run_journal.readings(row, read, journal.unreadable, None, None, None, path_and_funding=(path, funding))

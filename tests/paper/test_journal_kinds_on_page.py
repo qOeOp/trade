@@ -7,21 +7,23 @@ import re
 import unittest
 from pathlib import Path
 
+from crosscheck import fed
+
 ROOT = Path(__file__).resolve().parents[2]
 # The modules that write the Paper journal: engine.paper_journal's journal() and its callers, and the writers it hands
 # it to (engine.realtime.MarketRows, engine.membership.Membership, engine.paper_terms.release).
 WRITERS = {"paper.py": "journal", "paper_journal.py": "journal", "paper_source.py": "journal",
            "paper_recorder.py": "journal", "realtime.py": "_write", "membership.py": "_record", "paper_terms.py": "record"}
 PAGE = ROOT / "ide" / "web" / "src" / "model" / "paper.ts"
-# Lines the page reads but does not list: bars and Binance's kline send times (paper/serve.py NOT_LISTED), the source's
-# metrics and warm-up digests and the account snapshots (evidence for `paper compare` and the equity path).
-NOT_EVENTS = {"bar", "kline_events", "metrics", "warmup", "snapshot"}
+# Lines the page does not list: bars, Binance's kline send times and the source's custom data (paper/journal.py NOT_LISTED), its
+# warm-up digests and the account snapshots (evidence for `paper compare` and the equity path).
+NOT_EVENTS = {"bar", "kline_events", *fed.VALUES, "warmup", "snapshot"}
 MADE_BY_PAGE = {"restart"}  # ide/web/src/model/joined.ts: where one run of a chain took over from the one before
 
 
 def written() -> set[str]:
     """Every kind named as a string literal in a call of a journal writer."""
-    kinds = set()
+    kinds = set(fed.RECORDS)  # written under the name of what was received (engine.realtime.MarketRows.fed, unsubscribed)
     for name, writer in WRITERS.items():
         for node in ast.walk(ast.parse((ROOT / "engine" / name).read_text())):
             if not isinstance(node, ast.Call) or not node.args:

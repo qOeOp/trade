@@ -43,13 +43,23 @@ def runner_market(catalog: Path, output: Path, bars: list, cache, mark, at: int)
     exposures.close()
 
 
+def open_interest(read=None, rhythm: str = "5-MINUTE"):
+    """engine.metrics.OpenInterest whose rows `read` gives."""
+    from engine import metrics
+
+    kind = metrics.OpenInterest(rhythm, None)
+    if read is not None:
+        kind.read = read  # type: ignore[method-assign]
+    return kind
+
+
 def new_paper_session() -> mock.MagicMock:
     """engine.paper_session.Session of a new Paper run without the native cache: nothing saved, restored, refused,
     held or cut, and each start runs at once."""
     return mock.MagicMock(saved=None, ready=False, supported=False, holding=False, held=False, refused=None,
                           fallen=None, handing=None, since=None, restore_deadline=math.inf, working=set(), **{
                               "start.side_effect": lambda callback: callback(), "command.return_value": None,
-                              "submitted.return_value": None, "metrics_after.return_value": None,
+                              "submitted.return_value": None, "feed_after.return_value": None,
                               "due.return_value": None, "backend.accounts.return_value": {}})
 
 

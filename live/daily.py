@@ -136,7 +136,7 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
     for number, item in enumerate(compare.segments(pack), 1):
         if item["start"] >= bound or (item["until"] is not None and item["until"] <= since):
             continue
-        replayed |= {str(number), f"{number}-metrics"}
+        replayed.add(str(number))
         try:
             result = compare.compare(root, run_id, market, None, output / f"{run_id}-{number}", SEGMENT_SECONDS,
                                      number, since, bound, kept / str(number))
@@ -150,7 +150,7 @@ def _week(root: Path, market: dict, run_id: str, pack: dict, since: int, bound: 
                          "measures": result["measures"]})
         week += sum(since <= row["at_ns"] < bound for row in result["unexplained"])
         unexplained += [row for row in result["unexplained"] if fresh <= row["at_ns"] < bound]
-    held.release(kept, lambda name: name in replayed)
+    held.release(kept, lambda name: name.split("-")[0] in replayed)  # its replay with an asked flag too (crosscheck.rerun.replay)
     return segments, unexplained, market_day, week
 
 

@@ -14,7 +14,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 const KIND: Record<string, Category> = {
   started: "system", waiting: "system", resumed: "system", socket: "system", kline_socket: "system",
   stop_requested: "system", stopping: "system", summary_written: "system", reports_failed: "system", restart: "system",
-  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data",
+  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data", premium_index_unsubscribed: "data",
   order: "order", release_late: "order", position: "position", funding_settlement: "account",
   protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
   instrument_status: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
@@ -22,7 +22,7 @@ const KIND: Record<string, Category> = {
 /** A funding settlement no position was held at: the journal keeps one per contract and funding hour. */
 export const flatSettlement = (line: JournalLine) =>
   line.kind === "funding_settlement" && Array.isArray(line.positions) && !line.positions.length;
-/** A line's category in the Events list; bars, metrics, warm-up digests, minute snapshots and flat settlements are
+/** A line's category in the Events list; bars, metrics, index closes, warm-up digests, minute snapshots and flat settlements are
  *  not events. */
 export const categoryOf = (line: JournalLine): Category | null => (flatSettlement(line) ? null : KIND[line.kind] ?? null);
 /** A line's contract: its instrument, else the symbol or bar type it names; "" for a run-wide line. */
@@ -82,6 +82,7 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "bar_repeated": return `${bar(f.bar_type)} sent again, not passed to the strategy`;
     case "late_aggregate": return `${bar(f.bar_type)} came late`;
     case "metrics_unsubscribed": return "Metrics no longer followed";
+    case "premium_index_unsubscribed": return "Premium index no longer followed";
     case "release_late": return `Fill of ${f.client_order_id} reached the cache after its bar's callbacks ran`;
     case "entry_not_sent": return `Entry ${f.client_order_id} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
     case "membership": return `${f.member ? "In" : "Out of"} the ${f.month} universe`;

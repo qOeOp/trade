@@ -47,7 +47,8 @@ STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 # limit, not killed), about BASE_BYTES plus CONTRACT_BYTES per contract it loads, PERIOD_BYTES more for each of them and
 # each kline period over a minute its source declares (the native cache keeps each one's bars) and FILL_BYTES per fill.
 # Metrics add too little to count: the export's row groups hold a month of a contract (market.writers.METRICS_GROUP),
-# about 50 MiB for 600 contracts over a year. The native stage reads each Catalog file in windows of about two million
+# about 50 MiB for 600 contracts over a year. The premium index's groups added 0.54 GiB for 599 contracts over a month
+# and 0.24 GiB for 100 over three (2026-12-24), which the doubled reservation holds (replay.room.HEADROOM). The native stage reads each Catalog file in windows of about two million
 # events, a day at least (#5958): its market data then holds about one window whatever the segment's length, and
 # BASE_BYTES includes it; klines' taker buys (--kline-flow) count in that window by what a row holds (engine.flow.WEIGHT)
 # and add nothing to the peak. What a fill costs grows with the fills (most in the audit stage): FILL_BYTES is the most

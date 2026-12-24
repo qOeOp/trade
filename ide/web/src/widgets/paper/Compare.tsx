@@ -1,6 +1,6 @@
 import { dateTime, utcInstant } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { fixed, marketThrough, MISSING, plural } from "../../lib/format";
 import { symbolOf, type Precision } from "../../lib/journal";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
@@ -11,14 +11,15 @@ import { FormButton } from "../../ui/Field";
 import { pickTrade, usePickedTrade } from "../../state/paperStream";
 import { CELL, HEAD, usePickedScroll } from "./table";
 import { activates } from "../../ui/activates";
-import { compare, type Cause, type Comparison, type Group, type OrderRow, type RowClass, type SideDown, type Stage } from "../../state/compare";
+import { compare, type Cause, type Fed, type Comparison, type Group, type OrderRow, type RowClass, type SideDown, type Stage } from "../../state/compare";
 
 const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fee", funding: "Funding" };
 const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay" };
+const FED: Record<Fed, string> = { metrics: "metrics", premium_index: "premium index" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   missing_bar: "a live bar was missing", late_bar: "a live bar reached the run late",
   late_aggregate: "a longer kline reached the source late", bar_mismatch: "a live bar differed from the archive",
-  metrics: "the metrics received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
+  metrics: "the metrics received differed from the archive", premium_index: "the premium index received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
   unbooked_funding: "the paper account books no funding, so an entry sized from equity differed",
   warmup: "the warm-up differed from the archive", contract_terms: "the contract terms or fee rates differed", window_end: "at the stop", unexplained: "unexplained" };
@@ -150,11 +151,14 @@ export function Compare({ r, paperId, only, digits }: {
   const sentLate = barsOf.reduce((n, b) => n + b.published_late_bars, 0);
   const lateAggregate = barsOf.reduce((n, b) => n + b.late_aggregate_bars, 0);
   const barCounts = <span className="text-fg-faint">{plural(missing, "live bar")} missing, {late} late to the run, {early} early, {unlike} unlike the archive{lateAggregate ? `, ${plural(lateAggregate, "longer kline")} late to the source` : ""}{sentLate ? `, ${sentLate} sent late by Binance` : ""}{unknown ? `, ${unknown} with no Binance send time (reason unknown)` : ""}{sideDown ? `, ${sideDown} with no Binance send time (send-time stream down)` : ""}</span>;
-  const metricsOf = (only ? [inputs[only]].filter(Boolean) : Object.values(inputs)).flatMap((c) => (c!.metrics ? [c!.metrics] : []));
-  const metricsMissing = metricsOf.reduce((n, m) => n + m.missing_metrics, 0), metricsLate = metricsOf.reduce((n, m) => n + m.late_metrics, 0);
-  const metricsUnlike = metricsOf.reduce((n, m) => n + m.differing_metrics, 0);
-  const metricCounts = (metricsMissing || metricsLate || metricsUnlike) > 0
-    && <span className="text-misses-fg">metrics: {metricsMissing} missing, {metricsLate} late, {metricsUnlike} unlike the archive</span>;
+  const fedCounts = (Object.keys(FED) as Fed[]).flatMap((kind) => {
+    const shown = only ? inputs[only]?.[kind] : summary;
+    if (!shown) return [];
+    const counts = shown as Record<string, unknown>;
+    const [gone, slow, other] = ["missing", "late", "differing"].map((what) => Number(counts[`${what}_${kind}`]));
+    return gone || slow || other
+      ? [<span key={kind} className="text-misses-fg">{FED[kind]}: {gone} missing, {slow} late, {other} unlike the archive</span>] : [];
+  });
   // The account's equity, whichever contract is shown: a minute that differs for no known cause is a divergence.
   const unexplained = summary.equity_unexplained_minutes, firstUnexplained = equity.differences.find((d) => d.cause === "unexplained");
   const equityLine = unexplained > 0 && <p className="px-3 pb-2 text-dense tabular-nums text-fail-fg">
@@ -169,7 +173,7 @@ export function Compare({ r, paperId, only, digits }: {
       <p className="flex flex-wrap gap-x-2 gap-y-1 px-3 py-2 text-dense tabular-nums text-fg-muted">
         <span className="text-fail-fg">The replay wrote no order events, so its orders cannot be compared</span>
         <span className="text-fg-faint">·</span>{barCounts}
-        {metricCounts && <><span className="text-fg-faint">·</span>{metricCounts}</>}
+        {fedCounts.map((item) => <Fragment key={item.key}><span className="text-fg-faint">·</span>{item}</Fragment>)}
       </p>
       {equityLine}
       {invalid}
@@ -194,7 +198,7 @@ export function Compare({ r, paperId, only, digits }: {
           <Count key="suspects" n={suspects} one="look-ahead suspect" tone="text-fail-fg" />,
           ...(following ? [<span key="following" className="text-fg-faint">{following} after an earlier difference</span>] : []),
           <span key="bars">{barCounts}</span>,
-          ...(metricCounts ? [<span key="metrics">{metricCounts}</span>] : []),
+          ...fedCounts,
         ].flatMap((item, i) => (i ? [<span key={`sep-${i}`} className="text-fg-faint">·</span>, item] : [item]))}
       </p>
       {equityLine}

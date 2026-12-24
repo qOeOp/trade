@@ -11,9 +11,10 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import files, follow, index_klines, sources
+from ledger import execution, lines
+from market import coverage, files, follow, index_klines, schema, sources
 from shared.errors import Refusal
-from tests.market.directory import directory, read, seed
+from tests.market.directory import directory, forged, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, zipped
 
 
@@ -80,7 +81,8 @@ class KeepTests(unittest.TestCase):
 
     @contextmanager
     def served(self):
-        def rest(kind, parameter, symbol, interval, at):
+        def rest(kind, parameter, symbol, interval, at, patient):
+            self.assertTrue(patient)
             self.asked.append((symbol, at))
             self.assertEqual((kind, parameter, interval), (KIND, "symbol", "5m"))
             if isinstance(answer := self.rest.get((symbol, at), []), Exception):
@@ -241,6 +243,37 @@ class KeepTests(unittest.TestCase):
                 entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))
                 self.assertEqual((entry["left"], self.memory.skipped, self.held("BTCUSDT")), (left, skipped, None))
         self.assertEqual(self.held("ETHUSDT"), days_of(JAN, FEB))
+
+    def test_a_contract_is_kept_in_every_month_its_klines_hold_member_or_not(self):
+        """A replay trades a contract from its listing, before it is a member, and after it is none."""
+        for month in (JAN, FEB):
+            forged(self.profile, "kline", month, "NEWUSDT", dict.fromkeys(schema.KLINE.schema.names, ()))
+        today = date(2025, 2, 20)
+        self.assertEqual([index_klines.due(self.profile, {JAN: ["BTCUSDT"], FEB: ["NEWUSDT", "BTCUSDT"]}, today, newest)
+                          for newest in (True, False)], [{FEB: ["BTCUSDT", "NEWUSDT"]}, {JAN: ["BTCUSDT", "NEWUSDT"]}])
+
+    def test_a_lines_history_starts_after_the_last_month_a_run_that_read_it_misses(self):
+        months = [date(2025, month, 1) for month in range(1, 7)]
+        for month in months:
+            for symbol, missing in (("BTCUSDT", ()), ("ETHUSDT", (1, 3))):
+                if month.month not in missing:
+                    forged(self.profile, TABLE, month, symbol, {"symbol": [symbol], "ts_open": [day_ms(month)], "close": [1]})
+        market = files.open_market(self.profile, "reader")
+        members = [(f"{month:%Y-%m}", symbol) for month in months for symbol in ("BTCUSDT", "ETHUSDT")]
+        held = {"members": members, "tracks": lambda table: files.track_months(market, "2025-06-30", table),
+                "listed": lambda symbol: JAN}
+        for symbols, counts, listed, first in (
+                (["BTCUSDT"], {TABLE: 9}, False, JAN), (["ETHUSDT"], {TABLE: 9}, False, date(2025, 4, 1)),
+                (["BTCUSDT", "ETHUSDT"], {TABLE: 0}, True, date(2025, 4, 1)), (None, {TABLE: 9}, False, date(2025, 4, 1)),
+                (["ETHUSDT"], {"last": 9}, False, JAN)):
+            with self.subTest(symbols=symbols, counts=counts):
+                given = execution.recorded_inputs({
+                    "input_identity": {"selection": {"universe": True} if symbols is None else {"symbols": symbols}},
+                    "export_receipts": {"one": {"pieces": [{"counts": counts}]}}})
+                self.assertEqual(lines.inputs_covered(given, held, listed=listed), first)
+        shown = coverage._held(market, "2025-06-30", TABLE, "ETHUSDT", day_ms(JAN), day_ms(date(2025, 5, 1)))
+        self.assertEqual([part["month"] for part in shown["months"]], ["2025-02", "2025-04"])
+        self.assertEqual(shown["uncovered_intervals_ms"], [[day_ms(JAN), day_ms(FEB)], [day_ms(date(2025, 3, 1)), day_ms(date(2025, 4, 1))]])
 
     def test_a_round_keeps_the_newest_month_before_the_trades_and_the_history_last(self):
         seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])

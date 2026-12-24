@@ -102,5 +102,6 @@ def runner_inputs(runner_argv: list[str]) -> dict:
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
     # The tracks registration.inputs.market_inputs exports beside the bars, by its keyword arguments.
     tracks = {"include_quotes": known.execution == "quotes", "include_trades": known.trade_ticks,
-              "include_metrics": known.metrics, "include_flow": known.kline_flow}
+              "include_metrics": known.metrics, "include_flow": known.kline_flow,
+              "include_index": tuple(sorted(set(known.index_series or ())))}
     return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle, "tracks": tracks}

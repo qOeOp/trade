@@ -70,7 +70,10 @@ not a substitute for the disposition.
 - A source that reads klines' taker buys, quote volume or trade count (`--kline-flow`) needs them for every month it
   reads: the replay refuses `KLINE_FLOW_MISSING` and names the contracts, periods and months, a gap in the disposition
   above. Single klines without them are listed in the result's limitations.
-  `market_import_state` (`kinds`, `kline_flow`; for the pool's older metrics `metrics_history`) says whether the service is still
+- A source that reads the premium index (`--premium-index`) needs every month of the trading window in
+  `coverage[].premium_index`: the replay refuses `PREMIUM_INDEX_MISSING` and names a missing one, a gap likewise; days
+  without rows are counted in the limitations.
+  `market_import_state` (`kinds`: `kline_flow`, `premium_index`; for the pool's older metrics `metrics_history`) says whether the service is still
   filling older months.
 - The market-import service imports without asking; the user authorized it. It keeps bars through
   the last closed day, and for its contracts the metrics daily and the aggTrades of each closed month

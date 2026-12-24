@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import boundary, delisting, flow, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
+from engine import boundary, delisting, feed, flow, index_read, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
@@ -36,7 +36,7 @@ class LiveClock(strategy_runtime.GuardedClock):
         return lambda *args, **kwargs: None if source._live.observe_stop_intent() else guarded(*args, **kwargs)
 
 
-class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
+class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisting.Follows, unsent.Waiting):
     config: Any
     _runner_orders_allowed: Any  # engine.order_rules.OrderRules, after this class in the source's bases
     _runner_submit_held: Any
@@ -64,20 +64,19 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, deli
                                               proxy_url=session.manifest["config"].get("proxy_url"),
                                               base=VENUES[session.manifest["config"]["environment"]]["rest"]),
                             follows=self._runner_reads_funding)
-        self._metrics_setup(functools.partial(metrics.read, proxy_url=session.manifest["config"].get("proxy_url")),
-                            loaded.metrics)
+        self._runner_feed(index_read.kinds(loaded.metrics, session.manifest["config"].get("proxy_url")))
         super().__init__(*args, **kwargs)
         self._replay_input_start_ns = kwargs["trade_start_ns"]
         self._live_cadence: dict[str, Cadence] = {}  # instrument ID -> its updates'
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         strategy_runtime.STRATEGIES[str(args[0])] = self  # type: ignore[assignment]  # self is a combined Strategy subclass
 
-    def _metrics_unfollow(self, instrument_id: str) -> None:
-        """An unsubscribe of metrics the source followed goes to the evidence pack: `live compare` expects no row after
-        it (crosscheck.comparison.compare_metrics)."""
-        if instrument_id in self._metrics_followed:
-            self._live.evidence.market("metrics_unsubscribed", instrument_id)
-        super()._metrics_unfollow(instrument_id)
+    def _runner_unfollow(self, kind: feed.Kind, instrument_id: str) -> None:
+        """An unsubscribe of rows the source followed goes to the evidence pack: `live compare` expects no row after
+        it (crosscheck.fed.compare)."""
+        if (kind.name, instrument_id) in self._runner_followed:
+            self._live.evidence.market("unsubscribed", kind.name, instrument_id)
+        super()._runner_unfollow(kind, instrument_id)
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         commands.require_connection(self._live)
@@ -255,13 +254,13 @@ def native_event(event) -> dict:
         for name in fields if (value := getattr(event, name, None)) is not None}}
 
 
-# The bars and metrics the source receives go to the evidence pack (engine.live_evidence), whether or not it handles
+# The bars and fed rows (engine.feed) the source receives go to the evidence pack (engine.live_evidence), whether or not it handles
 # them; its warm-up's histories go there as digests when it has warmed (_warming_begin).
-RECORDED = {"on_bar": "bar", "on_data": "metrics"}
+RECORDED = {"on_bar": "bar", "on_data": "fed"}
 
 
 def _gated(name: str, method):
-    """The callback, unless a stop was asked for; a bar or metrics row it receives is recorded first."""
+    """The callback, unless a stop was asked for; a bar or fed row it receives is recorded first."""
     kind = RECORDED.get(name)
 
     def call(self, *args, **kwargs):
@@ -282,9 +281,8 @@ def _gated(name: str, method):
                 return method(self, *args, **kwargs)
             finally:
                 self._live.deciding = None
-        elif kind == "metrics":
-            if isinstance(getattr(args[0], "data", None), strategy_runtime.Metrics):
-                self._live.evidence.market("metrics", args[0].data)
+        elif kind == "fed":
+            self._live.evidence.market("fed", args[0])
         return method(self, *args, **kwargs) if method else None
     return call
 

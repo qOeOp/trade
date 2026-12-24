@@ -15,7 +15,7 @@ from unittest import mock
 
 import numpy as np
 
-from market import files, kline_flow, klines, read, series, sources
+from market import export, files, index_klines, kline_flow, klines, read, series, sources
 from registration import seams as registration_seams
 from crosscheck import preliminary, rerun
 from shared.errors import Refusal
@@ -67,7 +67,7 @@ class Overlay(unittest.TestCase):
                 mock.patch.object(sources, "rest_funding_all", side_effect=AssertionError("swept 1 symbol")):
             root = Path(temporary) / "market"
             profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], (DAY_MS + 5 * MINUTE) * 10**6,
-                                                   (DAY_MS + 9 * 60 * MINUTE) * 10**6, False, root)
+                                                   (DAY_MS + 9 * 60 * MINUTE) * 10**6, [], root)
             self.assertEqual(asked, [("LAST", DAY_MS + 10 * MINUTE, DAY_MS + 540 * MINUTE),
                                      ("MARK", DAY_MS + 10 * MINUTE, DAY_MS + 540 * MINUTE)])
             self.assertEqual(fetched["fetched"]["BTCUSDT"]["LAST"]["bars"], 530)
@@ -87,18 +87,40 @@ class Overlay(unittest.TestCase):
                 mock.patch.object(sources, "rest_funding", return_value=[]), \
                 mock.patch.object(preliminary.stored_metrics, "rest_metrics", return_value=[]) as metrics:
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 20 * MINUTE) * 10**6,
-                                             True, Path(temporary) / "market")
+                                             ["metrics"], Path(temporary) / "market")
             # Its month has a file all the same: a replay runs through a contract without metrics.
             self.assertTrue(list((Path(temporary) / "market" / "metrics").rglob("BTCUSDT.parquet")))
         metrics.assert_called_once_with("BTCUSDT", DAY_MS, DAY_MS + 20 * MINUTE, patient=False)
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["metrics"], 0)
+
+    def test_a_source_that_reads_the_premium_index_has_its_settled_closes_from_rest_after_the_stored(self):
+        market, five = files.open_market(self.market, "import"), 5 * MINUTE
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "premium_index", date(2026, 11, 1), "BTCUSDT", index_klines.rows_of(
+                "premium_index", "BTCUSDT", (np.array([DAY_MS, DAY_MS + five]), np.array([1, 2]))).to_batches())])
+        before, asked = digests(Path(self.market["root"])), []
+
+        def rest(path, parameter, symbol, interval, day_ms, patient=True):
+            asked.append((path, symbol, day_ms, patient))
+            return [(str(at), "-0.00012345", "60") for at in range(day_ms, day_ms + 24 * 60 * MINUTE, five)]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest_rows), \
+                mock.patch.object(sources, "rest_funding", return_value=[]), mock.patch.object(sources, "rest_index_day", rest):
+            profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6,
+                                                   ["premium_index"], Path(temporary) / "market")
+            opens, closes = export.index_rows(files.open_market(profile, "reader"), None, "premium_index", "BTCUSDT", DAY_MS,
+                                              DAY_MS + 60 * MINUTE)
+        self.assertEqual(asked, [("premiumIndexKlines", "BTCUSDT", DAY_MS, False)])
+        # The kline opening at :50 closes at :55 and would reach a source at the window's end.
+        self.assertEqual((opens.tolist(), closes.tolist()), ([DAY_MS + n * five for n in range(10)], [1, 2] + [-12345] * 8))
+        self.assertEqual(fetched["fetched"]["BTCUSDT"]["premium_index"], 8)
+        self.assertEqual(digests(Path(self.market["root"])), before)
 
     def test_a_contract_the_market_holds_through_the_window_asks_rest_for_nothing(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", side_effect=AssertionError("asked")), \
                 mock.patch.object(sources, "rest_funding", return_value=[]):
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 10 * MINUTE) * 10**6,
-                                             False, Path(temporary) / "market")
+                                             [], Path(temporary) / "market")
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["LAST"], {"from": None, "bars": 0})
 
 
@@ -119,7 +141,7 @@ class Overlay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest), \
                 mock.patch.object(sources, "rest_funding", return_value=[]):
             profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6,
-                                                   (DAY_MS + 60 * MINUTE) * 10**6, False, Path(temporary) / "market",
+                                                   (DAY_MS + 60 * MINUTE) * 10**6, [], Path(temporary) / "market",
                                                    ("3m", "1h"))
             self.assertIn(("LAST", "3m", DAY_MS + 9 * MINUTE, DAY_MS + 60 * MINUTE), asked)
             self.assertEqual(fetched["fetched"]["BTCUSDT"]["klines"], {"3m": 17})
@@ -127,7 +149,7 @@ class Overlay(unittest.TestCase):
                                      "2026-11-01T01:00:00Z", None, funding=False)
             self.assertEqual(found["bars"]["count"], 20, "the three stored, then REST's to the window's end")
             asked.clear()
-            preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6, False,
+            preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6, [],
                                 Path(temporary) / "undeclared")
             self.assertEqual([item for item in asked if item[1] != "1m"], [], "no interval the run did not read")
         self.assertEqual(digests(Path(self.market["root"])), before)
@@ -145,7 +167,7 @@ class Overlay(unittest.TestCase):
                 mock.patch.object(sources, "rest_funding", return_value=[]):
             asked.clear()
             profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6,
-                                                   False, Path(temporary) / "market", ("3m", "1h"))
+                                                   [], Path(temporary) / "market", ("3m", "1h"))
             self.assertIn(("LAST", "3m", DAY_MS + 3 * MINUTE, DAY_MS + 60 * MINUTE), asked)
             self.assertEqual(fetched["fetched"]["BTCUSDT"]["klines"], {"3m": 17})
             copy = files.open_market(profile, "reader")
