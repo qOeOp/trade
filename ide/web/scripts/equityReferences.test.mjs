@@ -58,3 +58,14 @@ test("the basket is dashed while none of its rings is in view", () => {
   const month = drawn(days, flat, { from: 35, to: 50 }, range), more = drawn(days, flat, { from: 20, to: 70 }, range);
   assert.deepEqual([month, more].map((s) => s.map((l) => l.dashed)), [[true, false], [false, false]]);
 });
+
+test("the reference lines are drawn over the equity line's shadow and the drawdowns' hatching, and under the line", async () => {
+  const attached = [], given = (o) => new Proxy(o, { get: (_, k) => o[k] ?? (() => none) }), none = given({});
+  const series = given({ attachPrimitive: (p) => attached.push(p) }), chart = given({ addSeries: () => series });
+  const theme = { ...await namespace("widgets/charts/chartTheme.ts"), chartOptions: () => ({}) };
+  const stubs = { "widgets/charts/chartTheme": theme, "lightweight-charts": { ...await import("lightweight-charts"), createChart: () => chart } };
+  const { equityApi } = await loader({ stubs }).namespace("widgets/charts/equityApi.ts");
+  const references = {}, { layers, notes } = equityApi({}, { references, attach() {}, foot: () => 0 }, () => ({ points: [], shown: -1, starting: 0 }));
+  const order = [notes, layers.shadow, references, layers];
+  assert.deepEqual(attached.filter((p) => order.includes(p)).map((p) => order.indexOf(p)), [0, 1, 2, 3]);
+});
