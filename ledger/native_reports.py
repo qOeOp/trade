@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 from collections import deque
 from collections.abc import Iterable
+import contextlib
 import csv
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from pathlib import Path
 from engine.compare import TABLES
 from engine.native_csv import dict_reader
 from ledger import problems
-from shared import clock, paths
+from shared import clock, paths, pools
 from shared.refusals import refuse
 
 
@@ -126,6 +127,20 @@ def report_root(directory: Path) -> tuple[Path, Path]:
 REPORTS_DIR = "reports"
 WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name in REPORT_FILES.values()),
                  problems.AUDIT_RESULT)
+
+
+# What reading a directory's reports holds, every row parsed: 0.24, 1.44 and 2.44 GiB for 62, 241 and 717 MB of
+# reports (#6182); a sealed run's ingest, which holds every file's bytes too, 2.77 GiB for 792 MB (#6216).
+READ_MEMORY, READ_MEMORY_PER_BYTE = 2**28, 6
+
+
+def room(directory: Path, label: str = "the report read") -> contextlib.AbstractContextManager:
+    """Room in this container's memory for one read of the reports of `directory` (a working directory or its
+    reports/), held while the block runs (shared.pools.room): beside the service's other commands the read waits for
+    theirs instead of meeting the limit, saying so as `label`. A directory with no file to read holds none."""
+    base = Path(directory) / REPORTS_DIR if (Path(directory) / REPORTS_DIR).is_dir() else Path(directory)
+    size = sum(path.stat().st_size for path in base.glob("*") if path.is_file())
+    return pools.room(READ_MEMORY + READ_MEMORY_PER_BYTE * size, 1, label) if size else contextlib.nullcontext()
 
 
 def load_directory(directory: Path) -> Reports:
