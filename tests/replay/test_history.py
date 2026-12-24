@@ -507,7 +507,7 @@ class ReservationTests(unittest.TestCase):
                  "probe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
                  "theirprobe": {"memory_stats": {"usage": 2**29, "limit": 2**30, "stats": {}}},
                  "compared": {"memory_stats": {"usage": 2**27, "limit": 3 * 2**30, "stats": {}}}}
-        mine, elsewhere = "0" * 16, "1" * 16
+        mine, elsewhere = "2" * 16, "1" * 16
         labels = {"a": None, "b": {"trade.paper.role": "runner"}, "stage": {container.ROOM: mine},
                   "ended": {}, "gone": {}, "theirs": {container.ROOM: elsewhere}, "unlabelled": {},
                   # #6179: replays that reserved 2 GiB of their 16 GiB limit, here and elsewhere
