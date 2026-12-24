@@ -82,8 +82,8 @@ def preread(contracts, after_ns: int, rhythm: MetricsRhythm, proxy_url: str | No
             get=klines.get_json, clock=time.time_ns) -> int:
     """Read into ROWS what a Paper recovery owes: of each of `contracts` every row of `rhythm` due after `after_ns` that REST
     has published, a request an endpoint (up to PAGE rows of five minutes), on POOL within the limit; the requests sent. A
-    pool's takes minutes: a second pass takes the row published meanwhile, of the contracts read before it. A read that
-    fails or a stop leaves its rows to the back-fill (engine.paper_session), which reads what is missing here."""
+    pool's takes minutes: a second pass takes the row published meanwhile, of the contracts read before it. Once `stopped`
+    it waits for the limit no longer. A read that fails or a stop leaves its rows to the back-fill (engine.paper_session)."""
     first = next_row(after_ns - rhythm.visible_ns + 1, rhythm)
     through, sent = dict.fromkeys(contracts, 0), 0
 
@@ -109,7 +109,7 @@ def preread(contracts, after_ns: int, rhythm: MetricsRhythm, proxy_url: str | No
         for contract in contracts:
             if newest(clock()) < max(first, through[contract] + 1):
                 continue
-            if stopped() or not rest_pace.reserve(klines.REST_BASE, len(ENDPOINTS), wait=True, stopped=stopped):
+            if not rest_pace.reserve(klines.REST_BASE, len(ENDPOINTS), wait=True, stopped=stopped):
                 return sent
             now = clock()
             through[contract], sent = newest(now), sent + len(ENDPOINTS)

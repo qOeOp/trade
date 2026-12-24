@@ -356,7 +356,7 @@ def _run(args) -> bool:
     try:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
                                                   release=release_before)
-        session.account, session.preread = PaperAccount(args.output, backend), preread
+        session.account, session.preread, session.stopped = PaperAccount(args.output, backend), preread, paper_journal.STOP.is_set
         checkpoint.dirty(args.output)
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:

@@ -715,7 +715,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
                                             for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"),
                                                                 (flow.KIND, "kline_flow"))})
-    strategy_runtime.METRICS_ENDS.update({str(row["instrument_id"]): trading_end(row["episode"], window.end_ns) for row in rows})
+    strategy_runtime.metrics_ends(rows)
     flow.ROWS.clear()
     flow.ROWS.update({str(row["instrument_id"]): row for row in rows})
     if any(period != "1-MINUTE" for period, _ in strategy.warmup):

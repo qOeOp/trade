@@ -80,9 +80,9 @@ def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, co
 
 
 def reserve(url: str, units: int, *, wait: bool = False, stopped=None, clock=None, sleep=None) -> bool:
-    """Count `units` futures/data reads at `url`'s host once they fit; without `wait`, False, counting nothing, if they
-    do not fit now, and with `stopped` also once that says so: the metrics feed must not hold one of the reads' few shared threads (engine.warmup_venue.POOL), and
-    tries again on a later tick."""
+    """Count `units` futures/data reads at `url`'s host once they fit; False, counting nothing, if they
+    do not fit now and `wait` is not set (the metrics feed must not hold one of the reads' few shared threads,
+    engine.warmup_venue.POOL, and tries again on a later tick) or `stopped` says to wait no longer."""
     budget = f"{urllib.parse.urlsplit(url).netloc} futures data"
     while True:
         with _lock:

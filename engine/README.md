@@ -247,7 +247,7 @@ the class constant `METRICS = "1-HOUR"` (`engine.config.METRICS_RHYTHMS`; `"5-MI
 row an hour in all three modes: the row of `ts_event` minute 35, at minute 55 (`ts_init = ts_event + 20 min`), incomplete or skipped if
 Binance has not given it by then; Paper and Live follow 700 contracts so. A subscription past the limit, counted over all
 the run's sources, is refused (`METRICS_OVER_LIMIT`); a replay streams it and says so in its limitations. The limit is one process's: two such runs on one IP exceed Binance's. A
-Paper recovery reads the rows its journal shows owed in bulk before it picks T (`engine.metrics.preread`). After an unsubscribe
+Paper recovery reads the rows it owes in bulk (`engine.metrics.preread`): before it picks T for the contracts its journal shows, unless that would cross a funding settlement, else after T. After an unsubscribe
 no row reaches `on_data`, not even one read already. Each run records what its source was handed, whether or not
 it defines `on_data`: Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl` as it hands the row over, before
 holding the callback (`metrics`: `instrument_id`, `ts_event` and the four values, a missing ratio null), with each

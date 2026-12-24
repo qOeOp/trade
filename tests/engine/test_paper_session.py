@@ -830,7 +830,7 @@ class MetricsRecoveryTests(unittest.TestCase):
     ROWS = list(range(T - 50 * MINUTE_NS, T + 1, 5 * MINUTE_NS))  # due after the cut and by T + 1 minute
     ENDS = [T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T]
 
-    def recover(self, warmup=(("15-MINUTE", 3),), read=None, minutes=None, on_row=None, built=True, subscribed=(), preread=None):
+    def recover(self, warmup=(("15-MINUTE", 3),), read=None, minutes=None, on_row=None, built=True, subscribed=(), preread=None, stopped=None):
         with mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session = BackfillTests.recovery(self, T + MINUTE_NS, warmup)  # type: ignore[arg-type]
         self.assertEqual(session.metrics_after(), self.CUT, "a recovery's on_start follows from the cut")
@@ -846,7 +846,7 @@ class MetricsRecoveryTests(unittest.TestCase):
                          [aggregated(end) for end in self.ENDS] if built and dict(warmup).keys() - {"1-MINUTE"} else None)
         source._paper_subscriptions.update(subscribed)
         clock = mock.Mock(**{"timer_names.return_value": []})
-        session.release, session.preread = lambda _: seen.append("released"), preread
+        session.release, session.preread, session.stopped = lambda _: seen.append("released"), preread, stopped
         with mock.patch.object(Metered, "_metrics_clock", return_value=clock), \
                 mock.patch.dict(strategy_runtime.STRATEGIES, {IID: source}, clear=True):
             source._metrics_follow(IID, session.metrics_after())
@@ -878,6 +878,18 @@ class MetricsRecoveryTests(unittest.TestCase):
         self.assertIsNone(refused)
         self.assertEqual(waited, [300.0], "one row fits; the next waits until the window frees")
         self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
+
+    def test_a_stopped_back_fill_reads_what_the_limit_allows_and_does_not_wait_for_more(self):
+        """A pause keeps its checkpoint when the back-fill can end now; waiting ended in a kill without a summary."""
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        _, _, refused, _, reads = self.recover(stopped=lambda: True)
+        self.assertEqual((refused, len(reads)), (None, len(self.ROWS)))
+        rest_pace.clear()
+        self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES - 4))
+        _, _, refused, seen, reads = self.recover(stopped=lambda: True)
+        self.assertIn("stopped while its back-fill waited", refused)
+        self.assertEqual((seen, len(reads)), ([], 1))
 
     def test_rows_the_start_did_not_read_ahead_are_read_in_bulk_and_only_what_that_lacks_one_by_one(self):
         asked: list = []

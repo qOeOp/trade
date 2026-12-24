@@ -277,6 +277,7 @@ class Session:
         self.holding = False
         self.ready = False
         self.recorder: Any = None
+        self.stopped: Any = None  # whether the run was asked to stop (engine.paper_journal.STOP), which engine.paper sets
         self.preread: Any = None  # engine.metrics.preread with the run's proxy and stop, which engine.paper sets
         self.account: Any = None  # engine.paper_account.PaperAccount, which engine.paper sets
         self.cache: Any = None
@@ -473,7 +474,10 @@ class Session:
                     wanted = [] if known["final"] else [name for name in metrics.ENDPOINTS if name not in known["found"]]
                     try:
                         if wanted:
-                            rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True)  # as the Feed reads (#4226)
+                            # As the Feed reads (#4226). A pause lets the back-fill end, so that it leaves a checkpoint,
+                            # unless it had to wait for the limit: the runner is killed first, without a summary.
+                            if not rest_pace.reserve(klines.REST_BASE, len(wanted), wait=True, stopped=self.stopped):
+                                return "the run was stopped while its back-fill waited for Binance's request limit"
                             known["found"].update(source._metrics_read(other, ts_event, wanted))
                             known["final"] = True
                     except Exception as exc:  # the network or an answer REST changed

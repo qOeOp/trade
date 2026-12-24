@@ -285,9 +285,12 @@ class FeedTests(unittest.TestCase):
         self.addCleanup(strategy_runtime.METRICS_ENDS.clear)
         strategy_runtime.METRICS_PEAK[0] = 0
         self.follow(1, "5-MINUTE")
-        strategy_runtime.METRICS_ENDS.update({"S0USDT-PERP.BINANCE": NOON, IID: NOON + MINUTE_NS})
+        # One without an end of its own is never past it: a held replay goes on after its first cut's window.
+        strategy_runtime.metrics_ends([
+            {"instrument_id": "S0USDT-PERP.BINANCE", "episode": {"events": [{"ts_event": NOON, "type": "InstrumentClose"}]}},
+            {"instrument_id": IID, "episode": {"events": []}}])
         Host(NOON, None).subscribe_data(metrics.metrics_data_type(IID))
-        self.assertEqual(strategy_runtime.METRICS_PEAK[0], 1)
+        self.assertEqual((strategy_runtime.METRICS_PEAK[0], list(strategy_runtime.METRICS_ENDS)), (1, ["S0USDT-PERP.BINANCE"]))
 
     def test_metrics_of_a_contract_outside_the_run_are_refused(self):
         host = Host(NOON, lambda iid, ts, wanted: {})
@@ -320,7 +323,7 @@ class ReadTests(unittest.TestCase):
         self.assertEqual([row["final"] for _, row in sorted(metrics.ROWS.items())], [True, True, True, False])
         self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES - 8))
         asked: list[int] = []
-        self.assertEqual(metrics.preread([IID], NOON, HOUR, None, stopped=lambda: asked.append(1) or len(asked) > 1, get=get,
+        self.assertEqual(metrics.preread([IID], NOON, HOUR, None, stopped=lambda: asked.append(1) or True, get=get,
                                          clock=lambda: now), 0)
 
     def test_only_the_row_stamped_ts_event_counts(self):

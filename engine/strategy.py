@@ -21,7 +21,7 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import flow, history, order_rules
 from engine.config import MetricsRhythm, Refusal, atomic
-from engine.load import LoadedStrategy, catalog_files, file_bounds
+from engine.load import LoadedStrategy, catalog_files, file_bounds, termination
 
 
 STRATEGIES: dict[str, Strategy] = {}
@@ -110,7 +110,14 @@ DECLARED: dict[str, frozenset[str]] = {}
 # The (strategy ID, contract) metrics subscriptions of the process, and the most contracts they held at a time.
 METRICS_FOLLOWED: set[tuple[str, str]] = set()
 METRICS_PEAK = [0]
-METRICS_ENDS: dict[str, int] = {}  # a replay: when each contract ends; past it Paper and Live would follow it no more
+METRICS_ENDS: dict[str, int] = {}  # a replay: when a contract that ends does; Paper and Live would follow it no more
+
+
+def metrics_ends(rows: list[dict]) -> None:
+    """Take the ends of the contracts of a replay's rows into METRICS_ENDS."""
+    for row in rows:
+        if row["episode"] and (end := termination(row["episode"])) is not None:
+            METRICS_ENDS[str(row["instrument_id"])] = end
 
 
 def contract_bar_type(bar_type, periods=frozenset()) -> bool:
