@@ -74,6 +74,27 @@ MAC_MEDIA = "/Volumes"
 # the service directory, so the cutover archives it with the old ledger: {version, line, from_line, confirmed_at}.
 CONFIRMED = Path("dolt") / "cutover-confirmed.json"
 
+# The memory limits of the services whose need grows with the machine's work follow the engine's memory (#6183):
+# each a share of it in whole STEPs, never under what the service needs on the smallest supported engine. compose.yaml
+# takes a limit from the user's own variable (TRADE_LEDGER_MEMORY, ...) when .env names one, else from the variable
+# here, written at every move, so an engine that grew or shrank is followed at the next update. On FLOOR, the engine
+# Docker Desktop gives a 32 GiB computer by default (half; the owner's 「32 GiB」, #6183), the three and mcp's proxy
+# are limited to 11 GiB together, which leaves Docker's own 1 GiB (replay.room MARGIN) and an exploration's stage.
+STEP = 256 * 2**20
+LIMITS = {"TRADE_SIZED_LEDGER_MEMORY": (4, 2 * 2**30),  # variable: (the engine's memory divided by, at least)
+          "TRADE_SIZED_MCP_MEMORY": (4, 4 * 2**30),
+          "TRADE_SIZED_MARKET_IMPORT_MEMORY": (8, 3 * 2**30)}
+FLOOR = 15 * 2**30  # a Docker Desktop engine set to 16 GiB reports about 15.6
+
+
+def limits(memory_bytes: object) -> dict[str, str]:
+    """The services' memory limits on an engine of `memory_bytes` (LIMITS), as .env values; none where the engine
+    names no memory, so compose.yaml's own sizes hold."""
+    if not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0:
+        return {}
+    return {name: f"{max(least, memory_bytes // share // STEP * STEP) // 2**20}m"
+            for name, (share, least) in LIMITS.items()}
+
 
 def release_of(path: Path) -> dict:
     """The release a file holds, checked (release_in)."""
@@ -134,14 +155,20 @@ def now() -> str:
 
 
 def engine(docker: Docker) -> dict:
-    """What the Docker engine is (§4.3): its CPU must be one the images are built for."""
+    """What the Docker engine is (§4.3): its CPU must be one the images are built for; and the memory limits its
+    services get on it (limits), with a note where it is smaller than the supported floor."""
     info = json.loads(docker("info", "--format", "{{json .}}"))
     architecture = ARCHITECTURES.get(str(info.get("Architecture", "")).lower())
     if info.get("OSType") != "linux" or architecture is None:
         raise Refused("ENGINE_UNSUPPORTED", f"the Docker engine is {info.get('OSType')}/{info.get('Architecture')}; "
                                             "the images are built for linux/arm64 and linux/amd64")
-    return {"architecture": architecture, "memory_bytes": info.get("MemTotal"), "cpus": info.get("NCPU"),
-            "desktop": info.get("OperatingSystem") == "Docker Desktop"}
+    memory = info.get("MemTotal")
+    small = isinstance(memory, int) and 0 < memory < FLOOR
+    return {"architecture": architecture, "memory_bytes": memory, "cpus": info.get("NCPU"),
+            "desktop": info.get("OperatingSystem") == "Docker Desktop", "limits": limits(memory),
+            **({"note": f"the Docker engine has {memory / 2**30:.1f} GiB, under the smallest supported "
+                        f"{FLOOR // 2**30} GiB (a 32 GiB computer at Docker Desktop's default share): the services' "
+                        "limits together exceed it, and work may be killed for memory"} if small else {})}
 
 
 def installed(data: Path) -> dict | None:
@@ -460,7 +487,7 @@ def prepare(docker: Docker, data: Path, release: dict, definition: str, progress
     write_file(target / "compose.yaml", definition)
     write_file(target / "images.env", "".join(f"{key}={value}\n" for key, value in values.items()))
     write_file(target / RELEASE, json.dumps(release) + "\n")
-    write_env(env, values)
+    write_env(env, {**values, **machine["limits"]})
     base = compose(env, target / "compose.yaml")  # mcp serves the entry container's research tools
     if journal is not None:  # a new data generation (deploy.update Cutover): the old ledger archived, the new started
         progress.step("cutover", line=journal["line"], archive=journal["archive"])
