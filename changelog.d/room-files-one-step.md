@@ -1,0 +1,1 @@
+- Fixed — replay: a look at the host's replay reservations no longer removes the place in the queue, or the reservation, that another process is making at that moment, nor fails on one whose size is not written yet. Before, a waiting replay could rarely lose its place in arrival order (under a stress test, fewer than 1 in 150).

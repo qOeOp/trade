@@ -1728,6 +1728,44 @@ class ConcurrentHistoryTests(unittest.TestCase):
         reservations.release(after)
         self.assertFalse((reservations.folder / "wait-0").exists())
 
+    def test_a_look_never_finds_a_file_its_holder_has_not_locked_yet(self):
+        """#6193: a ticket was opened, then flocked, beside every look. If this fails, a look between the two removes
+        the ticket or the reservation of a replay that holds it, or reads a reservation before its bytes are written,
+        and a replay loses its place or its room is given twice."""
+        reservations = room.Reservations(SimpleNamespace(service_root=tempdir(self.addCleanup)))
+        opened, go, looked, made = threading.Event(), threading.Event(), threading.Event(), []
+        real = open
+
+        def paused(path, *args, **kwargs):  # stands between a new file's open and its flock
+            handle = real(path, *args, **kwargs)
+            if Path(path).name.startswith(("wait-", "segment-")) and args == ("w",):
+                opened.set()
+                go.wait(10)
+            return handle
+
+        def look(found):
+            found.append(reservations.held())
+            looked.set()
+        for make, held in ((reservations.ticket, 0),
+                           (lambda: reservations.take(7, lambda _: (2**34, 0, 0), made[0]), 7)):
+            for event in (opened, go, looked):
+                event.clear()
+            found: list[int] = []
+            maker = threading.Thread(target=lambda make=make: made.append(make()))
+            looker = threading.Thread(target=look, args=(found,))
+            with patch.object(room, "open", paused, create=True):
+                maker.start()
+                self.assertTrue(opened.wait(10))
+                looker.start()
+                self.assertFalse(looked.wait(0.3), "a look waits for the file to be whole")
+                go.set()
+                maker.join(10)
+                looker.join(10)
+            self.assertEqual(found, [held])
+            self.assertTrue(Path(made[-1].name).exists(), "the look left the held file")
+        for handle in made:
+            reservations.release(handle)
+
     def test_sigterm_ends_a_replays_wait_for_room_and_leaves_no_ticket(self):
         """#5920 (change check): task_cancel sends SIGTERM to a replay still waiting for room; it ends as an interrupt
         before its trial is written, and its ticket goes with it. If this fails, a cancelled replay keeps its place and
