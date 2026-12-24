@@ -113,10 +113,11 @@ async function inspectLiveRun(id: string): Promise<void> {
 
 /** Startup, visibility changes and manual refresh read only; none sends a command again. */
 export async function refreshLiveTrading(): Promise<void> { await readLiveHome(); }
-/** Reads Live every 15 s, except on an IDE served without Live: its answer `LIVE_NOT_CONFIGURED` does not change, so
- *  the page asks again only when reloaded. */
+/** What an IDE without Live answers: none here, or no remote host registered. It does not change by itself. */
+const NO_LIVE = ["LIVE_NOT_CONFIGURED", "EXEC_REMOTE_UNCONFIGURED"];
+/** Reads Live every 15 s, except on an IDE without Live (NO_LIVE): the page asks again only when reloaded. */
 export async function detectLiveTrading(): Promise<void> {
   if (started) return;
   started = true;
-  await polled(refreshLiveTrading, () => readCode === "LIVE_NOT_CONFIGURED" ? null : 15_000).read();
+  await polled(refreshLiveTrading, () => NO_LIVE.includes(readCode ?? "") ? null : 15_000).read();
 }

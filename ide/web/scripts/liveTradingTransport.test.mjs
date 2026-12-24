@@ -131,13 +131,19 @@ test("Live bootstrap, refresh and visible polling only read; disabled deployment
   assert.equal(typeof actions.refresh, "function");
 });
 
-test("an IDE without Live is read once, not every 15 s: LIVE_NOT_CONFIGURED does not change (#4119)", async () => {
+test("an IDE without Live is read once, not every 15 s: its answer does not change by itself (#4119, #6193)", async () => {
+  for (const code of ["LIVE_NOT_CONFIGURED", "EXEC_REMOTE_UNCONFIGURED"]) {
+    const h = await harness(new Map(), true);
+    h.handle(() => refused(code, 503));
+    await h.state.detectLiveTrading();
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.timers.length, 0, "no next read is scheduled");
+    assert.equal(h.state.liveTrading.get().view.reason, code);
+  }
   const h = await harness(new Map(), true);
-  h.handle(() => refused("LIVE_NOT_CONFIGURED", 503));
+  h.handle(() => refused("EXEC_REMOTE_UNAVAILABLE", 503));
   await h.state.detectLiveTrading();
-  assert.equal(h.calls.length, 1);
-  assert.equal(h.timers.length, 0, "no next read is scheduled");
-  assert.equal(h.state.liveTrading.get().view.reason, "LIVE_NOT_CONFIGURED");
+  assert.equal(h.timers.length, 1, "a host that did not answer is read again");
 });
 
 test("on an IDE without Live the launch page reads the selected candidate once, not every 30 s (#4119)", async () => {

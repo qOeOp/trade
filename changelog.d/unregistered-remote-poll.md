@@ -1,0 +1,1 @@
+- Fixed — IDE: on a computer with no remote execution host registered, the page asks for remote Live once instead of every 15 seconds, so the IDE's log no longer fills with a 503 line for each. After registering a host, reload the page; the message says so.
