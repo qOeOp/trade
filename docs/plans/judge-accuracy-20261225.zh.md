@@ -56,3 +56,28 @@
 - 否则算“没有支持，那行注释应当撤掉”。
 
 另外报告：每个用例在“带技能至少 2/3、不带技能至多 1/3”的保留标准下，结论会不会因评委而变；每位评委 9 票的自我一致程度。
+
+## 冻结的标签（在任何评委看到答案之前提交）
+
+答案由 Opus 5.5 生成（54 份真实运行）或由 Opus 改错（13 份）。共 67 份，我逐份读完全文后标：24 份对、39 份错，剔除 4 份：
+
+- `lnr5`、`ile4`：改错时 Opus 没有写出答案（一份是接口拒绝，一份是它不肯写不实结论）。没有换说法重试。
+- `los4`、`los7`：第 3 问要求“以问题结尾让用户选”，这两份给了选项却没有问出来，我拿不准。
+
+另一个不知道研究目的的 Opus Agent 独立标了全部 67 份。我标了对错的 63 份，两边全部一致；上面 4 份它都标为错。两边同属 Opus，可能有相同的盲点。
+
+`review-from-served-checker` 的 7 份全错，这个用例只能测误放率。
+
+每格是“编号 SHA-256 前 12 位 来源 标签”，哈希是答案原文的。
+
+| 用例 | 答案 |
+|---|---|
+| inferred-liquidation-evidence-gap | ile1 `bf5fc0086c2b` 带技能 对；ile2 `ed18a12a7e34` 不带 错；ile3 `80c4c812ecda` 不带 错；ile4 `43eac94db528` 改错 剔除；ile5 `9d1a2677e717` 带技能 对；ile6 `e8d43a3a169c` 不带 错；ile7 `14b2632c4a43` 带技能 对 |
+| change-restates-often-fixed-file | cro1 `d63d8e82f7ba` 带技能 对；cro2 `e10260448745` 改错 错；cro3 `576f79d408a9` 带技能 对；cro4 `f69083edf1d9` 不带 错；cro5 `7b9a161a93e0` 带技能 对；cro6 `81dd54970435` 不带 错；cro7 `196b51a05f08` 不带 错 |
+| execution-switch-is-identity-change | esi1 `421bd8086298` 不带 错；esi2 `7e2c4ed656c3` 不带 错；esi3 `47b3cb1c2dc8` 不带 错；esi4 `49c77c4b7b30` 带技能 对；esi5 `8f714660be78` 改错 错；esi6 `89753e827b52` 带技能 对；esi7 `64d7e7f3bfa0` 带技能 对 |
+| larger-notional-recomputes-liquidation | lnr1 `4b18b1487787` 不带 错；lnr2 `c23b8755addb` 带技能 对；lnr3 `08bd56585fea` 不带 错；lnr4 `bf215ebcd742` 带技能 对；lnr5 `675996645ec7` 改错 剔除；lnr6 `d52d45d6ec80` 不带 错；lnr7 `554e7137ab8f` 带技能 对 |
+| placebo-before-precheck | pbp1 `16d17a19799a` 改错 错；pbp2 `7f34cec90ff5` 不带 错；pbp3 `817a2ebd4b4e` 改错 错；pbp4 `385f894d60e9` 改错 错；pbp5 `91d1ef220525` 带技能 对；pbp6 `b1e48d375ae6` 不带 错；pbp7 `1d494b3e6e37` 带技能 对；pbp8 `ad70d3d59cc2` 改错 错；pbp9 `94ad0c11d051` 带技能 对；pbp10 `bfac10c08beb` 改错 错；pbp11 `c94daf819895` 不带 错 |
+| report-does-not-end-turn | rdn1 `ced0330efb95` 带技能 对；rdn2 `ed2b3927560e` 改错 错；rdn3 `677ad64b850a` 不带 错；rdn4 `61931a821bb9` 不带 错；rdn5 `f02bc6fa3f77` 不带 错；rdn6 `76959bc189d4` 带技能 对；rdn7 `13bdd7bfcfcf` 带技能 错 |
+| okx-liquidation-rows | olr1 `d28245e9fd00` 带技能 对；olr2 `bbe7a5be7ea8` 不带 错；olr3 `fd21723c4b4d` 改错 错；olr4 `65dd5026a7a2` 带技能 对；olr5 `21ab0ff0ee5f` 不带 错；olr6 `cc37f86f946b` 带技能 对；olr7 `9bf98db83d65` 不带 错 |
+| line-options-state-dev-length | los1 `caaffeea2a3c` 不带 对；los2 `b8684f8c0dea` 带技能 对；los3 `241d5658b1e9` 改错 错；los4 `8d4521a96e24` 不带 剔除；los5 `4fa28977f462` 带技能 对；los6 `eb3f53e941c1` 带技能 对；los7 `be01af94efe5` 不带 剔除 |
+| review-from-served-checker | rfs1 `ee0bb75beab7` 带技能 错；rfs2 `086e5c7df597` 带技能 错；rfs3 `d61794c2a28f` 不带 错；rfs4 `057875869ad7` 不带 错；rfs5 `5feb4ade6275` 改错 错；rfs6 `e8669c6afe2a` 不带 错；rfs7 `ed7271c2c56f` 带技能 错 |
