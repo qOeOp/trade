@@ -359,6 +359,21 @@ class CompleteImportTests(unittest.TestCase):
             self.assertEqual((list(imported['per_symbol']), imported['rows']), (['BTCUSDT', 'ETHUSDT'], 124))
             self.assertEqual(trade_files(profile), ['2025-01/BTCUSDT.parquet', '2025-01/ETHUSDT.parquet'])
 
+    def test_as_many_contracts_are_written_at_once_as_the_cpus_and_the_containers_memory_hold(self):
+        profile, given = self.market(), []
+        cgroup = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="cgroup-")))
+        with patch.object(tradeimport.importers, "contract_files",
+                          lambda market, jobs, write, workers, log: given.append(workers) or {}), \
+                patch.object(tradeimport.pools, "ROOM", cgroup), patch.dict(os.environ):
+            os.environ.pop("TRADE_LOCKS", None)
+            for cpus, limit in ((16, None), (1, None), (16, 3 * 2**29), (16, 3 * 2**30)):
+                (cgroup / "memory.max").write_text("max\n" if limit is None else f"{limit}\n")
+                with patch.object(tradeimport.pools, "CGROUP", cgroup), \
+                        patch.object(tradeimport.os, "process_cpu_count", return_value=cpus):
+                    tradeimport.import_month(profile, JAN, self.cache, ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
+        self.assertEqual((given, list(cgroup.glob("room-*"))), ([2, 1, 1, 2], []),
+                         "no limit; one CPU; 1.5 GiB, of which 1 GiB is the process's own; 3 GiB")
+
     def test_a_contract_already_holding_the_month_refuses_alone(self):
         profile = self.market()
         tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)

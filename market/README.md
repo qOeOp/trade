@@ -141,7 +141,8 @@ uv run --frozen python -m cli.main market import-trades --month 2025-10 --symbol
 ```
 
 Each named contract month is one file, of a month that has ended (`MONTH_INVALID` otherwise). The call holds the
-market directory's lock while the contracts are written at once, one worker process each. A refused contract leaves the
+market directory's lock while the contracts are written several at once, a worker process each: as many as the
+process has CPUs and its container's memory holds at 0.5 GiB a worker. A refused contract leaves the
 others' files in place, and the refusal names them. It streams each checksum-verified daily ZIP/CSV with bounded
 download and write buffers.
 The eve is validated for source continuity and the same complete-field/codec checks, but is not inserted.

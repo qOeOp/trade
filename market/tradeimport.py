@@ -8,25 +8,34 @@ month's agg_trade file.
 from __future__ import annotations
 
 from datetime import date
+import os
 from pathlib import Path
 import time
 
 from market import aggtrades, files, gapfill, importers
-from shared import clock
+from shared import clock, pools
 from shared.errors import Refusal
 from shared.refusals import refuse
+
+# What one worker holds at its peak: it streams a day's batches into one row group, so a larger month holds no more.
+# Measured in a container (peak resident size, #6183): 0.44 GiB for 20.5 million rows (BTCUSDT 2020-03), 0.48 GiB
+# for 53.5 million (ETHUSDT 2024-03).
+WORKER_MEMORY = 2**29
 
 
 def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:
     """One ended month of each contract in `symbols`, each its own file (importers.import_contracts). The contracts are
-    written at once, each in its own worker process (parsing a day's CSV is the work), while this process holds the
+    written several at once, each in a worker process (parsing a day's CSV is the work): as many as this process has
+    CPUs and its container's memory holds at WORKER_MEMORY each (shared.pools.room), while this process holds the
     import lock and places their files in contract order. A contract's refusal leaves the other contracts' files in
     place; the refusal raised is that of the first refused contract, and its message names the others written."""
     def run(market: files.Market, scope: list[str], start: int, end: int) -> dict:
         jobs = [{"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start, "end": end,
                  "held": bool(files.entries(market, "agg_trade", [symbol], start, end)),
                  "earlier": importers.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
-        return {"codec": aggtrades.CODEC, "per_symbol": importers.contract_files(market, jobs, trade_month, len(jobs), log)}
+        with pools.room(WORKER_MEMORY, min(len(jobs), os.process_cpu_count() or 1), "the trades import") as workers:
+            return {"codec": aggtrades.CODEC,
+                    "per_symbol": importers.contract_files(market, jobs, trade_month, workers, log)}
     # an empty, repeated or malformed list is EMPTY_SYMBOLS
     return importers.import_contracts(profile, month, symbols or [], importers.closed_month, run,
                                   "the market holds no bars yet")
