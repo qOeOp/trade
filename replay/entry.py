@@ -20,6 +20,7 @@ from collections.abc import Iterator, Mapping
 import contextlib
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -308,12 +309,19 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
 # at most 4 (4,325 in as many).
 MONTH_FILLS = 200
 ASSUMED_FILLS = 20_000
+# A research run is reserved for PRECHECK_FILLS times the fills its cited precheck sealed, scaled from the precheck's
+# trading window and contracts to the run's. Checked 2026-12-24 against the ledger's 58 research runs that sealed fills
+# (docs/plans/replay-reservation-by-size-20261224.zh.md, "研究运行"): unfactored, 10 made more fills than estimated (the
+# median made 0.36 of the estimate); at 2, 3 or 4 times, one (its precheck made one fill); and by the measured model
+# none held more than 55% of its reservation.
+PRECHECK_FILLS = 2
 
 
 def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | None = None) -> int:
     """The bytes a replay of `symbols` over `window` ({start, end} in UTC ns) reserves among the host's replays
     (`admitted`): what a history segment of that size is limited to (replay.room.reservation: its contracts, each in
-    every month of the window, its metrics, and `fills` fills, a reproduction's sealed count; before any run counted
+    every month of the window, its metrics, and `fills` fills, a reproduction's sealed count or a research run's
+    from its precheck, `research_fills`; before any run counted
     them, MONTH_FILLS a contract month, at least ASSUMED_FILLS), or the whole stage limit for a quote or trade-tick
     replay, which no measurement covers. Its stages keep the whole limit (runtime.container.STAGE_MEMORY_BYTES)
     whatever it reserves, so none is killed for outgrowing this (owner decision 2026-12-24, #6179)."""
@@ -322,6 +330,32 @@ def reserved(symbols: list[str], window: Mapping, tracks: Mapping, fills: int | 
     held = len(symbols) * len(clock.month_names(window["start"] // 10**6, window["end"] // 10**6))
     return room.reservation(len(symbols), held, max(ASSUMED_FILLS, MONTH_FILLS * held) if fills is None else fills,
                             tracks["include_metrics"])
+
+
+def precheck_fills(conn: db.LedgerConnection, registration: Mapping, source_sha256: str) -> tuple[int, int, int] | None:
+    """What the precheck `registration` cites for `source_sha256` sealed: (fills, trading nanoseconds, contracts);
+    None when its capture counts no fills or none at all, or it traded no contract for no time."""
+    review = next(point["source_review_id"] for point in registration["grid"] if point["source_sha256"] == source_sha256)
+    cited = conn.one("SELECT t.trial_id, t.trade_start, t.trade_end, (SELECT COUNT(*) FROM trial_instrument i WHERE "
+                     "i.trial_id = t.trial_id) AS contracts FROM source_review s JOIN trial t ON t.trial_id = s.trial_id "
+                     "WHERE s.review_id = %s AND t.purpose = 'precheck'", (review,))
+    if cited is None:
+        return None
+    fills = (execution.precheck_rows(conn, cited["trial_id"]) or {}).get("fills")
+    traded = round((cited["trade_end"] - cited["trade_start"]).total_seconds() * 10**9)
+    return (fills, traded, cited["contracts"]) if fills and traded > 0 and cited["contracts"] else None
+
+
+def research_fills(counted: tuple[int, int, int] | None, window: Mapping, contracts: int) -> int | None:
+    """The fills a research run of `contracts` contracts over `window` is reserved for (`reserved`): PRECHECK_FILLS
+    times those its cited precheck sealed (`counted`, `precheck_fills`), as many for each contract in each trading day
+    as the precheck made for one of its own in one of its own, never fewer than the precheck's for fewer contracts or
+    a shorter window; None, a first replay's estimate, when the precheck counted none."""
+    if counted is None:
+        return None
+    fills, traded, traded_contracts = counted
+    return math.ceil(PRECHECK_FILLS * fills * max(1.0, (window["end"] - window["trade_start"]) / traded)
+                     * max(1.0, contracts / traded_contracts))
 
 
 @contextlib.contextmanager
@@ -629,12 +663,14 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
         revision = strategies.read_candidate(conn, strategy)
         found, _ = register.require_grid_point(conn, registration, revision["source_sha256"], binding=False)
         registered = found["execution"]
+        counted = precheck_fills(conn, found, revision["source_sha256"])
         at = str(registered["market_day"]) if at is None else at
         runtime = registered["image_ref"] if runtime is None else runtime
     exported = None
     try:
-        _, exported = _export(market, at, runner_argv, True, ledger)
-        sealed = seal(ledger, revision, runtime, exported, runner_argv, registration, output=output)
+        runner, exported = _export(market, at, runner_argv, True, ledger)
+        sealed = seal(ledger, revision, runtime, exported, runner_argv, registration, output=output,
+                      fills=research_fills(counted, runner["window"], len(exported["symbols"])))
     finally:
         registration_inputs.cleanup(exported)
     return {"purpose": "research", "strategy": strategy, **sealed}
@@ -642,13 +678,14 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
 
 def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, inputs: Mapping, runner_argv: list[str],
          registration: int | None, *, output: Path | None = None, history: int | None = None,
-         comparable_config: str | None = None, memory: int | None = None) -> dict:
+         comparable_config: str | None = None, memory: int | None = None, fills: int | None = None) -> dict:
     """Bind, execute and store one sealed replay: of a research registration or the closing history test of the
     line `history`; the working directory is deleted once stored unless it
     is `output` (new, under the temporary root), kept as a cache that report.tables checks against the
     sealed capture. A history segment gives the comparable configuration hash of the run it replays
     (trials.comparable_config_sha256), which the probed configuration must have, and may give its stages a
-    `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.room.reservation).
+    `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.room.reservation). A research run holds
+    room for `fills` fills (`research_fills`; None: a first replay's estimate).
 
     The ledger derives the run's status from the sealed capture (ledger.ingest_run); this entry adds
     only what the host saw outside it (inputs changed during the replay).
@@ -681,7 +718,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             assert history is not None  # REGISTRATION_REQUIRED above refuses neither or both
             purpose, binder = "history", lines.HistoryBinder(history)
         # A history segment holds the room replay.history took for it at its own limit.
-        need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"])
+        need = None if history is not None else reserved(inputs["symbols"], runner["window"], runner["tracks"], fills)
         with contextlib.nullcontext() if need is None else admitted(ledger, "the research run", need):
             trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                                  runner_argv, runner["window"], binder)
