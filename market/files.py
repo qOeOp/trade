@@ -209,13 +209,14 @@ def check_day(market_day) -> str:
     return market_day
 
 
-def last_time(market: Market, entry: DataFile) -> int | None:
-    """The latest value of the table's time column in a file, from its footer's statistics; None with no rows."""
+def last_time(market: Market, entry: DataFile, *, first: bool = False) -> int | None:
+    """The latest value (`first`: the earliest) of the table's time column in a file, from its footer's statistics; None with
+    no rows."""
     reader = pq.ParquetFile(pa.BufferReader(file_bytes(market, entry)))
     column = reader.schema_arrow.get_field_index(schema.TABLES[entry.table].time)
-    found = [stats.max for group in range(reader.num_row_groups)
+    found = [stats.min if first else stats.max for group in range(reader.num_row_groups)
              if (stats := reader.metadata.row_group(group).column(column).statistics) is not None and stats.has_min_max]
-    return max(found, default=None)
+    return (min if first else max)(found, default=None)
 
 
 def track_months(market: Market, market_day: str, table: str) -> list[tuple[str, str]]:
@@ -294,8 +295,9 @@ def _metrics_day(market: Market) -> date | None:
 
 
 def _pool_day(market: Market, table: str, bars: date) -> date | None:
-    """The last day a table market.index_klines keeps for each month's members holds: the newest any contract holds, but the day
-    before the first one a member still trading lacks, for SETTLE_DAYS. Never more than that before the `bars`' last day: a
+    """The last day a table market.index_klines keeps holds: the newest any contract holds, but the day before the first one a
+    contract it keeps (index_klines.due: a member of the month or one with klines in it) lacks while still trading, for
+    SETTLE_DAYS. Never more than that before the `bars`' last day: a
     source that stopped holds nothing back for longer. None before the first import."""
     held = entries(market, table)
     if not held:
@@ -314,8 +316,12 @@ def _pool_day(market: Market, table: str, bars: date) -> date | None:
                for month in {settled.replace(day=1), newest.replace(day=1)}}
     late = {}
     for month, names in members.items():
-        for symbol in names:
-            day = latest.get(symbol, month - timedelta(days=1))
+        klines = {str(entry.symbol): entry for entry in entries(market, "kline", None, clock.day_ms(month), clock.day_ms(month) + DAY)}
+        for symbol in names | klines.keys():
+            day = latest.get(symbol)
+            if day is None:  # none yet: from its first klines, when it was listed within the month
+                listed = last_time(market, klines[symbol], first=True) if symbol in klines else None
+                day = (month if listed is None else clock.ms_day(listed)) - timedelta(days=1)
             if settled <= day < newest and (day + timedelta(days=1)).replace(day=1) == month:
                 late[symbol] = day
     return max(min([newest, *(late[symbol] for symbol in traded_after(market, late))]), bars - timedelta(days=SETTLE_DAYS))

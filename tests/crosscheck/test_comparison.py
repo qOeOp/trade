@@ -268,7 +268,7 @@ class Attribution(unittest.TestCase):
 
     def test_metrics_unlike_the_archives_come_after_the_bars_and_before_the_warm_up(self):
         given = {"metrics": [metered(START + MINUTE, "1.8442")],
-                 "archived_rows": {"metrics": fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(START + MINUTE)})}}
+                 "archived_rows": {"metrics": fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(START + MINUTE)}.get)}}
         for extra, cause in (({}, "metrics"), ({"closes": {4: "100.5"}}, "bar_mismatch")):
             with self.subTest(cause):
                 group = self.replay_only(**given, **extra)
@@ -781,7 +781,7 @@ class Metrics(unittest.TestCase):
         at = [START + i * 5 * MINUTE for i in range(6)]
         received = [metered(at[1]), metered(at[2], "1.8442"), metered(at[4], wall_ns=at[4] + comparison.LATE_NS + 1),
                     metered(at[5])]
-        archive = fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(at[0], at[1], at[2], at[3], at[5])})
+        archive = fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(at[0], at[1], at[2], at[3], at[5])}.get)
         found = fed.compare("metrics", received, archive, at[5])["BTCUSDT"]
         # From the first row received (at[1]) to the end, which a row reaching the source at it is not before.
         self.assertEqual({key: found[key] for key in ("archive", "live", "missing", "live_only", "late")},
@@ -801,7 +801,7 @@ class Metrics(unittest.TestCase):
         quit_at = at[2] + MINUTE
         received = [metered(at[1]), {"kind": "metrics_unsubscribed", "instrument_id": BTC, "wall_ns": quit_at},
                     metered(at[5])]
-        archive = fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(*at)})
+        archive = fed.Archived(10 * MINUTE, {"BTCUSDT": stored_metrics(*at)}.get)
         found = fed.compare("metrics", received, archive, at[6])["BTCUSDT"]
         # at[2] was due before the unsubscribe and never received; at[3] and at[4] were not followed.
         self.assertEqual({key: found[key] for key in ("archive", "live", "missing", "live_only")},
@@ -837,15 +837,16 @@ class Metrics(unittest.TestCase):
         end = first + 60 * MINUTE
         with mock.patch.object(export, "index_rows", return_value=(opens, np.array([-12345, 0, 1, 2, 3, 4]))) as read:
             archive = fed.archived(run, object(), "d", end, None)
+            read.assert_not_called()  # a contract's rows are read when it is compared, never a pool's at once
+            self.assertEqual((archive["premium_index"].visible_ns, archive["premium_index"].rows("BTCUSDT")[0]),
+                             (5 * MINUTE, [first + 5 * MINUTE, "-0.00012345", {}]))
+            found = comparison.compare(run, None, {"BTCUSDT": archived(1)}, None, START, end, archived_rows=archive)
+            group = self.replay_only_after(run, archive)
         self.assertEqual(read.call_args.args[2:], ("premium_index", "BTCUSDT", first // 10**6, end // 10**6))
-        self.assertEqual((archive["premium_index"].visible_ns, archive["premium_index"].rows["BTCUSDT"][0]),
-                         (5 * MINUTE, [first + 5 * MINUTE, "-0.00012345", {}]))
-        found = comparison.compare(run, None, {"BTCUSDT": archived(1)}, None, START, end, archived_rows=archive)
         self.assertEqual([found["summary"][f"{kind}_premium_index"] for kind in fed.KINDS], [1, 0, 1])
         self.assertIsNone(found["inputs"]["BTCUSDT"]["metrics"])
         self.assertEqual(found["inputs"]["BTCUSDT"]["premium_index"]["differing"],
                          [{"at": utc_text(first + 20 * MINUTE), "fields": {"close": ["0.00000002", "0.00000001"]}}])
-        group = self.replay_only_after(run, archive)
         self.assertEqual((group["cause"], group["evidence"]["missing_premium_index"], group["look_ahead_suspect"]),
                          ("premium_index", 1, False))
 
@@ -866,7 +867,7 @@ class Metrics(unittest.TestCase):
         self.assertEqual([row[:2] for row in archive["BTCUSDT"]], [[hour + 35 * MINUTE, "7"]])
         received = [{"kind": "metrics", "instrument_id": BTC, "ts_event": hour + 35 * MINUTE, "wall_ns": hour + 55 * MINUTE + 10**9,
                      "sum_open_interest": "7"}]
-        found = fed.compare("metrics", received, fed.Archived(20 * MINUTE, later), end + 1)["BTCUSDT"]
+        found = fed.compare("metrics", received, fed.Archived(20 * MINUTE, later.get), end + 1)["BTCUSDT"]
         self.assertEqual((found["late"], found["missing"], found["live_only"], found["differing"]), ([], [end], [], {}))
 
     def test_only_a_position_ratio_stored_at_a_midpoint_may_show_its_other_rounding(self):
@@ -885,7 +886,7 @@ class Metrics(unittest.TestCase):
         def differing(first: str, second: str) -> dict:
             received = [{**metered(at[0], first), "count_toptrader_long_short_ratio": archive["BTCUSDT"][0][2],
                          "count_long_short_ratio": archive["BTCUSDT"][0][4]}, metered(at[1], second)]
-            return fed.compare("metrics", received, fed.Archived(10 * MINUTE, archive), at[1] + MINUTE)["BTCUSDT"]["differing"]
+            return fed.compare("metrics", received, fed.Archived(10 * MINUTE, archive.get), at[1] + MINUTE)["BTCUSDT"]["differing"]
 
         self.assertEqual(differing("1.7901", "1.79"), {})
         self.assertEqual(differing("1.7900000000000000", "1.79"), {})  # the midpoint's other rounding

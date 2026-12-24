@@ -394,11 +394,11 @@ EVENT_KEYS = ("instrument_id", "ts_event", "event_ns")
 
 def run_record(market: Iterable[Mapping], **run) -> dict:
     """A run as compare reads it: from its rows the market rows (engine.realtime.MarketRows: Paper's journal, Live's
-    evidence pack; other rows are passed over), its bars and kline events as Contracts, and `run`'s own parts as given:
+    evidence pack; other rows are passed over), its bars, kline events and fed rows (crosscheck.fed) as Contracts, and `run`'s own parts as given:
     side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
     Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate."""
     kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
-                  "late_aggregates": [], **{name: [] for name in fed.VALUES}, "clock": Clock()}
+                  "late_aggregates": [], **{name: Contracts(keys) for name, keys in fed.KEYS.items()}, "clock": Clock()}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
         if (into := RECORD_KINDS.get(row["kind"])) is not None:
             kept[into].append(row)
@@ -659,8 +659,11 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     for symbol, item in found.items():
         item["late_aggregate"] = aggregates.get(symbol, [])
     warmed = warmup(run.get("warmup") or {}, archived_warmup or {})
-    received_rows = {name: fed.compare(name, run.get(name) or [], (archived_rows or {}).get(name) or fed.Archived(), end)
-                     for name in fed.VALUES}
+    received_rows: dict[str, dict[str, dict]] = {}
+    for name, keys in fed.KEYS.items():
+        rows, stored = Contracts.of(run.get(name) or [], keys), (archived_rows or {}).get(name) or fed.Archived()
+        received_rows[name] = {symbol: item for held in rows.symbols()
+                               for symbol, item in fed.compare(name, rows.of_contract(held), stored, end).items()}
     contract = terms(sorted(archive), run.get("terms") or {}, traded_terms(replay_terms or {}, reports), run.get("fees"),
                      replay_fees)
     counts = {symbol: _bar_counts(item) for symbol, item in found.items()}

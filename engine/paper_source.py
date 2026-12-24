@@ -155,7 +155,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delist
         super()._runner_follow(kind, instrument_id, session.feed_after() if after_ns is None else after_ns)
 
     def _runner_unfollow(self, kind: feed.Kind, instrument_id: str) -> None:
-        """Journalled: `paper compare` expects no row after it (crosscheck.comparison.compare_metrics), as Live does."""
+        """Journalled: `paper compare` expects no row after it (crosscheck.fed.compare), as Live does."""
         if (kind.name, instrument_id) in self._runner_followed:
             self._paper_subscription_changes = True  # a recovery's on_start would follow it again
             paper_journal.MARKET.unsubscribed(kind.name, instrument_id)
@@ -348,7 +348,7 @@ def paper_callbacks(strategy_class: type) -> dict:
     def on_data(self, data):
         """A row the Feed hands the source (engine.feed) is journalled as it comes, whether or not the
         source handles it, before it is held: `paper compare` checks it against the archive's as `live compare`
-        does (crosscheck.comparison.compare_metrics). The Feed hands it over on a timer, not a data dispatch, so it
+        does (crosscheck.fed.compare). The Feed hands it over on a timer, not a data dispatch, so it
         releases no held callback: one released there could run before the fills its own bar caused."""
         row = getattr(data, "data", None)
         handed = strategy_runtime.fed(data)

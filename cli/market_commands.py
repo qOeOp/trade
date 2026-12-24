@@ -256,7 +256,7 @@ COMMANDS = [
         "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
         "cache or were republished; then, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
         "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from), and the premium index the "
-        "members of every stored month lack (the newest month's before the aggTrades); "
+        "members of every stored month and the contracts with stored klines in it lack (the newest month's before the aggTrades); "
         "after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
         "--status marked running at the start and rewritten after every "

@@ -6,8 +6,8 @@ a contract (engine.realtime.MarketRows)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_DOWN
 
 from engine import index_klines
@@ -21,14 +21,15 @@ VALUES = {"metrics": METRICS_VALUES, **dict.fromkeys(index_klines.SERIES, ("clos
 ENDED = "_unsubscribed"
 RECORDS = {name + end: name for name in VALUES for end in ("", ENDED)}  # the run's lines to their kind
 KINDS = ("missing", "late", "differing")
+KEYS = {kind: ("kind", "instrument_id", "ts_event", "wall_ns", *values) for kind, values in VALUES.items()}  # what compare reads
 
 
 @dataclass(frozen=True)
 class Archived:
-    """The rows of one kind a replay streams, {symbol: [[ts_event, *its VALUES as text or None, ties], ...]}, each of which
-    reaches the source `visible_ns` after its ts_event."""
+    """The rows of one kind a replay streams, by contract as asked for (a pool's are never held whole): `rows(symbol)` gives
+    [[ts_event, *its VALUES as text or None, ties], ...], each of which reaches the source `visible_ns` after its ts_event."""
     visible_ns: int = 0
-    rows: Mapping[str, list[list]] = field(default_factory=dict)
+    rows: Callable[[str], list[list] | None] = lambda symbol: None
 
 
 def metrics(opened, market_day: str, symbol: str, low: int, end: int,
@@ -65,6 +66,13 @@ def index_closes(opened, market_day: str, table: str, symbol: str, low: int, end
             for at, close in zip(opens.tolist(), closes.tolist(), strict=True)]
 
 
+def _stored(opened, market_day: str, kind: str, firsts: Mapping[str, int], end: int, rhythm: MetricsRhythm | None) -> Archived:
+    """Archived rows of `kind` read from the market contract by contract, each from its instant in `firsts`."""
+    if rhythm is not None:
+        return Archived(rhythm.visible_ns, lambda symbol: metrics(opened, market_day, symbol, firsts[symbol], end, rhythm))
+    return Archived(index_klines.VISIBLE_NS, lambda symbol: index_closes(opened, market_day, kind, symbol, firsts[symbol], end))
+
+
 def archived(run: Mapping, opened, market_day: str, end: int, rhythm) -> dict[str, Archived]:
     """What a replay streams of each kind the run's source received, per contract from the first row it received. `rhythm`
     gives the metrics' the source declares; it is asked only when the run received some."""
@@ -77,13 +85,7 @@ def archived(run: Mapping, opened, market_day: str, end: int, rhythm) -> dict[st
                 firsts[symbol] = min(row["ts_event"], firsts.get(symbol, end))
         if not firsts:
             continue
-        if kind == "metrics":
-            own = rhythm()
-            found[kind] = Archived(own.visible_ns, {symbol: metrics(opened, market_day, symbol, first, end, own)
-                                                    for symbol, first in firsts.items()})
-        else:
-            found[kind] = Archived(index_klines.VISIBLE_NS, {symbol: index_closes(opened, market_day, kind, symbol, first, end)
-                                                             for symbol, first in firsts.items()})
+        found[kind] = _stored(opened, market_day, kind, firsts, end, rhythm() if kind == "metrics" else None)
     return found
 
 
@@ -122,7 +124,7 @@ def compare(kind: str, run_rows: Iterable[Mapping], archive: Archived, end: int)
     for symbol, mine in live.items():
         spans = _followed(mine, unsubscribed.get(symbol, []), end)
         stored = {row[0] + archive.visible_ns: (dict(zip(VALUES[kind], row[1:-1], strict=True)), row[-1])
-                  for row in archive.rows.get(symbol, [])
+                  for row in archive.rows(symbol) or ()
                   if any(low <= row[0] + archive.visible_ns < high for low, high in spans)}
         differing = {}
         for at, (row, ties) in stored.items():

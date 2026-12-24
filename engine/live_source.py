@@ -73,7 +73,7 @@ class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, feed.Feed, delisti
 
     def _runner_unfollow(self, kind: feed.Kind, instrument_id: str) -> None:
         """An unsubscribe of rows the source followed goes to the evidence pack: `live compare` expects no row after
-        it (crosscheck.comparison.compare_metrics)."""
+        it (crosscheck.fed.compare)."""
         if (kind.name, instrument_id) in self._runner_followed:
             self._live.evidence.market("unsubscribed", kind.name, instrument_id)
         super()._runner_unfollow(kind, instrument_id)
