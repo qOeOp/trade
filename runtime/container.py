@@ -69,7 +69,7 @@ METRICS_MONTH_BYTES = 5_248 * 2**10
 # keeps the stage limit. Before a sealed replay or a registration's command, a probe that reads an export runs inside the
 # room that holds for it (replay.entry.admitted, registration.register, #6254), never less than this limit; the
 # unrecorded replays (replay.entry.replay_unrecorded: Paper's and Live's comparisons) reserve nothing and are counted
-# by their label (UNRECORDED); replay.held's container, which lives for days, by what it holds.
+# by their label (UNRECORDED); replay.held's container, which lives for days, by what it holds and may add (GROWS).
 PROBE_MEMORY_BYTES = 256 * 2**20
 # A Live daily comparison's child container (live/daily.py) replays each trading start from its warm-up (#5082), so it
 # peaks with the run's age: measured 2026-12-08 on a 209-contract run with one export worker (#5028), 951 MiB at 8

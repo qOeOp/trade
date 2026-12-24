@@ -12,7 +12,9 @@ docs/plans/replay-room-one-engine-20261223.zh.md). A replay that reserved less t
 (replay.entry.reserved) says so on them (runtime.container.RESERVED): elsewhere it counts at that, and wherever it is
 looked at, here too, at what it holds once that is more (#6179). A probe says the reservation it runs in the same way, whatever its own limit (#6265). The replays that are no trial (replay.entry.replay_unrecorded: Paper's and
 Live's comparisons, Paper's recovery check) hold no reservation and wait for none, so Paper and Live never stall behind research; their containers
-say a room no place has (runtime.container.UNRECORDED) and so count at their limits everywhere (#6271). A replay elsewhere that has no
+say a room no place has (runtime.container.UNRECORDED) and so count at their limits everywhere (#6271), as do Live's
+comparison child containers; a held replay's container (replay.held), which lives for days, counts at what it holds and
+what a day's cut may add (runtime.container.GROWS), never under half its limit (#6285). A replay elsewhere that has no
 labelled container running (exporting, or between two stages) is not seen for that long, and the order of waiting replays is each place's own.
 """
 
