@@ -36,9 +36,10 @@ READ = ("open_time", "close", "count")
 Rows = tuple[np.ndarray, np.ndarray]  # opens, closes
 
 
-def sound(table: pa.Table, low: int, high: int, label: str) -> tuple[Rows, set[date], int]:
+def sound(table: pa.Table, low: int, high: int, label: str, signed: bool = True) -> tuple[Rows, set[date], int]:
     """(the usable rows of a source's texts (READ) that open in [low, high), in order; the days it gives any row of, sampled
-    or not; the rows dropped for what they say). An open given two closes has none."""
+    or not; the rows dropped for what they say). An open given two closes has none; a close not
+    above 0 is no close unless `signed`."""
     good = pc.and_(pc.match_substring_regex(table["open_time"], r"^\d{1,18}$"), pc.and_(
         pc.match_substring_regex(table["close"], r"^-?\d{1,10}(\.\d{1,8}0*)?$"),
         pc.match_substring_regex(table["count"], r"^\d{1,18}$")))
@@ -48,10 +49,12 @@ def sound(table: pa.Table, low: int, high: int, label: str) -> tuple[Rows, set[d
     days = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens[inside] // sources.DAY)}
     sampled = inside & (counts > 0)
     closes = store.scaled(kept["close"].filter(pa.array(sampled)), SCALE, label)[0]
-    pairs = np.unique(np.column_stack([opens[sampled], closes]), axis=0)  # by open; identical repeats once
+    priced = np.full(len(closes), True) if signed else closes > 0
+    unpriced = len(closes) - int(priced.sum())
+    pairs = np.unique(np.column_stack([opens[sampled][priced], closes[priced]]), axis=0)  # by open; identical repeats once
     moments, times = np.unique(pairs[:, 0], return_counts=True)
     pairs = pairs[np.isin(pairs[:, 0], moments[times == 1])]
-    return (pairs[:, 0], pairs[:, 1]), days, table.num_rows - int(inside.sum()) + int((times > 1).sum())
+    return (pairs[:, 0], pairs[:, 1]), days, table.num_rows - int(inside.sum()) + int((times > 1).sum()) + unpriced
 
 
 def _archive(path: Path) -> pa.Table:
@@ -71,7 +74,7 @@ def _rest(series: Series, symbol: str, day_ms: int, patient: bool = True) -> pa.
 
 def rest_rows(table: str, symbol: str, low: int, high: int) -> Rows:
     """The rows public REST gives that open in [low, high), the first refusal by Binance's limits raised, not waited out."""
-    found = [sound(_rest(SERIES[table], symbol, day, patient=False), low, high, f"{symbol} {table}")[0]
+    found = [sound(_rest(SERIES[table], symbol, day, patient=False), low, high, f"{symbol} {table}", SERIES[table].signed)[0]
              for day in range(low - low % sources.DAY, high, sources.DAY)]
     opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
     return opens, closes
@@ -91,7 +94,7 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
 
     def take(rows: pa.Table, low: date, high: date, source: str) -> None:
         nonlocal left
-        (opens, closes), given, dropped = sound(rows, clock.day_ms(low), clock.day_ms(high), f"{symbol} {table}")
+        (opens, closes), given, dropped = sound(rows, clock.day_ms(low), clock.day_ms(high), f"{symbol} {table}", series.signed)
         if dropped:
             log(f"{symbol} {source}: {dropped} unusable {table} rows")
         fresh = np.isin(opens // sources.DAY, [clock.day_ms(day) // sources.DAY for day in left & given])

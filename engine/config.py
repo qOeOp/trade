@@ -263,6 +263,10 @@ REFUSALS: dict[str, str] = {
                              "imported. Days without rows in an imported month are a limitation of the result.",
     "PREMIUM_INDEX_NOT_SERVED": "A strategy subscribed to the premium index in a run that does not stream it (no "
                                 "--premium-index, or a contract outside the run); it would see none.",
+    "INDEX_PRICE_MISSING": "--index-price is given but some UTC month of an active contract's trading window is not "
+                           "imported. Days without rows in an imported month are a limitation of the result.",
+    "INDEX_PRICE_NOT_SERVED": "A strategy subscribed to the index price in a run that does not stream it (no "
+                              "--index-price, or a contract outside the run); it would see none.",
     "KLINE_FLOW_MISSING": "The market does not hold the trade count, quote volume and taker buys of a contract's period to "
                           "the last kline a source reads in a UTC month (its warm-up's, or in the window): they are still "
                           "to be imported. Single klines without them are a limitation of the result.",

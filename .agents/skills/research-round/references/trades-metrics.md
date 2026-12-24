@@ -1,4 +1,4 @@
-# Trades, metrics, klines' taker buys and the premium index
+# Trades, metrics, klines' taker buys, the premium index and the index price
 
 Trade-level inputs (trade imbalance, trade VWAP) need the runner argument `--trade-ticks`, only with
 `--execution quotes`, decided and passed like `--execution`; the pinned market day must hold trades for
@@ -57,5 +57,10 @@ than the premium.
   `A + clamp(I * N / 8 - A)`, since then `(A + clamp(I - A)) / (8 / N)`, then the contract's cap and floor. N is 1, 4 or 8 and
   changes for a contract over time.
 
-Reading it without the flag is `PREMIUM_INDEX_NOT_SERVED`; a month of an active contract's trading window not
-imported is `PREMIUM_INDEX_MISSING`.
+The index price, the spot price Binance weighs together from several exchanges, comes the same way: `--index-price`,
+`DataType("IndexPrice", ...)`, `close` a price above 0, never 0 as the premium index often is. The basis is `last / index - 1`
+with the LAST close of the same moment (above); a MARK price holds the funding rate, and replay and Paper do not
+stamp it alike. It estimates a funding rate worse than the premium index does.
+
+Reading one without its flag is `PREMIUM_INDEX_NOT_SERVED` or `INDEX_PRICE_NOT_SERVED`; a month of an active contract's
+trading window not imported is `PREMIUM_INDEX_MISSING` or `INDEX_PRICE_MISSING`.

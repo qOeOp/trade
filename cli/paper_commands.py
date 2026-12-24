@@ -190,7 +190,7 @@ COMMANDS = [
          option("--timeout-seconds", type=float, help="stop the replay after this long"),
          option("--preliminary", action="store_true",
                 help="read the minutes, funding and metrics the market does not hold yet from Binance's public "
-                     "REST (klines, markPriceKlines, fundingRate and, for a source that read them, futures/data and premiumIndexKlines) "
+                     "REST (klines, markPriceKlines, fundingRate and, for a source that read them, futures/data, premiumIndexKlines and indexPriceKlines) "
                      "into a working copy under --output, paced, stopping at the first rate limit (refused): a "
                      "preliminary result (data_source rest) before the day's archive; the comparison on the archive "
                      "is the one that counts"),

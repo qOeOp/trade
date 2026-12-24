@@ -8,7 +8,7 @@ header template, the entry class, its Paper recovery protocol, the two hooks, `e
 
 Read with it [causal-clock.md](causal-clock.md), every source's clock and input rules;
 [trades-metrics.md](trades-metrics.md) for a source that reads trades, klines' taker buys, open interest, long/short
-ratios or the premium index; [live-candidate.md](live-candidate.md) for a candidate that may go to Live.
+ratios, the premium index or the index price; [live-candidate.md](live-candidate.md) for a candidate that may go to Live.
 
 ## One file, one account
 

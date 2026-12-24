@@ -12,7 +12,7 @@ const POLL_MS = 3000;
 export type Stage = "decision" | "fill" | "fee" | "funding";
 export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only";
 /** What a source received besides klines (crosscheck/fed.py VALUES). */
-export type Fed = "metrics" | "premium_index";
+export type Fed = "metrics" | "premium_index" | "index_price";
 type FedCounts<K extends Fed = Fed> = Record<`${"missing" | "late" | "differing"}_${K}`, number>;
 export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | Fed | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
 type Fill = { ts: string; ts_ns: number; qty: string; px: string; commission: string };
@@ -62,14 +62,14 @@ type ContractBars = { archive: number; live: number; missing_bars: number; late_
 /** A contract's metrics, or closes of an index, in a Paper or Live comparison: complete counts, and the first of each kind listed. */
 type ContractFed<K extends Fed> = { archive: number; live: number; missing: string[]; late: string[]; live_only: string[];
   differing: { at: string; fields: Record<string, [string | null, string | null]> }[] } & FedCounts<K> & Record<`live_only_${K}`, number>;
-/** comparison.json (run-comparison@2026-12-24.1); `groups` is null when the replay wrote no order events. */
+/** comparison.json (run-comparison@2026-12-25.1); `groups` is null when the replay wrote no order events. */
 type Result = {
   kind: "paper" | "live"; paper_id?: number; window: { start: string; end: string }; market_day: string; image_ref: string;
   /** "rest": a preliminary comparison, the minutes after `preliminary.market_day` read from Binance's public REST. */
   data_source?: "archive" | "rest"; preliminary?: { market_day: string | null; until: string } | null;
   replay: { status: "passed" | "invalid"; problems: { code?: string; message?: string }[] };
   summary: Summary; groups: Group[] | null;
-  inputs: Record<string, { bars: ContractBars; metrics: ContractFed<"metrics"> | null; premium_index: ContractFed<"premium_index"> | null; warmup: { same: boolean } | null;
+  inputs: Record<string, { bars: ContractBars; metrics: ContractFed<"metrics"> | null; premium_index: ContractFed<"premium_index"> | null; index_price: ContractFed<"index_price"> | null; warmup: { same: boolean } | null;
                            terms: { differs: string[]; fees: string[] } | null }>;
   /** `differences`: the first of the minutes that differ; the summary counts the unexplained ones in full. */
   equity: { run: [number, string][]; replay: [number, string][]; differences: EquityDifference[] };

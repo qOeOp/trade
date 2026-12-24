@@ -276,4 +276,6 @@ RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
   --premium-index                          export the close of each of Binance's 5-minute premium index klines as custom data
                                            (subscribe_data(DataType("PremiumIndex", metadata={"instrument_id": ...}))), each
                                            5 minutes after that close; a trading month not imported is PREMIUM_INDEX_MISSING
-                                           (days without rows in an imported one are a limitation)"""
+                                           (days without rows in an imported one are a limitation)
+  --index-price                            likewise the closes of Binance's 5-minute index price klines
+                                           (DataType("IndexPrice", ...)); a trading month not imported is INDEX_PRICE_MISSING"""

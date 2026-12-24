@@ -41,8 +41,8 @@ def csv(found: list[tuple], head: str = HEAD) -> str:
 
 
 class SoundTests(unittest.TestCase):
-    def sound(self, found):
-        (opens, closes), days, dropped = index_klines.sound(texts(found), day_ms(JAN), day_ms(date(2025, 1, 3)), "BTCUSDT")
+    def sound(self, found, **signed):
+        (opens, closes), days, dropped = index_klines.sound(texts(found), day_ms(JAN), day_ms(date(2025, 1, 3)), "BTCUSDT", **signed)
         return list(zip(opens.tolist(), closes.tolist(), strict=True)), days, dropped
 
     def test_a_row_is_kept_exactly_unless_it_was_not_sampled_or_says_no_number(self):
@@ -57,6 +57,11 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(kept, [(low, -1), (low + STEP, 267_000_000), (low + 8 * STEP, 0)])
         self.assertEqual((days, dropped), ({JAN}, 6))
 
+    def test_a_price_not_above_zero_is_none(self):
+        low = day_ms(JAN)
+        found = [(str(low), "0", "60"), (str(low + STEP), "-1.5", "60"), (str(low + 2 * STEP), "88000.12345678", "60")]
+        self.assertEqual(self.sound(found, signed=False), ([(low + 2 * STEP, 8_800_012_345_678)], {JAN}, 2))
+
     def test_a_day_of_frozen_rows_is_given_and_one_without_rows_is_not(self):
         self.assertEqual(self.sound(rows(JAN, count=0)), ([], {JAN}, 0))
         self.assertEqual(self.sound([]), ([], set(), 0))
@@ -70,8 +75,8 @@ class KeepTests(unittest.TestCase):
         self.exchange, self.rest, self.asked = Exchange(day_ms(FEB)), {}, []
         self.memory = follow.Memory()
 
-    def archive(self, frequency: str, symbol: str, period: str, found: list[tuple], head: str = HEAD) -> str:
-        key = sources.kline_key(frequency, KIND, symbol, "5m", period)
+    def archive(self, frequency: str, symbol: str, period: str, found: list[tuple], head: str = HEAD, kind: str = KIND) -> str:
+        key = sources.kline_key(frequency, kind, symbol, "5m", period)
         self.exchange.put(key, zipped("one.csv", csv(found, head)))
         return key
 
@@ -278,16 +283,21 @@ class KeepTests(unittest.TestCase):
     def test_a_round_keeps_the_newest_month_before_the_trades_and_the_history_last(self):
         seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])
         self.days("BTCUSDT", days_of(JAN, date(2025, 2, 20)))
+        for day in days_of(JAN, date(2025, 2, 20)):
+            self.archive("daily", "BTCUSDT", day.isoformat(), rows(day, "0.5"), kind="indexPriceKlines")
         order, kept = [], index_klines.keep
 
         def keep(profile, table, members, *rest):
-            order.append(sorted(members))
+            order.append((table, sorted(members)))
             return kept(profile, table, members, *rest)
         with self.served(), patch.object(follow, "_round_bars"), patch.object(follow, "_round_klines"), \
                 patch.object(follow, "_round_trades", side_effect=lambda *_: order.append("trades")), \
                 patch.object(index_klines, "keep", side_effect=keep):
             status = follow.run_round(self.profile, follow.Scope([], JAN, None, JAN), self.cache, self.memory,
                                       follow.datetime(2025, 2, 20, 12, tzinfo=follow.UTC), lambda _: None)
-        self.assertEqual(order, [[FEB], "trades", [JAN]])
+        both = ("premium_index", "index_price")
+        self.assertEqual(order, [*((table, [FEB]) for table in both), "trades", *((table, [JAN]) for table in both)])
+        self.assertEqual((status["kinds"]["index_price"]["*"]["rows"], status["kinds"]["index_price"]["*"]["state"]), (50 * 288, "caught_up"))
+        self.assertEqual(set(read(self.profile, "index_price")["close"].to_pylist()), {50_000_000})
         self.assertEqual({key: status["kinds"][TABLE]["*"][key] for key in ("rows", "left", "state", "skipped")},
                          {"rows": 50 * 288, "left": 0, "state": "caught_up", "skipped": []})
