@@ -2048,7 +2048,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         line = world.line["line"]
 
         def run(runtime=None, limit=None):
-            return history.run_history(world.profile, world.market, MARKET_DAY, line, limit, self.memory(1), runtime)
+            return run_history(world.profile, world.market, MARKET_DAY, line, limit, runtime, memory=self.memory(1))
         if struck:
             world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
                               "findings": ["FILL_ABOVE_BAR_VOLUME: order O-1 filled 2, bar volume 1"]}
