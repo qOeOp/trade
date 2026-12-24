@@ -3,8 +3,8 @@
 Before a replay's container starts, its trial row (with the execution identity the coverage receipt
 gives), its instruments and its start bundle trial-<trial_id>-start land in one commit: every attempt has
 an identity before it has output. The start bundle holds the coverage receipt, and the source bytes
-only when no candidate holds them. The working directory gets a marker naming the trial and its start
-operation (`WORKDIR_MARKER`); a capture is sealed only from the directory that holds it. When the replay
+only when no candidate holds them. The working directory gets a marker naming the trial's start operation before that
+commit (`WORKDIR_MARKER`), so whatever stops the replay, a committed trial's directory names it (#6313); a capture is sealed only from the directory that holds it. When the replay
 ends (completed, interrupted or a host failure), `seal_capture` writes the stages and outcome
 (trial_capture), each file's status (trial_file: captured, captured empty, hashed, missing or not started)
 and the captured bytes (trial-<trial_id>-capture). The source and the coverage receipt are only hashed
@@ -32,12 +32,13 @@ from engine.config import RUNTIME_CONTRACT
 from engine.index_klines import SERIES
 from ledger import db, evidence, problems
 from shared.errors import Refusal
+from shared.files import atomic_write
 from shared.paths import digest_regular, read_regular
 from shared.refusals import refuse
 
 
 SOURCE = "strategy.py"
-WORKDIR_MARKER = "trial.json"  # {trial_id, op_id} of the start write; outside every container mount
+WORKDIR_MARKER = "trial.json"  # {op_id} of the start write, unique to its trial; outside every container mount
 CAPTURED_SOURCE = "source/strategy.py"
 TRIAL_COLUMNS = "trial_id, purpose, source_sha256, image_ref, platform, build_revision, runner_argv, op_id"
 
@@ -63,15 +64,15 @@ def start_bundle(conn: db.LedgerConnection, trial_id: int, coverage: bytes, sour
     return bundle
 
 
-def write_marker(workdir: Path, trial_id: int, op_id: str) -> None:
-    """Mark `workdir` as the working directory of trial `trial_id` (its start write `op_id`)."""
-    (Path(workdir) / WORKDIR_MARKER).write_bytes(db.canonical_json({"trial_id": trial_id, "op_id": op_id}).encode())
+def write_marker(workdir: Path, op_id: str) -> None:
+    """Mark `workdir` as the working directory of the trial the start write `op_id` makes."""
+    atomic_write(Path(workdir) / WORKDIR_MARKER, db.canonical_json({"op_id": op_id}).encode())
 
 
 def require_marker(workdir: Path, trial: Mapping) -> None:
     """Refuse EXECUTION_IDENTITY unless `workdir` holds the marker of this trial's start write."""
     marker = _json(read_regular(Path(workdir) / WORKDIR_MARKER))
-    if marker != {"trial_id": trial["trial_id"], "op_id": trial["op_id"]}:
+    if not isinstance(marker, dict) or marker.get("op_id") != trial["op_id"]:
         raise refuse("EXECUTION_IDENTITY", f"{workdir} is not the working directory trial {trial['trial_id']} started "
                                            "in", missing=(WORKDIR_MARKER,))
 
@@ -291,6 +292,13 @@ PRECHECK_CAPTURE_LIMIT = 512 * 1024 * 1024  # failed/nonreproducible prechecks r
 LOGS = frozenset(name for name in CAPTURE_FILES if name.endswith((".stdout.txt", ".stderr.txt")))
 LOG_LIMIT = 1024 * 1024  # bytes of one stored output log, head and tail; an uncalibrated example value
 FINDINGS_KEPT = 1000  # findings an audit result keeps, its first; an uncalibrated example value
+
+
+def first_record(trial_id: int, purpose: str, argv: Sequence[str]) -> dict:
+    """The process record of a trial no stage of which has run: its native stage reads as started, as an interrupt
+    before the container's start leaves it, with the runner's arguments as its command until its container's is known."""
+    return {"trial_id": trial_id, "purpose": purpose, "commands": {"native": list(argv)},
+            "stages": {"native": {"state": "started", "exit_code": None}, "audit": None, "fingerprint": None}}
 
 
 def _stage_valid(value, required: bool) -> bool:

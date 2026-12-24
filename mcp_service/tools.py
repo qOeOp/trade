@@ -23,6 +23,7 @@ import contextlib
 import json
 import os
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -40,6 +41,7 @@ import jsonschema
 
 from cli.common import RUNNER_EPILOG, RUNNER_REQUIRED, Command, _count
 from ledger import server as ledger_server
+from ledger.execution import WORKDIR_MARKER
 from mcp_service import temporary
 from shared import pools
 from shared.errors import Refusal, WriteStatus
@@ -298,6 +300,7 @@ class Staging:
         self.renames: list[tuple[str, str]] = []  # (a staged path, the workspace path the answer names instead)
         self.bytes = 0
         self.files = 0
+        self.stopped = False  # whether a signal ended the command, or the service did
         self.copying: Path | None = None  # what copy_out is copying, which a failed os.read or os.write does not name
 
     def place(self, path: str, workspace: Path, action: argparse.Action) -> str:
@@ -497,11 +500,16 @@ def call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[s
     """(the JSON the command printed, whether it is an error) for one call of `tool`; `started` is called with the
     command's process and its stderr file once it runs (tasks.py); `words` rewrites what the call writes into the
     workspace for the Agent, a result too large to answer inline (_inline) and the product's notes (NOTES); the
-    server rewrites what is answered."""
-    with tempfile.TemporaryDirectory(prefix="mcp-call-") as private:  # the service's own, not the workspace
-        return _call(tool, arguments, workspace, service,
-                     Staging(Path(private), TASK_BYTES if tool.long else CALL_BYTES, words,
-                             NOTES.get((tool.noun, tool.verb), frozenset())), started)
+    server rewrites what is answered. The call's private directory goes with it, unless it holds the --output of a
+    stopped replay: its trial may still be unsealed (the ledger stopped too), and is then sealed from it by the
+    replay's watch or at the service's next start (sweep.py, #6313)."""
+    staging = Staging(Path(tempfile.mkdtemp(prefix="mcp-call-")), TASK_BYTES if tool.long else CALL_BYTES, words,
+                      NOTES.get((tool.noun, tool.verb), frozenset()))  # the service's own, not the workspace
+    try:
+        return _call(tool, arguments, workspace, service, staging, started)
+    finally:
+        if not (staging.stopped and any((made / WORKDIR_MARKER).is_file() for made, _ in staging.outputs)):
+            shutil.rmtree(staging.root, ignore_errors=True)
 
 
 def tool_failed(tool: Tool, stage: str, error: OSError | str, path: Any = None,
@@ -526,11 +534,13 @@ def _call(tool: Tool, arguments: dict[str, Any], workspace: Path, service: dict[
         return refusal.as_dict(), True
     except OSError as lost:
         return tool_failed(tool, "copying its inputs from the workspace", lost, workspace, "not_written"), True
+    staging.stopped = True  # unless it ends by itself: _run stops it when it raises
     try:
         # A task keeps the service's own TMPDIR, where the market export cache lives across replays (§5.4); its
         # --output is still made in its private directory, which lies in that TMPDIR.
         done = (_run(command(line), None, None, started) if tool.long
                 else _run(command(line), staging.root if tool.writes else None, TIMEOUT_SECONDS))
+        staging.stopped = done.returncode < 0 or done.returncode == 128 + signal.SIGTERM
         if done.returncode < 0:
             print(f"{tool.name}: its command was ended by signal {-done.returncode} "
                   f"({signal.strsignal(-done.returncode)})", file=sys.stderr)

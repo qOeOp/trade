@@ -12,7 +12,7 @@ probe, which reads the export inside that room (#6254), and before its trial is 
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
 directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
 invalid whenever the runner's output cannot be read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
-run's native reports (kept, and printed, when anything fails after a container started).
+run's native reports (kept, and printed, when anything fails after its trial was written).
 """
 
 from __future__ import annotations
@@ -190,15 +190,18 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
     """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial,
     its binding and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner
     mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
-    written removes it, so the same --output may be given again (#4967)."""
+    written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
+    is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
         opened = _write(ledger, lambda conn: trials.open_trial(
             conn, purpose, revision["source_sha256"], {**_built(identity), "inspection": dict(inspection)}, coverage,
             window, {"argv": list(argv), "workdir": str(workdir), "source_bytes": revision["source"]}, binder))
-    except BaseException:
-        shutil.rmtree(workdir, ignore_errors=True)
+    except BaseException as exc:
+        refused = isinstance(exc, Refusal) and exc.write_status == "not_written" and not db.is_lost(exc)
+        if refused or not (workdir / execution.WORKDIR_MARKER).exists():
+            shutil.rmtree(workdir, ignore_errors=True)
         raise
     return opened["trial_id"], argv, mounts
 
@@ -422,8 +425,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     """
     workdir = Path(workdir)
     layout = LAYOUT
-    stages: dict = {"native": None, "audit": None, "fingerprint": None}
-    process: dict = {"trial_id": trial_id, "purpose": purpose, "stages": stages, "commands": {}}
+    process = execution.first_record(trial_id, purpose, runner_args)
+    stages = process["stages"]
     outcome = {"kind": "completed", "detail": None}
     native_exit, audit_exit = None, None
     if reserved is not None and reserved >= (container.STAGE_MEMORY_BYTES if memory is None else memory):
@@ -451,6 +454,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         return code
 
     failed = False
+    record()  # before the watch, which seals from it
     try:
         sealed = seams.current.watch(ledger, trial_id, workdir,
                                      [container_name(ledger, trial_id, name) for name in stages], table_hashes)
@@ -478,22 +482,20 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             # A stopped replay asks an absent ledger once (one connection's patience), not for an hour: the watch does.
             patience = 0 if outcome["kind"] == "interrupted" else None
             try:  # sealed from the process record, as replay.watchdog seals: an interrupt can stop this process
-                # before its first record (no container started, nothing to seal) or while it writes one (the
-                # record keeps the stage as started), so the record, not `stages`, is what ran
-                if (workdir / execution.PROCESS).exists():
-                    recorded = json.loads((workdir / execution.PROCESS).read_text(encoding="utf-8"))["stages"]
-                    told = False
-                    try:
-                        _write(ledger, lambda conn: execution.seal_capture(
-                            conn, trial_id, workdir, recorded, outcome, table_hashes=table_hashes), patience)
-                    except Refusal as refusal:
-                        message = refusal.message
-                        if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
-                            _write(ledger, lambda conn: trials.ingest_capture_refusal(
-                                conn, trial_id, message), patience)
-                        told = not db.is_lost(refusal)
-                        raise
-                    told = True
+                # while it writes one (the record keeps the stage as started), so the record, not `stages`, is what ran
+                recorded = json.loads((workdir / execution.PROCESS).read_text(encoding="utf-8"))["stages"]
+                told = False
+                try:
+                    _write(ledger, lambda conn: execution.seal_capture(
+                        conn, trial_id, workdir, recorded, outcome, table_hashes=table_hashes), patience)
+                except Refusal as refusal:
+                    message = refusal.message
+                    if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+                        _write(ledger, lambda conn: trials.ingest_capture_refusal(
+                            conn, trial_id, message), patience)
+                    told = not db.is_lost(refusal)
+                    raise
+                told = True
             except Refusal as refusal:
                 if not failed:
                     raise
@@ -742,13 +744,15 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         # A history segment holds the room replay.history took for it at its own limit.
         need = None if history is not None else reserved(inputs, runner["window"], runner["tracks"], fills)
         segment = (room.label(ledger), memory)
-        with contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held:
+        with (contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held,
+              seams.stopping() as stop):
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
             found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
             if comparable_config is not None and found_config != comparable_config:
                 raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the "
                                                             "run this history segment replays",
                              missing=("effective_config",))
+            stop.note()  # a stop once the trial is written ends its first stage, so that execute seals it (#6313)
             trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                                  runner_argv, runner["window"], binder)
             try:
@@ -771,9 +775,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         stored = _write(ledger, lambda conn: trials.ingest_run(
             conn, trial_id, workdir, inputs["identity"], host_reasons=host, checkout=checkout))
     except BaseException:
-        if (workdir / execution.PROCESS).exists():
+        if (workdir / execution.WORKDIR_MARKER).exists():
             print(f"replay directory kept for diagnosis: {workdir}", file=sys.stderr)
-        else:  # no container started: nothing in it to diagnose
+        else:  # no trial was written: nothing in it to diagnose or to seal
             shutil.rmtree(workdir, ignore_errors=True)
         raise
     found = {"trial_id": trial_id, "status": stored["status"],

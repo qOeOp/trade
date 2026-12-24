@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -211,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     service = {option: value for option, value in (("--ledger", args.ledger), ("--market", args.market)) if value}
     os.environ[ledger_server.OWNER] = str(os.getpid())  # a temporary ledger's Dolt service ends with this one
     if args.sweep_temporary:  # before any call or task runs
+        started = time.time()
         try:
             print(f"swept {tempfile.gettempdir()}: {sweep.sweep(Path(tempfile.gettempdir()))}", file=sys.stderr)
         except OSError as failed:  # a leftover it cannot read is no reason not to serve
@@ -218,8 +220,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             print(f"removed {sweep.containers_once_up(Path(tempfile.gettempdir()))} containers of an earlier run",
                   file=sys.stderr)
-        except (OSError, subprocess.SubprocessError) as failed:  # an engine not reachable yet is no reason either
+        except OSError as failed:
             print(f"removing containers of an earlier run stopped: {failed}", file=sys.stderr)
+        except subprocess.SubprocessError as failed:  # an engine not reachable yet is no reason either
+            print(f"removing containers of an earlier run waits for docker-api: {failed}", file=sys.stderr)
+            threading.Thread(target=sweep.containers_later, args=(Path(tempfile.gettempdir()), started), name="later",
+                             daemon=True).start()
         root = Path(tempfile.gettempdir())
         if replays := sweep.unsealed(root):  # listed before a task makes one of its own
             threading.Thread(target=sweep.seal, args=(root, replays, args.ledger), name="seal", daemon=True).start()

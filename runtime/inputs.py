@@ -14,7 +14,7 @@ volume is whole exactly when its keeper exists (runtime.container.fill_commands)
 shared lock on the volume's lock file, one filling or removing it the exclusive lock, so no volume goes while a
 replay is between two stages. What removes it: the release of a fresh export, whose root goes with its replay; the
 next fill under this temporary root, once its export root is gone or has changed, or the volumes no process holds
-exceed KEPT_BYTES (a killed filler's partial volume too); and the start of the service that owns the temporary root (mcp_service.sweep), which removes them all.
+exceed KEPT_BYTES (a killed filler's partial volume too); and the start of the service that owns the temporary root (mcp_service.sweep), which removes them all when Docker answers it at once.
 """
 
 from __future__ import annotations

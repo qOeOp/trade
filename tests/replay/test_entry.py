@@ -242,14 +242,14 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(self.world.output("interrupted").is_dir())
         self.assertEqual(self.world.commands[-1]["name"], entry.container_name(self.world.profile, trial_id, "native"))
 
-    def test_an_interrupt_before_the_first_process_record_seals_nothing_and_is_reraised(self):
-        """No container started: nothing to seal, as replay.watchdog says; the interrupt itself reaches the caller."""
+    def test_an_interrupt_before_the_first_container_is_sealed_and_reraised(self):
+        """#6313: the trial is committed, so unsealed it could never be tried again."""
         def interrupt(*args, **kwargs):
             raise KeyboardInterrupt
         with seams.use(container_command=interrupt), self.assertRaises(KeyboardInterrupt):
             self.explore("unstarted")
         (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
-        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
 
     def test_an_interrupt_while_a_stage_exit_is_recorded_seals_what_the_record_holds(self):
         """The record keeps the stage as started (its write is whole or not at all), and the seal follows it."""
@@ -367,7 +367,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         trial_id, workdir, _ = self.killed("left-unsealed")
         foreign = tempdir(self.addCleanup) / "foreign"
         shutil.copytree(workdir, foreign)
-        (foreign / execution.WORKDIR_MARKER).write_text(json.dumps({"trial_id": trial_id, "op_id": "another"}))
+        (foreign / execution.WORKDIR_MARKER).write_text(json.dumps({"op_id": "another"}))
         away = refuse("LEDGER_UNAVAILABLE", "away")
         away.__cause__ = pymysql.OperationalError(2003, "away")
         with patch.object(db, "connect", side_effect=away), patch.object(db, "BACK_PATIENCE", 0):
@@ -381,6 +381,14 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(watchdog.left(self.world.profile, [workdir, workdir]))
         self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
         self.assertTrue(register.retryable(self.world.conn, trial_id))
+
+    def test_a_replay_that_fails_before_its_first_container_is_sealed_too(self):
+        """#6313: no stage was recorded yet, so the trial stayed unsealed with no restart at all."""
+        with seams.use(inputs=unittest.mock.Mock(side_effect=RuntimeError("no engine"))), \
+                self.assertRaisesRegex(RuntimeError, "no engine"):
+            self.explore("no-container")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "host_failure")
 
     def test_a_killed_replay_is_stopped_and_sealed_as_interrupted_by_its_watch(self):
         """#4559: a host's Stop SIGKILLs the process group; the watch stops the containers and seals, so retry_of
@@ -399,8 +407,6 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(register.retryable(self.world.conn, trial_id))
         self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(b"")),
                          "a trial already sealed is left as it is")
-        self.assertFalse(watchdog.watch(self.world.profile, trial_id, tempdir(self.addCleanup), [], False,
-                                        io.BytesIO(b"")), "killed before its first process record: nothing to seal")
 
         def unstartable(*args):
             raise BlockingIOError("no process left")
@@ -651,7 +657,8 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20), range(20, 21), range(21, 22), range(22, 23)):
+                     range(18, 19), range(19, 20), range(20, 21), range(21, 22), range(22, 23),
+                     range(23, 26)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -673,8 +680,9 @@ class SealedReplayTests(unittest.TestCase):
 
     def workdir(self, trial_id: int) -> Path:
         """The kept directory holding the trial's start marker."""
+        (op_id,), = self.rows("SELECT op_id FROM trial WHERE trial_id = %s", (trial_id,))
         found = [path for path in self.kept() if (path / execution.WORKDIR_MARKER).is_file()
-                 and json.loads((path / execution.WORKDIR_MARKER).read_text())["trial_id"] == trial_id]
+                 and json.loads((path / execution.WORKDIR_MARKER).read_text())["op_id"] == op_id]
         self.assertEqual(len(found), 1)
         return found[0]
 
@@ -851,12 +859,59 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(entry, "execute", side_effect=RuntimeError("the commit's answer was lost")), \
                 self.assertRaises(RuntimeError):
             self.run_ref(self.refs[4], output=output)
-        self.assertFalse(output.exists(), "nothing in it to diagnose")
+        shutil.rmtree(output)  # kept: its trial was written
         opened = self.rows("SELECT t.trial_id FROM trial t JOIN candidate c ON c.source_sha256 = t.source_sha256 WHERE "
                            "t.research_registration_id = %s AND CONCAT(c.strategy_id, '@', c.revision) = %s",
                            (self.registration_of[self.refs[4]], self.refs[4]))
         stored = self.run_ref(self.refs[4], output=output)
         self.assertEqual([(stored["trial_id"],)], opened)
+
+    def test_a_research_trial_stopped_before_its_first_stage_record_is_sealed_at_the_next_start(self):
+        """#6313: the stop falls inside the trial's commit, or between it and the first stage's record; else the trial
+        keeps its grid point for good. A directory whose trial never committed seals nothing."""
+        commit, write_json = entry.trials.open_trial, entry._write_json
+
+        def landed(*args, **kwargs):
+            commit(*args, **kwargs)
+            raise SystemExit(137)
+
+        def unrecorded(path, value):
+            if path.name == execution.PROCESS:
+                raise SystemExit(137)
+            write_json(path, value)
+        for name, ref, stop, sealed in (
+                ("never-committed", 22, patch.object(db, "write", side_effect=SystemExit(137)), 0),
+                ("in-commit", 22, patch.object(entry.trials, "open_trial", landed), 1),
+                ("before-record", 23, patch.object(entry, "_write_json", unrecorded), 1)):
+            with self.subTest(name):
+                kept, (captures,) = self.kept(), self.rows("SELECT COUNT(*) FROM trial_capture")[0]
+                with stop, self.assertRaises(SystemExit):
+                    self.run_ref(self.refs[ref])
+                workdir, = set(self.kept()) - set(kept)
+                self.assertFalse((workdir / execution.PROCESS).exists())
+                self.assertTrue(watchdog.left(self.world.profile, [workdir]))
+                self.assertEqual(self.rows("SELECT COUNT(*) FROM trial_capture"), [(captures + sealed,)])
+                if sealed:
+                    (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
+                    self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
+                    self.assertTrue(register.retryable(self.world.conn, trial_id))
+
+    def test_a_stop_while_a_research_trial_is_committed_is_sealed_before_the_process_ends(self):
+        """#6313: an MCP call's --output goes with the call, so no later start could seal the trial from it."""
+        commit = entry.trials.open_trial
+
+        def stopped(*args, **kwargs):
+            opened = commit(*args, **kwargs)
+            signal.raise_signal(signal.SIGTERM)
+            return opened
+        ran = len(self.world.commands)
+        with patch.object(entry.trials, "open_trial", stopped), self.assertRaises(SystemExit) as ended:
+            self.run_ref(self.refs[24], output=self.world.output("stopped-in-commit"))
+        (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
+        self.assertEqual((ended.exception.code, execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"]),
+                         (143, "interrupted"))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+        self.assertLessEqual(len(self.world.commands), ran + 1, "no stage ran after the stop")
 
     def test_inputs_changed_during_the_replay_make_it_invalid(self):
         self.world.scenario = {"tamper_export": True}
