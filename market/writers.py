@@ -323,6 +323,7 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
 METRICS_RULE = "binance-metrics-visible-v2"
 METRICS_DESCRIBES_MS = 5 * MINUTE  # ts_event = create_time + 5 min
 METRICS_VISIBLE_MS = 10 * MINUTE  # ts_init = create_time + 10 min
+METRICS_GROUP = 8_640  # rows, about a month: the runner reads every contract's file side by side, a row group held each
 RATIO_PLACES = Decimal("0.0001")
 ACCOUNT_RATIOS = ("count_toptrader_long_short_ratio", "count_long_short_ratio")
 
@@ -367,5 +368,5 @@ def write_metrics(root: Path, instrument_id: str, rows: list[tuple]) -> int:
     directory = Path(root) / "data" / "metrics" / instrument_id
     directory.mkdir(parents=True, exist_ok=True)
     first, last = int(columns["ts_init"][0].as_py()), int(columns["ts_init"][-1].as_py())
-    pq.write_table(table, directory / lifecycle.file_name(first, last), compression="snappy")
+    pq.write_table(table, directory / lifecycle.file_name(first, last), compression="snappy", row_group_size=METRICS_GROUP)
     return len(rows)
