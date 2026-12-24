@@ -12,10 +12,10 @@ const LONG = /([\x21-\x7e]{24,})/;
 // A list item: a line starting with "- ", "* " or "• ".
 const ITEM = /^\s*[-*•]\s+/;
 // Text with any Chinese in it, set at the taller Chinese line height.
-const ZH = /[\u3400-\u9fff\uf900-\ufaff]/;
+export const ZH = /[\u3400-\u9fff\uf900-\ufaff]/;
 
 /** `text` with each long identifier as a Token chip (split with a capture group, so the runs sit at odd indexes). */
-const withTokens = (text: string) => text.split(LONG).map((part, i) => (i % 2 && isToken(part) ? <Token key={i} value={part} /> : part));
+export const withTokens = (text: string) => text.split(LONG).map((part, i) => (i % 2 && isToken(part) ? <Token key={i} value={part} /> : part));
 
 /** One paragraph: its lines as text, consecutive list lines as a list, closer to each other than paragraphs are. */
 function Block({ text }: { text: string }) {
@@ -28,12 +28,6 @@ function Block({ text }: { text: string }) {
   return <div className="space-y-1">{runs.map((r, i) => r.item
     ? <ul key={i} className="list-disc space-y-0.5 pl-4">{r.lines.map((l, j) => <li key={j}>{withTokens(l)}</li>)}</ul>
     : <p key={i} className="whitespace-pre-line">{withTokens(r.lines.join("\n"))}</p>)}</div>;
-}
-
-/** Long text whole, as paragraphs (split on blank lines) and lists, with no folding: for a body its own panel folds. */
-export function ProseBlocks({ text }: { text: string }) {
-  const leading = ZH.test(text) ? "leading-zh" : "leading-normal";
-  return <div className={`space-y-3 ${leading} wrap-anywhere`}>{text.trim().split(/\n\s*\n/).map((b, i) => <Block key={i} text={b} />)}</div>;
 }
 
 /** Long text as paragraphs (split on blank lines) and lists, folded to its first paragraph, or to the first

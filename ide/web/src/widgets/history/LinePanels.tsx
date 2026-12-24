@@ -5,8 +5,7 @@ import { activeRun, startDialog, usePaperRuns, usePaperService, useStarting } fr
 import { useSelection } from "../../state/selection";
 import { useShown } from "../../state/shown";
 import { showRunsPage } from "../../state/shell";
-import { ProseBlocks } from "../../ui/Prose";
-import { Section } from "../../ui/Section";
+import { FoldedMarkdown } from "../../ui/Markdown";
 import { TextButton } from "../../ui/TextButton";
 
 /** The replay Details shows, as the History page marks its cell: its version and trial. */
@@ -20,15 +19,14 @@ export function usePicked(lines: readonly HistoryLine[]): Picked {
   return participant ? { version, trial: trial?.trial_id ?? null } : { version: null, trial: null };
 }
 
-/** A closed line's closing summary (`line list --all --full`), folded under its table: the visible width, sticking
- *  left, its paragraphs and lists as written, scrolling within a bounded height. */
+export const BAND = "sticky left-0 mb-2 w-[calc(100cqw-18px)] tinted tint-note border-y border-line px-4 py-2 text-dense text-fg";
+/** A closed line's closing summary (`line list --all --full`) between the line's counts and its table: a band as wide
+ *  as the page, sticking left, folded to three lines. */
 export function LineSummary({ text }: { text: string }) {
   return (
-    <div className="sticky left-0 mt-2 max-w-[min(100cqw,72rem)] px-2">
-      <Section title="Closing summary" open={false}>
-        <div className="max-h-96 overflow-auto pr-2 text-dense"><ProseBlocks text={text} /></div>
-      </Section>
-    </div>
+    <section aria-label="Closing summary" className={BAND}>
+      <FoldedMarkdown text={text} />
+    </section>
   );
 }
 

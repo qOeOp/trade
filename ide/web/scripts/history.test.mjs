@@ -32,11 +32,14 @@ test("each line has its own columns: its veto years, development, holdout, its h
   assert.equal(hl.cellAt(row(2, []), cols[0]), null, "a year the row has no run of");
   const b = line([row(1, [cell("forward", "forward")]), row(2, [cell("holdout", "holdout", 0.1, 0.1, { years: [{ label: "2024-10", days: 365, annual_return: 0.1, close_drawdown: 0.1 }] })])]);
   assert.deepEqual(hl.lineColumns(b).map((c) => c.id), ["development", "holdout", "holdout-1", "forward"]);
-  assert.deepEqual(hl.widths(cols), [144, 120, 104, 116, 176, 104, 80, 76, 76, 76, 76, 76], "every segment slot one width");
-  assert.deepEqual(hl.widths(cols, true).slice(0, 8), [144, 112, 96, 108, 168, 96, 76, 72], "a narrow pane narrows the reading columns and the verdict, not the names or the slots");
-  assert.deepEqual(hl.widths(cols, false, 920 + 400).slice(8), [100, 100, 100, 100], "the slots share the width left over equally");
-  assert.deepEqual(hl.widths(cols, false, 3000), [144, 120, 136, 148, 208, 136, 112, 108, 168, 168, 168, 168], "capped: the reading columns take a little more, then the table stops short");
-  assert.deepEqual(hl.widths(cols, false, 900).slice(8), [76, 76, 76, 76], "a pane narrower than the columns: each slot at its least, the table scrolls");
+  const texts = { name: 11, note: 14 }, left = hl.widths(cols.length, texts).left, held = left.reduce((x, y) => x + y, 0);
+  assert.equal(left.length, 8);
+  assert.deepEqual(hl.widths(cols.length, { name: 40, note: 14 }).left.slice(1), left.slice(1), "a long name widens its own column alone");
+  assert.ok(hl.widths(cols.length, { name: 40, note: 14 }).left[0] > left[0]);
+  assert.deepEqual(hl.widths(cols.length, texts, held + 4 * 130), { left, slot: 130, pinned: true }, "the slots share the width left over; the others keep theirs");
+  assert.deepEqual(hl.widths(cols.length, texts, held + 250), { left, slot: 108, pinned: true }, "too little room for every slot: they keep their width and scroll");
+  assert.deepEqual(hl.widths(cols.length, texts, held + 100), { left, slot: 108, pinned: false }, "no room for two slots beside the readings: the whole table scrolls");
+  assert.equal(hl.widths(cols.length, texts, 9000).slot, 168, "capped: the table stops short");
   const slots = hl.pageSlots([{ ...a, dev_start: "2021-10-01", dev_end: "2024-10-01" }, b]);
   assert.deepEqual(hl.slotted(b, slots).map((c) => `${c.id}${c.none ? "?" : ""}`), ["veto-none-0?", "veto-none-1?", "development", "holdout", "holdout-1", "forward"],
     "a line without veto years keeps their slots empty, so its development period sits where the other line's does");
@@ -356,4 +359,17 @@ test("segments not run since the holdout failed are said so, never as passed, mi
   assert.equal(h.cause(r), "other", "no gain claimed for veto years not run");
   assert.equal(h.vetoNotRun({ ...r, not_run: ["development on the run's own image", "forward"] }), false, "neither is a veto year");
   assert.equal(h.vetoNotRun(row(2, [])), false, "an older server names none");
+});
+
+test("a closing summary's Markdown: no title, headings, nested and numbered items, bold and code", async () => {
+  const md = await namespace("model/markdown.ts", { sources: [], packages: [] });
+  const blocks = md.markdownBlocks("# Title\n\n## Scope\n- **Direction (`a**b`):** US open\n  - nested\n1. First\n   goes on\n\nPlain * text");
+  assert.deepEqual(blocks, [{ kind: "heading", text: "Scope" }, { kind: "item", text: "**Direction (`a**b`):** US open", mark: "•", depth: 0 },
+    { kind: "item", text: "nested", mark: "•", depth: 1 }, { kind: "item", text: "First\ngoes on", mark: "1.", depth: 0 }, { kind: "paragraph", text: "Plain * text" }]);
+  assert.deepEqual(md.inlines(blocks[1].text), [{ kind: "bold", text: "Direction (`a**b`):" }, { kind: "text", text: " US open" }]);
+  assert.deepEqual(md.inlines("2 * 3 * 4 in *Review*, a"), [{ kind: "text", text: "2 * 3 * 4 in " }, { kind: "italic", text: "Review" }, { kind: "text", text: ", a" }]);
+  assert.deepEqual(md.inlines("2 ** n, then 3 ** n"), [{ kind: "text", text: "2 ** n, then 3 ** n" }], "an operator is no bold");
+  assert.deepEqual(md.inlines("***Strong***"), [{ kind: "bold", text: "*Strong*" }], "bold around italic");
+  assert.deepEqual(md.markdownBlocks("# Nothing passed"), [{ kind: "heading", text: "Nothing passed" }], "a title that is all there is stays");
+  assert.deepEqual(md.markdownBlocks("One plain sentence."), [{ kind: "paragraph", text: "One plain sentence." }]);
 });

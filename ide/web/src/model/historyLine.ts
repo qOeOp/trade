@@ -13,17 +13,26 @@ export const pctTo = (v: number | null | undefined, digits: number): string =>
 
 /** A segment column; `none`: a slot this line has no such segment in, kept so the page's lines share one set of slots. */
 export type Column = { id: string; kind: "veto" | "development" | "holdout" | "holdout_year" | "forward"; label: string; sub: string; index?: number; none?: boolean };
-/** The table's fixed column widths: the participant, the verdict, the veto years' worst year, drawdown and years, the holdout's DSR, return and drawdown, then
- *  each segment slot; in a `narrow` pane the fixed ones narrow. Given the width to `fill`, the slots share what is left
- *  equally, each at least SLOT_MIN and at most SLOT_MAX; past that the six reading columns take up to READING_MORE
- *  each, then the table stops short of the pane. */
-const SLOT_MIN = 76, SLOT_MAX = 168, READING_MORE = 32;
-const FIXED = [144, 120, 104, 116, 176, 104, 80, 76] as const, NARROW = [144, 112, 96, 108, 168, 96, 76, 72] as const;
-export function widths(cols: readonly Column[], narrow = false, fill = 0): number[] {
-  const fixed = narrow ? NARROW : FIXED, used = fixed.reduce((a, b) => a + b, 0), n = Math.max(1, cols.length);
-  const slot = Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, (fill - used) / n)));
-  const more = Math.floor(Math.max(0, Math.min(READING_MORE, (fill - used - slot * n) / 6)));
-  return [...fixed.map((w, i) => (i >= 2 ? w + more : w)), ...cols.map(() => slot)];
+/** The table's column widths. The first eight stay in place while the segments scroll, each as wide as its longest
+ *  text, so nothing in them is cut: the participant and the verdict by the page's longest name and note (`texts`), then the
+ *  veto years' worst year, drawdown and years, the holdout's DSR, return and drawdown. The segment slots share what the
+ *  pane has left, each at least SLOT_MIN and at most SLOT_MAX; `pinned`: the pane leaves at least two slots beside the
+ *  eight, else the whole table scrolls. */
+const SLOT_MIN = 108, SLOT_MAX = 168, PAD = 20;
+/** A character's width in the table's dense and small sizes (the page's face is monospaced), rounded up. */
+const DENSE = 8, SMALL = 7.4;
+const READINGS = [136, 136, 176, 84, 128, 92] as const;
+export type Texts = { name: number; note: number };
+export function widths(count: number, texts: Texts, fill = 0): { left: number[]; slot: number; pinned: boolean } {
+  const left = [Math.max(112, Math.ceil(texts.name * DENSE) + PAD), Math.max(96, Math.ceil(texts.note * SMALL) + PAD), ...READINGS];
+  const room = fill - left.reduce((a, b) => a + b, 0);
+  return { left, slot: Math.floor(Math.max(SLOT_MIN, Math.min(SLOT_MAX, room / Math.max(1, count)))), pinned: room >= 2 * SLOT_MIN };
+}
+/** The longest participant name (without its line's prefix) and verdict note over the page's lines, in characters. */
+export function pageTexts(lines: readonly HistoryLine[]): Texts {
+  const longest = (words: string[]) => Math.max(0, ...words.map((w) => w.length));
+  return { name: longest(lines.flatMap((l) => { const prefix = commonPrefix(l.rows.map((r) => r.candidate)); return l.rows.map((r) => shortName(r, prefix)); })),
+           note: longest(lines.flatMap((l) => l.rows).filter((r) => r.summary?.passes !== null).map(verdictNote)) };
 }
 
 /** The page's segment slots, which every line's table takes so that a segment sits at the same place on every line:
