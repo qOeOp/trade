@@ -577,6 +577,9 @@ test("a cycle still open at the window's end is held until that end, not closed 
   const b = backtest({ ...r, tables: { ...r.tables, positions: [...r.tables.positions, open] } });
   assert.deepEqual([b.cycles[0].open, b.cycles[1].open, b.account.trades.map((t) => t.id)], [true, false, ["9:1"]], "its trades are the closed cycles");
   assert.deepEqual(b.cycles.map((c) => [c.id, c.closed]), [["9:2", (D0 + 3 * DAY) * 1000], ["9:1", (D0 + DAY + 3600) * 1000]], "newest first, open at the window's end");
+  assert.deepEqual(b.cycles.map((c) => c.pnl), [4, 8], "an open cycle's result is its realized part and its mark at the window's end");
+  const unmarked = backtest({ ...r, tables: { ...r.tables, positions: [{ ...open, open_unrealized: null }] } });
+  assert.equal(unmarked.cycles[0].pnl, null, "no result without its mark");
   assert.deepEqual(b.days.map((d) => d.held), [1, 1, 1]);
   assert.deepEqual(cyclesHeld(b.cycles), [[(D0 + 3600) * 1000, (D0 + DAY + 3600) * 1000, true], [(D0 + 2 * DAY + 3600) * 1000, (D0 + 3 * DAY) * 1000, false]]);
   assert.equal(b.stats.hold, 24 * 3_600_000, "the hold is the report's, not counted from the open cycle");

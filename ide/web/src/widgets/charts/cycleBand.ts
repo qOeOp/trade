@@ -46,9 +46,9 @@ export class CycleBand extends Primitive {
     const p = this.placed().find((q) => x >= q.l && x <= q.r);
     if (!p) return null;
     const { c } = p;
-    return { x, y, title: `${c.long ? "Long" : "Short"} · ${signed(c.pnl ?? 0)}`, rows: [
+    return { x, y, title: `${c.long ? "Long" : "Short"} · ${signed(c.pnl)}`, rows: [
       { text: `Opened ${stamp(c.opened, zone)}` },
-      { text: `Closed ${stamp(c.closed, zone)}${c.type ? ` by ${orderType(c.type)}` : ""}` },
+      { text: c.open ? "Open at the window's end" : `Closed ${stamp(c.closed, zone)}${c.type ? ` by ${orderType(c.type)}` : ""}` },
       { text: `Fees ${fixed(c.fees, 2)} · funding ${signed(c.funding)}` },
       { text: "No prices stored for backtest cycles", faint: true },
     ] };
@@ -66,7 +66,7 @@ export class CycleBand extends Primitive {
         const up = (k.pnl ?? 0) >= 0, x0 = Math.round(l * hr) + Math.round(hr), x1 = Math.max(x0 + 1, Math.round(r * hr) - Math.round(hr));
         c.fillStyle = up ? look.up : look.down;
         c.fillRect(x0, top, x1 - x0, h);
-        const text = signed(k.pnl ?? 0);
+        const text = signed(k.pnl);
         if (c.measureText(text).width + 8 * hr <= x1 - x0) { c.fillStyle = up ? look.upText : look.downText; c.fillText(text, (x0 + x1) / 2, top + h / 2 + 1); }
       }
       c.restore();

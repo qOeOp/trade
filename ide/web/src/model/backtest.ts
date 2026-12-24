@@ -17,8 +17,8 @@ import { sidesHeld, type Leaning } from "./held";
 import { exitOf } from "./paper";
 import type { Closed } from "./trades";
 
-/** A cycle as a closed trade: `pnl` after fees and funding, `gross` its price move alone; `open` when it was
- *  still open at the window's end, `closed` then being that end. */
+/** A cycle as a closed trade: `pnl` after fees and funding, `gross` its realized price move alone; `open` when it
+ *  was still open at the window's end, `closed` then being that end and `pnl` its mark there included. */
 export type Cycle = Closed & { fees: number; funding: number; gross: number; type: string; open: boolean };
 /** One market benchmark's Dimson (one-day lag) regression decomposition from the `market_exposure` slice:
  *  `beta` (same-day plus prior-day slope), daily `alpha` and its Newey-West `alphaSe`, and the fitted days'
@@ -97,9 +97,10 @@ export function backtest(r: TrialReport): Backtest {
   const window: [number, number] = [ms(r.trade_window.trade_start), ms(r.trade_window.trade_end)];
   const cycles: Cycle[] = (r.tables?.positions ?? []).map((c): Cycle => {
     const type = c.closing_order_type ?? "", open = c.ts_closed_ns === null;
+    const realized = amount(c.realized_pnl), mark = open ? amount(c.open_unrealized) : 0;
     return {
       id: `${r.trial_id}:${c.seq}`, symbol: symbolOf(c.instrument_id), long: c.side.toLowerCase() === "long", quantity: 0, entry: null, exit: null,
-      pnl: amount(c.realized_pnl), opened: c.ts_opened_ns / 1e6, closed: c.ts_closed_ns === null ? window[1] : c.ts_closed_ns / 1e6,
+      pnl: realized === null || mark === null ? null : realized + mark, opened: c.ts_opened_ns / 1e6, closed: c.ts_closed_ns === null ? window[1] : c.ts_closed_ns / 1e6,
       how: exitOf(type),
       fees: amount(c.commissions) ?? 0, funding: amount(c.funding) ?? 0, gross: amount(c.price_pnl) ?? 0, type, open,
     };
