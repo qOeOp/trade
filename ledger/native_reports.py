@@ -197,17 +197,34 @@ WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name 
 # What one read of a directory's reports holds beyond a base, per byte of each file, every row parsed: the bytes while
 # its rows are parsed and the rows, which are 2 for the position report, 7 for the other CSV files (with what the
 # cycles built from them keep) and 2 for the audit result while it is parsed. The order events hold their gzip and the
-# stream that reads it. The account report is read as a stream and keeps three columns, 0.6 KiB a row whatever the
-# row's length: one per byte up to ACCOUNT_WHOLE and an eighth beyond, since a report that long has rows of several
-# KiB (a row lists the margin of every contract held); three per byte when the read lists its rows. The exposure
-# report holds its gzip and half a KiB per bar of the trade window, since the exposure table and the equity path keep
-# per bar, not per row; with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681
-# and 3,427 MiB of real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB, their runs' ingests at 0.90,
-# 1.23, 1.41, 1.34, 1.40 and 2.54 GiB, under 1.26, 1.71, 1.96, 1.88, 2.00 and 3.36 GiB held; one of 791 MiB that lists
-# its account rows at 2.11 GiB under 2.36 (#6248, #6270).
+# stream that reads it. The account report is read as a stream and keeps three columns: a KiB a row whatever the
+# row's length (a row lists the margin of every contract held, 0.1 to 7 KiB), so its rows are counted (_lines); a
+# read that lists its rows holds them too, three per byte and two KiB a row more. The exposure report holds its gzip
+# and half a KiB per bar of the trade window, since the exposure table and the equity path keep per bar, not per row;
+# with a summary that states no window, the old six per byte. Reads of 178, 592, 707, 791, 1,681 and 3,427 MiB of
+# real reports peaked at 0.91, 1.21, 1.39, 1.30, 1.35 and 2.16 GiB and their runs' ingests at 0.90, 1.23, 1.41, 1.34,
+# 1.40 and 2.54 GiB; one of 791 MiB that lists its account rows at 2.11 GiB (#6248, #6270).
 READ_MEMORY, MEMORY_PER_BAR, EXPOSURES_MEMORY_PER_BYTE, AUDIT_MEMORY_PER_BYTE, CSV_MEMORY_PER_BYTE = 2**28, 2**9, 6, 3, 8
 MEMORY_PER_BYTE = {REPORT_FILES["positions"]: 3, REPORT_FILES["order_events"]: 2, REPORT_FILES["exposures"]: 1}
-ACCOUNT_WHOLE, ACCOUNT_SHARE_BEYOND, ACCOUNT_LISTED_PER_BYTE = 2**28, 8, 3
+ACCOUNT_MEMORY_PER_ROW, ACCOUNT_LISTED_PER_BYTE, ACCOUNT_LISTED_PER_ROW = 2**10, 3, 2**11
+LINE_PIECES, LINE_PIECE = 64, 2**16  # of a long file, the pieces its lines are counted in
+
+
+def _lines(path: Path) -> int:
+    """The lines of a file: counted when it is short, else estimated from the line ends of LINE_PIECES pieces spread
+    evenly over it. 0 for a file that cannot be read."""
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as file:
+            if size <= LINE_PIECES * LINE_PIECE:
+                return file.read().count(b"\n")
+            ends = 0
+            for piece in range(LINE_PIECES):
+                file.seek(piece * (size - LINE_PIECE) // (LINE_PIECES - 1))
+                ends += file.read(LINE_PIECE).count(b"\n")
+            return ends * size // (LINE_PIECES * LINE_PIECE)
+    except OSError:
+        return 0
 
 
 def room(directory: Path, label: str = "the report read", account: bool = False) -> contextlib.AbstractContextManager:
@@ -219,10 +236,10 @@ def room(directory: Path, label: str = "the report read", account: bool = False)
     sizes = {path.name: path.stat().st_size for path in base.glob("*") if path.is_file()}
     if not sizes:
         return contextlib.nullcontext()
-    rows = sizes.pop(REPORT_FILES["account"], 0)
+    listed, rows = sizes.pop(REPORT_FILES["account"], 0), _lines(base / REPORT_FILES["account"])
     held = (READ_MEMORY + sum(MEMORY_PER_BYTE.get(name, CSV_MEMORY_PER_BYTE) * size for name, size in sizes.items())
-            + (ACCOUNT_LISTED_PER_BYTE * rows if account
-               else min(rows, ACCOUNT_WHOLE) + max(0, rows - ACCOUNT_WHOLE) // ACCOUNT_SHARE_BEYOND))
+            + ACCOUNT_MEMORY_PER_ROW * rows
+            + (ACCOUNT_LISTED_PER_BYTE * listed + ACCOUNT_LISTED_PER_ROW * rows if account else 0))
     with contextlib.suppress(OSError):
         held += AUDIT_MEMORY_PER_BYTE * (root / problems.AUDIT_RESULT).stat().st_size
     try:

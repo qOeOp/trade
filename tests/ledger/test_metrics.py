@@ -406,9 +406,9 @@ class ReportReadMemoryTests(unittest.TestCase):
             reports = Path(tmp) / "reports"
             reports.mkdir()
             self.assertIsInstance(native_reports.room(Path(tmp)), contextlib.nullcontext, "nothing to read")
-            for name, size in (("account.csv", 1000), ("fills.csv", 200), ("order_events.jsonl.gz", 30),
-                               ("exposures.csv.gz", 5000)):
+            for name, size in (("fills.csv", 200), ("order_events.jsonl.gz", 30), ("exposures.csv.gz", 5000)):
                 (reports / name).write_bytes(b"x" * size)
+            (reports / "account.csv").write_bytes(b"a row of the account\n" * 50)  # 1,050 bytes
             summary = json.dumps({"period_start_utc": "2024-01-01T00:00:00Z", "period_end_utc": "2024-01-02T00:00:00Z",
                                   "data_interval_minutes": 1}).encode()
             with mock.patch.object(native_reports.pools, "room", lambda *asked: held.append(asked)):
@@ -417,15 +417,15 @@ class ReportReadMemoryTests(unittest.TestCase):
                 (Path(tmp) / "audit").mkdir()
                 (Path(tmp) / "audit" / "audit.json").write_bytes(b"x" * 70)
                 native_reports.room(reports, "the run's ingest")
-                with mock.patch.object(native_reports, "ACCOUNT_WHOLE", 400):  # a long account report: wide rows
-                    native_reports.room(reports)
                 native_reports.room(reports, account=True)  # its rows listed
-        parts = 2**28 + 8 * 200 + 2 * 30
+                with mock.patch.object(native_reports, "LINE_PIECES", 5), mock.patch.object(native_reports, "LINE_PIECE", 21):
+                    native_reports.room(reports)  # a long account report: its rows estimated from five pieces of it
+        parts = 2**28 + 8 * 200 + 2 * 30 + 2**10 * 50  # the account report by its rows, whatever their length
         rest = 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440
-        self.assertEqual(held, [(parts + 1000 + 6 * 5000, 1, "the report read"),
-                                (parts + 1000 + rest, 1, "the run's ingest"),
-                                (parts + 400 + 600 // 8 + rest, 1, "the report read"),
-                                (parts + 3 * 1000 + rest, 1, "the report read")])
+        self.assertEqual(held, [(parts + 6 * 5000, 1, "the report read"),
+                                (parts + rest, 1, "the run's ingest"),
+                                (parts + 3 * 1050 + 2**11 * 50 + rest, 1, "the report read"),
+                                (parts + rest, 1, "the report read")])
 
     def test_a_read_streams_the_account_report_and_the_order_events_and_keeps_only_what_a_report_reads(self):
         """#6270: a year on 116 contracts wrote an account report of 2.7 GiB (a row lists every contract's margin);

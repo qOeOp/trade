@@ -820,6 +820,11 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(trials.paths, "read_regular", lambda path: whole.append(path) or read(path)):
             self.assertEqual(self.ingest(trial_id)["status"], "passed")
         self.assertNotIn(account, whole)
+        account.write_bytes(saved + saved.splitlines(keepends=True)[-1])
+        with patch.object(trials.paths, "digest_regular", lambda path: digest(path) if path != account else (
+                hashlib.sha256(saved).hexdigest(), len(saved))):
+            self.assertEqual(refused(lambda: self.ingest(trial_id)).code, "RUN_ALREADY_INGESTED", "as any other change")
+        account.write_bytes(saved)
         held = []
 
         @contextlib.contextmanager

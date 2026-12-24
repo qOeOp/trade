@@ -410,6 +410,8 @@ def _ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_i
     if not reasons:
         reasons, sealed = _sealed_report(capture, trial_id, files, checkout)
         if files.differing():  # a streamed report changed after its hash was checked
+            if spent:
+                raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run", missing=(str(trial_id),))
             raise refuse("EXECUTION_IDENTITY", f"the working directory of trial {trial_id} differs from its sealed "
                                                "capture in " + ", ".join(files.differing()), missing=tuple(files.differing()))
         if sealed:
