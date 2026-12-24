@@ -227,7 +227,7 @@ with it, none of the three past 95% of the previous close either way (never of t
 clean long-only rule a positive mean). All contracts share one order and its flips; a cross-sectional signal
 takes its own per contract. On each placebo recompute everything the signal takes from data: normalisation,
 thresholds, side, contract choice. Take each position at a close, as the signal times it, and give it the
-close-to-close returns from there less the taker fee: an intraday fill keeps the real days' path and alarms
+close-to-close returns from there less the 0.0005 taker fee: an intraday fill keeps the real days' path and alarms
 on clean rules. Leave to the source review what this does not cover: funding, open interest and other
 inputs, and a rule whose exposure follows its own past gains or losses, which alarms though clean. When the
 placebos' mean annualised Sharpe is above 0.15 with a one-sided t-test p below 0.01, the signal looks ahead
