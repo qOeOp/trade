@@ -7,7 +7,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `schema.py` | the tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline` with its `kline_flow`, each with its key, time column, file layout and the row rules every file keeps |
+| `schema.py` | the tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline` with its `kline_flow`, `premium_index`, each with its key, time column, file layout and the row rules every file keeps |
 | `files.py` | the market directory: its paths, market days, reads, atomic writes and the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
@@ -28,6 +28,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `gapfill.py` | a day's exchange-level aggTrades break filled from its raw trades archive (`day_fill`): the break's range, the fill rows, the coverage and quote identity checks |
 | `klines.py`, `kline_flow.py` | Binance's own klines of the longer intervals, checked against the stored minutes; the trades, quote volume and taker buys it gives with each |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
+| `index_klines.py` | the closes of Binance's 5-minute premium index klines, by contract month, from the monthly and daily archives, then REST |
 | `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
 | `archives.py` | the archive cache `market follow` downloads into: each archive whose data the market holds and no later import reads is dropped (`evict`) |
 
@@ -50,11 +51,11 @@ derived files and importing them again, never mixing two rules in a table.
 
 A **market day**, written YYYY-MM-DD, names the market data through that day. At market day D a table reads its
 rows before the end of D, the universe its months through that of D + 1 (a month's members depend only on the days before it, so a month's eve covers its first day), and the terms observed before the end of D + 1 (a day's
-data is imported the next day and its terms observed then). With no market day named, the latest is the earlier of the last
-complete days of the bars and the followed metrics. A month's last day
+data is imported the next day and its terms observed then). With no market day named, the latest is the earliest of the last
+complete days of the bars, the followed metrics and the premium index. A month's last day
 waits for the next month's members, so that market day's membership never changes. A market day after that is `MARKET_DAY_UNRESOLVED`. A contract counts as followed when it holds a metrics file in the table's newest month or the one before it, whatever
 imported it, and has a LAST bar with volume after its last metrics day once the bars are more than `sources.SETTLE_DAYS` past it (a delisted contract's metrics end with its trades, while Binance goes on giving its minutes without volume); `market follow` keeps each such contract current, so a manual `market import-metrics` of another contract
-holds the latest day back only until the follower's next round. A late metrics day or late-imported aggTrades month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
+holds the latest day back only until the follower's next round. The premium index holds it back for the days a member of their month still trading lacks, for at most `SETTLE_DAYS`. A late metrics day or late-imported aggTrades month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
 shows it: the same inputs give the same rows, and any difference is visible rather than silently kept apart. That fingerprint
 covers what a replay reads (`registration.export_fingerprint`): the data files' bytes, a receipt's assumed fees and
 episodes and the membership in the window, not the market day, the terms' observation time or a receipt's wording; the
@@ -223,6 +224,21 @@ and empty ratios, the five-minute rows the stored days lack and the days it does
 
 `market follow` keeps them current unattended (Import and freshness, below).
 
+## Premium index
+
+`premium_index` holds the close of each of Binance's 5-minute premium index klines, an integer × 10^8 of either sign (the most
+decimals Binance has given), for the universe members of every stored month. Only `market follow` imports it
+(`market/index_klines.py`): a contract month from its monthly archive, the days that lacks (whole ones, 1,653
+contract-days of 2020-02 to 2026-11) from the daily archives, and one no archive has a day after its own should be out from public REST, whose
+values are the archives' (17,465 rows compared). A row Binance took no sample for (`count` 0, about 0.3 %: an outage, a
+suspension, after a delisting) repeats the last value: it is dropped, and nothing is filled in. A row with a number that is none
+is dropped alone; an archive that is not its checksum's counts as absent.
+
+A day no source gives any row of holds the contract's later days back for `SETTLE_DAYS` while its bars show trades, so that a market day never reads a hole
+that fills in later; then it is a hole. Of several missing days in a row the wait counts from the first: a later one that comes
+within its own `SETTLE_DAYS` still fills in. A member's month nobody has anything of, while others hold rows of it, is a file without rows; no
+file means not imported. The measurements and the decision are in [the plan](../docs/plans/premium-index-20261224.zh.md).
+
 ## Quotes
 
 Binance no longer publishes best bid/ask archives (bookTicker ended in 2024-04), and the native backtest's
@@ -347,6 +363,8 @@ this order:
   also each member of the newest stored month that is neither named nor followed yet, from that month's first day;
   its earlier months are the last step's. A day closed more than `SETTLE_DAYS` (3)
   ago with no archive is not asked for again until the process restarts (`unpublished` in the status);
+- **the premium index of the newest month** (and of the one before in the first days of a month): the closed days its members lack, before the
+  aggTrades, since they hold the newest day back;
 - **aggTrades:** the named contracts' closed months after their latest (from `--trades-from` for a contract with
   none), oldest first, the contracts due that month in one call, once every daily archive of it (and its eve) is out,
   downloaded into the cache outside the import lock. A month closed 40 days ago and still not out, or one whose next
@@ -358,8 +376,8 @@ this order:
   dropped with its `.CHECKSUM`: a held metrics day; an aggTrades day of a held month (its last day once the month
   after is held too, since that import reads it as the eve); bar, mark and funding archives of a month the bars hold
   through its end once the month after has begun. A hole's archives and its eve stay for its retry;
-- **what stored klines lack in `kline_flow`**, then **the metrics pool's history**, each newest month first and for at
-  most an hour a round, the rest left (`left`) as waiting to the next. The history (`--metrics-pool` with
+- **what stored klines lack in `kline_flow`**, then **the metrics pool's history**, then **the premium index of every earlier
+  month**, each newest month first and for at most an hour a round, the rest left (`left`) as waiting to the next. The history (`--metrics-pool` with
   `--metrics-from`) is every earlier month's universe members from that day: archives are downloaded side by side
   before the import takes the lock (which asks once more for a day that had none) and dropped once read. A member's month without a usable
   archive, while another contract holds rows of it, is stored as a metrics file without

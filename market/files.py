@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline, kline_flow
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline, kline_flow, premium_index
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock, unless TRADE_LOCKS names its place (`lock`)
 
@@ -264,11 +264,11 @@ def followed_metrics(market: Market) -> dict[str, date]:
     # Within SETTLE_DAYS of the bars a contract's metrics may still be published: only later is a bar read.
     lagging = {symbol: day for symbol, day in latest.items()
                if bars is not None and day < bars - timedelta(days=SETTLE_DAYS)}
-    traded = _traded_after(market, lagging)
+    traded = traded_after(market, lagging)
     return {symbol: day for symbol, day in latest.items() if symbol not in lagging or symbol in traded}
 
 
-def _traded_after(market: Market, days: dict[str, date]) -> set[str]:
+def traded_after(market: Market, days: dict[str, date]) -> set[str]:
     """The contracts of `days` ({contract: day}) holding a bar with volume (a LAST one, schema.BAR) after their day: Binance
     goes on giving a delisted contract's minutes, without volume."""
     if not days:
@@ -293,15 +293,42 @@ def _metrics_day(market: Market) -> date | None:
     return min((day for day in days if day >= max(days) - timedelta(days=SETTLE_DAYS)), default=None)
 
 
+def _pool_day(market: Market, table: str, bars: date) -> date | None:
+    """The last day a table market.index_klines keeps for each month's members holds: the newest any contract holds, but the day
+    before the first one a member still trading lacks, for SETTLE_DAYS. Never more than that before the `bars`' last day: a
+    source that stopped holds nothing back for longer. None before the first import."""
+    held = entries(market, table)
+    if not held:
+        return None
+    since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1))
+    latest: dict[str, date] = {}
+    for entry in held:
+        if entry.start_ms >= since and (moment := last_time(market, entry)) is not None:
+            latest[str(entry.symbol)] = clock.ms_day(moment)  # a contract's files come in time order
+    if not latest:
+        return None
+    newest = max(latest.values())
+    settled = newest - timedelta(days=SETTLE_DAYS)
+    members = {month: {symbol for batch in read_table(market, None, "universe_month", None, clock.day_ms(month), clock.day_ms(month) + DAY)
+                       for symbol in batch.column("symbol").to_pylist()}
+               for month in {settled.replace(day=1), newest.replace(day=1)}}
+    late = {}
+    for month, names in members.items():
+        for symbol in names:
+            day = latest.get(symbol, month - timedelta(days=1))
+            if settled <= day < newest and (day + timedelta(days=1)).replace(day=1) == month:
+                late[symbol] = day
+    return max(min([newest, *(late[symbol] for symbol in traded_after(market, late))]), bars - timedelta(days=SETTLE_DAYS))
+
+
 def latest_day(market: Market) -> date | None:
-    """The newest market day the market can name: the earlier of the last complete days of the bars and the followed
-    metrics. A month's last day waits for the next month's members, which its market day reads: named only once they
-    stand, that market day's membership never changes. None with no bars."""
+    """The newest market day the market can name: the earliest of the last complete days of the bars, the followed
+    metrics and the premium index. A month's last day waits for the next month's members, which its market day reads: named
+    only once they stand, that market day's membership never changes. None with no bars."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
-    metrics = _metrics_day(market)
-    day = bars if metrics is None else min(bars, metrics)
+    day = min(day for day in (bars, _metrics_day(market), _pool_day(market, "premium_index", bars)) if day is not None)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):
         return day - timedelta(days=1)

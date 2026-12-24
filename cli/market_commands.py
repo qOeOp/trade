@@ -255,7 +255,8 @@ COMMANDS = [
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
         "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
         "cache or were republished; then, for at most an hour a round, the kline_flow rows stored klines lack, newest month "
-        "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from); "
+        "first; then, for as long, the metrics the pool's history lacks (--metrics-pool with --metrics-from), and the premium index the "
+        "members of every stored month lack (the newest month's before the aggTrades); "
         "after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
         "--status marked running at the start and rewritten after every "
@@ -266,7 +267,7 @@ COMMANDS = [
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no usable archive, not asked for again until the "
         "process restarts); trades next_month, skipped, filled; kline_flow {*}: left (contract months to go on with), quote_outside, "
-        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused)}, round_refusal, "
+        "skipped (intervals with a kline no source gives); metrics_history {*}: left, skipped (contract months refused); premium_index {*} likewise}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),

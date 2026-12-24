@@ -1,0 +1,255 @@
+"""The closes of Binance's 5-minute premium index klines (docs/plans/premium-index-20261224.zh.md), stored exactly and kept by
+market.follow for the universe's members of every stored month. SERIES registers what differs between series of this shape.
+
+Each contract's month is one file. Its days come from the monthly archive, then the daily ones, then, a day later, public
+REST: monthly archives leave whole days out. A row Binance took no sample for (count 0: an outage, a suspension, after a
+delisting) repeats the last value and is dropped, as is one with a number that is none; nothing is filled in. A file without
+rows is a month no source has anything of for a member, though they have for others; no file is a month not imported.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date, timedelta
+import io
+from pathlib import Path
+import time
+import zipfile
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.csv as pcsv
+
+from market import files, metrics, schema, sources, store
+from shared import clock
+from shared.errors import Refusal
+
+
+@dataclass(frozen=True)
+class Series:
+    kind: str  # its archives' folder and its REST endpoint
+    parameter: str  # what the endpoint calls the contract
+
+
+SERIES = {"premium_index": Series("premiumIndexKlines", "symbol")}  # by table
+INTERVAL = "5m"
+SCALE = 8  # the most decimals Binance has given (2020-02 to 2026-11)
+SECONDS = 3600  # the longest one call starts groups of contracts for
+GROUP = 50  # contracts a download and a write take together
+WORKERS = 16
+FEW = 3  # days asked for one by one rather than by the month's archive
+READ = ("open_time", "close", "count")
+Rows = tuple[np.ndarray, np.ndarray]  # opens, closes
+
+
+def sound(table: pa.Table, low: int, high: int, label: str) -> tuple[Rows, set[date], int]:
+    """(the usable rows of a source's texts (READ) that open in [low, high), in order; the days it gives any row of, sampled
+    or not; the rows dropped for what they say). An open given two closes has none."""
+    good = pc.and_(pc.match_substring_regex(table["open_time"], r"^\d{1,18}$"), pc.and_(
+        pc.match_substring_regex(table["close"], r"^-?\d{1,10}(\.\d{1,8}0*)?$"),
+        pc.match_substring_regex(table["count"], r"^\d{1,18}$")))
+    kept = table.filter(good)
+    opens, counts = (pc.cast(kept[name], pa.int64()).to_numpy() for name in ("open_time", "count"))
+    inside = (opens >= low) & (opens < high) & (opens % sources.STEP_MS[INTERVAL] == 0)
+    days = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens[inside] // sources.DAY)}
+    sampled = inside & (counts > 0)
+    closes = store.scaled(kept["close"].filter(pa.array(sampled)), SCALE, label)[0]
+    pairs = np.unique(np.column_stack([opens[sampled], closes]), axis=0)  # by open; identical repeats once
+    moments, times = np.unique(pairs[:, 0], return_counts=True)
+    pairs = pairs[np.isin(pairs[:, 0], moments[times == 1])]
+    return (pairs[:, 0], pairs[:, 1]), days, table.num_rows - int(inside.sum()) + int((times > 1).sum())
+
+
+def _archive(path: Path) -> pa.Table:
+    """An archive's READ columns as texts; those before 2022 have no header."""
+    raw = sources.csv_bytes(path)
+    return pcsv.read_csv(
+        io.BytesIO(raw), pcsv.ReadOptions(column_names=None if raw.startswith(b"open_time") else list(sources.KLINE_COLUMNS)),
+        pcsv.ParseOptions(invalid_row_handler=lambda row: "skip"),
+        pcsv.ConvertOptions(include_columns=list(READ), column_types=dict.fromkeys(READ, pa.string()))).select(list(READ))
+
+
+def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], today: date, log) -> tuple[Rows, set[date]]:
+    """(the rows the sources give of `days`, the days none gives any row of). REST is asked for a day only once its archive is
+    a day late, so that a day normally comes from its archive. An archive that is not its checksum's or no such CSV counts
+    as absent. The cache keeps nothing: the rows are written next, or asked for again."""
+    series, left, found = SERIES[table], set(days), []
+
+    def take(rows: pa.Table, low: date, high: date, source: str) -> None:
+        nonlocal left
+        (opens, closes), given, dropped = sound(rows, clock.day_ms(low), clock.day_ms(high), f"{symbol} {table}")
+        if dropped:
+            log(f"{symbol} {source}: {dropped} unusable {table} rows")
+        fresh = np.isin(opens // sources.DAY, [clock.day_ms(day) // sources.DAY for day in left & given])
+        found.append((opens[fresh], closes[fresh]))
+        left -= given
+
+    def archive(frequency: str, low: date, high: date) -> None:
+        key = sources.kline_key(frequency, series.kind, symbol, INTERVAL, f"{low:%Y-%m}" if frequency == "monthly" else low.isoformat())
+        try:
+            if (path := sources.published(cache, key)) is not None:
+                take(_archive(path), low, high, key.rsplit("/", 1)[1])
+        except (Refusal, pa.ArrowInvalid, KeyError, zipfile.BadZipFile) as exc:
+            if isinstance(exc, Refusal) and exc.code not in ("SOURCE_SHAPE", "CHECKSUM_MISMATCH"):
+                raise
+            log(f"{key}: unusable: {exc}")
+        finally:
+            sources.forget(cache, key)
+
+    after = clock.next_month(month)
+    if len(left) > FEW and after <= today:
+        archive("monthly", month, after)
+    for day in sorted(left):
+        archive("daily", day, day + timedelta(days=1))
+    for day in sorted(day for day in left if (today - day).days > 1):
+        rows = sources.rest_index_day(series.kind, series.parameter, symbol, INTERVAL, clock.day_ms(day))
+        take(pa.table({name: pa.array([row[at] for row in rows], pa.string()) for at, name in enumerate(READ)}),
+             day, day + timedelta(days=1), "REST")
+    opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
+    order = np.argsort(opens)
+    return (opens[order], closes[order]), left
+
+
+def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], refused: Callable[[str, Exception], None]) -> int:
+    """Add each contract's rows of the days its file lacks, all under one import lock; the rows added."""
+    market, definition, added, written = files.open_market(profile, "import"), schema.TABLES[table], 0, []
+    with files.lock(market):
+        for symbol, (opens, closes) in gathered.items():
+            try:
+                stored = pa.Table.from_batches(files.scan(market, None, table, [symbol], clock.day_ms(month),
+                                                          clock.day_ms(clock.next_month(month))), definition.schema)
+                held = np.unique(stored["ts_open"].to_numpy() // sources.DAY)
+                fresh = ~np.isin(opens // sources.DAY, held)  # another import's days stay as it wrote them
+                new = pa.table([pa.array([symbol] * int(fresh.sum()), pa.string()), pa.array(opens[fresh]), pa.array(closes[fresh])],
+                               schema=definition.schema)
+                if new.num_rows or not files.entries(market, table, [symbol], clock.day_ms(month), clock.day_ms(clock.next_month(month))):
+                    merged = pa.concat_tables([stored, new]).sort_by("ts_open").combine_chunks()
+                    written.append(files.write_file(market, table, month, symbol, merged.to_batches()))
+                    added += new.num_rows
+            except Refusal as exc:
+                refused(symbol, exc)
+        files.place(market, written)
+    return added
+
+
+def split(members: dict[date, list[str]], today: date, newest: bool) -> dict[date, list[str]]:
+    """The begun months that end within the days still waited for (`newest`), which hold the newest market day back, oldest
+    first, or those before them, newest first."""
+    since = today - timedelta(days=sources.SETTLE_DAYS + 1)
+    return {month: names for month, names in sorted(members.items(), reverse=not newest)
+            if month < today and (clock.next_month(month) > since) == newest}
+
+
+def keep(profile: dict, table: str, members: dict[date, list[str]], today: date, cache: Path, absent: set[tuple[str, str, date]],
+         skipped: dict[tuple[str, str], list[date]], log, entry: dict, failed: Callable[[Exception], str],
+         superseded: Callable[[], bool]) -> None:
+    """The closed days the `members` of each month lack, the months in the order given, for SECONDS. `failed(failure)`: "retry" (a later
+    round asks the contract again), "contract" (`skipped` in that month until the service restarts) or else this ends.
+    `entry`'s left counts the contract months a later round goes on with, all of them once the round is `superseded` or the
+    source cannot be reached.
+
+    A run of days no source gives keeps the days after it, a later month's too, out for SETTLE_DAYS from its first, so that no
+    market day through them reads a hole that fills in later, unless the contract's stored bars show it had stopped trading.
+    Then they are stored, and a day of the run still younger than that fills in if it comes: the one late day a named market
+    day can gain. A day older than that is `absent` once others hold rows of the month: not asked for again until the service
+    restarts."""
+    until = time.monotonic() + SECONDS
+    entry.setdefault("left", 0)
+    reader = files.open_market(profile, "reader")
+    bars = files.last_day(reader, "bar")
+    stored = metrics.stored_days(reader, None, min(members, default=None), None, table)
+    ended = False
+    down: list[Exception] = []  # the source cannot be reached: nothing more is asked of it
+    behind: dict[str, date] = {}  # the month a contract still has a day to come of
+    nothing: dict[str, set[date]] = {}  # of the month at hand: each contract asked for, and the days given up
+
+    def refused(symbol: str, exc: Exception) -> None:
+        nonlocal ended
+        nothing.pop(symbol, None)
+        if (action := failed(exc)) == "retry":
+            entry["left"] += 1
+            behind[symbol] = month
+        elif action == "contract":
+            skipped.setdefault((table, symbol), []).append(month)
+            log(f"{symbol} {month:%Y-%m}: no {table}: {exc}")
+        else:
+            ended = True
+
+    missing = set(absent)
+
+    def holds(symbol: str, day: date) -> bool:
+        """Whether the run of missing days `day` is in began within SETTLE_DAYS."""
+        while (table, symbol, day - timedelta(days=1)) in missing:
+            day -= timedelta(days=1)
+        return (today - day).days <= sources.SETTLE_DAYS
+
+    with ThreadPoolExecutor(WORKERS) as pool:  # one, for its threads' kept-alive connections
+        for month in members:
+            whole = [day for day in clock.month_days(month) if day < today]
+            due = {symbol: days for symbol in sorted(members[month]) if month not in skipped.get((table, symbol), ()) and (
+                days := [day for day in whole if day not in stored.get(symbol, {}).get(month, ()) and (table, symbol, day) not in absent])}
+            for symbol in [symbol for symbol in due if behind.get(symbol, month) < month]:
+                del due[symbol]
+                entry["left"] += 1
+            others = any(months.get(month) for months in stored.values())
+            nothing = {}
+            for at in range(0, len(due), GROUP):
+                group = dict(list(due.items())[at:at + GROUP])
+                if down or time.monotonic() >= until or superseded():
+                    entry["left"] += len(group)
+                    continue
+
+                def fetch(item: tuple[str, list[date]], month: date = month) -> tuple[Rows, set[date]] | Exception:
+                    if down:
+                        return down[0]
+                    try:
+                        return gather(table, cache, item[0], month, item[1], today, log)
+                    except Exception as exc:
+                        if getattr(exc, "code", None) == "SOURCE_UNREACHABLE":
+                            down.append(exc)
+                        return exc
+                results = dict(zip(group, pool.map(fetch, group.items()), strict=True))
+                missing.update((table, symbol, day) for symbol, result in results.items() if not isinstance(result, Exception) for day in result[1])
+                recent = {symbol: days for symbol, result in results.items() if not isinstance(result, Exception) and (
+                    days := sorted(day for day in result[1] if (today - day).days <= sources.SETTLE_DAYS))}
+                traded = files.traded_after(reader, {symbol: days[0] - timedelta(days=1) for symbol, days in recent.items()})
+                ready = {}
+                for symbol, result in results.items():
+                    if isinstance(result, Exception):
+                        refused(symbol, result)
+                        continue
+                    opens, closes = result[0]
+                    waits = symbol in recent and (symbol in traded or bars is None or bars < recent[symbol][-1])
+                    if waits:
+                        entry["left"] += 1
+                        if (first := next((day for day in recent[symbol] if holds(symbol, day)), None)) is not None:
+                            behind[symbol] = month
+                            early = opens < clock.day_ms(first)
+                            opens, closes = opens[early], closes[early]
+                    held = {clock.ms_day(int(day) * sources.DAY) for day in np.unique(opens // sources.DAY)}
+                    nothing[symbol] = {day for day in group[symbol] if day not in held and not (waits and day >= recent[symbol][0])}
+                    if len(opens):
+                        ready[symbol] = (opens, closes)
+                others = others or bool(ready)
+                try:
+                    entry["rows"] += _write(profile, table, month, ready, refused) if ready else 0
+                except Exception as exc:
+                    for symbol in ready:
+                        refused(symbol, exc)
+                if ended:
+                    return
+            if not nothing:
+                continue
+            if not others:  # the fault may be the source's or this code's: every contract is asked again
+                entry["left"] += sum(bool(days) for days in nothing.values())  # the others wait, counted above
+                continue
+            absent.update((table, symbol, day) for symbol, days in nothing.items() for day in days)
+            empty = (np.empty(0, np.int64), np.empty(0, np.int64))
+            try:
+                _write(profile, table, month, {symbol: empty for symbol in nothing if month not in stored.get(symbol, {})}, refused)
+            except Exception as exc:
+                refused("*", exc)
+            log(f"{table} {month:%Y-%m}: {len(due)} contracts asked for, {entry['rows']} rows this round")

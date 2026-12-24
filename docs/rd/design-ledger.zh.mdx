@@ -241,7 +241,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 ```
 <市场目录>/
   <表>/<YYYY-MM>.parquet            bar、funding、universe_month：一个月，全部合约
-  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、agg_trade_fill、metrics、kline、kline_flow：一个月，一个合约
+  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、agg_trade_fill、metrics、kline、kline_flow、premium_index：一个月，一个合约
   instrument.parquet               合约条款，追加
   lock                             导入锁文件
 ```
@@ -257,12 +257,12 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 
 | 表 | 读到的行 |
 |---|---|
-| bar、funding、agg_trade、agg_trade_fill、metrics | 时间列在 D 当天及以前 |
+| bar、funding、agg_trade、agg_trade_fill、metrics、premium_index | 时间列在 D 当天及以前 |
 | kline、kline_flow | 所含的分钟在 D 当天及以前：一根 K 线的市场日跟着它的分钟 |
 | universe_month | 月份不晚于 D 次日所在的月：一个月的名单只取决于它之前的日子，所以月末这一天读得到下个月的名单 |
 | instrument | observed_at 在 D 次日结束之前：一天的数据次日导入，条款同时观测 |
 
-省略市场日指最新的截至日：bar 与 metrics 各自最后完整的一天里较早的那天（metrics 落后最新合约 3 天以上的合约不再等）；比它晚的日期是 MARKET_DAY_UNRESOLVED。这一天是月末而下个月还没有名单时，退到它的前一天，读到的成员因此不会变。回填或晚到的归档改动了一个截至日的内容，复跑导出的指纹对不上，由 REPRODUCTION_MISMATCH 报出。
+省略市场日指最新的截至日：bar、metrics、premium_index 各自最后完整的一天里最早的那天（metrics 落后最新合约 3 天以上的合约不再等；premium_index 只等仍在成交的名单成员，且最多比 bar 晚 3 天）；比它晚的日期是 MARKET_DAY_UNRESOLVED。这一天是月末而下个月还没有名单时，退到它的前一天，读到的成员因此不会变。回填或晚到的归档改动了一个截至日的内容，复跑导出的指纹对不上，由 REPRODUCTION_MISMATCH 报出。
 
 ### `instrument` [#def-table-instrument]
 
@@ -316,6 +316,14 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 - create_time 在 5 分钟格点上，各值不为负；不能用的行（含没有持仓量的）单独丢掉，导入时报出行数。
 - 已存的行原样留下，每次只加新的日子；缺的日子由覆盖读取报出，不存。
 - 归档的主动买卖量比和持仓价值可从已存数据算出或是交易所的价格快照，都不存。
+
+### `premium_index` [#def-table-premium_index]
+
+币安 5 分钟溢价指数 K 线的收盘值，每个合约每个月一个文件，只由 `market follow` 导入，范围是每个月的名单成员。ts_open 是周期起点，close 是 ×10⁸ 的整数，可为负。
+
+- 依次读月归档、日归档、公开 REST。采样次数为 0 的行是停机、停牌或下架后重复的旧值，丢掉；不补值。
+- 某天没有任何来源给出时，仍在成交的合约，后面的日子先等 3 天，之后当作那天没有。
+- 没有文件是还没导入；别的合约有、这个合约哪里都没有的月份，是一个没有行的文件。
 
 ### `funding` [#def-table-funding]
 

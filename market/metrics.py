@@ -146,19 +146,20 @@ def day_rows(cache: Path, symbol: str, day: date, log) -> tuple[list[tuple], dic
 
 
 def stored_days(market: files.Market, symbols: list[str] | None = None, first: date | None = None,
-                until: date | None = None) -> dict[str, dict[date, set[date]]]:
+                until: date | None = None, table: str = "metrics") -> dict[str, dict[date, set[date]]]:
     """{contract: {month: the days its file holds rows of}} (of `symbols`, of the months meeting [first, until)): a file as
-    long as its month's grid is known whole by its footer, only a shorter one is read."""
+    long as its month's grid is known whole by its footer, only a shorter one is read. Of `table`, one of 5-minute rows."""
     low, high = (clock.day_ms(day) if day else None for day in (first, until))
     found: dict[str, dict[date, set[date]]] = {}
-    for entry in files.entries(market, "metrics", symbols, low, high):
+    definition = schema.TABLES[table]
+    for entry in files.entries(market, table, symbols, low, high):
         source, start = files.file_source(market, entry), clock.ms_day(entry.start_ms)
         whole = clock.month_days(start)
         if pq.read_metadata(source if isinstance(source, str) else pa.BufferReader(source)).num_rows == len(whole) * (sources.DAY // STEP):
             days = set(whole)
         else:
-            days = {clock.ms_day(day * sources.DAY) for batch in files.file_batches(source, schema.METRICS, columns=["create_time"])
-                    for day in np.unique(batch.column("create_time").to_numpy(zero_copy_only=False) // sources.DAY).tolist()}
+            days = {clock.ms_day(day * sources.DAY) for batch in files.file_batches(source, definition, columns=[definition.time])
+                    for day in np.unique(batch.column(definition.time).to_numpy(zero_copy_only=False) // sources.DAY).tolist()}
         found.setdefault(str(entry.symbol), {})[start] = days
     return found
 

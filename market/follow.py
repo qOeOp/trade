@@ -3,7 +3,8 @@ through the last closed UTC day, Binance's own klines of every prepared interval
 holds over those bars (market.klines), each named contract's open interest and long/short ratios through the same day (and
 those of any contract the market's newest day waits for, from the day after its last, and with the metrics pool those
 of the newest month's universe members, from that month's first day, and last those each earlier month's members lack from the
-pool's first day) and its complete aggTrades by closed month, each imported once Binance publishes the archives. What is due is
+pool's first day), the premium index of every stored month's universe members (market.index_klines) and each named contract's
+complete aggTrades by closed month, each imported once Binance publishes the archives. What is due is
 what the configured range lacks on disk. It adds no import rule; each refusal of an import is sorted into retrying next
 round, stopping one kind of data (or one contract's), skipping a month whose archive breaks the aggTrade sequence, or
 stopping everything."""
@@ -24,14 +25,14 @@ import tempfile
 import threading
 import time
 
-from market import archives, files, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
+from market import archives, files, index_klines, kline_flow, klines, metrics, schema, series, sources, store, tradeimport, universe
 from market.scope import SCOPE_POLL, Scope, ScopeFile, scope_record, stamp
 from shared import clock
 from shared.files import atomic_write
 
 
-KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history")
-WHOLE = ("klines", "kline_flow", "metrics_history")  # one entry, "*", for the whole kind (klines: beside each interval's)
+KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", "premium_index")
+WHOLE = ("klines", "kline_flow", "metrics_history", "premium_index")  # one entry, "*", for the whole kind (klines: beside each interval's)
 MONTHLY = ("trades",)  # imported once per closed month: a held month is MONTH_EXISTS
 TABLES = {"trades": "agg_trade"}
 BARS = "scope"  # the one entry of bars: the whole bar list is imported by one call
@@ -66,6 +67,7 @@ class Memory:
     skipped: dict = field(default_factory=dict)
     cleared: set = field(default_factory=set)
     unpublished: set = field(default_factory=set)
+    absent: set = field(default_factory=set)  # (table, contract, day) no source gives (market.index_klines)
     holes_tried: date | None = None
     klines_through: dict = field(default_factory=dict)  # (contract, month) -> the bars' end its klines were imported at
     bar_contracts: dict = field(default_factory=dict)  # a month the bars hold whole -> its contracts' LAST minutes' end
@@ -498,7 +500,7 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["state"], entry["refusal"] = "stopped", refusal
             elif listing is None:
                 entry["state"] = "unknown"
-            elif kind in ("kline_flow", "metrics_history"):
+            elif kind in ("kline_flow", "metrics_history", *index_klines.SERIES):
                 entry["state"] = "waiting" if entry.get("left") or entry.get("retry") else "caught_up"
             elif kind == "klines":
                 behind = entry.get("missing_from")
@@ -568,22 +570,29 @@ def _backfill_failed(kind: str, memory: Memory):
     return failed
 
 
-def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    if not memory.stop("kline_flow", "*"):
+def _backfill(kind: str, memory: Memory, kinds: dict, log, run, *given, **more) -> None:
+    """`run` the backfill of `kind` with what it is `given`, unless the kind is stopped."""
+    if not memory.stop(kind, "*"):
         try:
-            kline_flow.backfill(profile, list(listing["bars"]), cache, memory.skipped, log, kinds["kline_flow"]["*"],
-                                _backfill_failed("kline_flow", memory), memory.superseded, spend)
+            run(*given, memory.skipped, log, kinds[kind]["*"], _backfill_failed(kind, memory), memory.superseded, **more)
         except Exception as exc:
-            _kind_failed("kline_flow", exc, memory, [kinds["kline_flow"]["*"]])
+            _kind_failed(kind, exc, memory, [kinds[kind]["*"]])
+
+
+def _round_kline_flow(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    _backfill("kline_flow", memory, kinds, log, kline_flow.backfill, profile, list(listing["bars"]), cache, spend=spend)
 
 
 def _round_metrics_history(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    if scope.metrics_pool and scope.metrics_from is not None and not memory.stop("metrics_history", "*"):
-        try:
-            metrics.backfill(profile, listing["members"], scope.metrics_from, today, cache, memory.unpublished, memory.skipped, log,
-                             kinds["metrics_history"]["*"], _backfill_failed("metrics_history", memory), memory.superseded)
-        except Exception as exc:
-            _kind_failed("metrics_history", exc, memory, [kinds["metrics_history"]["*"]])
+    if scope.metrics_pool and scope.metrics_from is not None:
+        _backfill("metrics_history", memory, kinds, log, metrics.backfill, profile, listing["members"], scope.metrics_from, today,
+                  cache, memory.unpublished)
+
+
+def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
+    if members := index_klines.split(listing["members"], today, newest):
+        for table in index_klines.SERIES:
+            _backfill(table, memory, kinds, log, index_klines.keep, profile, table, members, today, cache, memory.absent)
 
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
@@ -628,9 +637,10 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
-    """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a
-    refusal of one never keeps another from importing), the holes once a month, what kline_flow lacks, the metrics pool's history, and the status. `running`: (the status
-    file, follow()'s running status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
+    """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index, then
+    each contract's aggTrades (a refusal of one never keeps another from importing), the holes once a month, what kline_flow
+    lacks, the metrics pool's history, the premium index's, and the status. `running`: (the status file, follow()'s running
+    status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
@@ -663,8 +673,8 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             write_status(running[0], {**running[1], "kinds": {**running[1].get("kinds", {}), **start}})
         except Exception as exc:  # a view: never fails the round
             log(f"running status: {exc}")
-    for step in (_round_bars, _round_klines, _round_metrics, _round_trades, _round_kline_flow,
-                 _round_metrics_history) if listing is not None else ():
+    for step in (_round_bars, _round_klines, _round_metrics, functools.partial(_round_index_klines, True), _round_trades,
+                 _round_kline_flow, _round_metrics_history, functools.partial(_round_index_klines, False)) if listing is not None else ():
         if "*" in memory.stopped:
             break
         step(profile, listing, scope, cache, memory, today, log, kinds, spend)
