@@ -209,7 +209,7 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
             if not nothing:
                 continue
             if not others:  # the fault may be the source's or this code's: every contract is asked again
-                entry["left"] += len(nothing)
+                entry["left"] += sum(bool(days) for days in nothing.values())  # the others wait, counted above
                 continue
             absent.update((table, symbol, day) for symbol, days in nothing.items() for day in days)
             empty = (np.empty(0, np.int64), np.empty(0, np.int64))
