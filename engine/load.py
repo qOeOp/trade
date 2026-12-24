@@ -23,8 +23,8 @@ from nautilus_trader.model import CryptoPerpetual, InstrumentId
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import source_check
-from engine.warmup import declared as declared_warmup, declared_funding, flow_lacking, short_klines
+from engine import index_klines, source_check
+from engine.warmup import FUNDING, declared as declared_warmup, declared_funding, flow_lacking, short_klines
 from engine.config import (EXECUTION_BAR_MINUTES, KLINE_VOLUME_SHORT, METRICS_RHYTHMS, MINUTE_NS, RUNTIME_CONTRACT, Refusal, Window,
                            parse_window, read_regular_file, utc_text)
 
@@ -47,6 +47,11 @@ class LoadedStrategy:
     warmup: tuple[tuple[str, int], ...] = ()  # engine.warmup.declared
     funding: int = 0  # engine.warmup.declared_funding
     metrics: str = "5-MINUTE"  # METRICS: which rows of open interest and ratios it gets (engine.config.METRICS_RHYTHMS)
+
+
+def declared_text(strategy: LoadedStrategy) -> dict:
+    """The source's WARMUP as it declared it."""
+    return dict(strategy.warmup) | ({FUNDING: strategy.funding} if strategy.funding else {})
 
 
 def load_strategy(
@@ -320,6 +325,7 @@ def read_market(market_root: Path, symbols: list[str], market_day: str, start_ns
                 counts["metrics"] = piece["counts"]["metrics"]
             if "kline_flow" in piece["counts"]:  # likewise (--kline-flow); its count is of every period and month exported
                 counts["kline_flow"] = piece["counts"]["kline_flow"]
+            counts.update({name: piece["counts"][name] for name in index_klines.SERIES if name in piece["counts"]})  # likewise
             rows.append({"symbol": symbol, "coin": coin(symbol, index), "strategy_id": strategy_id(symbol, index),
                          "catalog_path": catalog_path, "receipt": receipt, "piece": piece,
                          "instrument": instruments[0], "instrument_id": instrument_id, "counts": counts,
@@ -464,8 +470,13 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
 
 
 DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick": "quotes", "TradeTick": "trades",
-                    "Metrics": "metrics", "BinanceBar": "binance_bars"}
+                    "Metrics": "metrics", "BinanceBar": "binance_bars",
+                    **{series.type_name: series.name for series in index_klines.SERIES.values()}}
 METRICS_VISIBLE_NS = 10 * MINUTE_NS  # ts_init less create_time: the export's metrics_rule (market.export)
+# The rows a market keeps by contract month: ts_event less the time a row is filed under (an index kline's open), and
+# ts_init less that time.
+FILED = {"Metrics": (0, METRICS_VISIBLE_NS),
+         **{kind: (index_klines.STEP_NS, index_klines.STEP_NS + index_klines.VISIBLE_NS) for kind in index_klines.TYPES}}
 
 
 def catalog_files(row: dict, kind: str) -> list[str]:
@@ -484,38 +495,38 @@ def file_bounds(path: str) -> tuple[int, int] | None:
     return (int(found[0][0]), int(found[-1][1])) if found else None
 
 
-def metrics_absent(planned: list[tuple[dict, int]], end: int) -> list[str]:
-    """The limitation naming the contracts of `planned` (row, trade start) without a metrics row on a UTC day of their trading
-    window up to `end`, if any: how many such days, from the first to the last."""
+def rows_absent(planned: list[tuple[dict, int]], end: int, kind: str, words: str) -> list[str]:
+    """The limitation naming the contracts of `planned` (row, trade start) without a `kind` row (FILED; `words`) on a UTC day
+    of their trading window up to `end`, if any: how many such days, from the first to the last."""
     import numpy as np
     import pyarrow.parquet as parquet
     day, step, found = 1440 * MINUTE_NS, 5 * MINUTE_NS, []
+    before, delay = FILED[kind]
     for row, start in planned:
-        due = np.arange(-(-start // step) * step, trading_end(row["episode"], end) - METRICS_VISIBLE_NS, step) // day
-        held = [parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy() // day for path in catalog_files(row, "Metrics")]
+        due = np.arange(-(-start // step) * step, trading_end(row["episode"], end) - delay, step) // day
+        held = [(parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy() - before) // day for path in catalog_files(row, kind)]
         absent = np.setdiff1d(due, np.concatenate(held) if held else [])
         if len(absent):
             first, last = (utc_text(int(at) * day)[:10] for at in (absent[0], absent[-1]))
             found.append(f"{row['symbol']} {len(absent)} ({first if first == last else f'{first} to {last}'})")
-    return ["The market holds no usable open interest or long/short ratios of these contracts on this many UTC days, and the "
+    return [f"The market holds no usable {words} of these contracts on this many UTC days, and the "
             f"source got none: {'; '.join(found)}"] if found else []
 
 
 def months_missing(row: dict, kind: str, start: int, end: int) -> list[str]:
     """The UTC months ("YYYY-MM") that intersect [start, end) and hold no exported `kind` event (QuoteTick,
-    TradeTick or Metrics) of the contract. Each is imported a month at a time, so a month without any is a month
-    the market does not hold. A metrics month counts as the export's file names it, rows or none
-    (market.writers.write_metrics), and is required only up to end less METRICS_VISIBLE_NS, past which no row of it is
-    delivered."""
+    TradeTick or one of FILED) of the contract. Each is imported a month at a time, so a month without any is a month
+    the market does not hold. A month of a FILED kind counts as the export's file names it, rows or none
+    (market.writers.write_rows), and is required only for the rows delivered before `end`."""
     import pyarrow as pa
     import pyarrow.compute as compute
     import pyarrow.parquet as parquet
-    delay = METRICS_VISIBLE_NS if kind == "Metrics" else 0
+    delay = FILED[kind][1] if kind in FILED else 0
     if end - delay <= start:
         return []
     held: set[int] = set()
     for path in catalog_files(row, kind):
-        if kind == "Metrics":
+        if kind in FILED:
             held.update(int(month.replace("-", "")) for month in parquet.read_schema(path).metadata[b"months"].decode().split(",") if month)
             continue
         bounds = file_bounds(path)

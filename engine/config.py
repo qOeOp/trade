@@ -39,12 +39,12 @@ MINUTE_NS = 60_000_000_000
 
 
 class MetricsRhythm(NamedTuple):
-    """Which rows of open interest and long/short ratios (engine.strategy.Metrics) a run delivers, in all three modes: each
-    whose ts_event is `offset_ns` past a whole `period_ns`, `visible_ns` after it."""
+    """Which rows of open interest and long/short ratios (engine.strategy.Metrics) or of an index kline's closes
+    (engine.index_klines) a run delivers, in all three modes: each whose ts_event is `offset_ns` past a whole `period_ns`, `visible_ns` after it."""
     period_ns: int
     offset_ns: int
     visible_ns: int
-    contracts: int  # the most Paper and Live follow: 4 requests each (engine.metrics)
+    contracts: int = 0  # the most Paper and Live follow of the open interest: 4 requests each (engine.metrics)
 
     def takes(self, ts_event: int) -> bool:
         """Whether a stored row, one every five minutes, is one of this rhythm's."""
@@ -95,6 +95,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/strategy.py",
     "engine/fill.py",
     "engine/flow.py",
+    "engine/index_klines.py",
     "engine/order_rules.py",
     "engine/protection.py",
     "engine/warmup.py",
@@ -258,6 +259,10 @@ REFUSALS: dict[str, str] = {
                        "without rows in an imported month are a limitation of the result.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
+    "PREMIUM_INDEX_MISSING": "--premium-index is given but some UTC month of an active contract's trading window is not "
+                             "imported. Days without rows in an imported month are a limitation of the result.",
+    "PREMIUM_INDEX_NOT_SERVED": "A strategy subscribed to the premium index in a run that does not stream it (no "
+                                "--premium-index, or a contract outside the run); it would see none.",
     "KLINE_FLOW_MISSING": "The market does not hold the trade count, quote volume and taker buys of a contract's period to "
                           "the last kline a source reads in a UTC month (its warm-up's, or in the window): they are still "
                           "to be imported. Single klines without them are a limitation of the result.",
@@ -424,6 +429,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from engine.index_klines import SERIES
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--describe", action="store_true", help="print the runtime identity and resolved configuration")
     strategy = parser.add_argument_group("strategy reference")
@@ -443,6 +449,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="every kline of the periods WARMUP declares holds its exported trade count, quote volume and "
                              "taker buys (custom data); not part of the effective configuration, the export receipts "
                              "count them")
+    for series in SERIES.values():
+        inputs.add_argument(series.flag, action="append_const", const=series.name, dest="index_series",
+                            help=f"every trading month of an active contract holds the exported {series.words} (custom data); "
+                                 "not part of the effective configuration, the export receipts count it")
     inputs.add_argument("--held", type=Path,
                         help="a held replay's instructions (engine.held): stay at each cut for the next day's export; "
                              "not part of the effective configuration")
@@ -488,6 +498,7 @@ class RunnerConfiguration:
     recovery_check: bool = False
     held: Path | None = None
     kline_flow: bool = False
+    index_series: tuple[str, ...] = ()  # the names of engine.index_klines.SERIES it streams
 
 
 def starting_balance_of(text: str) -> str:
@@ -554,7 +565,7 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
                                args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
-                               args.recovery_check, args.held, args.kline_flow)
+                               args.recovery_check, args.held, args.kline_flow, tuple(args.index_series or ()))
 
 
 def read_regular_file(path: Path) -> bytes:

@@ -299,13 +299,13 @@ class ImportTests(unittest.TestCase):
         row = lambda receipt: {"symbol": "BTCUSDT", "episode": None, "catalog_path": str(Path(receipt["root"]) / "BTCUSDT"),  # noqa: E731
                                "instrument_id": run.InstrumentId.from_str(receipt["receipts"]["BTCUSDT"]["pieces"][0]["instrument_id"])}
         before = row(found())
-        self.assertEqual((load.months_missing(before, "Metrics", low, high), load.metrics_absent([(before, low)], high)),
+        self.assertEqual((load.months_missing(before, "Metrics", low, high), load.rows_absent([(before, low)], high, "Metrics", "open interest or long/short ratios")),
                          (["2025-01"], [LACKING + "BTCUSDT 1 (2025-01-01)"]))
         market = files.open_market(profile, "import")
         with files.lock(market):
             files.place(market, [files.write_file(market, "metrics", JAN, "BTCUSDT", [])])
         after = row(found())  # not the cached export
-        self.assertEqual((load.months_missing(after, "Metrics", low, high), load.metrics_absent([(after, low)], high)),
+        self.assertEqual((load.months_missing(after, "Metrics", low, high), load.rows_absent([(after, low)], high, "Metrics", "open interest or long/short ratios")),
                          ([], [LACKING + "BTCUSDT 1 (2025-01-01)"]))
         self.assertEqual(files.latest_day(files.open_market(profile, "reader")), files.last_day(files.open_market(profile, "reader"), "bar"))
         facts = coverage.metrics_facts(files.open_market(profile, "reader"), "2025-01-31", "BTCUSDT", START, START + sources.DAY)

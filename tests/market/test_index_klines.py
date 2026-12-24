@@ -11,9 +11,9 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import files, follow, index_klines, sources
+from market import files, follow, index_klines, schema, sources
 from shared.errors import Refusal
-from tests.market.directory import directory, read, seed
+from tests.market.directory import directory, forged, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, zipped
 
 
@@ -241,6 +241,14 @@ class KeepTests(unittest.TestCase):
                 entry = self.keep({JAN: ["BTCUSDT", "ETHUSDT"]}, date(2025, 2, 20))
                 self.assertEqual((entry["left"], self.memory.skipped, self.held("BTCUSDT")), (left, skipped, None))
         self.assertEqual(self.held("ETHUSDT"), days_of(JAN, FEB))
+
+    def test_a_contract_is_kept_in_every_month_its_klines_hold_member_or_not(self):
+        """A replay trades a contract from its listing, before it is a member, and after it is none."""
+        for month in (JAN, FEB):
+            forged(self.profile, "kline", month, "NEWUSDT", dict.fromkeys(schema.KLINE.schema.names, ()))
+        today = date(2025, 2, 20)
+        self.assertEqual([index_klines.due(self.profile, {JAN: ["BTCUSDT"], FEB: ["NEWUSDT", "BTCUSDT"]}, today, newest)
+                          for newest in (True, False)], [{FEB: ["BTCUSDT", "NEWUSDT"]}, {JAN: ["BTCUSDT", "NEWUSDT"]}])
 
     def test_a_round_keeps_the_newest_month_before_the_trades_and_the_history_last(self):
         seed(self.profile, month="2025-02", through="2025-02-20", terms=[], bars={}, members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])

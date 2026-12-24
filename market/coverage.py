@@ -24,6 +24,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from engine import index_klines
 from market import (files, history, instrument, klines, lifecycle, metrics, quotes, schema, series, sources, store,
                     universe)
 from market.sources import MINUTE
@@ -287,7 +288,7 @@ def funding_spacing(times: list[int]) -> dict:
 def _held(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int, end_ms: int,
           nulls: tuple[str, ...] = ()) -> dict:
     """`symbol`'s files of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
-    infers quotes from, or its metrics) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
+    infers quotes from, its metrics or an index kline table) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
     (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts with no
     file. A file ending by the market day counts from its footer; one it cuts through is read."""
     visible = files.day_end(table, market_day)
@@ -415,6 +416,7 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol])},
                       **_trades(market, market_day, symbol, start_ms, end_ms),
                       "metrics": metrics_facts(market, market_day, symbol, start_ms, end_ms),
+                      **{table: _held(market, market_day, table, symbol, start_ms, end_ms) for table in index_klines.SERIES},
                       "terms": {key: value for key, value in terms[symbol].items() if key != "symbol"},
                       **({"klines": held_klines[symbol]} if with_klines else {})})
     return {"market_day": market_day, "scope": "explicit_symbols", "input_interval_ms": [start_ms, end_ms], "coverage": found,

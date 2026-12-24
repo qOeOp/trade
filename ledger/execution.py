@@ -29,6 +29,7 @@ from typing import TypeGuard
 
 from engine.compare import TABLES, WORKING
 from engine.config import RUNTIME_CONTRACT
+from engine.index_klines import SERIES
 from ledger import db, evidence, problems
 from shared.errors import Refusal
 from shared.paths import digest_regular, read_regular
@@ -457,8 +458,9 @@ def recorded_coverage(conn: db.LedgerConnection, trial_id: int) -> dict:
 def recorded_inputs(coverage: Mapping) -> dict:
     """The market inputs a run's coverage receipt records, as registration.inputs.market_inputs takes them:
     `selection` (its input identity's, {"universe": true} or {"symbols": [...]}), `include_quotes` (the quote
-    environment), `include_trades`, `include_metrics` and `include_flow` (an export receipt counts trades,
-    --trade-ticks, metrics, --metrics, or klines' taker buys, --kline-flow)."""
+    environment), `include_trades`, `include_metrics`, `include_flow` (an export receipt counts trades,
+    --trade-ticks, metrics, --metrics, or klines' taker buys, --kline-flow) and `include_index` (the engine.index_klines
+    series it counts)."""
     identity = coverage.get("input_identity")
     if not isinstance(identity, Mapping) or not isinstance(identity.get("selection"), Mapping):
         raise refuse("EXECUTION_IDENTITY", "the coverage receipt records no input selection",
@@ -468,7 +470,8 @@ def recorded_inputs(coverage: Mapping) -> dict:
     return {"selection": dict(identity["selection"]), "include_quotes": account.get("execution") == "quotes",
             "include_trades": any("trade" in piece.get("counts", {}) for piece in pieces),
             "include_metrics": any("metrics" in piece.get("counts", {}) for piece in pieces),
-            "include_flow": any("kline_flow" in piece.get("counts", {}) for piece in pieces)}
+            "include_flow": any("kline_flow" in piece.get("counts", {}) for piece in pieces),
+            "include_index": tuple(name for name in SERIES if any(name in piece.get("counts", {}) for piece in pieces))}
 
 
 def _require_process(workdir: Path, trial_id: int, argv: list, facts: Mapping) -> None:

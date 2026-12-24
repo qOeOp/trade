@@ -1,5 +1,5 @@
 """Nautilus Catalog writers (`market.write_bars`, `market.write_marks`, `market.write_funding`, `market.write_quotes`,
-`market.write_trades`, `market.write_metrics`, `market.write_kline_flow`): integer market rows as the engine's native data, exactly, and the price
+`market.write_trades`, `market.write_metrics`, `market.write_index_klines`, `market.write_kline_flow`): integer market rows as the engine's native data, exactly, and the price
 precision a contract's stored prices need (`price_grid`, `price_precision`)."""
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from engine import index_klines
 from market import instrument, lifecycle, schema, series
 from market.sources import MINUTE
 from shared import clock
@@ -355,23 +356,42 @@ def write_metrics(root: Path, instrument_id: str, rows: list[tuple], months: Seq
     ts_init), ts_event and ts_init in nanoseconds by the visibility rule and the values as REST shows them (shown_ratio;
     a ratio the archive left empty stays null); the runner streams each row as custom data. Its metadata names the `months`
     the market has imported, rows or none (engine.load.months_missing): without a row the file is named by their bounds."""
-    stamps = np.array([row[0] for row in rows], dtype=np.int64)
+    values = {name: pa.array([row[index] if index == 1 else shown_ratio(name, row[index]) for row in rows], pa.decimal128(38, 16))
+              for index, name in enumerate(schema.METRICS_VALUES, start=1)}
+    return write_rows(root, "metrics", instrument_id, np.array([row[0] for row in rows], dtype=np.int64), values, months,
+                      METRICS_VISIBLE_MS, {"type_name": "Metrics", "rule": METRICS_RULE})
+
+
+def write_rows(root: Path, kind: str, instrument_id: str, stamps: np.ndarray, values: dict[str, pa.Array], months: Sequence[date],
+               visible_ms: int, named: dict[str, str], filed_ms: int = 0) -> int:
+    """One file under data/`kind`/<instrument>/ of the rows stamped `stamps` (ms), delivered `visible_ms` later, holding
+    `values`; its metadata, `named` and the `months` imported, by the time a row is filed under, `filed_ms` before its stamp."""
     if len(stamps) > 1 and not np.all(np.diff(stamps) > 0):
-        raise refuse("SERIES_UNSORTED", f"{instrument_id}: metrics times are not strictly increasing",
-                     missing=(instrument_id,))
-    columns = {"ts_event": pa.array(stamps * 1_000_000, pa.int64()),
-               "ts_init": pa.array((stamps + METRICS_VISIBLE_MS) * 1_000_000, pa.int64())}
-    for index, name in enumerate(schema.METRICS_VALUES, start=1):
-        shown = [row[index] for row in rows] if index == 1 else [shown_ratio(name, row[index]) for row in rows]
-        columns[name] = pa.array(shown, pa.decimal128(38, 16))
-    table = pa.table(columns).replace_schema_metadata({"type_name": "Metrics", "instrument_id": instrument_id,
-                                                       "rule": METRICS_RULE,
-                                                       "months": ",".join(f"{month:%Y-%m}" for month in months)})
-    if not rows and not months:
+        raise refuse("SERIES_UNSORTED", f"{instrument_id}: {kind} times are not strictly increasing", missing=(instrument_id,))
+    if not len(stamps) and not months:
         return 0
-    first, last = (stamps[0], stamps[-1]) if rows else (clock.day_ms(months[0]), clock.day_ms(clock.next_month(months[-1])) - 5 * MINUTE)
-    directory = Path(root) / "data" / "metrics" / instrument_id
+    table = pa.table({"ts_event": pa.array(stamps * 1_000_000, pa.int64()),
+                      "ts_init": pa.array((stamps + visible_ms) * 1_000_000, pa.int64()), **values}).replace_schema_metadata(
+        {"type_name": named["type_name"], "instrument_id": instrument_id, "rule": named["rule"],
+         "months": ",".join(f"{month:%Y-%m}" for month in months)})
+    first, last = (stamps[0], stamps[-1]) if len(stamps) else (
+        clock.day_ms(months[0]) + filed_ms, clock.day_ms(clock.next_month(months[-1])) - 5 * MINUTE + filed_ms)
+    directory = Path(root) / "data" / kind / instrument_id
     directory.mkdir(parents=True, exist_ok=True)
-    name = lifecycle.file_name(*((int(at) + METRICS_VISIBLE_MS) * 1_000_000 for at in (first, last)))
+    name = lifecycle.file_name(*((int(at) + visible_ms) * 1_000_000 for at in (first, last)))
     pq.write_table(table, directory / name, compression="snappy", row_group_size=METRICS_GROUP)
-    return len(rows)
+    return len(stamps)
+
+
+INDEX_RULE = "binance-index-kline-visible-v1"  # a close reaches a strategy engine.index_klines.VISIBLE_NS after it
+
+
+def write_index_klines(root: Path, name: str, instrument_id: str, opens: np.ndarray, closes: np.ndarray, months: Sequence[date]) -> int:
+    """market.write_index_klines: the closes (integers at index_klines.SCALE, by the open in ms) of one of index_klines.SERIES,
+    ts_event the close; the runner streams each as custom data."""
+    words = np.empty((len(closes), 2), np.int64)
+    words[:, 0], words[:, 1] = closes, closes >> 63
+    exact = pa.Array.from_buffers(pa.decimal128(38, index_klines.SCALE), len(closes), [None, pa.py_buffer(words.tobytes())])
+    return write_rows(root, name, instrument_id, opens + index_klines.STEP_NS // 1_000_000, {"close": exact}, months,
+                      index_klines.VISIBLE_NS // 1_000_000, {"type_name": index_klines.SERIES[name].type_name, "rule": INDEX_RULE},
+                      index_klines.STEP_NS // 1_000_000)

@@ -94,7 +94,8 @@ class FakeMarket:
             [(date.fromisoformat(month + "-01"), symbol) for month, symbol in self.market_days[market_day]])}
 
     def export_catalogs(self, market_day, symbols, start_ns, end_ns, episodes, lifecycle_files, fresh, *, include_quotes=True,
-                        include_trades=False, include_metrics=False, include_flow=False, split_halts=True, terms_day=None):
+                        include_trades=False, include_metrics=False, include_flow=False, include_index=(),
+                        split_halts=True, terms_day=None):
         self.exports += 1
         root = Path(tempfile.mkdtemp(prefix="export-"))
         receipts = {}

@@ -351,6 +351,8 @@ export infers its best bid/ask from at use (the market stores no quotes).
 coverage[].metrics: open interest and long/short ratios (market import-metrics): months [{month, rows, empty (rows
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
+coverage[].premium_index: the closes of Binance's 5-minute premium index klines: months [{month, rows}], first_ms, last_ms (opens),
+uncovered_intervals_ms (the parts no file holds; a file without rows is an imported month without them).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or
 inferred: computed from the first stored month of a coin exchangeInfo no longer lists, observed at its first minute),

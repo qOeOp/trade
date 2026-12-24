@@ -75,9 +75,9 @@ from engine.config import (
 from engine.load import (
     LIFECYCLE_COUNTS,
     LoadedStrategy,
-    catalog_files,
+    catalog_files, declared_text,
     file_bounds,
-    months_missing, metrics_absent,
+    months_missing, rows_absent,
     episode_membership,
     fee_model,
     load_strategy,
@@ -89,7 +89,7 @@ from engine.load import (
     trading_end, volume_short,
     with_margins,
 )
-from engine import flow, held as held_replay, history, recovery, warmup
+from engine import flow, held as held_replay, history, index_klines, recovery, warmup
 from engine.strategy import metrics_events, metrics_held
 
 
@@ -395,7 +395,7 @@ def capital_observer(instrument_ids: tuple[str, ...], exposure_path: Path,
 # aggregate trade ID order. The engine gets the node's chunks: chunk_size events, extended to the last
 # event's ts_init, each run up to it.
 
-STREAM_TYPES = ("MarkPriceUpdate", "QuoteTick", "TradeTick", "Metrics", "FundingRateUpdate", "Bar",
+STREAM_TYPES = ("MarkPriceUpdate", "QuoteTick", "TradeTick", "Metrics", *index_klines.TYPES, "FundingRateUpdate", "Bar",
                 "InstrumentStatus", "InstrumentClose")
 RUN_ID = "r1-native-replay"
 SESSION_WINDOW_NS = 86_400 * 10**9  # a stream window is whole days
@@ -434,7 +434,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
-    likewise (the entry's --metrics), as metrics_data_type, those of the source's rhythm (`metrics`). With `levels`, each one-minute bar that renews no level
+    likewise (the entry's --metrics), as metrics_data_type, those of the source's rhythm (`metrics`), and an index kline's closes (index_klines). With `levels`, each one-minute bar that renews no level
     in the book comes after its MINUTE_LEVEL (engine.fill.minute_levels): `levels[0]` grows by the levels given and
     `levels[1]` carries each contract's last level across calls. Funding, status, close and metrics events are all the
     export's (a recovered instance's funding history precedes `start`), or with `held` only those in [start, end)."""
@@ -472,6 +472,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
                        flow.sources(row, {kind_of: at + 1 for kind_of, at in bars.items() if at % SLOTS}, file_bounds))
         if "metrics" in row["counts"]:
             small.append(_keyed(metrics_events(row, METRICS_RHYTHMS[metrics], end), (base + STREAM_TYPES.index("Metrics")) * SLOTS, bound))
+        small.extend(_keyed(index_klines.events(series, instrument_id, catalog_files(row, kind)), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
+                     for kind, series in index_klines.TYPES.items() if series.name in row["counts"])
         small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS, bound)
                      for kind in ("FundingRateUpdate", "InstrumentStatus", "InstrumentClose"))
     sources.sort(key=lambda source: (source[0], source[3]))  # a stream's files in time order
@@ -617,11 +619,6 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
     return planned, limitations
 
 
-def declared_text(strategy: LoadedStrategy) -> dict:
-    """The source's WARMUP as it declared it."""
-    return dict(strategy.warmup) | ({warmup.FUNDING: strategy.funding} if strategy.funding else {})
-
-
 def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_CONTRACT) -> None:
     """engine.add_venue: the one simulated venue, charging `fees`, with the account and matching terms of the chosen execution
     environment (engine.execution_account): in the quote environment the exported quotes drive matching and the
@@ -641,22 +638,24 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
 
 
 def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, quotes: bool,
-         metrics: bool, kline_flow: bool = False) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
+         metrics: bool, kline_flow: bool = False, index: tuple[str, ...] = ()) -> tuple[list[tuple], list[str], dict[str, list], dict[str, dict]]:
     """(each planned contract's row and StrategyInputs, the limitations, the funding settlements, the history stamps)
     of a replay of `rows` over `window` (plan_instances). Every trading month of a planned instance holds the exported
     quotes (quote environment), trade ticks (when exported) and metrics (--metrics) it streams: else QUOTES_MISSING,
-    TRADES_MISSING or METRICS_MISSING; the days of an imported month without metrics are a limitation. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
+    TRADES_MISSING or METRICS_MISSING, and the closes of the `index` series (index_klines); the days of an imported month without them are a limitation. With `kline_flow` (--kline-flow) the klines of the declared periods it reads
     hold their trades and taker buys, or are listed as a limitation; a month not imported to its end is KLINE_FLOW_MISSING. volume_short's are listed too."""
     stamps = warmup.history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
-    limitations += terms_approximations(rows, window.end_ns) + (metrics_absent(planned, window.end_ns) if metrics else [])
+    fed = {**({"Metrics": "open interest or long/short ratios"} if metrics else {}), **{index_klines.SERIES[name].type_name: index_klines.SERIES[name].words for name in index}}
+    limitations += terms_approximations(rows, window.end_ns) + [text for kind, words in fed.items() for text in rows_absent(planned, window.end_ns, kind, words)]
     for kind, code, chosen in (("QuoteTick", "QUOTES_MISSING", "the quote environment is chosen"),
                                ("TradeTick", "TRADES_MISSING", "trade ticks are exported"),
-                               ("Metrics", "METRICS_MISSING", "--metrics is given")):
+                               ("Metrics", "METRICS_MISSING", "--metrics is given"),
+                               *((kind, series.missing, f"{series.flag} is given") for kind, series in index_klines.TYPES.items())):
         missing = []
         for row, trade_start in planned:
-            if not (quotes if kind == "QuoteTick" else metrics if kind == "Metrics" else "trade" in row["counts"]):
+            if not (quotes if kind == "QuoteTick" else "trade" in row["counts"] if kind == "TradeTick" else kind in fed):
                 continue
             months = months_missing(row, kind, trade_start, trading_end(row["episode"], window.end_ns))
             if months:
@@ -679,8 +678,8 @@ def plan(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict,
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
-           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, kline_flow: bool = False, cuts=None,
-           held=None, following=None):
+           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, kline_flow: bool = False,
+           index: tuple[str, ...] = (), cuts=None, held=None, following=None):
     """engine.replay: one venue and engine of the `account` environment, each contract's one-minute bars, MARK
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
@@ -690,7 +689,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     `following`(instruction) reads; its child ends the run there and returns. Returns (Replay, instances by coin,
     limitations)."""
     quotes = account["execution"] == "quotes"
-    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics, kline_flow)
+    inputs, limitations, settled, stamps = plan(rows, window, strategy, pool, quotes, metrics, kline_flow, index)
     # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
     trade_start_by_strategy = {given.strategy_id: given.trade_start_ns for _, given in inputs}
     engine = BacktestEngine(BacktestEngineConfig(
@@ -713,8 +712,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     OBSERVERS.clear()
     SHUTDOWN.clear()
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}
-                                            for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"),
-                                                                (flow.KIND, "kline_flow"))})
+                                            for kind, count in (("TradeTick", "trade"), ("Metrics", "metrics"), (flow.KIND, "kline_flow"),
+                                                                *((kind, series.name) for kind, series in index_klines.TYPES.items()))})
     strategy_runtime.metrics_ends(rows)
     flow.ROWS.clear()
     flow.ROWS.update({str(row["instrument_id"]): row for row in rows})
@@ -751,7 +750,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         code, subscriptions = found or ("SOURCE_SHUTDOWN", [f"the source called shutdown_system: {SHUTDOWN[0]!s:.1000}"])
         hint = {"TRADES_NOT_SERVED": ". Replay with --trade-ticks (quote environment) and subscribe through subscribe_data",
                 "METRICS_NOT_SERVED": ". Replay with --metrics and subscribe through subscribe_data",
-                "KLINE_FLOW_NOT_SERVED": ". Replay with --kline-flow"}.get(code, "")
+                "KLINE_FLOW_NOT_SERVED": ". Replay with --kline-flow",
+                **{series.not_served: f". Replay with {series.flag}" for series in index_klines.SERIES.values()}}.get(code, "")
         raise Refusal(code, "; ".join(subscriptions[:5]) + (
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)
     result = engine.get_result()
@@ -811,7 +811,7 @@ def main(argv: list[str] | None = None) -> None:
         held = held_replay.Held(config.held, config.output) if config.held is not None else None
         following = held_replay.Following(config, strategy, account, window, plan) if held is not None else None
         finished, strategies, limitations = replay(rows, window, strategy, universe, config.output, account,
-                                                   metrics=config.metrics, kline_flow=config.kline_flow,
+                                                   metrics=config.metrics, kline_flow=config.kline_flow, index=config.index_series,
                                                    cuts=recovery.cuts(config.recovery_check),
                                                    held=held, following=following)
         output = config.output

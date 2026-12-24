@@ -272,4 +272,8 @@ RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
                                            (subscribe_data(DataType("BinanceBar", metadata={"bar_type": ...})) after
                                            subscribe_bars; on_historical_data for the warm-up's); a period not imported to
                                            the end of a month read is KLINE_FLOW_MISSING, a single kline without them a
-                                           limitation of the result"""
+                                           limitation of the result
+  --premium-index                          export the close of each of Binance's 5-minute premium index klines as custom data
+                                           (subscribe_data(DataType("PremiumIndex", metadata={"instrument_id": ...}))), each
+                                           5 minutes after that close; a trading month not imported is PREMIUM_INDEX_MISSING
+                                           (days without rows in an imported one are a limitation)"""

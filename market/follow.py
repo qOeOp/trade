@@ -3,7 +3,7 @@ through the last closed UTC day, Binance's own klines of every prepared interval
 holds over those bars (market.klines), each named contract's open interest and long/short ratios through the same day (and
 those of any contract the market's newest day waits for, from the day after its last, and with the metrics pool those
 of the newest month's universe members, from that month's first day, and last those each earlier month's members lack from the
-pool's first day), the premium index of every stored month's universe members (market.index_klines) and each named contract's
+pool's first day), the premium index of every contract month the klines hold (market.index_klines) and each named contract's
 complete aggTrades by closed month, each imported once Binance publishes the archives. What is due is
 what the configured range lacks on disk. It adds no import rule; each refusal of an import is sorted into retrying next
 round, stopping one kind of data (or one contract's), skipping a month whose archive breaks the aggTrade sequence, or
@@ -590,9 +590,9 @@ def _round_metrics_history(profile, listing, scope, cache, memory, today, log, k
 
 
 def _round_index_klines(newest: bool, profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:
-    if members := index_klines.split(listing["members"], today, newest):
-        for table in index_klines.SERIES:
-            _backfill(table, memory, kinds, log, index_klines.keep, profile, table, members, today, cache, memory.absent)
+    for table in index_klines.SERIES:
+        _backfill(table, memory, kinds, log, lambda table, *given: index_klines.keep(
+            profile, table, index_klines.due(profile, listing["members"], today, newest), today, cache, memory.absent, *given), table)
 
 
 def _round_metrics(profile, listing, scope, cache, memory, today, log, kinds, spend) -> None:

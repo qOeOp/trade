@@ -1,5 +1,5 @@
-"""The closes of Binance's 5-minute premium index klines (docs/plans/premium-index-20261224.zh.md), stored exactly and kept by
-market.follow for the universe's members of every stored month. SERIES registers what differs between series of this shape.
+"""The closes of Binance's 5-minute index klines (engine.index_klines.SERIES, a table each; docs/plans/premium-index-20261224.zh.md),
+stored exactly and kept by market.follow for every contract month the klines hold.
 
 Each contract's month is one file. Its days come from the monthly archive, then the daily ones, then, a day later, public
 REST: monthly archives leave whole days out. A row Binance took no sample for (count 0: an outage, a suspension, after a
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import date, timedelta
 import io
 from pathlib import Path
@@ -23,20 +22,12 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pcsv
 
+from engine.index_klines import INTERVAL, SCALE, SERIES
 from market import files, metrics, schema, sources, store
 from shared import clock
 from shared.errors import Refusal
 
 
-@dataclass(frozen=True)
-class Series:
-    kind: str  # its archives' folder and its REST endpoint
-    parameter: str  # what the endpoint calls the contract
-
-
-SERIES = {"premium_index": Series("premiumIndexKlines", "symbol")}  # by table
-INTERVAL = "5m"
-SCALE = 8  # the most decimals Binance has given (2020-02 to 2026-11)
 SECONDS = 3600  # the longest one call starts groups of contracts for
 GROUP = 50  # contracts a download and a write take together
 WORKERS = 16
@@ -88,7 +79,7 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
         left -= given
 
     def archive(frequency: str, low: date, high: date) -> None:
-        key = sources.kline_key(frequency, series.kind, symbol, INTERVAL, f"{low:%Y-%m}" if frequency == "monthly" else low.isoformat())
+        key = sources.kline_key(frequency, series.path, symbol, INTERVAL, f"{low:%Y-%m}" if frequency == "monthly" else low.isoformat())
         try:
             if (path := sources.published(cache, key)) is not None:
                 take(_archive(path), low, high, key.rsplit("/", 1)[1])
@@ -105,7 +96,7 @@ def gather(table: str, cache: Path, symbol: str, month: date, days: list[date], 
     for day in sorted(left):
         archive("daily", day, day + timedelta(days=1))
     for day in sorted(day for day in left if (today - day).days > 1):
-        rows = sources.rest_index_day(series.kind, series.parameter, symbol, INTERVAL, clock.day_ms(day))
+        rows = sources.rest_index_day(series.path, series.parameter, symbol, INTERVAL, clock.day_ms(day))
         take(pa.table({name: pa.array([row[at] for row in rows], pa.string()) for at, name in enumerate(READ)}),
              day, day + timedelta(days=1), "REST")
     opens, closes = (np.concatenate([np.empty(0, np.int64), *(part[at] for part in found)]) for at in (0, 1))
@@ -135,11 +126,15 @@ def _write(profile: dict, table: str, month: date, gathered: dict[str, Rows], re
     return added
 
 
-def split(members: dict[date, list[str]], today: date, newest: bool) -> dict[date, list[str]]:
-    """The begun months that end within the days still waited for (`newest`), which hold the newest market day back, oldest
-    first, or those before them, newest first."""
+def due(profile: dict, members: dict[date, list[str]], today: date, newest: bool) -> dict[date, list[str]]:
+    """The contracts of each begun month: its `members` and every contract holding klines then, as a replay trades a contract
+    from its listing, before it is a member, to its end. The months that end within the days still waited for (`newest`), which
+    hold the newest market day back, oldest first, or those before them, newest first."""
+    wanted = {month: set(names) for month, names in members.items()}
+    for entry in files.entries(files.open_market(profile, "reader"), "kline"):
+        wanted.setdefault(clock.ms_day(entry.start_ms), set()).add(str(entry.symbol))
     since = today - timedelta(days=sources.SETTLE_DAYS + 1)
-    return {month: names for month, names in sorted(members.items(), reverse=not newest)
+    return {month: sorted(names) for month, names in sorted(wanted.items(), reverse=not newest)
             if month < today and (clock.next_month(month) > since) == newest}
 
 
@@ -158,6 +153,8 @@ def keep(profile: dict, table: str, members: dict[date, list[str]], today: date,
     restarts."""
     until = time.monotonic() + SECONDS
     entry.setdefault("left", 0)
+    if not members:
+        return
     reader = files.open_market(profile, "reader")
     bars = files.last_day(reader, "bar")
     stored = metrics.stored_days(reader, None, min(members, default=None), None, table)

@@ -19,7 +19,7 @@ from nautilus_trader.adapters import binance
 from nautilus_trader.model import CustomData, DataType, InstrumentId, OmsType, StrategyId
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from engine import flow, history, order_rules
+from engine import flow, history, index_klines, order_rules
 from engine.config import MetricsRhythm, Refusal, atomic
 from engine.load import LoadedStrategy, catalog_files, file_bounds, termination
 
@@ -84,6 +84,15 @@ def metrics_held(rows: list[dict], rhythm: MetricsRhythm, end: int) -> int:
     return found
 
 
+def fed(data) -> str | None:
+    """The name, in a run's records, of the kind of row Paper and Live read from REST for a source (engine.feed) that `data` is:
+    metrics or one of engine.index_klines.SERIES; None for any other data."""
+    row = getattr(data, "data", None)
+    if isinstance(row, index_klines.IndexClose):
+        return index_klines.TYPES[data.data_type.type_name].name
+    return "metrics" if isinstance(row, Metrics) else None
+
+
 # What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): Binance's LAST klines, one-minute
 # and of each period its WARMUP declares, as EXTERNAL bars (docs/plans/venue-klines-20261208.zh.md), MARK, funding, instrument status and close, and the
 # custom trades and metrics a replay streams. Quotes, books, index prices, option data and native trades exist in
@@ -91,10 +100,11 @@ def metrics_held(rows: list[dict], rhythm: MetricsRhythm, end: int) -> int:
 # could act on, so the run is refused once the current chunk (replay) or tick (Paper) ends,
 # or at once (Live). Trades and metrics reach a strategy only as custom data (trade_data_type, metrics_data_type) of
 # a contract the run serves them for: in a replay, one whose export counts them (the entry's --trade-ticks or
-# --metrics); in Paper and Live, metrics of every contract of the run, read from REST (engine.metrics.Feed), and no
-# trades. A kline's trades, quote volume and taker buys (engine.flow) follow their own kline: a source subscribes to them
+# --metrics); in Paper and Live, metrics of every contract of the run, read from REST (engine.feed), and no
+# trades. An index kline's closes (engine.index_klines) likewise, each series by its own flag. A kline's trades, quote volume and taker buys (engine.flow) follow their own kline: a source subscribes to them
 # after that kline, in a replay with --kline-flow and in Paper and Live always.
-NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED", flow.KIND: "KLINE_FLOW_NOT_SERVED"}
+NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED", flow.KIND: "KLINE_FLOW_NOT_SERVED",
+              **{kind: series.not_served for kind, series in index_klines.TYPES.items()}}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 MINUTE_LEVEL = "MinuteLevel"  # the replay's own custom data for its fill model (engine.fill), ahead of its bar
@@ -190,17 +200,17 @@ class Subscriptions:
             if served not in SERVED[kind]:
                 return self._runner_breach(NOT_SERVED[kind], f"{self.strategy_id}: subscribe_data {kind} for {served}, "
                                                              "which this run does not stream")
+            read = getattr(self, "_runner_kinds", {}).get(kind)  # Paper's and Live's (engine.feed.Feed)
             if kind == "Metrics":
                 now = self.clock.timestamp_ns() if METRICS_ENDS else 0  # type: ignore[attr-defined]
                 contracts = len({contract for _, contract in METRICS_FOLLOWED if METRICS_ENDS.get(contract, now + 1) > now} | {served})
-                rhythm = getattr(self, "_metrics_rhythm", None)  # Paper's and Live's (engine.metrics.Feed)
-                if rhythm is not None and contracts > rhythm.contracts:
+                if read is not None and contracts > read.rhythm.contracts:
                     return self._runner_breach("METRICS_OVER_LIMIT", f"{self.strategy_id}: subscribe_data Metrics for "
-                                               f"{served}, contract {contracts} of at most {rhythm.contracts}")
+                                               f"{served}, contract {contracts} of at most {read.rhythm.contracts}")
                 METRICS_FOLLOWED.add((str(self.strategy_id), served))
                 METRICS_PEAK[0] = max(METRICS_PEAK[0], contracts)
-                if rhythm is not None:
-                    return self._metrics_follow(served)
+            if read is not None:
+                return self._runner_follow(read, served)  # type: ignore[attr-defined]
         return super().subscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def _runner_flow(self, bar_type: str):
@@ -223,11 +233,11 @@ class Subscriptions:
                 return None
             klines_of(self)["flows"].discard(bar_type)
             return super().unsubscribe_data(flow.data_type(bar_type))  # type: ignore[misc]
+        served = (data_type.metadata or {}).get("instrument_id")
         if data_type.type_name == "Metrics":
-            served = (data_type.metadata or {}).get("instrument_id")
             METRICS_FOLLOWED.discard((str(self.strategy_id), served))
-            if hasattr(self, "_metrics_unfollow"):
-                return self._metrics_unfollow(served)
+        if (read := getattr(self, "_runner_kinds", {}).get(data_type.type_name)) is not None:
+            return self._runner_unfollow(read, served)  # type: ignore[attr-defined]
         return super().unsubscribe_data(data_type, *args, **kwargs)  # type: ignore[misc]
 
     def publish_data(self, data_type, *args, **kwargs):
@@ -392,7 +402,7 @@ def begin_run(output: Path, served: dict[str, set[str]]) -> None:
     FAILURE_PATH = output / "runtime_failures.jsonl"
 
 
-# Data callbacks. An instance gets no data stamped before its start (engine.run.plan_instances: later than the
+# Data callbacks. An instance gets no data stamped before its start, nor an index kline that ends at it (engine.run.plan_instances: later than the
 # replay's when its listing or declared history is); its history arrives through on_historical_bars and
 # on_historical_funding_rates.
 DATA_CALLBACKS = ("on_bar", "on_mark_price", "on_funding_rate", "on_index_price", "on_quote", "on_trade",
@@ -405,8 +415,9 @@ def guard_callback(name: str, method):
 
     @functools.wraps(method)
     def guarded(self, *args, **kwargs):
-        if data and args and getattr(args[0], "ts_event", None) is not None and \
-                args[0].ts_event < getattr(self, "_replay_input_start_ns", 0):
+        if data and args and (at := getattr(args[0], "ts_event", None)) is not None and \
+                at <= getattr(self, "_replay_input_start_ns", 0) and (
+                    at < self._replay_input_start_ns or isinstance(getattr(args[0], "data", None), index_klines.IndexClose)):
             return None
         try:
             return method(self, *args, **kwargs)
