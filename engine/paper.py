@@ -334,8 +334,11 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
-    warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
-    warm_at = warmup_venue.start_at(time.time_ns())  # T at the earliest
+    warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url,  # T follows it
+                               cut_ns=saved["cut_ns"] if saved and saved.get("sources") else None)
+    # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
+    # start when that is still ahead.
+    warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)
     feeds = index_read.kinds(loaded.metrics, args.proxy_url)
     preread = functools.partial(feed.preread, stopped=paper_journal.STOP.is_set)
     # A recovery's fed rows due by T, read before T is picked, as that can take minutes; not where those would cross a
@@ -347,9 +350,7 @@ def _run(args) -> bool:
         if owed and not settlement_due(saved, warm_at + 2 * sum(kind.preread_ns(len(names)) for kind, names in owed)):
             for kind, names in owed:
                 preread(kind, names, saved["cut_ns"], passes=2 if kind.rhythm.period_ns > feed.STEP_NS else 1)
-    # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
-    # start when that is still ahead.
-    warm_at = warmup_read.start(args.symbols)
+            warm_at = warmup_read.start(args.symbols, stopped=paper_journal.STOP.is_set)
     start_ns = saved["input_start_ns"] if saved else warm_at
     warm_at = max(warm_at, start_ns)
     paper_journal.JOURNAL = written = paper_journal.Journal(

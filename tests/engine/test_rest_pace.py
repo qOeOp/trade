@@ -48,10 +48,12 @@ class PaceTests(unittest.TestCase):
                 self.take(f"{FAPI}/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=61")
             self.assertEqual(self.slept, [])
             self.assertEqual(warmup_read.start(contracts), 120 * 10**9)
-            self.assertEqual(self.slept, [60.0])
+            self.assertEqual(sum(self.slept), 60.0)
             for _ in contracts:
                 self.take(f"{FAPI}/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=3")
-            self.assertEqual(self.slept, [60.0])
+            self.assertEqual(sum(self.slept), 60.0)
+            warmup_read.start(contracts, stopped=lambda: True)  # the budget is spent; a stopped run waits no longer
+            self.assertEqual(sum(self.slept), 60.0)
 
     def test_funding_reads_share_their_own_five_minute_budget(self):
         for index in range(rest_pace.FUNDING_PER_5_MINUTES):
