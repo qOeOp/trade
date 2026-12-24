@@ -249,7 +249,7 @@ def bar_months_through(market: Market) -> dict[date, date]:
 def followed_metrics(market: Market) -> dict[str, date]:
     """{contract: its last day} of the contracts whose metrics are followed, those holding a file in the table's newest
     month or the one before it (the newer may not have begun for every contract) that still trade after that day when
-    it lies more than sources.SETTLE_DAYS before the bars' last: a delisted contract's metrics end with its bars. market.follow keeps each current, whichever import added it."""
+    it lies more than sources.SETTLE_DAYS before the bars' last: a delisted contract's metrics end with its trades. market.follow keeps each current, whichever import added it."""
     held = entries(market, "metrics")
     if not held:
         return {}
@@ -269,15 +269,16 @@ def followed_metrics(market: Market) -> dict[str, date]:
 
 
 def _traded_after(market: Market, days: dict[str, date]) -> set[str]:
-    """The contracts of `days` ({contract: day}) holding a LAST bar after their day."""
+    """The contracts of `days` ({contract: day}) holding a bar with volume (a LAST one, schema.BAR) after their day: Binance
+    goes on giving a delisted contract's minutes, without volume."""
     if not days:
         return set()
     since = clock.day_ms(min(days.values()) + timedelta(days=1))
     found: set[str] = set()
     for entry in entries(market, "bar", None, since):
         for batch in file_batches(file_source(market, entry), schema.BAR, sorted(days), since, None,
-                                  ["symbol", "price_type", "ts_open"]):
-            last = pa.table(batch.filter(pc.equal(batch.column("price_type"), "LAST"))).group_by("symbol").aggregate(
+                                  ["symbol", "ts_open", "volume"]):
+            last = pa.table(batch.filter(pc.greater(batch.column("volume"), 0))).group_by("symbol").aggregate(
                 [("ts_open", "max")])
             found.update(symbol for symbol, moment in zip(last.column("symbol").to_pylist(),
                                                           last.column("ts_open_max").to_pylist(), strict=True)
