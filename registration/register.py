@@ -640,8 +640,8 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
         try:
-            with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as held:
-                inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, held)
+            with contextlib.nullcontext() if room is None else room(seams.probe_memory(list(runner_argv), exported)) as taken:
+                inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported, None, taken)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
             registration_inputs.cleanup(exported)
         inputs = exported["identity"]

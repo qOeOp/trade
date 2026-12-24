@@ -1981,7 +1981,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             for index, name in enumerate(accounts)}
         by_ref = {identity["image_ref"]: name for name, identity in found.items()}
 
-        def inspect(identity, argv, inputs):
+        def inspect(identity, argv, inputs, *_):
             shown = replay_world.windowed_stand_in(identity, argv, inputs)
             effective = shown["effective_config"]
             return {**shown, "effective_config": {**effective, "account": {

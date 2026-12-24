@@ -140,7 +140,7 @@ class Qualification:
         return value
 
 
-def inspect_stand_in(identity, runner_argv, inputs):
+def inspect_stand_in(identity, runner_argv, inputs, *_):
     return {"runtime_contract": identity["runtime_contract"],
             "effective_config": config(symbols=inputs["symbols"], root=str(inputs["root"]))}
 

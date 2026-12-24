@@ -433,7 +433,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
     def test_explore_and_precheck_take_only_a_ci_build_of_this_repository_from_any_branch(self):
         files = dict(FILES)  # the image's files; the branch commit holds FILES
 
-        def probe(identity, runner_argv, inputs):
+        def probe(identity, runner_argv, inputs, *_):
             return {**inspect(identity, runner_argv, inputs), **build_inspection(files)}
 
         def prechecked(name: str) -> dict:
@@ -754,7 +754,7 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(self.kept(), before)
 
     def test_the_same_replay_again_takes_up_its_trial_that_never_started(self):
-        def in_container(identity, runner_argv, inputs):  # the real probe sees the container's path of the export
+        def in_container(identity, runner_argv, inputs, *_):  # the real probe sees the container's path of the export
             return inspect(identity, runner_argv, {**inputs, "root": "/inputs/market"})
 
         self.enterContext(registration_seams.use(inspect_runtime=in_container))
@@ -914,7 +914,7 @@ class SealedReplayTests(unittest.TestCase):
                 self.assertEqual(refused(lambda: self.run_ref(ref)).code, "GRID_ALREADY_ATTEMPTED")
 
     def test_ingest_takes_the_configuration_hash_from_the_sealed_receipt_not_from_the_probe(self):
-        def misreporting(identity, runner_argv, inputs):
+        def misreporting(identity, runner_argv, inputs, *_):
             found = inspect(identity, runner_argv, inputs)
             # the runner hashes the configuration itself and writes that into its summary
             self.world.scenario = {"summary": {"effective_config_sha256": found["effective_config_sha256"]}}

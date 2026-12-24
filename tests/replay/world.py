@@ -169,13 +169,13 @@ class Market(FakeMarket):
         return done
 
 
-def inspect(identity, runner_argv, inputs, limit=None):
+def inspect(identity, runner_argv, inputs, *_):
     """The stand-in probe, hashing its configuration as the image does (engine.config.config_sha256)."""
     found = inspect_stand_in(identity, runner_argv, inputs)
     return {**found, "effective_config_sha256": engine_config.config_sha256(found["effective_config"])}
 
 
-def windowed_stand_in(identity, runner_argv, inputs):
+def windowed_stand_in(identity, runner_argv, inputs, *_):
     """The stand-in probe reporting the window the runner was given (the fixtures' reports January whatever ran, so
     a history run over another window is invalid: COVERAGE_MISMATCH)."""
     at = {name: runner_argv[runner_argv.index(name) + 1] for name in ("--start", "--trade-start", "--end")}

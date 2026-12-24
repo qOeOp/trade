@@ -156,7 +156,7 @@ class ContinuityTests(unittest.TestCase):
                     self.assertEqual(refused(self.world.register, changed).code,
                                      "REGISTRATION_INVALID" if field == "comparison" else "RETRY_NOT_ALLOWED")
 
-            def changed_account(identity, argv, inputs):
+            def changed_account(identity, argv, inputs, *_):
                 inspected = inspect_stand_in(identity, argv, inputs)
                 inspected["effective_config"]["account"]["starting_balance_usdt"] = "200000"
                 return inspected

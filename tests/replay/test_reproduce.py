@@ -287,7 +287,7 @@ class AnotherImageTests(unittest.TestCase):
         """B3 / C10 ("全部授权", 2026-11-10): a key only the new image's configuration holds is a difference."""
         real = registration_seams.current.inspect_runtime
 
-        def extra(identity, runner_argv, inputs):
+        def extra(identity, runner_argv, inputs, *_):
             found = real(identity, runner_argv, inputs)
             return {**found, "effective_config": {**found["effective_config"], "new_setting": "on"}}
         before = self.world.service.sql(self.world.profile, "SELECT COUNT(*) FROM trial")[0][0]
@@ -319,7 +319,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         self.addCleanup(probe.__exit__, None, None, None)
 
     @staticmethod
-    def inspect(identity, runner_argv, inputs):
+    def inspect(identity, runner_argv, inputs, *_):
         config = engine_config.parse_configuration([
             "--describe", "--market-root", str(inputs["root"]), "--market-day", MARKET_DAY,
             "--symbols", *inputs["symbols"], *(a for a in runner_argv if a not in registration_runner.ENTRY_FLAGS)])
@@ -383,7 +383,7 @@ class ExecutionEnvironmentReproduceTests(unittest.TestCase):
         trial_id = self.checked("quotes", "0.05", "0.025")
         for field, value in (("execution", "bars"), ("initial_margin_rate", "0.10"),
                              ("maintenance_margin_rate", "0.04")):
-            def changed_probe(identity, argv, inputs):
+            def changed_probe(identity, argv, inputs, *_):
                 result = self.inspect(identity, argv, inputs)
                 result["effective_config"]["account"][field] = value
                 result["effective_config_sha256"] = engine_config.config_sha256(result["effective_config"])
