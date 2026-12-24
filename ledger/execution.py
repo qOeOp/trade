@@ -31,7 +31,7 @@ from engine.compare import TABLES, WORKING
 from engine.config import RUNTIME_CONTRACT
 from ledger import db, evidence, problems
 from shared.errors import Refusal
-from shared.paths import read_regular
+from shared.paths import digest_regular, read_regular
 from shared.refusals import refuse
 
 
@@ -388,13 +388,16 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
         if name in not_started:
             listed[name] = {"status": "not_started"}
             continue
+        if name in hashed:  # a piece at a time: a run's account report can be gigabytes
+            digest = digest_regular(workdir / name)
+            listed[name] = ({"status": "missing"} if digest is None
+                            else {"status": "hashed", "sha256": digest[0], "length": digest[1]})
+            continue
         data = read_regular(workdir / name)
-        if data is not None and name not in hashed and (bounded := _bounded(name, data)) != data:
+        if data is not None and (bounded := _bounded(name, data)) != data:
             cut[name] = data = bounded
         if data is None:
             listed[name] = {"status": "missing"}
-        elif name in hashed:
-            listed[name] = {"status": "hashed", "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
         elif not data:
             listed[name] = {"status": "captured_empty"}
         else:

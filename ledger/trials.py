@@ -17,8 +17,11 @@ import copy
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
+from typing import BinaryIO
 
 from engine.config import RUNTIME_CONTRACT, config_sha256
 from ledger import coverage, db, execution, metrics, native_reports, problems
@@ -221,15 +224,77 @@ def _plain(value):
     return json.loads(json.dumps(value, sort_keys=True, default=str))
 
 
-def _verified_files(capture: Mapping, trial_id: int, workdir: Path) -> dict[str, bytes]:
+class _Hashed(io.FileIO):
+    """A file whose bytes are hashed as they are read, the rest of them when it is closed, which tells `told`."""
+
+    def __init__(self, path: Path, told: Callable[[tuple[str, int]], None]):
+        super().__init__(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
+        self._hash, self._told = hashlib.sha256(), told
+
+    def readinto(self, buffer) -> int:
+        count = super().readinto(buffer)
+        self._hash.update(memoryview(buffer)[:count])
+        return count
+
+    def close(self) -> None:
+        if not self.closed:
+            while self.readinto(piece := bytearray(2**20)):
+                del piece
+            self._told((self._hash.hexdigest(), self.tell()))
+        super().close()
+
+
+class _Verified(dict):
+    """The verified bytes of a working directory's files by path. A report read as a stream
+    (native_reports.STREAMED) is not among them: `open` gives what opens it, each stream hashing what it reads, and
+    `differing` names the ones a read found other than the capture's."""
+
+    def __init__(self, workdir: Path, streamed: Mapping[str, tuple]):
+        super().__init__()
+        self.workdir, self.streamed, self.opened, self.read = workdir, streamed, 0, list[tuple[str, tuple]]()
+
+    def open(self, path: str) -> Callable[[], BinaryIO] | None:
+        if path not in self.streamed:
+            data = self.get(path)
+            return None if data is None else lambda: io.BytesIO(data)
+
+        def stream() -> BinaryIO:
+            self.opened += 1
+            return io.BufferedReader(_Hashed(self.workdir / path, lambda found: self.read.append((path, found))))
+        return stream
+
+    def differing(self) -> list[str]:
+        """The streamed files some read of which was not the bytes the capture lists, or has not ended."""
+        differs = {path for path, found in self.read if found != self.streamed[path]}
+        return sorted(differs | set(self.streamed)) if self.opened != len(self.read) else sorted(differs)
+
+
+class _Once:
+    """Verified files, each given up as it is read: its bytes are held while they are parsed, not for the whole ingest."""
+
+    def __init__(self, files: _Verified):
+        self.files, self.open = files, files.open
+
+    def get(self, path: str) -> bytes | None:
+        return self.files.pop(path, None)
+
+
+def _verified_files(capture: Mapping, trial_id: int, workdir: Path) -> _Verified:
     """Every file the capture lists, read once from the working directory as regular files; refuses
-    EXECUTION_IDENTITY when any differs from its manifest entry (changed, added, removed or a link)."""
-    found, differs = {}, []
+    EXECUTION_IDENTITY when any differs from its manifest entry (changed, added, removed or a link). A report read
+    as a stream is hashed a piece at a time here and again by each read of it (`_Verified`)."""
+    streamed = {path: (entry.get("sha256"), entry.get("length")) for path, entry in capture["listed"].items()
+                if path in native_reports.STREAMED and entry.get("status") in ("captured", "hashed")}
+    found, differs = _Verified(workdir, streamed), []
     for path, entry in sorted(capture["listed"].items()):
         target = workdir / path
         status = entry.get("status")
         if status in ("missing", "not_started"):
             if target.exists() or target.is_symlink():
+                differs.append(path)
+            continue
+        if path in streamed:
+            if paths.digest_regular(target) != streamed[path]:
                 differs.append(path)
             continue
         data = paths.read_regular(target)
@@ -248,13 +313,13 @@ def _verified_files(capture: Mapping, trial_id: int, workdir: Path) -> dict[str,
     return found
 
 
-def _sealed_report(capture: Mapping, trial_id: int, files: Mapping[str, bytes],
+def _sealed_report(capture: Mapping, trial_id: int, files: _Verified,
                    checkout: Path | None) -> tuple[list[dict], tuple]:
     """(failure reasons, (product commit, report, daily rows, cycle rows)) of a run whose capture gave no reason:
     whatever the runner wrote that the report cannot read is a reason, never a refusal."""
     reason = problems.reason
     try:
-        reports = native_reports.load_files(files)
+        reports = native_reports.load_files(_Once(files))
     except Refusal as exc:
         return [reason("REPORT_UNREADABLE", exc.message, ",".join(exc.missing) or None)], ()
     absent = [name for name in SEALED_REPORTS if name not in reports.present]
@@ -343,6 +408,9 @@ def _ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_i
     revision, report, daily, cycle_rows = None, None, [], []
     if not reasons:
         reasons, sealed = _sealed_report(capture, trial_id, files, checkout)
+        if files.differing():  # a streamed report changed after its hash was checked
+            raise refuse("EXECUTION_IDENTITY", f"the working directory of trial {trial_id} differs from its sealed "
+                                               "capture in " + ", ".join(files.differing()), missing=tuple(files.differing()))
         if sealed:
             revision, report, daily, cycle_rows = sealed
     reasons = problems.unique(reasons)

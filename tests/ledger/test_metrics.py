@@ -417,9 +417,57 @@ class ReportReadMemoryTests(unittest.TestCase):
                 (Path(tmp) / "audit").mkdir()
                 (Path(tmp) / "audit" / "audit.json").write_bytes(b"x" * 70)
                 native_reports.room(reports, "the run's ingest")
-        parts = 2**28 + 3 * 1000 + 8 * 200 + 48 * 30
-        self.assertEqual(held, [(parts + 6 * 5000, 1, "the report read"),
-                                (parts + 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440, 1, "the run's ingest")])
+                with mock.patch.object(native_reports, "ACCOUNT_WHOLE", 400):  # a long account report: wide rows
+                    native_reports.room(reports)
+        parts = 2**28 + 8 * 200 + 2 * 30
+        rest = 8 * len(summary) + 3 * 70 + 5000 + 2**9 * 1440
+        self.assertEqual(held, [(parts + 1000 + 6 * 5000, 1, "the report read"),
+                                (parts + 1000 + rest, 1, "the run's ingest"),
+                                (parts + 400 + 600 // 8 + rest, 1, "the report read")])
+
+    def test_a_read_streams_the_account_report_and_the_order_events_and_keeps_only_what_a_report_reads(self):
+        """#6272: a year on 116 contracts wrote an account report of 2.7 GiB (a row lists every contract's margin);
+        held whole and as rows, its read met the MCP service's 4 GiB alone."""
+        def sealed(reports):
+            return (report(reports), metrics.daily_rows(reports),
+                    metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills)))
+
+        def text(rows):
+            found = io.StringIO()
+            writer = csv.DictWriter(found, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            return found.getvalue()
+        rows = native()
+        account = [{**row, "margins": "[{'type': 'MarginBalance', 'instrument_id': 'AAAUSDT-PERP.BINANCE'}]"}
+                   for row in rows.account]
+        events = [{"type": kind, "client_order_id": "O-1", "ts_event": JAN} for kind in ("OrderInitialized", "OrderFilled")]
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            reports.mkdir()
+            for name, table in (("orders.csv", rows.orders), ("fills.csv", rows.fills), ("positions.csv", rows.positions),
+                                ("account.csv", account), ("fill_volumes.csv", rows.fill_volumes),
+                                ("returns_series.csv", [{"ts_event_ns": at, "native_return": value}
+                                                        for at, value in rows.returns])):
+                (reports / name).write_text(text(table), newline="")
+            (reports / "exposures.csv.gz").write_bytes(gzip.compress(text(rows.exposures).encode()))
+            (reports / "order_events.jsonl.gz").write_bytes(gzip.compress(
+                "".join(json.dumps(event) + "\n" for event in events).encode()))
+            (reports / "summary.json").write_text(json.dumps(rows.summary))
+            (Path(tmp) / "audit").mkdir()
+            (Path(tmp) / "audit" / "audit.json").write_text(json.dumps({**rows.audit, "native_orders": [1, 2]}))
+            whole, real = [], native_reports.paths.read_regular
+            with mock.patch.object(native_reports.paths, "read_regular", lambda path: whole.append(path.name) or real(path)):
+                loaded = native_reports.load_directory(Path(tmp))
+            self.assertNotIn("account.csv", whole, "never held as bytes")
+            self.assertEqual((type(loaded.account), type(loaded.order_events)),
+                             (native_reports.AccountRows, native_reports.OrderEvents), "never held as rows")
+            self.assertEqual((list(loaded.account), len(loaded.account), list(loaded.account.kept())),
+                             (account, 3, rows.account))
+            self.assertEqual((list(loaded.order_events), len(loaded.order_events)), (events, 2))
+            self.assertEqual(loaded.audit, {"passed": True, "native_economics": rows.audit["native_economics"]})
+            self.assertIs(loaded.orders[0]["instrument_id"], loaded.orders[1]["instrument_id"], "one string a value")
+            self.assertEqual(sealed(loaded), sealed(rows))
 
     def test_exposure_rows_out_of_label_order_aggregate_as_rows_in_order(self):
         rows = [{"ts_event_ns": label, "position_id": "A", "notional_value": Decimal(notional),

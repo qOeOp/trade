@@ -23,8 +23,8 @@ from pathlib import Path
 import subprocess
 from typing import Any, NamedTuple
 
-from ledger.native_reports import (MONEY, ExposureRows, ExposureTable, Reports, Unreconciled, _list, _usdt, iso_minute,
-                                   money, unreconciled)
+from ledger.native_reports import (MONEY, AccountRows, ExposureRows, ExposureTable, OrderEvents, Reports, Unreconciled,
+                                   _list, _usdt, iso_minute, money, unreconciled)
 from shared import clock, paths
 from shared.refusals import refuse
 
@@ -139,7 +139,7 @@ def _plan_tags(order: dict) -> list[str]:
 
 
 def expiry_plan_owners(orders: list[dict], fills: list[dict], positions: list[dict], found: list[dict],
-                       plan_of: dict[str | None, str], order_events: list[dict] | None,
+                       plan_of: dict[str | None, str], order_events: list[dict] | OrderEvents | None,
                        lifecycle_events: tuple[dict, ...]) -> dict[str | None, str]:
     """Untagged engine settlement closes owned read-only by the one closed cycle's plan they end.
 
@@ -153,19 +153,20 @@ def expiry_plan_owners(orders: list[dict], fills: list[dict], positions: list[di
             closes[event.get("instrument_id")].append(event)
     if not order_events or not closes:
         return {}
-    events_of = defaultdict(list)
-    for event in order_events:
-        events_of[event.get("client_order_id")].append(event)
+    closing = [order for order in orders if not (
+        order.get("client_order_id") in plan_of or order.get("is_reduce_only") != "True" or order.get("type") != "MARKET"
+        or order.get("status") != "FILLED" or "EXPIRY" not in str(order.get("tags", "")).upper())]
+    events_of, wanted = defaultdict(list), {order.get("client_order_id") for order in closing}
+    for event in order_events if wanted else ():  # only these orders' events are kept: the report's are streamed
+        if event.get("client_order_id") in wanted:
+            events_of[event.get("client_order_id")].append(event)
     fills_of = defaultdict(list)
     for fill in fills:
         fills_of[fill.get("client_order_id")].append(fill)
     cycle_of_event = {event_id: index for index, cycle in enumerate(found) for event_id in cycle["event_ids"]}
     owners: dict[str | None, str] = {}
-    for order in orders:
+    for order in closing:
         order_id = order.get("client_order_id")
-        if (order_id in plan_of or order.get("is_reduce_only") != "True" or order.get("type") != "MARKET"
-                or order.get("status") != "FILLED" or "EXPIRY" not in str(order.get("tags", "")).upper()):
-            continue
         settlement = closes.get(order.get("instrument_id"), [])
         mine, sequence = fills_of.get(order_id, []), [event.get("type") for event in events_of.get(order_id, [])]
         if len(settlement) != 1 or len(mine) != 1 or sequence != ["OrderInitialized", "OrderAccepted", "OrderFilled"]:
@@ -200,7 +201,7 @@ PLAN_CONTRACT_CODES = frozenset({"PLAN_TAG_MULTIPLE", "PLAN_TAG_TOO_LONG", "PLAN
 
 
 def plan_metrics(orders: list[dict], fills: list[dict], positions: list[dict], found: list[dict],
-                 order_events: list[dict] | None, lifecycle_events: tuple[dict, ...]) -> None:
+                 order_events: list[dict] | OrderEvents | None, lifecycle_events: tuple[dict, ...]) -> None:
     """Check the plan contract: plans read from order tags, matched one to one with position cycles."""
     plan_of: dict[str | None, str] = {}
     untagged: list[str | None] = []
@@ -298,10 +299,11 @@ def _labels(summary: dict, exposures: ExposureTable) -> tuple[int, range]:
     return step, labels
 
 
-def _account_states(account: list[dict], *fields: str) -> list[tuple]:
+def _account_states(account: list[dict] | AccountRows, *fields: str) -> list[tuple]:
     """(UTC ns, Decimal fields...) per account row, ordered by time only: rows tied on a timestamp keep
     report order."""
-    return sorted(((clock.utc_ns(row["ts_event"]), *(Decimal(row[field]) for field in fields)) for row in account),
+    rows = account.kept() if isinstance(account, AccountRows) else account  # the three columns it keeps
+    return sorted(((clock.utc_ns(row["ts_event"]), *(Decimal(row[field]) for field in fields)) for row in rows),
                   key=lambda state: state[0])
 
 
@@ -329,7 +331,7 @@ class EquityPath:
         return map(Bar, self.labels, self.rows, self.equity, self.gross, strict=True)
 
 
-def equity_path(summary: dict, account: list[dict], exposures) -> EquityPath:
+def equity_path(summary: dict, account: list[dict] | AccountRows, exposures) -> EquityPath:
     """Per bar label T: mark equity (the last account total at or before T, never a later row, plus
     the unrealized PnL of the exposure rows labelled T), gross notional and the number of open rows."""
     if exposures is None:

@@ -19,7 +19,6 @@ import contextlib
 from decimal import Decimal
 import difflib
 import functools
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -380,14 +379,14 @@ def _differing_files(directory: Path, listed: Mapping) -> list[str]:
               if path.startswith("reports/") or path in (problems.AUDIT_RESULT, problems.FINGERPRINT_RESULT)}
     differs = []
     for path, entry in sorted(wanted.items()):
-        data = paths.read_regular(base / path.removeprefix("reports/") if path.startswith("reports/") else root / path)
+        digest = paths.digest_regular(base / path.removeprefix("reports/") if path.startswith("reports/") else root / path)
         status = entry.get("status") if isinstance(entry, Mapping) else None
         if status in ("captured", "hashed"):
-            same = data is not None and hashlib.sha256(data).hexdigest() == entry.get("sha256")
+            same = digest is not None and digest[0] == entry.get("sha256")
         elif status == "captured_empty":
-            same = data == b""
+            same = digest is not None and digest[1] == 0
         else:
-            same = data is None
+            same = digest is None
         if not same:
             differs.append(path)
     if base.is_dir():
@@ -463,8 +462,9 @@ def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: b
                    for event_id in cycle["event_ids"]}
     detail = {"orders": reports.orders,
               "fills": [{**fill, "cycle_position_id": position_of.get(fill.get("event_id"))} for fill in reports.fills],
-              "account": reports.account if account else None,
-              "exposures": list(reports.exposures or ()) if exposures else None, "order_events": reports.order_events}
+              "account": list(reports.account) if account else None,
+              "exposures": list(reports.exposures or ()) if exposures else None,
+              "order_events": None if reports.order_events is None else list(reports.order_events)}
     if positions:
         detail["positions"] = reports.positions
     return detail
@@ -486,8 +486,8 @@ def load_directory(directory: Path) -> native_reports.Reports:
     if reports.summary is None:
         raise refuse("REPORT_UNREADABLE", f"{base / native_reports.SUMMARY} is not a JSON object", missing=(native_reports.SUMMARY,))
     for name, columns in COLUMNS.items():
-        rows = getattr(reports, name)
-        lacking = [column for column in columns if rows and column not in rows[0]]
+        first = next(iter(getattr(reports, name)), None)
+        lacking = [column for column in columns if first is not None and column not in first]
         if lacking:
             raise refuse("REPORT_UNREADABLE", f"{native_reports.REPORT_FILES[name]} lacks " + ", ".join(lacking),
                          missing=tuple(f"{native_reports.REPORT_FILES[name]}:{column}" for column in lacking))
@@ -559,6 +559,6 @@ def directory_report(directory: Path, account: bool = False) -> dict:
                       slices=slices_of(derived, duties.measure_catalogue()), drawdown=sealed["drawdown"],
                       capital=sealed["capital"], cost_basis=cost_basis(facts))
     if account:
-        output["account"] = reports.account
+        output["account"] = list(reports.account)
     output["limitations"] = dedupe(metrics.runner_limitations(reports.summary), sealed["limitations"], [UNVERIFIED])
     return availability.mask(output, value)
