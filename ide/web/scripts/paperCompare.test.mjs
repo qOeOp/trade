@@ -16,8 +16,9 @@ const result = (unexplained) => ({ kind: "paper", window: { start: "2026-12-01T0
   summary: { run_orders: 0, run_fills: 0, replay_orders: 0, replay_fills: 0, groups: 0, same: 0, differs: 0, run_only: 0,
     replay_only: 0, consequences: 0, look_ahead_suspects: 0, equity_max_difference: unexplained ? "12.5" : null,
     equity_unexplained_minutes: unexplained, missing_metrics: 3, late_metrics: 1, differing_metrics: 4,
-    missing_premium_index: 2, late_premium_index: 0, differing_premium_index: 0 },
-  groups: [], inputs: { BTCUSDT: { bars, metrics, premium_index: null, warmup: null, terms: null } },
+    missing_premium_index: 2, late_premium_index: 0, differing_premium_index: 0,
+    missing_index_price: 0, late_index_price: 0, differing_index_price: 0 },
+  groups: [], inputs: { BTCUSDT: { bars, metrics, premium_index: null, index_price: null, warmup: null, terms: null } },
   equity: { run: [], replay: [], differences: unexplained ? [{ minute: "2026-12-01T00:07:00Z", minute_ns: 0, run: "100012.5",
     replay: "100000", difference: "12.5", cause: "unexplained", orders: [] }] : [] } });
 

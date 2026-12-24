@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline, kline_flow, premium_index
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline, kline_flow, premium_index, index_price
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock, unless TRADE_LOCKS names its place (`lock`)
 
@@ -31,6 +31,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from engine.index_klines import SERIES
 from market import schema
 from market.sources import DAY, SETTLE_DAYS
 from shared import clock, locks, paths, profiles
@@ -329,12 +330,12 @@ def _pool_day(market: Market, table: str, bars: date) -> date | None:
 
 def latest_day(market: Market) -> date | None:
     """The newest market day the market can name: the earliest of the last complete days of the bars, the followed
-    metrics and the premium index. A month's last day waits for the next month's members, which its market day reads: named
+    metrics, the premium index and the index price. A month's last day waits for the next month's members, which its market day reads: named
     only once they stand, that market day's membership never changes. None with no bars."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
-    day = min(day for day in (bars, _metrics_day(market), _pool_day(market, "premium_index", bars)) if day is not None)
+    day = min(day for day in (bars, _metrics_day(market), *(_pool_day(market, table, bars) for table in SERIES)) if day is not None)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):
         return day - timedelta(days=1)

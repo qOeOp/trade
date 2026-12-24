@@ -42,7 +42,7 @@ class IndexCloses(feed.Kind):
         return self.read_many(instrument_id, ts_event, ts_event).get(ts_event, {})
 
     def read_many(self, instrument_id, first, last):
-        return {int(row[0]) * klines.NS_PER_MS + index_klines.STEP_NS: {"close": exact(row[4]) if int(row[8]) else None}
+        return {int(row[0]) * klines.NS_PER_MS + index_klines.STEP_NS: {"close": exact(row[4], self.series.signed) if int(row[8]) else None}
                 for row in self.get(self.url(instrument_id, first, last))}
 
     def reserve(self, wanted, rows=1, **waiting):
@@ -55,11 +55,11 @@ class IndexCloses(feed.Kind):
         return None if found["close"] is None else index_klines.custom(self.series, instrument_id, found["close"], ts_event)
 
 
-def exact(text: str) -> Decimal | None:
-    """A close at SCALE decimals; None for no number or one with more."""
+def exact(text: str, signed: bool) -> Decimal | None:
+    """A close at SCALE decimals; None for no number, one with more or, unless `signed`, one not above 0."""
     try:
         value = Decimal(text)
-        return value.quantize(EXACT) if value == value.quantize(EXACT) else None
+        return value.quantize(EXACT) if value == value.quantize(EXACT) and (signed or value > 0) else None
     except InvalidOperation:
         return None
 

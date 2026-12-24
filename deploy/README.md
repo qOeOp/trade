@@ -28,7 +28,7 @@ Seven services on one Docker engine with no profile named, and mcp with its own 
   (`TRADE_MARKET_IMPORT_MEMORY`) an eighth, at least 3 GiB. Composed by hand, with neither variable, they are `4g`,
   `4g` and `3g`, what an engine of 16 GiB gets.
 - **market-import**: the unattended import of Binance data (`market follow`; `market/README.md`,
-  "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, their premium index daily and for every stored month,
+  "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, their premium index and index price daily and for every stored month,
   open interest and long/short ratios daily and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
   the open interest and ratios of any other contract a manual import added, from its last day (with
   `--metrics-pool`, also of each month's universe members, from `--metrics-from`). The

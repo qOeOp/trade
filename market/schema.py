@@ -76,15 +76,16 @@ METRICS = Table(_schema(
     ("sum_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
     ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "contract")
 METRICS_VALUES = tuple(METRICS.schema.names[2:])  # sum_open_interest, then the three long/short ratios
-# The close of each of Binance's 5-minute premium index klines, x 10^8, of either sign (market.index_klines).
-PREMIUM_INDEX = Table(_schema(("symbol", STRING, False), ("ts_open", INT, False), ("close", INT, False)),
-                      ("symbol", "ts_open"), "ts_open", "contract")
+# The close of each of Binance's 5-minute premium index klines, of either sign, and of its index price klines, x 10^8
+# (market.index_klines).
+INDEX_KLINE = Table(_schema(("symbol", STRING, False), ("ts_open", INT, False), ("close", INT, False)),
+                    ("symbol", "ts_open"), "ts_open", "contract")
 TRADE_SCALE = 8  # agg_trade and agg_trade_fill price and quantity, and the quotes inferred from them at use: integers x 10^8
 
 # The tables this code reads and writes; a table with no file reads as empty.
 TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH,
           "agg_trade": AGG_TRADE, "agg_trade_fill": AGG_TRADE_FILL, "metrics": METRICS, "kline": KLINE,
-          "kline_flow": KLINE_FLOW, "premium_index": PREMIUM_INDEX}
+          "kline_flow": KLINE_FLOW, "premium_index": INDEX_KLINE, "index_price": INDEX_KLINE}
 
 
 def _zero(kind):
@@ -128,8 +129,9 @@ def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
                                           pc.less(rate, pa.scalar(Decimal(1), rate.type))))]
     if table == "universe_month":
         return [("month is a month start", pc.equal(pc.day(c("month")), 1))]
-    if table == "premium_index":
-        return [("ts_open on a 5-minute grid", pa.array(c("ts_open").to_numpy(zero_copy_only=False) % 300_000 == 0))]
+    if table in ("premium_index", "index_price"):
+        return [("ts_open on a 5-minute grid", pa.array(c("ts_open").to_numpy(zero_copy_only=False) % 300_000 == 0)),
+                *([("close > 0", pc.greater(c("close"), 0))] if table == "index_price" else [])]
     if table == "metrics":
         times = c("create_time").to_numpy(zero_copy_only=False)
         return [("create_time on a 5-minute grid", pa.array(times % 300_000 == 0)),

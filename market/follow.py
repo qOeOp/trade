@@ -3,7 +3,7 @@ through the last closed UTC day, Binance's own klines of every prepared interval
 holds over those bars (market.klines), each named contract's open interest and long/short ratios through the same day (and
 those of any contract the market's newest day waits for, from the day after its last, and with the metrics pool those
 of the newest month's universe members, from that month's first day, and last those each earlier month's members lack from the
-pool's first day), the premium index of every contract month the klines hold (market.index_klines) and each named contract's
+pool's first day), the premium index and the index price of every contract month the klines hold (market.index_klines) and each named contract's
 complete aggTrades by closed month, each imported once Binance publishes the archives. What is due is
 what the configured range lacks on disk. It adds no import rule; each refusal of an import is sorted into retrying next
 round, stopping one kind of data (or one contract's), skipping a month whose archive breaks the aggTrade sequence, or
@@ -31,8 +31,8 @@ from shared import clock
 from shared.files import atomic_write
 
 
-KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", "premium_index")
-WHOLE = ("klines", "kline_flow", "metrics_history", "premium_index")  # one entry, "*", for the whole kind (klines: beside each interval's)
+KINDS = ("bars", "klines", "metrics", "trades", "kline_flow", "metrics_history", *index_klines.SERIES)
+WHOLE = ("klines", "kline_flow", "metrics_history", *index_klines.SERIES)  # one entry, "*", for the whole kind (klines: beside each interval's)
 MONTHLY = ("trades",)  # imported once per closed month: a held month is MONTH_EXISTS
 TABLES = {"trades": "agg_trade"}
 BARS = "scope"  # the one entry of bars: the whole bar list is imported by one call
@@ -637,9 +637,9 @@ def _round_trades(profile, listing, scope, cache, memory, today, log, kinds, spe
 
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log, running=None) -> dict:
-    """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index, then
+    """One round: bars, then Binance's own klines over them, then each contract's metrics, the newest premium index and index price, then
     each contract's aggTrades (a refusal of one never keeps another from importing), the holes once a month, what kline_flow
-    lacks, the metrics pool's history, the premium index's, and the status. `running`: (the status file, follow()'s running
+    lacks, the metrics pool's history, theirs, and the status. `running`: (the status file, follow()'s running
     status), which first takes each kind's opening state but those WHOLE names (of their own pass)."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols

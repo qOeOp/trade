@@ -68,6 +68,10 @@ def klines(symbol: str, times: list[int]) -> pa.RecordBatch:
                    low=ones, close=ones, volume=ones)
 
 
+def prices(symbol: str, times: list[int]) -> pa.RecordBatch:
+    return rows_of("index_price", symbol=[symbol] * len(times), ts_open=times, close=[1] * len(times))
+
+
 def premiums(symbol: str, times: list[int]) -> pa.RecordBatch:
     return rows_of("premium_index", symbol=[symbol] * len(times), ts_open=times, close=[-1] * len(times))
 
@@ -236,6 +240,10 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(market), date(2025, 2, 10))
         self.write([("premium_index", FEB_1, "ETHUSDT", [premiums("ETHUSDT", [FEB + 7 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 2, 8))
+        self.write([("premium_index", FEB_1, "ETHUSDT", [premiums("ETHUSDT", [FEB + 9 * DAY])]),
+                    *(("index_price", FEB_1, symbol, [prices(symbol, [FEB + day * DAY])])
+                      for symbol, day in (("BTCUSDT", 9), ("DELUSDT", 7), ("ETHUSDT", 8)))])
+        self.assertEqual(files.latest_day(market), date(2025, 2, 9), "the index price likewise")
         self.write([("bar", FEB_1, None, [bars([*traded("BTCUSDT", 19), *traded("ETHUSDT", 19)])])])  # the source stopped
         self.assertEqual(files.latest_day(market), date(2025, 2, 17))
 
@@ -321,12 +329,14 @@ class Refusals(Directory):
                                         ("instrument", None, terms("BTCUSDT", JAN).set_column(
                                             2, "terms_source", pa.array(["x"]))),
                                         ("metrics", JAN_1, metrics("BTCUSDT", [JAN + 60_000])),
+                                        ("index_price", JAN_1, prices("BTCUSDT", [JAN + 60_000])),
+                                        ("index_price", JAN_1, premiums("BTCUSDT", [JAN])),  # not above 0
                                         ("metrics", JAN_1, rows_of("metrics", symbol=["BTCUSDT"], create_time=[JAN],
                                                                    sum_open_interest=[Decimal(1)],
                                                                    count_toptrader_long_short_ratio=[Decimal(-1)],
                                                                    sum_toptrader_long_short_ratio=[None],
                                                                    count_long_short_ratio=[None]))):
-                symbol = "BTCUSDT" if table == "metrics" else None
+                symbol = "BTCUSDT" if table in ("metrics", "index_price") else None
                 with self.refusal("CHECK_FAILED"):
                     files.write_file(market, table, month, symbol, [batch])
             # A null ratio keeps its rule.

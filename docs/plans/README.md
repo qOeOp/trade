@@ -9,7 +9,7 @@
 - [完整 aggTrades 第一阶段：追加源表与导入](aggtrades-source-import.zh.md)
 - [Binance USD-M Live 接入](binance-live.zh.md)
 - [K 线的主动买入量、成交额和成交笔数：存储与三种模式送达（2026-12-24，所有者已批准）](kline-taker-flow-20261224.zh.md)
-- [溢价指数和指数价格：5 分钟一个值，三种模式同一时刻送达（2026-12-24，溢价指数已批准，指数价格待批准）](premium-index-20261224.zh.md)
+- [溢价指数和指数价格：5 分钟一个值，三种模式同一时刻送达（2026-12-24，已批准）](premium-index-20261224.zh.md)
 - [全池持仓量与多空比：历史补全、每小时读取（2026-12-24，所有者已批准）](metrics-pool-20261224.zh.md)
 - [持仓量与多空比：一条固定规则，坏数据不停机（2026-12-24，所有者已批准）](metrics-one-rule-20261224.zh.md)
 - [持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取](binance-metrics-rest-parity.zh.md)
@@ -84,6 +84,7 @@
 - [研究流程变更的验收方法（2026-12-14）](research-process-change-method-20261214.zh.md)：历史记录，现行规则在 product-doctor 的 `references/experiment-acceptance.md`
 - [8 条研究流程预注册实验记录（#5352，2026-12-13）](research-process-experiments-20261213.zh.md)
 - [安慰剂测试与仅用开发期估计 `c`：复现与两处更正（#5352，2026-12-22）](placebo-and-dev-only-c-reproduction-20261222.zh.md)
+- [安慰剂检查在运行时容器里走一遍（#5352，2026-12-25）](placebo-runtime-verification-20261225.zh.md)
 - [Paper 与 Live 共用的对照工具（R3.2）](run-reconcile-20261112.zh.md)
 - [发布服务与原生运行时配对](runtime-release-pairing.zh.md)
 - [同一市场提交和窗口上并行多条研究路线](same-key-research-lines.zh.md)

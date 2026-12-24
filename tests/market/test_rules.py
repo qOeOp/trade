@@ -134,6 +134,7 @@ class SourceTests(unittest.TestCase):
             def getresponse(self):
                 return self.answer
         cases = (("SOURCE_UNKNOWN_SYMBOL", Answer(400, b'{"code":-1121,"msg":"Invalid symbol."}')),
+                 ("SOURCE_UNKNOWN_SYMBOL", Answer(400, b'{"code":-4144,"msg":"Invalid pair."}')),
                  ("SOURCE_SHAPE", Answer(400, b'{"code":-1100,"msg":"Illegal characters found in parameter."}')),
                  ("SOURCE_UNREACHABLE", Answer(503, b"busy")))
         for code, answer in cases:

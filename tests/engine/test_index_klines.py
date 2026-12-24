@@ -58,14 +58,14 @@ def closes(opens: np.ndarray) -> np.ndarray:
     return ((opens - START) // STEP % 7 - 3) * 12_345_679
 
 
-def give(root: Path, symbols: list[str], opens: np.ndarray, months=(date(2026, 1, 1),)) -> None:
-    """Write the premium index of `symbols` into an export tests.engine.test_stream.market made, counted in the receipt."""
+def give(root: Path, symbols: list[str], opens: np.ndarray, months=(date(2026, 1, 1),), table="premium_index") -> None:
+    """Write the `table` closes of `symbols` into an export tests.engine.test_stream.market made, counted in the receipt."""
     for symbol in symbols:
         path = root / symbol / "export.json"
         receipt = json.loads(path.read_text())
         piece = receipt["pieces"][0]
-        piece["counts"]["premium_index"] = writers.write_index_klines(root / symbol / piece["catalog_dir"], "premium_index",
-                                                                      piece["instrument_id"], opens, closes(opens), months)
+        piece["counts"][table] = writers.write_index_klines(root / symbol / piece["catalog_dir"], table, piece["instrument_id"], opens,
+                                                            closes(opens), months)
         path.write_text(json.dumps(receipt))
 
 
@@ -120,6 +120,22 @@ class ReplayTests(unittest.TestCase):
         caught = refused(self.replay, index=("premium_index",), error=Refusal)
         self.assertEqual(caught.code, "PREMIUM_INDEX_MISSING")
         self.assertIn("CCCUSDT 2026-01", str(caught))
+
+    def test_the_index_price_comes_beside_the_premium_index_after_it_and_each_is_refused_by_its_own_name(self):
+        opens = np.arange(START, END - 2 * STEP, STEP)
+        give(self.root / "market", self.served, opens, table="index_price")
+        path = self.root / "both.py"
+        path.write_text(SOURCE.replace("            self.subscribe_data(", """            self.subscribe_data(DataType("IndexPrice", metadata={"instrument_id": str(self.iid)}))
+            self.subscribe_data("""))
+        self.strategy = lambda follow: load_strategy(path, "Reader", hashlib.sha256(path.read_bytes()).hexdigest())
+        caught = refused(self.replay, account={**ACCOUNT_CONTRACT, "chunk_size": 1000}, error=Refusal)
+        self.assertEqual(caught.code, "PREMIUM_INDEX_NOT_SERVED")
+        give(self.root / "market", self.served, opens)
+        seen, _ = self.replay()
+        due = [(at, kind) for kind, at, *_ in seen["AAA"] if kind != "bar"]
+        self.assertEqual(due, [((at + 2 * STEP) * 10**6, kind) for at in opens.tolist() for kind in ("PremiumIndex", "IndexPrice")])
+        caught = refused(self.replay, index=("index_price",), error=Refusal)
+        self.assertEqual(caught.code, "INDEX_PRICE_MISSING")
 
     def test_a_day_without_rows_is_a_limitation_counted_by_the_opens_day(self):
         give(self.root / "market", self.served, np.arange(START, START + DAY, STEP))  # its last close is 00:00 of day 2

@@ -5,7 +5,7 @@ archived yet read from its public REST endpoints, as a working copy under the co
 klines and what it gives with them (market.kline_flow), funding and, for a source that read them, the run's contracts' metrics and index klines' closes) and rewrites, beside them, only the
 months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
 kline of each interval it holds, settlement, metrics or index kline row, the REST rows up to the window's end (market.sources:
-klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines). Nothing reaches the market directory: every file written lies under the
+klines and markPriceKlines, fundingRate; market.metrics: futures/data; market.index_klines: premiumIndexKlines and indexPriceKlines). Nothing reaches the market directory: every file written lies under the
 new directory, and a link is replaced, never written through. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 

@@ -138,19 +138,19 @@ def _get(url: str, path: Path | None = None, patient: bool = True) -> bytes:
     raise AssertionError("unreachable")
 
 
-UNKNOWN_SYMBOL_CODE = -1121  # Binance's "Invalid symbol."
+UNKNOWN_SYMBOL_CODES = (-1121, -4144)  # Binance's "Invalid symbol." and "Invalid pair."
 
 
 def _bad_request(url: str, body: bytes) -> Refusal:
-    """HTTP 400 from the public endpoints: SOURCE_UNKNOWN_SYMBOL only for Binance's error -1121 (the
-    contract is unknown); any other rejection is a malformed request, SOURCE_SHAPE."""
+    """HTTP 400 from the public endpoints: SOURCE_UNKNOWN_SYMBOL only for Binance's errors that say the
+    contract is unknown; any other rejection is a malformed request, SOURCE_SHAPE."""
     try:
         found = json.loads(body)
     except ValueError:
         found = None
     code = found.get("code") if isinstance(found, dict) else None
     detail = found.get("msg") if isinstance(found, dict) else body[:200].decode("utf-8", "replace")
-    if code == UNKNOWN_SYMBOL_CODE:
+    if code in UNKNOWN_SYMBOL_CODES:
         return refuse("SOURCE_UNKNOWN_SYMBOL", f"{url}: the public endpoint does not know the contract ({detail})",
                       missing=(url,))
     return refuse("SOURCE_SHAPE", f"{url}: HTTP 400 {code} {detail}", missing=(url,))
