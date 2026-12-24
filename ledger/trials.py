@@ -295,9 +295,15 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
     `host_reasons` are what the host saw outside the capture (inputs changed during the replay);
     they only add reasons. The effective configuration and its hash come from the start receipt's
     sealed coverage receipt (`engine.config.config_sha256`), never from the caller. `checkout` is the
-    product checkout whose HEAD names the metrics code (default: this repository).
+    product checkout whose HEAD names the metrics code (default: this repository). The read holds room in its
+    container's memory as a report read does (native_reports.room): six replays of the MCP service may end together.
     """
-    workdir = Path(workdir)
+    with native_reports.room(workdir, "the run's ingest"):
+        return _ingest_run(conn, trial_id, Path(workdir), input_identity, host_reasons, checkout)
+
+
+def _ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_identity: Mapping,
+                host_reasons: list[dict] | tuple, checkout: Path | None) -> dict:
     trial = _run_trial(conn, trial_id, require_new=False)  # a retry of the same write replays below
     spent = bool(conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)))
     try:

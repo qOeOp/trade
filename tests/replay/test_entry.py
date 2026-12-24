@@ -19,6 +19,7 @@ import unittest.mock
 from unittest.mock import patch
 
 from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, strategies, trials
+from shared import pools
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
@@ -804,7 +805,18 @@ class SealedReplayTests(unittest.TestCase):
         (workdir / "fills-target.csv").rename(fills)
         self.assertEqual(refused(lambda: self.ingest(trial_id, self.world.tmp)).code, "EXECUTION_IDENTITY",
                          "only the directory marked at the trial's start")
-        stored = self.ingest(trial_id)
+        held = []
+
+        @contextlib.contextmanager
+        def room(each, most, label):
+            held.append((each, most, label))
+            yield 1
+
+        with patch.object(pools, "room", room):
+            stored = self.ingest(trial_id)
+        size = sum(path.stat().st_size for path in (workdir / "reports").iterdir())
+        self.assertEqual(held, [(2**28 + 6 * size, 1,
+                                 "the run's ingest")], "replays that end together share their container's memory")
         self.assertEqual((stored["status"], stored["failure_reasons"]), ("passed", []))
         again = self.ingest(trial_id)
         self.assertEqual((again["trial_id"], again["replayed"]), (stored["trial_id"], True))
