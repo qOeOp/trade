@@ -49,8 +49,7 @@ class ProbeTests(unittest.TestCase):
         actual = {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
                   "Id": "sha256:" + "e" * 64}
         outputs = [subprocess.CompletedProcess([], 0, json.dumps([actual]), ""),
-                   subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), ""),
-                   subprocess.CompletedProcess([], 0, json.dumps(declared), "")]
+                   subprocess.CompletedProcess([], 0, f"{json.dumps(declared)}\n{json.dumps(probe or self.probe())}\n", "")]
         with patch("runtime.image.subprocess.run", side_effect=outputs) as calls:
             result = image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"], list(mounts), None, held)
         return result, calls
@@ -59,7 +58,8 @@ class ProbeTests(unittest.TestCase):
         result, calls = self.inspect()
         self.assertEqual(result["image_config_digest"], "sha256:" + "e" * 64)
         command = calls.call_args_list[1].args[0]
-        self.assertEqual(command[-5:], ["-m", "engine.run", "--describe", "--symbols", "BTCUSDT"])
+        self.assertEqual(command[-6:], ["-c", container.DECLARED_THEN_RUN, "engine.run", "--describe", "--symbols", "BTCUSDT"])
+        self.assertEqual(calls.call_count, 2, "#6193: one inspection and one container, the layout read in the probe's own")
         for flag in ("--read-only", "no-new-privileges", "never", "--rm"):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("--network") + 1], "none")
@@ -68,15 +68,9 @@ class ProbeTests(unittest.TestCase):
         # #6265: a probe inside a replay's reservation says its place and that reservation, as the stages do, so
         # another place on the engine counts the room while it probes
         _, held = self.inspect(held=("0" * 16, 4 * 2**30))
-        for said in (held.call_args_list[1].args[0], held.call_args_list[2].args[0]):  # the probe and its layout read
-            self.assertEqual([said[at + 1] for at, flag in enumerate(said) if flag == "--label"][1:],
-                             [f"{container.ROOM}={'0' * 16}", f"{container.RESERVED}={4 * 2**30}"])
-        declaration = calls.call_args_list[2].args[0]
-        self.assertEqual(declaration[-2:], ["-c", container.DECLARED_SOURCE_PATHS])
-        for flag in ("--read-only", "no-new-privileges", "never", "--rm"):
-            self.assertIn(flag, declaration)
-        self.assertEqual(declaration[declaration.index("--network") + 1], "none")
-        self.assertNotIn("--mount", declaration)
+        said = held.call_args_list[1].args[0]
+        self.assertEqual([said[at + 1] for at, flag in enumerate(said) if flag == "--label"][1:],
+                         [f"{container.ROOM}={'0' * 16}", f"{container.RESERVED}={4 * 2**30}"])
         # #5128: a preliminary comparison reads the source's WARMUP periods on the run's image, isolated as the probe
         source = b"class S: pass\n"
         with patch("runtime.image.subprocess.run",
@@ -113,9 +107,14 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(caught.code, "RUNTIME_PROBE_INVALID")
 
     def test_the_image_declares_the_checkouts_layout(self):
-        declared = subprocess.run([sys.executable, "-c", container.DECLARED_SOURCE_PATHS], capture_output=True,
-                                  text=True, check=True, cwd=Path(__file__).resolve().parents[2]).stdout
+        argv = ["engine.run", "--describe", "--market-root", "/m", "--market-day", "c" * 32, "--symbols", "BTCUSDT",
+                "--start", "2025-01-01T00:00:00Z", "--end", "2025-01-02T00:00:00Z"]
+        printed, plain = (subprocess.run([sys.executable, *start, *argv], capture_output=True, text=True, check=True,
+                                         cwd=Path(__file__).resolve().parents[2]).stdout
+                          for start in (("-c", container.DECLARED_THEN_RUN), ("-m",)))
+        declared, _, rest = printed.partition("\n")
         self.assertEqual(json.loads(declared), list(SOURCE_PATHS))
+        self.assertEqual(rest, plain, "the runner describes itself as it does alone")
         # The WARMUP as the loader reads it, a period declared with no history included; what the source
         # prints while it loads is not the answer (#5128).
         from tests.engine.test_warmup import WARMED
@@ -506,7 +505,6 @@ class ContainerTests(unittest.TestCase):
             # #6203: a probe reserves no room among the replays, so it never has the stage limit: its own small one,
             # or for the identity probe that reads an export the one its caller sized (container.probe_memory)
             for probe in (container.command(IDENTITY, [], "engine.run", [], name="probe"),
-                          container.declaration_command(IDENTITY, name="probe"),
                           container.declared_warmup_command(IDENTITY, path, "S", "a" * 64, name="probe"),
                           container.execution_sources_command(IDENTITY, name="probe")):
                 self.assertEqual(probe[probe.index("--memory"):probe.index("--memory") + 4],
@@ -520,7 +518,6 @@ class ContainerTests(unittest.TestCase):
             for build in (lambda name: container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit",
                                                                    [], name),
                           lambda name: container.command(IDENTITY, [], "engine.run", [], name=name),
-                          lambda name: container.declaration_command(IDENTITY, name=name),
                           lambda name: container.declared_warmup_command(IDENTITY, path, "S", "a" * 64, name=name),
                           lambda name: container.execution_sources_command(IDENTITY, name=name)):
                 for name in ("--bad", "", "a b", None):
