@@ -70,7 +70,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     backup as behind until a sync succeeds."""
     from report import history as report_history
     closed = lines.close_line(profile, line, summary, lambda own: report_history.market_days(market, own),
-                              report_history.qualified, report_history.not_needed)
+                              report_history.unreplayed)
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:
