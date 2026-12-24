@@ -349,7 +349,8 @@ class LedgerConnection:
     role = property(lambda self: self._role)
     database = property(lambda self: self._profile.database)
 
-    def rows(self, statement: str, params=None) -> list[tuple]:
+    def rows(self, statement: str | bytes, params=None) -> list[tuple]:
+        """The rows of `statement`; bytes are sent as they are (a statement that carries binary content, escaped)."""
         try:
             with self.raw.cursor() as cursor:
                 cursor.execute(statement, params)
