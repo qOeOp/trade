@@ -12,7 +12,7 @@ probe, which reads the export inside that room (#6254), and before its trial is 
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
 directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
 invalid whenever the runner's output cannot be read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
-run's native reports (kept, and printed, when anything fails after a container started).
+run's native reports (kept, and printed, when anything fails after its trial was written).
 """
 
 from __future__ import annotations
@@ -186,13 +186,12 @@ def _write[T](ledger: db.LedgerProfile, write: Callable[[db.LedgerConnection], T
 
 def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision: Mapping, identity: Mapping,
                 inspection: Mapping, inputs: Mapping, runner_argv: list[str], window: Mapping,
-                binder: trials.Binder | None = None, own: bool = False) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
+                binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
     """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial,
     its binding and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner
     mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
-    written removes it, so the same --output may be given again (#4967), as does a stop or a lost connection
-    while it is written, when the same replay takes the trial up again. An `own` directory no replay can name again:
-    those leave it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
+    written removes it, so the same --output may be given again (#4967); a stop or a lost connection while it
+    is written leaves it, as the trial may have landed and is then sealed from it (replay.watchdog.left, #6313)."""
     try:
         coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
                                           revision["source_sha256"], identity, inspection, inputs, runner_argv)
@@ -201,7 +200,7 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
             window, {"argv": list(argv), "workdir": str(workdir), "source_bytes": revision["source"]}, binder))
     except BaseException as exc:
         refused = isinstance(exc, Refusal) and exc.write_status == "not_written" and not db.is_lost(exc)
-        if refused or not own or not (workdir / execution.WORKDIR_MARKER).exists():
+        if refused or not (workdir / execution.WORKDIR_MARKER).exists():
             shutil.rmtree(workdir, ignore_errors=True)
         raise
     return opened["trial_id"], argv, mounts
@@ -745,15 +744,17 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         # A history segment holds the room replay.history took for it at its own limit.
         need = None if history is not None else reserved(inputs, runner["window"], runner["tracks"], fills)
         segment = (room.label(ledger), memory)
-        with contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held:
+        with (contextlib.nullcontext(segment) if need is None else admitted(ledger, "the research run", need) as held,
+              seams.stopping() as stop):
             inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), inputs, memory, held)
             found_config = trials.comparable_config_sha256(inspection.get("effective_config"))  # malformed: refused here
             if comparable_config is not None and found_config != comparable_config:
                 raise refuse("REPRODUCTION_CONFIG_DIFFERS", "the effective configuration differs from the one of the "
                                                             "run this history segment replays",
                              missing=("effective_config",))
+            stop.note()  # a stop once the trial is written ends its first stage, so that execute seals it (#6313)
             trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
-                                                 runner_argv, runner["window"], binder, own=output is None)
+                                                 runner_argv, runner["window"], binder)
             try:
                 execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory,
                         reserved=need)
@@ -774,9 +775,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         stored = _write(ledger, lambda conn: trials.ingest_run(
             conn, trial_id, workdir, inputs["identity"], host_reasons=host, checkout=checkout))
     except BaseException:
-        if (workdir / (execution.WORKDIR_MARKER if output is None else execution.PROCESS)).exists():
+        if (workdir / execution.WORKDIR_MARKER).exists():
             print(f"replay directory kept for diagnosis: {workdir}", file=sys.stderr)
-        else:  # no container started: nothing in it to diagnose, or to seal that the same replay does not take up
+        else:  # no trial was written: nothing in it to diagnose or to seal
             shutil.rmtree(workdir, ignore_errors=True)
         raise
     found = {"trial_id": trial_id, "status": stored["status"],

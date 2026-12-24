@@ -10,7 +10,7 @@ files are served, so nothing a checkout keeps beside them (an env file, a virtua
 A search runs in a process of its own under the short tools' time limit: a pattern Python matches slowly holds the
 interpreter's lock, and in the service's own process would stall every other call.
 
-A replay that fails after its container started keeps its working directory in this service's temporary directory
+A replay that fails after its trial was written keeps its working directory in this service's temporary directory
 for diagnosis and names it on stderr ("replay directory kept for diagnosis: …"), which task_status shows; run_files
 lists and reads the files in it (stage logs, the failure record). It follows no link: a stage could have left one.
 """

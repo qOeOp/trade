@@ -42,7 +42,7 @@ CALLS = ("mcp-call-", "ledger-")  # tools.py's private directories; ledger/contr
 # call's private one), each removed by its command when it ends.
 SCRATCH = ("registration-inputs-", "trade-warmup-", "main-history-", "market-export-", "dolt-version-",
            "analysis-")
-KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis when a container started
+KEPT = "replay-run-"  # replay/entry.py: kept for diagnosis once its trial was written
 KEPT_DAYS = 7
 CACHE_DAYS = 30
 DAY = 86400
@@ -96,12 +96,16 @@ def containers_once_up(root: Path) -> int:
 
 
 def containers_later(root: Path, started: float, run=subprocess.run) -> None:
-    """`containers` of the runs before this one, which `started` then, asked every LATER_SECONDS until Docker answers."""
+    """`containers` of the runs before this one, which `started` then, asked every LATER_SECONDS until they
+    are gone, saying each new reason they are not."""
+    said = ""
     while True:
         time.sleep(LATER_SECONDS)
         try:
             removed = containers(root, run, started)
-        except subprocess.SubprocessError:
+        except subprocess.SubprocessError as failed:
+            if said != (said := f"{failed} {getattr(failed, 'stderr', None) or ''}".strip()):
+                print(f"containers of an earlier run are not removed yet: {said}", file=sys.stderr)
             continue
         print(f"removed {removed} containers of an earlier run, once docker-api answered", file=sys.stderr)
         return

@@ -658,7 +658,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
                      range(18, 19), range(19, 20), range(20, 21), range(21, 22), range(22, 23),
-                     range(23, 25)):
+                     range(23, 26)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -859,7 +859,7 @@ class SealedReplayTests(unittest.TestCase):
         with patch.object(entry, "execute", side_effect=RuntimeError("the commit's answer was lost")), \
                 self.assertRaises(RuntimeError):
             self.run_ref(self.refs[4], output=output)
-        self.assertFalse(output.exists(), "nothing in it to diagnose")
+        shutil.rmtree(output)  # kept: its trial was written
         opened = self.rows("SELECT t.trial_id FROM trial t JOIN candidate c ON c.source_sha256 = t.source_sha256 WHERE "
                            "t.research_registration_id = %s AND CONCAT(c.strategy_id, '@', c.revision) = %s",
                            (self.registration_of[self.refs[4]], self.refs[4]))
@@ -895,6 +895,23 @@ class SealedReplayTests(unittest.TestCase):
                     (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
                     self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
                     self.assertTrue(register.retryable(self.world.conn, trial_id))
+
+    def test_a_stop_while_a_research_trial_is_committed_is_sealed_before_the_process_ends(self):
+        """#6313: an MCP call's --output goes with the call, so no later start could seal the trial from it."""
+        commit = entry.trials.open_trial
+
+        def stopped(*args, **kwargs):
+            opened = commit(*args, **kwargs)
+            signal.raise_signal(signal.SIGTERM)
+            return opened
+        ran = len(self.world.commands)
+        with patch.object(entry.trials, "open_trial", stopped), self.assertRaises(SystemExit) as ended:
+            self.run_ref(self.refs[24], output=self.world.output("stopped-in-commit"))
+        (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
+        self.assertEqual((ended.exception.code, execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"]),
+                         (143, "interrupted"))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+        self.assertLessEqual(len(self.world.commands), ran + 1, "no stage ran after the stop")
 
     def test_inputs_changed_during_the_replay_make_it_invalid(self):
         self.world.scenario = {"tamper_export": True}
