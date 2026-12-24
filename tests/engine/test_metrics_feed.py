@@ -266,6 +266,17 @@ class FeedTests(unittest.TestCase):
         self.assertEqual((row.count_toptrader_long_short_ratio, row.count_long_short_ratio, row.ts_event),
                          (None, SHOWN["count_long_short_ratio"], NOON))
 
+    def test_a_read_still_running_when_a_row_is_due_does_not_delay_it(self):
+        host = Host(NOON, lambda iid, ts, wanted: {name: SHOWN[name] for name in wanted if name != "count_long_short_ratio"})
+        host.subscribe_data(metrics.metrics_data_type(IID))
+        due = NOON + 10 * MINUTE_NS
+        host.at(due - AHEAD)
+        metrics.row_of(IID, NOON)["thread"] = SimpleNamespace(done=lambda: False)  # its second read hangs
+        for host.now, handed in ((due - 1, 0), (due, 1)):
+            host._metrics_tick()
+            self.assertEqual(len(host.delivered), handed)
+        self.assertIsNone(host.delivered[0].data.count_long_short_ratio)
+
     def test_a_failing_endpoint_loses_its_own_field_only(self):
         def get(url, _proxy, failing):
             if failing in url:

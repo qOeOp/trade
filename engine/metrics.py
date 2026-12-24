@@ -186,13 +186,13 @@ class Feed:
 
     def _metrics_step(self, state: dict, now: int) -> bool:
         """Advance one followed contract; True when it moved on to its next row. A row is read from PUBLISHED_NS after its
-        timestamp and handed over on the first tick at or after due."""
+        timestamp and handed over on the first tick at or after due, as read by then: a read still running is not waited for."""
         key = instrument_id, ts_event = state["instrument_id"], state["ts_event"]
         if now < ts_event + PUBLISHED_NS:
             return False
         due, row = ts_event + self._metrics_rhythm.visible_ns, row_of(instrument_id, ts_event)
         thread = row["thread"]
-        if thread is not None and not thread.done():
+        if thread is not None and not thread.done() and now < due:
             return False
         complete = len(row["found"]) == len(ENDPOINTS)
         if now >= due and (complete or thread is not None or row["error"]):
